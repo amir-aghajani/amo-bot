@@ -19,6 +19,9 @@ use App\Modules\Bots\Models\Bot;
 use App\Modules\Notifications\Models\Notification;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Payments\Enums\MethodRule;
+use App\Modules\Payments\Models\PaymentMethod;
+use App\Modules\Payments\Models\PaymentMethodUser;
 use App\Modules\Rewards\Enums\RewardKind;
 use App\Modules\Rewards\Models\Cashback;
 use App\Modules\Rewards\Models\LotteryDraw;
@@ -148,7 +151,7 @@ final class AccountMergerTest extends DatabaseTestCase
         $merge = AccountMerge::query()->latest('id')->firstOrFail();
         self::assertSame([$ali->id, AccountMerger::BY_CUSTOMER], [$merge->merged_user_id, $merge->actor]);
         self::assertSame(['telegram_id' => 7003, 'username' => 'ali', 'email' => null, 'google' => true, 'first_name' => 'Ali', 'last_name' => null, 'created_at' => '2026-09-10T10:00:00+00:00'], $merge->merged);
-        self::assertSame(['referrals' => 1, 'agency_requests' => 1, 'wallet_lines' => 2, 'wallet_transfers_sent' => 0, 'wallet_transfers_received' => 0, 'groups' => 1, 'sessions' => 1, 'merges' => 1, 'notifications' => 1, 'subscriptions' => 1, 'test_accounts' => 1, 'orders' => 1, 'request_keys' => 0, 'commissions' => 0, 'tickets' => 1, 'reviews' => 1, 'broadcasts' => 2, 'pins' => 1, 'bots' => 1, 'gift_codes' => 1, 'wheel_spins' => 1, 'cashbacks' => 1, 'lottery_wins' => 1, 'referral_bonuses' => 0, 'referral_bonuses_given' => 0, 'referral_rewards' => 0, 'referral_alerts' => 0], $merge->moved);
+        self::assertSame(['referrals' => 1, 'agency_requests' => 1, 'wallet_lines' => 2, 'wallet_transfers_sent' => 0, 'wallet_transfers_received' => 0, 'groups' => 1, 'sessions' => 1, 'merges' => 1, 'notifications' => 1, 'subscriptions' => 1, 'test_accounts' => 1, 'orders' => 1, 'request_keys' => 0, 'commissions' => 0, 'tickets' => 1, 'reviews' => 1, 'broadcasts' => 2, 'pins' => 1, 'bots' => 1, 'gift_codes' => 1, 'wheel_spins' => 1, 'cashbacks' => 1, 'lottery_wins' => 1, 'referral_bonuses' => 0, 'referral_bonuses_given' => 0, 'referral_rewards' => 0, 'referral_alerts' => 0, 'payment_method_rules' => 0], $merge->moved);
         self::assertTrue($logs->hasInfoThatContains('was merged into customer'));
     }
 
@@ -221,6 +224,31 @@ final class AccountMergerTest extends DatabaseTestCase
         $reza = $this->webCustomer(['email' => 'reza@example.com']);
         $colleagues->users()->attach($reza->id);
         self::assertTrue($this->merger->merge($ali, $reza, AccountMerger::BY_CUSTOMER)->paysAgentPrices());
+    }
+
+    /**
+     * A payment method's lists come with the merge, once per method: a method both accounts have a rule on keeps the
+     * survivor's — but a block of either account's stands (a merge never lifts a block).
+     */
+    public function testThePaymentMethodListsComeOnceAMethodAndABlockStands(): void
+    {
+        Carbon::setTestNow('2026-09-01 10:00:00');
+        $older = $this->customer(['telegram_id' => 7201]);
+        Carbon::setTestNow('2026-09-02 10:00:00');
+        $newer = $this->webCustomer();
+        [$card, $other, $third] = [$this->cardMethod(), $this->cardMethod('کارت دوم'), $this->cardMethod('کارت سوم')];
+        $rule = static fn(PaymentMethod $method, User $user, MethodRule $rule, ?string $note = null) => PaymentMethodUser::query()->create(['payment_method_id' => $method->id, 'user_id' => $user->id, 'rule' => $rule, 'note' => $note, 'created_by' => 'admin']);
+        $rule($card, $older, MethodRule::Allow);
+        $rule($card, $newer, MethodRule::Block, 'رسید جعلی');
+        $rule($other, $older, MethodRule::Block);
+        $rule($other, $newer, MethodRule::Allow);
+        $rule($third, $newer, MethodRule::Allow);
+
+        $this->merger->merge($older, $newer, AccountMerger::BY_CUSTOMER);
+
+        $rules = PaymentMethodUser::query()->where('user_id', $older->id)->orderBy('payment_method_id')->get();
+        self::assertSame([[$card->id, MethodRule::Block, 'رسید جعلی'], [$other->id, MethodRule::Block, null], [$third->id, MethodRule::Allow, null]], $rules->map(static fn(PaymentMethodUser $row): array => [$row->payment_method_id, $row->rule, $row->note])->all());
+        self::assertSame(0, PaymentMethodUser::query()->where('user_id', $newer->id)->count());
     }
 
     public function testTheOlderAccountStaysWhicheverAsks(): void

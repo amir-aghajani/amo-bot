@@ -55,6 +55,9 @@ export const queryKeys = {
   paymentDrivers: ['payment-drivers'] as const,
   /** Where a method's gateway sends its webhook now, as the gateway answers (Rialit's, `GET /payment-methods/{id}/webhook`). */
   paymentMethodWebhook: (id: number) => ['payment-method-webhook', id] as const,
+  /** A method's allow list and block list («دسترسی» in its dialog); each list's read appends its rule and view. */
+  paymentMethodUsers: (id: number) => ['payment-method-users', id] as const,
+  everyPaymentMethodUsers: ['payment-method-users'] as const,
   orders: ['orders'] as const,
   order: (id: number) => ['order', id] as const,
   everyOrder: ['order'] as const,
@@ -70,6 +73,8 @@ export const queryKeys = {
   subscriptions: ['subscriptions'] as const,
   subscription: (id: number) => ['subscription', id] as const,
   everySubscription: ['subscription'] as const,
+  /** What deleting a service would give back to its customer's wallet now (its delete's «بازگرداندن به کیف پول»). */
+  refundQuote: (id: number) => ['refund-quote', id] as const,
   /** Who a service would go to by a typed Telegram id, as the server judges it (components/subscriptions/transfer-form). */
   transferRecipient: (id: number, telegramId: string) => ['transfer-recipient', id, telegramId] as const,
   users: ['users'] as const,
@@ -79,6 +84,9 @@ export const queryKeys = {
   customerGroups: ['customer-groups'] as const,
   userWallet: (id: number) => ['user-wallet', id] as const,
   everyUserWallet: ['user-wallet'] as const,
+  /** The shop's payment methods as one customer is offered them, with their rule on each (their page's «روش‌های پرداخت»). */
+  userPaymentMethods: (id: number) => ['user-payment-methods', id] as const,
+  everyUserPaymentMethods: ['user-payment-methods'] as const,
   referrals: ['referrals'] as const,
   referrers: ['referrers'] as const,
   invitees: ['invitees'] as const,
@@ -105,6 +113,8 @@ export const queryKeys = {
   customEmojis: ['custom-emojis'] as const,
   /** «ایموجی پرمیوم متن‌ها» (the bot texts page): the switch, the map, whether the bot may send premium emoji — and the editor's preview draws by the map. */
   premiumTexts: ['premium-texts'] as const,
+  /** «آموزش‌ها» (pages/tutorials): the shop's devices with their guides and media, its limits and the files' space. */
+  tutorials: ['tutorials'] as const,
   broadcasts: ['broadcasts'] as const,
   /** The support tickets (pages/tickets — and a customer's page, narrowed to them). */
   tickets: ['tickets'] as const,
@@ -138,8 +148,8 @@ export const queryKeys = {
   website: ['website'] as const,
   /** The shop's Telegram mini app (its settings' page): every save, and a logo changed, answer it whole in place of the read. */
   miniApp: ['mini-app'] as const,
-  /** The customers the mini app's preview may open as, by what is searched (components/mini-app/preview/customer-picker). */
-  previewCustomers: (search: string) => ['preview-customers', search] as const,
+  /** The customers a picker offers (components/customer-picker): of one status or any (null), by what is searched. */
+  customerPicker: (status: string | null, search: string) => ['customer-picker', status, search] as const,
   configSettings: ['config-settings'] as const,
   /** The SMS account's credit, asked of its provider with the key as saved («تنظیمات پنل › پیامک»): a save or a test send reads it again. */
   smsCredit: ['sms-credit'] as const,

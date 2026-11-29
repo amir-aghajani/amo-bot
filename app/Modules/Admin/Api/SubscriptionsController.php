@@ -4,23 +4,26 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Api;
 
+use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
 use App\Modules\Auth\Principal;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\RefundQuotes;
 use App\Modules\Subscriptions\Services\ServiceTransfers;
 use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Subscriptions\Services\SubscriptionDirectory;
 use App\Modules\Users\Services\UserDirectory;
 use App\Support\Input;
+use App\Support\Persian;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
 /**
  * The subscriptions screen (SubscriptionDirectory) and the modal's operations (SubscriptionActions, by the request's
  * principal): sync from the panel, extend, switch off or on, move to another server, hand to another customer
- * (ServiceTransfers), delete. An operation answers the
- * fresh row (a delete: 204), or a refusal: 422 the state or a field, 403 a shop admin's own service, 409 another change
- * in flight, 502 a panel (under `errors.panel`, or a move's `errors.previous`/`errors.target`).
+ * (ServiceTransfers), delete — with what it would give back to the wallet worked out first (RefundQuotes). An operation
+ * answers the fresh row (a delete: 204), or a refusal: 422 the state or a field, 403 a shop admin's own service, 409
+ * another change in flight, 502 a panel (under `errors.panel`, or a move's `errors.previous`/`errors.target`).
  */
 final class SubscriptionsController extends ApiController
 {
@@ -30,6 +33,7 @@ final class SubscriptionsController extends ApiController
         private readonly SubscriptionDirectory $subscriptions,
         private readonly SubscriptionActions $actions,
         private readonly ServiceTransfers $transfers,
+        private readonly RefundQuotes $quotes,
     ) {}
 
     /** GET /subscriptions?search=&status=&server=&user=&sort=&dir=&page= */
@@ -147,9 +151,21 @@ final class SubscriptionsController extends ApiController
     }
 
     /**
-     * POST /subscriptions/{id}/delete — {note?, leave_panel?}: the service is gone for good (204); the note goes to the
-     * customer, when they hear at all; leave_panel deletes it without contacting its panel (out of reach), whose client
-     * then stays there
+     * GET /subscriptions/{id}/refund-quote — what deleting the service would give back to its customer's wallet now
+     * (RefundQuotes), nothing changed
+     *
+     * @param array<string, string> $args
+     */
+    public function refundQuote(Request $request, Response $response, array $args): Response
+    {
+        return $this->json($response, ['quote' => $this->quotes->quote($this->load(Subscription::class, $args, self::RELATIONS))->toArray()]);
+    }
+
+    /**
+     * POST /subscriptions/{id}/delete — {note?, leave_panel?, refund_amount?, refund_fingerprint?}: the service is gone for
+     * good (204); the note goes to the customer, when they hear at all; leave_panel deletes it without contacting its panel
+     * (out of reach), whose client then stays there; refund_amount (whole Toman, up to what was paid for what it still has)
+     * goes to the customer's wallet with it, sent with refund_fingerprint — that of the quote the amount was chosen from
      *
      * @param array<string, string> $args
      */
@@ -157,9 +173,29 @@ final class SubscriptionsController extends ApiController
     {
         $input = $this->input($request);
         $note = Input::note($input, 'note');
-        $this->actions->delete($this->load(Subscription::class, $args, self::RELATIONS), Principal::of($request)->actor(), $note, Input::truthy($input['leave_panel'] ?? false));
+        $giveBack = self::refundAmount($input['refund_amount'] ?? null);
+        $seen = $input['refund_fingerprint'] ?? null;
+        $this->actions->delete($this->load(Subscription::class, $args, self::RELATIONS), Principal::of($request)->actor(), $note, Input::truthy($input['leave_panel'] ?? false), giveBack: $giveBack, fingerprint: is_string($seen) ? trim($seen) : null);
 
         return $this->noContent($response);
+    }
+
+    /**
+     * `refund_amount` as whole Toman; null when left out or blank. A whole number past what an amount reads as (twelve
+     * digits) is kept as it is, for the delete to refuse as more than was paid.
+     *
+     * @return numeric-string|null
+     * @throws ValidationException 422 on `refund_amount` for anything else
+     */
+    private static function refundAmount(mixed $value): ?string
+    {
+        $amount = Input::optionalAmountOf($value, 0, PHP_INT_MAX);
+        if ($amount !== false) {
+            return $amount;
+        }
+        $digits = is_string($value) || is_int($value) ? str_replace([',', ' ', '٬'], '', Persian::latinDigits(trim((string) $value))) : '';
+
+        return preg_match('/^([0-9]{13,})(?:\.0{1,2})?$/', $digits, $match) === 1 ? $match[1] : throw ValidationException::on('refund_amount', SubscriptionActions::REFUND_NOT_WHOLE);
     }
 
     private function present(Response $response, Subscription $subscription): Response

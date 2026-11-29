@@ -52,6 +52,8 @@ const LOOKS: Record<string, NoticeLook> = {
   topup_refunded: { icon: ArrowLeftRight, tint: WAIT },
   wallet_sent: { icon: ArrowLeftRight, tint: CALM },
   payment_reminder: { icon: Clock, tint: WAIT },
+  // A payment its gateway took money on after its order closed: it reached the shop, support is checking it.
+  payment_held: { icon: Clock, tint: WAIT },
   auto_renew_short: { icon: Clock, tint: WAIT },
   expiry_reminder: { icon: CalendarClock, tint: WAIT },
   traffic_reminder: { icon: CalendarClock, tint: WAIT },

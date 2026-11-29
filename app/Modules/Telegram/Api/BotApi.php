@@ -36,6 +36,19 @@ final class BotApi
     public const MAX_DOWNLOAD = 20 * 1024 * 1024;
 
     /**
+     * Seconds a call that uploads a guide's file from disk (sendVideo(), sendAnimation(), an album's uploads, a photo given
+     * as a stream, a document given it), or a download to disk, may take at the least: a 50 MB video does not go in the
+     * configured timeout of a call that carries words. More as its bytes grow (uploadTimeout()).
+     */
+    public const UPLOAD_TIMEOUT = 150.0;
+
+    /** Bytes a second an upload or a download is counted on at the least (uploadTimeout()): a slow host's way to Telegram. */
+    public const TRANSFER_RATE = 128 * 1024;
+
+    /** The most seconds one upload may take, however big: an album of ten 50 MB videos is not waited on for an hour. */
+    public const MAX_UPLOAD_TIMEOUT = 900.0;
+
+    /**
      * Seconds a long poll's answer may still be read after its own timeout. The poller only moves its polls between
      * batches, and curl counts time from the request's start: without this slack a poll answered while a batch waited
      * on a panel would fail with its answer unread.
@@ -315,6 +328,15 @@ final class BotApi
     }
 
     /**
+     * Show the chat what is on its way — `$action` one of Telegram's: upload_photo, upload_video, upload_document… —, a
+     * few seconds or until a message comes; refused at once for a chat that blocked the bot (a guide's upload, unmade).
+     */
+    public function sendChatAction(int|string $chatId, string $action): void
+    {
+        $this->call('sendChatAction', ['chat_id' => $chatId, 'action' => $action]);
+    }
+
+    /**
      * A topic in a forum supergroup (the bot needs the "manage topics" right there): its name (Limits::TITLE characters
      * at most), the icon colour — one of the six Telegram allows — and optionally a custom emoji icon from
      * getForumTopicIconStickers().
@@ -359,23 +381,33 @@ final class BotApi
      * uploaded as multipart; the caption is HTML like every text. Telegram takes at most 50 MB from a bot.
      *
      * @param array<string, mixed> $options sendDocument options (caption, message_thread_id…)
+     * @param float|null $timeout Seconds the upload may take (uploadTimeout() for a guide's file); null for the configured timeout
      * @return array<string, mixed> The message sent
      */
-    public function sendDocument(int|string $chatId, string|StreamInterface $bytes, string $filename, array $options = []): array
+    public function sendDocument(int|string $chatId, string|StreamInterface $bytes, string $filename, array $options = [], ?float $timeout = null): array
     {
-        return (array) $this->call('sendDocument', ['chat_id' => $chatId, 'parse_mode' => 'HTML'] + $options, ['document' => [$bytes, $filename]]);
+        return (array) $this->call('sendDocument', ['chat_id' => $chatId, 'parse_mode' => 'HTML'] + $options, ['document' => [$bytes, $filename]], $timeout);
     }
 
     /**
-     * A picture made on the fly (bytes, not a file on disk), uploaded as multipart; the caption is HTML
-     * like every text.
+     * A picture — made on the fly (bytes), or a file on disk read as it uploads (a stream, within uploadTimeout()) —,
+     * uploaded as multipart; the caption is HTML like every text.
      *
      * @param array<string, mixed> $options sendPhoto options (caption, reply_markup, reply_parameters…)
      * @return array<string, mixed> The message sent
      */
-    public function sendPhoto(int|string $chatId, string $bytes, string $filename, array $options = []): array
+    public function sendPhoto(int|string $chatId, string|StreamInterface $bytes, string $filename, array $options = []): array
     {
-        return (array) $this->call('sendPhoto', ['chat_id' => $chatId, 'parse_mode' => 'HTML'] + $options, ['photo' => [$bytes, $filename]]);
+        return (array) $this->call('sendPhoto', ['chat_id' => $chatId, 'parse_mode' => 'HTML'] + $options, ['photo' => [$bytes, $filename]], $bytes instanceof StreamInterface ? self::uploadTimeout((int) $bytes->getSize()) : null);
+    }
+
+    /**
+     * Seconds a call carrying `$bytes` of files from disk may take: UPLOAD_TIMEOUT at the least, their time at
+     * TRANSFER_RATE past that, MAX_UPLOAD_TIMEOUT at most.
+     */
+    public static function uploadTimeout(int $bytes): float
+    {
+        return min(self::MAX_UPLOAD_TIMEOUT, max(self::UPLOAD_TIMEOUT, ceil($bytes / self::TRANSFER_RATE)));
     }
 
     /**
@@ -387,6 +419,151 @@ final class BotApi
     public function sendPhotoById(int|string $chatId, string $fileId, array $options = []): array
     {
         return (array) $this->call('sendPhoto', ['chat_id' => $chatId, 'photo' => $fileId, 'parse_mode' => 'HTML'] + $options);
+    }
+
+    /**
+     * A video file on disk, read as it uploads (never whole in memory, within uploadTimeout()), playable as it loads
+     * (`supports_streaming`); the caption is HTML. Telegram takes at most 50 MB from a bot.
+     *
+     * @param array<string, mixed> $options sendVideo options (caption, reply_markup…)
+     * @return array<string, mixed> The message sent
+     */
+    public function sendVideo(int|string $chatId, StreamInterface $video, string $filename, array $options = []): array
+    {
+        return (array) $this->call('sendVideo', ['chat_id' => $chatId, 'parse_mode' => 'HTML', 'supports_streaming' => true] + $options, ['video' => [$video, $filename]], self::uploadTimeout((int) $video->getSize()));
+    }
+
+    /**
+     * Send a video Telegram keeps, by its file id (nothing uploaded); the caption is HTML.
+     *
+     * @param array<string, mixed> $options sendVideo options (caption, reply_markup…)
+     * @return array<string, mixed> The message sent
+     */
+    public function sendVideoById(int|string $chatId, string $fileId, array $options = []): array
+    {
+        return (array) $this->call('sendVideo', ['chat_id' => $chatId, 'video' => $fileId, 'parse_mode' => 'HTML', 'supports_streaming' => true] + $options);
+    }
+
+    /**
+     * A GIF (a GIF, or a silent MP4) file on disk, read as it uploads (within uploadTimeout()); the caption is HTML.
+     *
+     * @param array<string, mixed> $options sendAnimation options (caption, reply_markup…)
+     * @return array<string, mixed> The message sent
+     */
+    public function sendAnimation(int|string $chatId, StreamInterface $animation, string $filename, array $options = []): array
+    {
+        return (array) $this->call('sendAnimation', ['chat_id' => $chatId, 'parse_mode' => 'HTML'] + $options, ['animation' => [$animation, $filename]], self::uploadTimeout((int) $animation->getSize()));
+    }
+
+    /**
+     * Send a GIF Telegram keeps, by its file id (nothing uploaded); the caption is HTML.
+     *
+     * @param array<string, mixed> $options sendAnimation options (caption, reply_markup…)
+     * @return array<string, mixed> The message sent
+     */
+    public function sendAnimationById(int|string $chatId, string $fileId, array $options = []): array
+    {
+        return (array) $this->call('sendAnimation', ['chat_id' => $chatId, 'animation' => $fileId, 'parse_mode' => 'HTML'] + $options);
+    }
+
+    /**
+     * Send a file Telegram keeps as a document, by its file id (nothing uploaded); the caption is HTML.
+     *
+     * @param array<string, mixed> $options sendDocument options (caption, reply_markup…)
+     * @return array<string, mixed> The message sent
+     */
+    public function sendDocumentById(int|string $chatId, string $fileId, array $options = []): array
+    {
+        return (array) $this->call('sendDocument', ['chat_id' => $chatId, 'document' => $fileId, 'parse_mode' => 'HTML'] + $options);
+    }
+
+    /**
+     * An album: 2 to 10 photos and videos (InputMediaPhoto, InputMediaVideo: `type`, `media`, `caption`…) sent as one
+     * message group — each `media` a file id Telegram keeps, or `attach://<name>` naming one of `$files`, a file on disk
+     * read as it uploads (the call then within uploadTimeout() of them all). Every caption is HTML. An album takes no
+     * buttons.
+     *
+     * @param list<array<string, mixed>> $media
+     * @param array<string, array{StreamInterface, string}> $files Upload parts the media name: name => [stream, filename]
+     * @param array<string, mixed> $options sendMediaGroup options (reply_parameters…)
+     * @return list<array<string, mixed>> The messages sent, in the album's order
+     */
+    public function sendMediaGroup(int|string $chatId, array $media, array $files = [], array $options = []): array
+    {
+        $media = array_map(static fn(array $item): array => $item + ['parse_mode' => 'HTML'], array_values($media));
+        $bytes = array_sum(array_map(static fn(array $file): int => (int) $file[0]->getSize(), $files));
+        $result = $this->call('sendMediaGroup', ['chat_id' => $chatId, 'media' => $media] + $options, $files, $files === [] ? null : self::uploadTimeout($bytes));
+
+        return is_array($result) ? array_values(array_filter($result, is_array(...))) : [];
+    }
+
+    /**
+     * A file Telegram keeps, by its file id, written to `$path` as it downloads (the transport's `sink`: never whole in
+     * memory), whole or not at all — a temporary file beside it, renamed over it; nothing left behind otherwise. False,
+     * nothing written, when Telegram offers no download (a file past the Bot API's 20 MB) or its size is over `$maxBytes`:
+     * as Telegram knows it, as the download's headers declare it (stopped before its body), or as it came.
+     *
+     * @throws TelegramApiException when Telegram cannot be asked, or the download fails or cannot be written
+     */
+    public function downloadTo(string $fileId, string $path, int $maxBytes = self::MAX_DOWNLOAD): bool
+    {
+        $file = $this->getFile($fileId);
+        $filePath = (string) ($file['file_path'] ?? '');
+        $declared = (int) ($file['file_size'] ?? 0);
+        if ($filePath === '' || $declared > $maxBytes) {
+            return false;
+        }
+        $token = $this->requireToken();
+        if (!is_dir(dirname($path))) {
+            throw new TelegramApiException('The downloaded file could not be written.');
+        }
+        $temporary = $path . '.' . bin2hex(random_bytes(4)) . '.part';
+        $tooBig = false;
+
+        try {
+            try {
+                $response = $this->http->request('GET', "{$this->apiUrl}/file/bot{$token}/" . ltrim($filePath, '/'), [
+                    'http_errors' => false,
+                    'timeout' => self::uploadTimeout($declared > 0 ? $declared : $maxBytes),
+                    'sink' => $temporary,
+                    'on_headers' => static function (ResponseInterface $response) use ($maxBytes, &$tooBig): void {
+                        if ((int) $response->getHeaderLine('Content-Length') > $maxBytes) {
+                            $tooBig = true;
+
+                            throw new \LengthException('The download is larger than it may be.');
+                        }
+                    },
+                ]);
+            } catch (GuzzleException $e) {
+                if ($tooBig) {
+                    return false;
+                }
+
+                throw new TelegramApiException('Telegram file download failed: ' . Redact::text($e->getMessage()), 0, [], $e);
+            }
+            // The sink's handle let go of first: a file still open is not renamed on Windows.
+            $response->getBody()->close();
+            if ($response->getStatusCode() !== 200) {
+                throw new TelegramApiException("Telegram file download failed (HTTP {$response->getStatusCode()}).");
+            }
+            clearstatcache(true, $temporary);
+            $size = is_file($temporary) ? @filesize($temporary) : false;
+            if ($size === false) {
+                throw new TelegramApiException('The downloaded file could not be written.');
+            }
+            if ($size > $maxBytes) {
+                return false;
+            }
+            if (!@rename($temporary, $path)) {
+                throw new TelegramApiException('The downloaded file could not be written.');
+            }
+
+            return true;
+        } finally {
+            if (is_file($temporary)) {
+                @unlink($temporary);
+            }
+        }
     }
 
     /**
@@ -475,17 +652,18 @@ final class BotApi
      *
      * @param array<string, mixed> $params
      * @param array<string, array{string|StreamInterface, string}> $files Upload parts: field name => [bytes or a stream, filename]
+     * @param float|null $timeout Seconds the call may take (UPLOAD_TIMEOUT for a file from disk); null for the configured timeout
      * @throws TelegramApiException
      */
-    private function call(string $method, array $params = [], array $files = []): mixed
+    private function call(string $method, array $params = [], array $files = [], ?float $timeout = null): mixed
     {
         $plain = self::withoutPremiumEmoji($params);
         if ($plain !== null && $this->premiumEmoji?->refusedLately() === true) {
-            return $this->request($method, $plain, $files);
+            return $this->request($method, $plain, $files, $timeout);
         }
 
         try {
-            $result = $this->request($method, self::withIcons(self::capped($params)), $files);
+            $result = $this->request($method, self::withIcons(self::capped($params)), $files, $timeout);
         } catch (TelegramApiException $e) {
             // Refused over its premium emoji — or refused at all (a 400) while it carries some, which may be why: sent plain
             // once. Only the first says the bot may not send them. An edit to what the message shows already is no
@@ -494,7 +672,7 @@ final class BotApi
                 throw $e;
             }
 
-            $result = $this->request($method, $plain, $files);
+            $result = $this->request($method, $plain, $files, $timeout);
             if ($e->is(Refusal::CustomEmoji)) {
                 $this->premiumEmoji?->record(false);
             }
@@ -563,8 +741,34 @@ final class BotApi
                 $params[$key] = $cap($params[$key]);
             }
         }
-        if (isset($params['media']) && is_array($params['media']) && array_key_exists('caption', $params['media'])) {
-            $params['media']['caption'] = $cap($params['media']['caption']);
+
+        return self::mapMediaCaptions($params, $cap);
+    }
+
+    /**
+     * The parameters with `$map` applied to the caption of their media: the one item an edit sends, or each of an album's
+     * (sendMediaGroup) — each item its own message.
+     *
+     * @param array<string, mixed> $params
+     * @param \Closure(mixed): mixed $map
+     * @return array<string, mixed>
+     */
+    private static function mapMediaCaptions(array $params, \Closure $map): array
+    {
+        if (!isset($params['media']) || !is_array($params['media'])) {
+            return $params;
+        }
+        if (!array_is_list($params['media'])) {
+            if (array_key_exists('caption', $params['media'])) {
+                $params['media']['caption'] = $map($params['media']['caption']);
+            }
+
+            return $params;
+        }
+        foreach ($params['media'] as $i => $item) {
+            if (is_array($item) && array_key_exists('caption', $item)) {
+                $params['media'][$i]['caption'] = $map($item['caption']);
+            }
         }
 
         return $params;
@@ -626,9 +830,7 @@ final class BotApi
                 $params[$key] = $plain($params[$key]);
             }
         }
-        if (isset($params['media']) && is_array($params['media']) && array_key_exists('caption', $params['media'])) {
-            $params['media']['caption'] = $plain($params['media']['caption']);
-        }
+        $params = self::mapMediaCaptions($params, $plain);
         if (isset($params['reply_markup']) && is_array($params['reply_markup'])) {
             $labels = PlainWording::plainLabels($params['reply_markup']);
             if ($labels !== null) {
@@ -657,7 +859,7 @@ final class BotApi
      * @param array<string, array{string|StreamInterface, string}> $files
      * @throws TelegramApiException
      */
-    private function request(string $method, array $params, array $files): mixed
+    private function request(string $method, array $params, array $files, ?float $timeout = null): mixed
     {
         $token = $this->requireToken();
         $fields = self::encode($params);
@@ -673,6 +875,9 @@ final class BotApi
                 $multipart[] = ['name' => $name, 'contents' => $bytes, 'filename' => $filename];
             }
             $options = ['multipart' => $multipart];
+        }
+        if ($timeout !== null) {
+            $options['timeout'] = $timeout;
         }
 
         $url = "{$this->apiUrl}/bot{$token}/{$method}";

@@ -53,7 +53,7 @@ until the next run takes it. Then what may be done with it now:
 | «فعال کردن دوباره» | A service switched off here (an ended one needs a renewal) | The client switched on again | Told |
 | «انتقال به سرور دیگر» | An active service | [Below](#moving-services) | Gets the new link |
 | «انتقال به مشتری دیگر» | Anything but a free test or a service gone from its panel | [Below](#handing-a-service-to-another-customer) | Both told: it left the one, it is the other's |
-| «حذف سرویس» | While no order of it is open | Asks for an optional note; the client off its panel and the service off the shop — no trace but the report group's «حذف سرویس‌ها», which names who deleted it; the orders that sold it keep their record | Told when it was still active; an ended or switched-off one goes quietly |
+| «حذف سرویس» | While no order of it is open | Asks for an optional note, and offers part of what was paid back to the wallet ([below](#money-back-with-a-delete)); the client off its panel and the service off the shop — no trace but the report group's «حذف سرویس‌ها», which names who deleted it; the orders that sold it keep their record | Told when it was still active, or money went back to their wallet; otherwise an ended or switched-off one goes quietly |
 
 **«حذف سرویس» waits for the service's open orders.** While a renewal or an extra of it is unpaid, being delivered or
 failed, the button is not offered, and a delete sent from elsewhere is refused: «سفارش #… این سرویس هنوز تمام نشده
@@ -136,8 +136,10 @@ with it on, customers do it themselves in the bot and on the website).
   made is open. One whose delivery failed sends them to you: retry it, or give the money back
   ([refunds](Orders-And-Payments.md#refunds)), and they may transfer it.
 - The orders that sold or renewed it stay their buyer's. A renewal or an extra of it the previous customer left unpaid
-  is cancelled with the transfer — it is no longer theirs to pay for —, unless its receipt waits for your review: that
-  one stays, and approved, it is not delivered onto the new customer's service: it fails, its note asking you to give
+  is cancelled with the transfer — it is no longer theirs to pay for —; one whose online page is still open stays while
+  the page takes money, then expires as an unpaid order does — no late asking keeps it —, and money the gateway takes on
+  it after that goes to the previous customer's wallet. One whose receipt waits for your review stays, and approved, it
+  is not delivered onto the new customer's service: it fails, its note asking you to give
   the money back ([refunds](Orders-And-Payments.md#refunds)). So does one paid but not yet sent to the panel as you
   hand it on. The previous customer is told when such an order fails: the service is no longer theirs, and support
   settles the payment with them («⚠️ پرداخت سفارش #… ثبت شد، ولی سرویس … پیش از انجام آن به حساب دیگری منتقل شد و دیگر
@@ -149,6 +151,98 @@ with it on, customers do it themselves in the bot and on the website).
 
 A panel that fails «حذف سرویس» asks whether to delete the service from the shop alone: «حذف فقط از فروشگاه» deletes it
 here and leaves its client on the panel — **it keeps working until you remove it there** —; «لغو حذف» changes nothing.
+
+### Money back with a delete
+
+A delete — from the dialog, the bot's «⚙️ مدیریت» or the report group's customer card — first works out what of what
+the customer paid for the service's current period is left, by the shop's rule («بازگشت وجه» in
+[Bot settings](Bot-Settings.md#money-back-on-a-delete)), and shows it with its breakdown:
+
+- **«پرداخت دوره فعلی»** — what the counted orders came to, then each of them by number and kind, with its share left
+  and what that is worth before the fee: «#12 تمدید: ۴۰٪ از ۱۲۰٬۰۰۰ تومان = ۴۸٬۰۰۰ تومان» (0 when nothing goes back).
+  An order counts when it is
+  delivered and not refunded, of this service, placed by its customer since it last changed hands — and, for a service
+  that ended and was brought back by a renewal or an extra, only since then —, a purchase, a renewal, or extra traffic,
+  time or devices (an order support made by hand for them too, not a gift), each less the cashback it earned. Only
+  those since the period the service's limits count from: a renewal that resets the time starts the term afresh, one
+  that resets the traffic the traffic's count, an extend renewal neither — so the two may start with different orders;
+  extra devices whose period ended are left out.
+- **«حجم پرداختی باقی‌مانده»** and **«زمان پرداختی باقی‌مانده»** — the share of the traffic and of the days *paid for*
+  that is left, not of the whole service. What the service used is taken from its paid orders in the order it used
+  them — every paid order of the period, counted or not (a previous owner's, say): as they were
+  delivered, but extra days or traffic bought while a renewal waited for the period in use to end come before that
+  renewal —, and from what came free — support's «افزایش زمان و حجم», days added on the panel by hand, a grant, a prize,
+  a gift order — last; a purchase's or a renewal's traffic counts as it was delivered, whatever its plan says now.
+  Beside the time, how long the service has left. Unlimited traffic or a service that never ends is not counted
+  («نامحدود؛ حساب نمی‌شود»).
+- **«سهم برگشتی»**, **«کارمزد»** and **«مبلغ محاسبه‌شده»** — the share of what was paid that goes back, the rule beside
+  it («(کمتر حجم و زمان باقی‌مانده)»): each counted order is worth what is left of what it delivered itself (extra devices, what is
+  left of the period they last), by the rule — the time, the traffic, or the less of the two —, so the share may be
+  below both shares above; the line under it says so («هر سفارش به اندازه باقی‌مانده آنچه خودش آورده حساب می‌شود؛ …»).
+  Then the fee is taken off, rounded down to whole Toman. An amount of 0 says why: nothing paid, the rule counts nothing
+  of this service (no end, or unlimited traffic), all that was paid for is used and what is left came free, or the
+  traffic used was not fully recorded (its quota lowered on the panel by hand, say, or an order whose traffic is read
+  off its plan as it is now not adding up: «مصرف حجم این سرویس کامل ثبت نشده است…») — then none of the traffic paid for
+  is taken as left.
+- **«آخرین خواندن مصرف»** — when the usage was last read from the panel; «به‌روزرسانی از پنل» first makes it exact.
+
+Under it, **«بازگرداندن به کیف پول»** — on when the amount is above 0 — with «مبلغ بازگشت (تومان)», the amount worked
+out, which you may change to anything from 0 to what was paid. The money reaches the customer's wallet only when the
+delete goes through, as one line, «بازگشت وجه سرویس amir_1 (از ۳۰۰٬۰۰۰ تومان پرداختی دوره فعلی)», kept with who gave
+it; the delete's notice tells them («💰 ۵۰٬۰۰۰ تومان بابت باقی‌مانده سرویس به کیف پول شما برگشت.», a bot text, «بازگشت
+وجه حذف سرویس») — after the message, should your wording of «حذف سرویس» leave out its `%note%` —, the report group's
+«حذف سرویس‌ها» line adds «💰 بازگشت به کیف پول مشتری: …», and the log names the amount and who gave it.
+
+- **A delete that leaves the client on its panel gives nothing back unless you ask**: «حذف فقط از فروشگاه» for a
+  service added by its link, and the delete without the panel when it does not answer, each have their own switch
+  («با «حذف فقط از فروشگاه» هم برگردد», «بازگرداندن … به کیف پول»), off by default — the client stays and keeps
+  working, so the customer would have the money and the service both. The bot offers it as a button of its own,
+  «🗑 فقط از فروشگاه و بازگشت وجه», with the same warning.
+- **A service that ended** — its time passed or its traffic used up — gives nothing back, and a refund with its delete
+  is refused. **A service with nothing paid** — given free or as a prize, added by its link, brought by an import, or
+  bought by whoever had it before — says so too.
+- **The breakdown is checked again**: the delete carries the breakdown it was chosen from (which orders count, what
+  each counts, the shop's rule and fee). Should it have changed since — a renewal delivered, a payment of it refunded,
+  the rule or the fee changed in the settings —, the delete is
+  refused before the panel is asked, naming what was paid now and the amount worked out now («محاسبه بازگشت وجه این
+  سرویس از وقتی مبلغ را دیدید تغییر کرده است: …»); found as the service is removed, after its panel took the delete,
+  the service stays in the shop («… همین حالا تغییر کرد و سرویس هنوز در فروشگاه است …»). Check the amount and delete
+  again.
+- **An order part of which went back is not refunded in full later** ([refunds](Orders-And-Payments.md#refunds)), and
+  no later delete counts it again. **Nor is any other order of the service** still standing when it was deleted with
+  money given back — one the breakdown did not count: the delete closes it at nothing («این سفارش با حذف سرویسش بسته
+  شده است؛ بازپرداخت کامل آن ممکن نیست.»). A delete that gives nothing back closes no order.
+- **What went back is taken off the order where spending counts**: a customer's spending for the loyalty tiers, the
+  nightly draw's entries and the daily report's sales count each order at its amount less what went back of it — one
+  given back in full enters no draw, and is one sale of 0 Toman in the day's report. The order stays delivered: the
+  revenue (money that came in), the first-purchase rules and a discount code's uses count it as before
+  ([Loyalty, cashback and the draw](Loyalty-Cashback-And-Draws.md)).
+- **In an agent's shop** the money goes to their customer's wallet in their shop, and the traffic left of the orders it
+  counted goes back to the agent's pool, as a payment's refund gives an order's back — unless the client stays on its
+  panel («حذف فقط از فروشگاه», or the delete without the panel): it goes on using that traffic, so the pool gets none
+  back.
+- **The shop's admins on its website** give money back only with «بازپرداخت» besides «حذف یا انتقال سرویس»
+  ([Website](Website.md#the-shops-admins)); nobody gives it back for their own service.
+
+**Services from before 0.11.1.** 0.11.0 did not keep everything the breakdown reads, so the update — and the restore of
+an older backup, which runs it again — filled in what it could: what each purchase and renewal delivered, the traffic
+used before the panel's counters last started afresh (a move, a reset-traffic renewal), when the service last changed
+hands, and when an order last brought it back after it ended. Where that could not be known, the amount worked out may
+be off, so look at it before you give it — it is yours to lower:
+
+- **Too high, it may be**: free traffic given before a move or a reset-traffic renewal before 0.11.1 is kept nowhere,
+  so the traffic paid for may read as less used than it was; a service brought back after it ended by extra traffic or
+  a «ریست زمان» renewal is not told apart, so its purchase from before may still count; a service handed back and forth
+  longer ago than the shop keeps its website notices («نگه‌داری اعلان‌های وب‌سایت», 180 days by default), with no order
+  by the other customer, may count its first owner's older orders.
+- **Nothing for the traffic**, rather than a guess: an order from before 0.11.1 whose plan was edited after it
+  (repriced, resorted) reads its traffic off the plan as it is now, and when that does not add up, no traffic paid for
+  is taken as left.
+- **Too low, it may be**: what a service brought back after it ended had used by then is taken as nothing, so more of
+  what is left is taken as free.
+
+On any service, free traffic given before a queued renewal's period began is still taken as used last once that period
+began, so the renewal's traffic may read as more used than it was — the amount, lower.
 
 ## Test services
 

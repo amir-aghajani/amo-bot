@@ -15,7 +15,8 @@ bot.
 A customer's spending is what their purchases, renewals and extra traffic, time and devices came to — paid, and not
 given back:
 
-- an order being delivered, delivered, or waiting for support's retry counts;
+- an order being delivered, delivered, or waiting for support's retry counts — less what went back of it when support
+  deleted its service with money back ([Services](Services.md#money-back-with-a-delete));
 - one refunded, cancelled or never paid does not;
 - neither does a wallet top-up, an agent's traffic, or a service given free (a prize, a gift code's).
 
@@ -108,7 +109,8 @@ at most that long after its hour. Keep that interval at an hour or less: a longe
 and midnight, and that day's draw does not happen.
 
 - **The entries** are the orders paid since the draw before: the purchases, renewals and extras paid and not given
-  back, at a price. Each draw's time ends a minute before it is made, so an order paid at that moment enters the next
+  back, at a price — one whose service was deleted with all of it given back enters no draw. Each draw's time ends a
+  minute before it is made, so an order paid at that moment enters the next
   one, and moving «ساعت قرعه‌کشی» never enters an order twice or leaves one out. The time reaches back 48 hours at most
   (after nights without a draw); a shop's first draw takes the 24 hours before it. The bot's admins and banned
   customers never take part; agents only while the settings let them — and neither agents nor a «همکار» group's

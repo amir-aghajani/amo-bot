@@ -22,6 +22,7 @@ use App\Modules\Notifications\Enums\Delivery;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Payments\Services\PaymentMethods;
 use App\Modules\Telegram\Reports\ShopReports;
+use App\Modules\Tutorials\Services\DefaultTutorials;
 use App\Modules\Users\Models\User;
 use App\Support\Input;
 use App\Support\LocalTime;
@@ -72,6 +73,7 @@ final class AgencyActions
         private readonly ShopReports $reports,
         private readonly CustomerNotifier $notifier,
         private readonly ConnectionInterface $db,
+        private readonly DefaultTutorials $tutorials,
     ) {}
 
     /** Whether the customer may ask to become an agent: in the main shop, the program on, not an agent, no request waiting. */
@@ -366,7 +368,7 @@ final class AgencyActions
     }
 
     /**
-     * Writes the agent's terms and opens their shop (bot row and wallet the first time), its terms of selling begun afresh
+     * Writes the agent's terms and opens their shop (bot row, wallet and «آموزش» the first time), its terms of selling begun afresh
      * (AgencyStanding::begin()), in the caller's transaction. Returns their existing bot when it must be resumed after the
      * commit (AgentBots::resume()).
      */
@@ -386,7 +388,11 @@ final class AgencyActions
         $bot = $agent->ownBot()->create();
         $agent->setRelation('ownBot', $bot);
         $this->standing->begin($bot, $terms->selling ?? $this->standing->defaults());
-        CurrentBot::run($bot, fn() => $this->methods->createBuiltins());
+        // What every shop starts with: its built-in payment methods, and the default «آموزش».
+        CurrentBot::run($bot, function (): void {
+            $this->methods->createBuiltins();
+            $this->tutorials->seed();
+        });
 
         return null;
     }

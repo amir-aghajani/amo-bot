@@ -33,6 +33,9 @@ final class AccountMerger
     /** Who merged two accounts when the customer did, from their website (`account_merges.actor`); else a panel's principal. */
     public const BY_CUSTOMER = 'customer';
 
+    /** A block list's rule as `payment_method_users.rule` keeps it: Payments' MethodRule::Block (no class of Payments here: the layers). */
+    private const BLOCK = 'block';
+
     /**
      * Every column that points at a customer (each foreign key on `users` in database/schema.php, plus `bots.user_id`,
      * which has none because users are made after bots) and how a merge carries it: `move` the rows to the survivor;
@@ -76,6 +79,9 @@ final class AccountMerger
         'referral_bonuses.referrer_id' => ['how' => 'move', 'as' => 'referral_bonuses_given'],
         'referral_rewards.referrer_id' => ['how' => 'union', 'key' => 'milestone', 'as' => 'referral_rewards'],
         'referral_alerts.referrer_id' => ['how' => 'move', 'as' => 'referral_alerts'],
+        // A customer once per payment method's lists: a method both accounts have a rule on keeps the survivor's — a block
+        // of the merged account's made the survivor's first (keepBlocks()).
+        'payment_method_users.user_id' => ['how' => 'union', 'key' => 'payment_method_id', 'as' => 'payment_method_rules'],
     ];
 
     public function __construct(
@@ -138,6 +144,7 @@ final class AccountMerger
             }
             $labels = $this->labels($survivor, $merged);
             $left = $this->leaveAgentGroups($survivor, $merged);
+            $this->keepBlocks($survivor, $merged);
 
             $moved = [];
             foreach (self::REFERENCES as $reference => $rule) {
@@ -328,6 +335,22 @@ final class AccountMerger
             ->where('user_id', $plain->id)
             ->whereIn('customer_group_id', $this->db->table('customer_groups')->where('agent_pricing', true)->select('id'))
             ->delete();
+    }
+
+    /**
+     * A payment method the merged account is on the block list of blocks the survivor too, whatever its own rule there
+     * (its allow list): a merge never lifts a block. The rest of the lists comes by REFERENCES' union after this.
+     */
+    private function keepBlocks(User $survivor, User $merged): void
+    {
+        $blocks = $this->db->table('payment_method_users')->where('user_id', $merged->id)->where('rule', self::BLOCK)->get(['payment_method_id', 'note', 'created_by']);
+        foreach ($blocks as $row) {
+            $this->db->table('payment_method_users')
+                ->where('user_id', $survivor->id)
+                ->where('payment_method_id', $row->payment_method_id)
+                ->where('rule', '!=', self::BLOCK)
+                ->update(['rule' => self::BLOCK, 'note' => $row->note, 'created_by' => $row->created_by, 'updated_at' => now()]);
+        }
     }
 
     /** Move a table keyed by the customer and `$key`: the merged account's rows for keys the survivor has already go, the rest move. */

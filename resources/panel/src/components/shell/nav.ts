@@ -10,6 +10,7 @@ import {
   FlaskConical,
   Gift,
   Globe,
+  GraduationCap,
   HandCoins,
   Headset,
   House,
@@ -188,6 +189,7 @@ export const BOT_GROUP: NavGroup = {
   items: [
     { id: 'keyboards', title: 'کیبوردها', to: '/keyboards', icon: Keyboard },
     { id: 'bot-texts', title: 'متن‌های ربات', to: '/bot-texts', icon: MessageSquareText },
+    { id: 'tutorials', title: 'آموزش‌ها', to: '/tutorials', icon: GraduationCap },
     { id: 'broadcasts', title: 'ارسال همگانی', to: '/broadcasts', icon: Megaphone },
   ],
 }
@@ -217,14 +219,15 @@ export const REFERRAL_SECTIONS: NavSection<'referrers' | 'invitees' | 'commissio
 export const BROADCAST_MESSAGES: NavSection<'messages'> = { value: 'messages', title: 'پیام همگانی', to: '/broadcasts' }
 
 /**
- * The bot settings' sections — a subject each (the renewal one holds two groups: its rule and «تمدید خودکار»); services
+ * The bot settings' sections — a subject each (the renewal one holds two groups: its rule and «تمدید خودکار»; the wallet
+ * one, the top-ups and «بازگشت وجه», what a deleted service gives back to the wallet: `refunds`); services
  * added by their link («افزودن سرویس با لینک») are the main shop's alone. The gift codes' switch, the lucky wheel's rules,
  * cashback's switch, the nightly draw's rules, the discounts' two (on «کدهای تخفیف» › «تنظیمات») and the test accounts'
  * rules are groups of the bot settings too, set on their own pages. Last, the shop's admins managing it from the bot
  * («مدیران ربات»): what they may do there, no group of its own — who is one is the users' role.
  */
 export type BotSettingsSection =
-  Exclude<BotSettingsGroup, 'auto_renew' | 'gift_codes' | 'wheel' | 'cashback' | 'lottery' | 'discounts' | 'agent_perks' | 'test_accounts' | 'custom_services'> | 'bot_admins'
+  Exclude<BotSettingsGroup, 'auto_renew' | 'refunds' | 'gift_codes' | 'wheel' | 'cashback' | 'lottery' | 'discounts' | 'agent_perks' | 'test_accounts' | 'custom_services'> | 'bot_admins'
 
 export const BOT_SETTINGS_SECTIONS: NavSection<BotSettingsSection>[] = [
   { value: 'general', title: 'عمومی', to: '/bot-settings/general' },

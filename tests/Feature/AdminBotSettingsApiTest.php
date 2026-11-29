@@ -9,9 +9,11 @@ use App\Modules\Catalog\Models\Plan;
 use App\Modules\Rewards\Forms\PrizePlan;
 use App\Modules\Settings\Exceptions\UnknownGroupException;
 use App\Modules\Settings\Services\Settings;
+use App\Modules\Subscriptions\Enums\RefundBasis;
 use App\Modules\Subscriptions\Enums\RenewalMethod;
 use App\Modules\Subscriptions\Services\ExpiredServicesSettings;
 use App\Modules\Subscriptions\Services\ExtrasSettings;
+use App\Modules\Subscriptions\Services\RefundSettings;
 use App\Modules\Subscriptions\Services\RenewalSettings;
 use App\Modules\Subscriptions\Services\ServiceClaims;
 use App\Modules\Subscriptions\Services\ServiceClaimSettings;
@@ -65,6 +67,8 @@ final class AdminBotSettingsApiTest extends HttpTestCase
             'topup_random_max' => 500000,
             'topup_random_round' => 1000,
             'topup_unique_max' => 0,
+            'refund_basis' => 'both',
+            'refund_fee_percent' => 0,
             'wallet_transfer_enabled' => false,
             'wallet_transfer_min' => 10000,
             'wallet_transfer_max' => 5000000,
@@ -305,6 +309,20 @@ final class AdminBotSettingsApiTest extends HttpTestCase
             $unknown = $this->unchecked()->putJson("/api/admin/bot/settings/{$group}", []);
             self::assertSame([404, (new UnknownGroupException())->getMessage()], [$unknown->getStatusCode(), $this->decode($unknown)['message']], "{$group}: no group of the screen — the agency's rules are the shop's, on the agents page");
         }
+    }
+
+    /** «بازگشت وجه»: the share of a deleted service given back (one of three rules) and the fee off it, in percent. */
+    public function testTheRefundsGroupTakesTheRuleAndTheFee(): void
+    {
+        $settings = $this->decode($this->putJson('/api/admin/bot/settings/refunds', ['refund_basis' => 'time', 'refund_fee_percent' => '۱۰']))['settings'];
+        self::assertSame(['time', 10], [$settings['refund_basis'], $settings['refund_fee_percent']], 'Persian digits too');
+        $refunds = $this->service(RefundSettings::class);
+        self::assertSame([RefundBasis::Time, 10], [$refunds->basis(), $refunds->feePercent()]);
+
+        $bad = $this->unchecked()->putJson('/api/admin/bot/settings/refunds', ['refund_basis' => 'all', 'refund_fee_percent' => 101]);
+        self::assertSame(422, $bad->getStatusCode());
+        self::assertSame(['refund_basis', 'refund_fee_percent'], array_keys($this->decode($bad)['errors']));
+        self::assertSame([RefundBasis::Time, 10], [$refunds->basis(), $refunds->feePercent()], 'nothing stored from a refused save');
     }
 
     public function testTheRenewalGroupDecidesWhatBecomesOfTheTrafficLeft(): void

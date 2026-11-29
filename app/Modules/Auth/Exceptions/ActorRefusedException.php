@@ -12,7 +12,8 @@ use App\Modules\Auth\StaffGrant;
  * work it, the bot's management with the owner's or an agent's seat too — deciding about themselves (their payment,
  * wallet, service, agency request, review, referral alert, an order made for them); from the website, touching an
  * admin's or an agent's account, switching «همکار» on for a group an admin is in, putting a customer in a «همکار» group
- * without the `catalog` grant (one with a `grant`: StaffMiddleware answers it as its own door does), or approving a
+ * without the `catalog` grant or giving money back with a service's delete without `refunds` (one with a `grant`:
+ * StaffMiddleware answers it as its own door does), or approving a
  * payment with no receipt in review; from the report group, an admin's own account, an agent's, banning an admin,
  * putting one in a «همکار» group, setting one's own discount, making an admin of someone with either, or their website
  * sign-in; from the bot's management with the owner's seat, what hands over the main bot or the owner's seat (the owner's
@@ -40,6 +41,7 @@ final class ActorRefusedException extends DomainRuleException
     public const ADMIN_IN_GROUP = 'گروه «%s» حساب یکی از مدیران فروشگاه را دارد؛ «همکار» کردن آن فقط از پنل یا «⚙️ مدیریت» ربات ممکن است.';
     public const RECEIPT_FIRST = 'از وب‌سایت فقط پرداختی تایید می‌شود که رسیدش رسیده و در انتظار بررسی است.';
     public const AGENT_GROUP_NOT_GRANTED = 'فروشگاه گذاشتن مشتری در گروه «همکار» را به مدیران وب‌سایت نسپرده است.';
+    public const REFUNDS_NOT_GRANTED = 'فروشگاه بازگشت وجه را به مدیران وب‌سایت نسپرده است؛ سرویس را بدون بازگشت وجه حذف کنید.';
     public const OWN_PRICES = 'قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.';
     public const OWNER_ONLY = 'حساب‌های تلگرام مالک را فقط خود مالک تغییر می‌دهد.';
     public const OWN_AGENCY = 'نمایندگی خودتان را نمی‌توانید تغییر دهید؛ این کار با مدیر دیگری است.';
@@ -161,6 +163,15 @@ final class ActorRefusedException extends DomainRuleException
     public static function agentGroupNotGranted(): self
     {
         return new self(self::AGENT_GROUP_NOT_GRANTED, StaffGrant::Catalog);
+    }
+
+    /**
+     * Money given back with a service's delete (Subscriptions\Services\SubscriptionActions::delete()) by a shop's admin on
+     * its website who holds no `refunds` now — the delete itself asks `delete`.
+     */
+    public static function refundsNotGranted(): self
+    {
+        return new self(self::REFUNDS_NOT_GRANTED, StaffGrant::Refunds);
     }
 
     /** An admin's own prices — their own discount, or a «همکار» group put on their own account. */

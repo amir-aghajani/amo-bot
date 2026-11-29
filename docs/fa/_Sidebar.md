@@ -35,6 +35,7 @@
   - [تنظیمات ربات](Bot-Settings.md)
   - [متن‌ها و کیبوردهای ربات](Bot-Texts-And-Keyboards.md)
   - [مرجع متن‌های ربات (انگلیسی)](../Bot-Texts-Reference.md)
+  - [آموزش‌ها](Tutorials.md)
   - [وب‌سایت](Website.md)
   - [مینی‌اپ تلگرام](Mini-App.md)
   - [تنظیمات پنل](Panel-Settings.md)

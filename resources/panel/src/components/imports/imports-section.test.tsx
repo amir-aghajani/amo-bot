@@ -56,6 +56,7 @@ const done = (overrides: Partial<ImportState> = {}) =>
         { reason: 'not_on_panel', label: 'روی پنلش پیدا نشد', count: 3 },
         { reason: 'reseller', label: 'از ربات‌های نماینده؛ انتخاب نشده بود', count: 8 },
       ],
+      notes: [],
     },
     started_at: '2026-11-13T09:05:00Z',
     finished_at: '2026-11-13T09:09:00Z',
@@ -193,6 +194,17 @@ describe('with no import under way', () => {
     expect(await screen.findByRole('heading', { name: 'انتقال تمام شد' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'انتقال تازه' }))
     expect(await screen.findByRole('heading', { name: 'انتقال تازه' })).toBeTruthy()
+  })
+
+  it('says a note on what came beside the counts, never as a problem', async () => {
+    const label = 'مشتری بدون تاریخ عضویت در منبع؛ عمر حسابشان (برای «حداقل عمر حساب» روش‌های پرداخت) از روز انتقال شمرده می‌شود'
+    const clean = done({ problems: { total: 0, by_reason: [], notes: [{ reason: 'no_join_date', label, count: 110 }] } })
+    await show({ history: [clean] })
+
+    fireEvent.click(within(await screen.findByRole('list', { name: 'انتقال‌های قبلی' })).getByRole('button', { name: /گزارش انتقال/ }))
+
+    expect(await screen.findByText(`۱۱۰ ${label}`)).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'آنچه نیامد' })).toBeNull()
   })
 })
 

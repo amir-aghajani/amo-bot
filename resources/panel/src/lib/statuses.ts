@@ -15,6 +15,8 @@ import type {
   OrderType,
   OwnOrderType,
   PaymentStatus,
+  RefundBasis,
+  RefundReason,
   RenewalMethod,
   ReviewStatus,
   SellingSuspension,
@@ -98,6 +100,22 @@ export const RENEWAL_METHOD: Record<RenewalMethod, string> = {
   extend: 'تمدید پلن فعلی',
   reset_traffic: 'ریست حجم + افزایش روز',
   reset_time: 'ریست زمان + انتقال حجم',
+}
+
+/** What of a deleted service is left to give back («بازگشت وجه» in the bot settings), as its delete and its setting name it. */
+export const REFUND_BASIS: Record<RefundBasis, string> = {
+  both: 'کمتر حجم و زمان باقی‌مانده',
+  time: 'فقط زمان باقی‌مانده',
+  traffic: 'فقط حجم باقی‌مانده',
+}
+
+/** Why a delete gives nothing back (`SubscriptionRefundQuote.reason`), as the bot says it (RefundReason::label()). */
+export const REFUND_REASON: Record<RefundReason, string> = {
+  nothing_paid: 'برای این سرویس پرداختی از مشتری فعلی‌اش ثبت نشده است',
+  ended: 'سرویس تمام شده است (زمانش گذشته یا حجمش تمام شده)',
+  not_counted: 'قاعده فروشگاه چیزی از آنچه برای این سرویس پرداخت شده را حساب نمی‌کند',
+  used_up: 'هر چه پرداخت شده مصرف شده و آنچه مانده هدیه بوده است',
+  unknown_usage: 'مصرف حجم این سرویس کامل ثبت نشده است و از حجم پرداختی چیزی باقی‌مانده حساب نمی‌شود',
 }
 
 /**

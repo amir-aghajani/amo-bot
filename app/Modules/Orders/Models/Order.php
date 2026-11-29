@@ -28,6 +28,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Query\Grammars\Grammar;
 use Illuminate\Support\Carbon;
 
 /**
@@ -88,6 +89,15 @@ use Illuminate\Support\Carbon;
  * @property string|null $support_note The note support wrote on an order it made
  * @property Carbon|null $fulfilled_at
  * @property Carbon|null $taken_back_at When a refund took back what the renewal or extra gave its service — once
+ * @property string|null $refunded_amount The share of it a prorated refund gave back when support deleted its service;
+ *                                        null while none did (a full refund of its payment is refused once it is set)
+ * @property int|null $delivered_bytes What a purchase or a renewal delivered of traffic — its package's then, whatever its
+ *                                     plan says since —, which a prorated refund counts what is left of; null for one
+ *                                     delivered before it was kept, and for every other order
+ * @property int|null $delivered_hours The term it delivered likewise, in hours (extra devices: the hours of the period they
+ *                                     were charged for)
+ * @property int|null $used_before_bytes What the traffic count a reset-traffic renewal ended had used, which its refund puts
+ *                                       back on the service's `prior_used_bytes`; null for any other order
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read User $user
@@ -143,6 +153,10 @@ class Order extends Model
         'support_note',
         'fulfilled_at',
         'taken_back_at',
+        'refunded_amount',
+        'delivered_bytes',
+        'delivered_hours',
+        'used_before_bytes',
     ];
 
     /** @var array<string, string> */
@@ -175,6 +189,10 @@ class Order extends Model
         'ip_limit_reset_was' => 'datetime',
         'fulfilled_at' => 'datetime',
         'taken_back_at' => 'datetime',
+        'refunded_amount' => 'decimal:2',
+        'delivered_bytes' => 'integer',
+        'delivered_hours' => 'integer',
+        'used_before_bytes' => 'integer',
     ];
 
     /** A sale: paid, and delivered or being delivered. */
@@ -253,13 +271,31 @@ class Order extends Model
 
     /**
      * What customers spent in the shop: orders bought for themselves (OrderType::FOR_THEMSELVES) and paid without being
-     * given back (KEPT). Loyalty tiers and the nightly draw count these.
+     * given back (KEPT). Loyalty tiers and the nightly draw count these, each at what it kept (keptAmount()).
      *
      * @return Builder<static>
      */
     public static function spending(): Builder
     {
         return static::query()->whereIn('status', self::KEPT)->whereIn('type', OrderType::FOR_THEMSELVES);
+    }
+
+    /**
+     * What an order kept of its amount, as SQL in `$grammar`'s words: its amount less the share a prorated refund gave
+     * back when support deleted its service (`refunded_amount`) — what customers' spending, the nightly draw and the
+     * daily report count. `$table`: the orders' table as a query joining others names it (its prefix added).
+     */
+    public static function keptAmount(Grammar $grammar, ?string $table = null): string
+    {
+        $column = static fn(string $name): string => $grammar->wrap($table !== null ? "{$table}.{$name}" : $name);
+
+        return "({$column('amount')} - COALESCE({$column('refunded_amount')}, 0))";
+    }
+
+    /** keptAmount() of this order: its amount less what a prorated refund gave back of it. */
+    public function kept(): string
+    {
+        return Money::subtract($this->amount, $this->refunded_amount ?? '0');
     }
 
     /**
@@ -301,23 +337,21 @@ class Order extends Model
     }
 
     /**
-     * Unpaid orders an idle checkout's expiry may drop (Tasks\ExpireOrdersTask): pending, none of their money with
-     * support — no receipt in review, no card transfer taken in support's private chat, no online payment held for
-     * support (Payment::isWithSupport()) —, and no online payment still pending, or failed with its page (a late
-     * receipt), with money in at its gateway (Payments\Services\OnlinePayments::hasMoneyIn()).
-     * The expiry itself keeps those too, and one whose online page still takes money
-     * (Payments\Services\PaymentService::expire()).
+     * Unpaid orders an idle checkout's expiry may drop (Tasks\ExpireOrdersTask): pending, and none of their payments may
+     * still settle (Payments\Models\Payment::whereKeepsOrder(), asked with the owner's late and review hours — its money
+     * with support, money in at its gateway, an online page the shop still asks about). The expiry itself asks the same
+     * rule again under its locks (Payments\Services\PaymentService::expire()).
      *
      * @return Builder<static>
      */
-    public static function expirable(): Builder
+    public static function expirable(int $lateHours, int $reviewHours): Builder
     {
+        /** @param Builder<Payment> $payments */
+        $settling = static fn(Builder $payments): Builder => Payment::whereKeepsOrder($payments, $lateHours, $reviewHours);
+
         return static::query()
             ->where('status', OrderStatus::Pending->value)
-            ->whereDoesntHave('payments', Payment::whereWithSupport(...))
-            ->whereDoesntHave('payments', static fn(Builder $payment) => $payment
-                ->whereIn('status', [PaymentStatus::Pending->value, PaymentStatus::Failed->value])
-                ->whereNotNull('invoice->money_in'));
+            ->whereDoesntHave('payments', $settling);
     }
 
     /** @return BelongsTo<User, $this> */

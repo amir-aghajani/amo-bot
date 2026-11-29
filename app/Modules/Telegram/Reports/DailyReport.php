@@ -38,8 +38,8 @@ use Illuminate\Support\Carbon;
  * Income is money that came in (Payment::moneyIn(), the dashboard's revenue). A sale is an order whose payment was
  * accepted that day — a receipt approved the next morning counts on that morning — and is still kept (Order::KEPT): a
  * refunded one is none, and neither is a service given free (`pricing` gift: a prize, a referral's gift, support's free
- * order). The main shop's report adds what each agent's bot sold its own customers; an agent's report says its own shop
- * alone, with its traffic left.
+ * order); its amount is what it kept (Order::keptAmount(): a prorated refund's share taken off). The main shop's report
+ * adds what each agent's bot sold its own customers; an agent's report says its own shop alone, with its traffic left.
  */
 final class DailyReport
 {
@@ -191,7 +191,7 @@ final class DailyReport
     {
         $query = self::sold($from, $to);
         $grammar = $query->getQuery()->getGrammar();
-        [$type, $amount, $bytes] = [$grammar->wrap('orders.type'), $grammar->wrap('orders.amount'), $grammar->wrap('orders.traffic_bytes')];
+        [$type, $amount, $bytes] = [$grammar->wrap('orders.type'), Order::keptAmount($grammar, 'orders'), $grammar->wrap('orders.traffic_bytes')];
         $byType = [];
         foreach ($query->toBase()->selectRaw("{$type} AS kind, COUNT(*) AS sold, COALESCE(SUM({$amount}), 0) AS total, COALESCE(SUM({$bytes}), 0) AS bytes")->groupBy('orders.type')->get() as $row) {
             $byType[(string) $row->kind] = $row;
@@ -227,7 +227,7 @@ final class DailyReport
     {
         $query = self::sold($from, $to)->whereIn('orders.type', [OrderType::Purchase->value, OrderType::Renewal->value]);
         $grammar = $query->getQuery()->getGrammar();
-        [$plan, $amount] = [$grammar->wrap('orders.plan_id'), $grammar->wrap('orders.amount')];
+        [$plan, $amount] = [$grammar->wrap('orders.plan_id'), Order::keptAmount($grammar, 'orders')];
         $rows = $query->toBase()
             ->selectRaw("{$plan} AS plan, COUNT(*) AS sold, COALESCE(SUM({$amount}), 0) AS total")
             ->groupBy('orders.plan_id')->orderByDesc('sold')->orderByDesc('total')->limit(self::PLANS_MOST)->get();
@@ -273,7 +273,7 @@ final class DailyReport
         }
         $query = self::sold($from, $to, anyShop: true)->whereIn('payments.bot_id', $shops)->whereIn('orders.type', OrderType::FOR_THEMSELVES);
         $grammar = $query->getQuery()->getGrammar();
-        [$bot, $amount] = [$grammar->wrap('payments.bot_id'), $grammar->wrap('orders.amount')];
+        [$bot, $amount] = [$grammar->wrap('payments.bot_id'), Order::keptAmount($grammar, 'orders')];
         $rows = $query->toBase()->selectRaw("{$bot} AS shop, COUNT(*) AS sold, COALESCE(SUM({$amount}), 0) AS total")
             ->groupBy('payments.bot_id')->orderByDesc('total')->orderByDesc('sold')->get();
         if ($rows->isEmpty()) {

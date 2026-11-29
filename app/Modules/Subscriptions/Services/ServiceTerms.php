@@ -155,41 +155,14 @@ final class ServiceTerms
     }
 
     /**
-     * A renewal adding `$package` — a plan's, or a service the customer built — by `$method`.
-     *
-     * The term: by Extend and ResetTraffic the time left carries — a running service gets the package's term on top of
-     * its deadline, one whose clock has not started a longer term (still from the first connection), an ended one a new
-     * term from its next connection. By ResetTime it starts afresh — from now for a running service (what was left of it
-     * is lost), from the first connection for one waiting for it or ended. A package without a term makes it never end.
-     *
-     * The traffic:
-     * - Extend follows the admin's rule (`$carryTraffic`): a service whose period has not passed gets the package's
-     *   traffic on top of its quota at once — when traffic is not carried, the period's end and the package's traffic are
-     *   queued (nextPeriod() caps what remains then), a renewal queued behind a pending one adding to it —; an ended one
-     *   starts a fresh count, the package's traffic plus what was left when traffic is carried;
-     * - ResetTraffic: the package's traffic counted afresh (the counters reset, what was left is lost);
-     * - ResetTime: the package's traffic on top of what is left, whatever the admin's rule;
-     * - an unlimited package makes the service unlimited; an unlimited service renewed on a limited one starts afresh.
-     *
-     * The devices are the package's (0 = unlimited), whatever the service had — its own limit and the devices bought for
-     * its period count no more:
-     * - a running service renewed by Extend or ResetTraffic goes on with the period in use, and the devices paid for it
-     *   last until it ends: the package's limit is queued behind it (the period queued already, else the deadline), a
-     *   renewal queued behind a pending one replacing the limit queued;
-     * - one waiting for its first connection takes it at once with the devices bought for it on top (`$devicesBought`):
-     *   they were charged for its whole term, none of which has run, and the renewal's term now runs on from it;
-     * - any other — ended by time or traffic, renewed by ResetTime (its term starts over), or one that never ends — takes
-     *   it at once, the devices bought gone with the period (`limitResetAt`).
-     *
-     * What it adds, for a refund to take back (`givenHours`, `givenBytes`), is the package's — but by ResetTime the term
-     * less what it replaced (the hours left to the deadline, or the term still waiting), and by ResetTraffic on a quota
-     * whose period has not passed the package's traffic less what was left: less than nothing when it replaced more, so
-     * the refund gives that back. A package without a term or a quota adds none of it: what it replaced is kept whole
-     * (given()). What it starts afresh (`restarts…`) — a term or a quota it ends included — is no longer there for an
-     * earlier order's refund to take.
-     *
-     * A queued period whose end has passed has begun, though NextPeriodTask has yet to start it (begun()): the renewal
-     * goes on from it — its device limit, its traffic capped —, queued behind the deadline.
+     * A renewal adding `$package` — a plan's, or a service the customer built — by `$method`: the term (Extend and
+     * ResetTraffic carry the time left, ResetTime starts it afresh), the traffic (Extend by the admin's rule,
+     * `$carryTraffic`: not carried, the package's traffic is queued behind the period in use; ResetTraffic counts afresh;
+     * ResetTime adds on top), the device limit (the package's — queued behind the period in use of a running service, at
+     * once with `$devicesBought` on top for one waiting for its first connection, else at once), and what it adds and
+     * starts afresh for refunds to take back (`givenHours`, `givenBytes`, `restarts…`, given()). A queued period whose end
+     * has passed has begun (begun()): the renewal goes on from it. The rules in full: docs/Internals-Services.md,
+     * «Renewals, extras and reminders».
      *
      * @throws TermTooLongException when its term would end the service past the last day the shop keeps
      */
@@ -363,12 +336,16 @@ final class ServiceTerms
      * Days and traffic on top of what a running service has — its share of a grant, or support's extension. The days
      * move its deadline, or lengthen a term still waiting for the first connection; the traffic goes on top of
      * max(quota, used). A service without a term takes no days, an unlimited one no traffic. A queued renewal period moves
-     * with the days — the period in use runs longer, with its devices —, and keeps the traffic given.
+     * with the days — the period in use runs longer, with its devices —, and keeps the traffic given. A queued period
+     * whose end has passed has begun, though NextPeriodTask has yet to start it (begun()): it is begun first — its cap on
+     * what is left, its device limit — and the days and traffic go on top: an end that has passed is never moved on.
      *
      * @throws TermTooLongException when the days would end the service past the last day the shop keeps
      */
     public static function grant(Subscription $subscription, int $days, int $bytes): self
     {
+        $row = $subscription;
+        $subscription = self::begun($row);
         $hours = $subscription->hasTerm() ? $days * self::HOURS_A_DAY : 0;
         $deadline = $subscription->expires_at;
         $expiry = match (true) {
@@ -388,6 +365,7 @@ final class ServiceTerms
             periodEndsAt: $subscription->period_ends_at?->copy()->addHours($hours),
             nextPeriodBytes: $next !== null && $total > 0 ? $next + $bytes : $next,
             nextPeriodIpLimit: $subscription->next_period_ip_limit,
+            limitResetAt: $subscription === $row ? null : $subscription->ip_limit_reset_at,
         );
     }
 
@@ -398,17 +376,20 @@ final class ServiceTerms
      * `givenHours`: ProvisioningService::addExtra()), so an earlier order's refund takes nothing of that term. Devices
      * raise its IP limit (an unlimited one stays unlimited) for the period in use: with a renewal queued behind it, the
      * next period keeps the limit it was to have — unless that period's end has passed already (NextPeriodTask has yet
-     * to start it): it has begun, and they go onto its limit.
+     * to start it): it has begun — begun() first, as grant() does —, and they go onto its limit.
      *
      * @throws TermTooLongException when the days would end the service past the last day the shop keeps
      */
     public static function extra(Subscription $subscription, int $days, int $bytes, int $devices = 0): self
     {
+        $row = $subscription;
+        $subscription = self::begun($row);
+        $resetAt = $subscription === $row ? null : $subscription->ip_limit_reset_at;
         $ipLimit = $subscription->ip_limit === 0 ? 0 : $subscription->ip_limit + $devices;
         if ($days > 0 && $subscription->isExpiredByTime()) {
             $hours = $days * self::HOURS_A_DAY;
 
-            return new self($subscription->traffic_limit_bytes, self::inTime(self::termOf($hours)), $hours, $ipLimit, givenHours: $hours, restartsTerm: true);
+            return new self($subscription->traffic_limit_bytes, self::inTime(self::termOf($hours)), $hours, $ipLimit, limitResetAt: $resetAt, givenHours: $hours, restartsTerm: true);
         }
 
         $next = $subscription->next_period_ip_limit;
@@ -421,7 +402,7 @@ final class ServiceTerms
             };
         }
 
-        return self::grant($subscription, $days, $bytes)->limitedTo($ipLimit, $next);
+        return self::grant($subscription, $days, $bytes)->limitedTo($ipLimit, $next, $resetAt);
     }
 
     /**
@@ -584,10 +565,13 @@ final class ServiceTerms
         return (clone $subscription)->forceFill(self::periodOver($subscription) + $capped);
     }
 
-    /** These terms with `$ipLimit` devices now and `$next` from the queued period on. */
-    private function limitedTo(int $ipLimit, ?int $next): self
+    /**
+     * These terms with `$ipLimit` devices now and `$next` from the queued period on — and, for a queued period begun as
+     * they were worked out, when its device limit went back to a package's (`$resetAt`).
+     */
+    private function limitedTo(int $ipLimit, ?int $next, ?Carbon $resetAt = null): self
     {
-        return new self($this->totalBytes, $this->expiry, $this->durationHours, $ipLimit, $this->resetCounters, $this->periodEndsAt, $this->nextPeriodBytes, $this->startsAt, $next);
+        return new self($this->totalBytes, $this->expiry, $this->durationHours, $ipLimit, $this->resetCounters, $this->periodEndsAt, $this->nextPeriodBytes, $this->startsAt, $next, $resetAt ?? $this->limitResetAt);
     }
 
     /** A fixed deadline `$hours` after `$deadline`. */

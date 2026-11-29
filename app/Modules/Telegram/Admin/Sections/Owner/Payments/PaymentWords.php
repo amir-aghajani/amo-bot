@@ -69,6 +69,34 @@ final class PaymentWords
     }
 
     /**
+     * A method's switch in words, as the panel says it: «🟢 روشن», «⏸ خاموش» — or, off while customers on its allow list
+     * still use it, «⏸ خاموش · برای ۳ مشتری لیست سفید روشن» (`counts.allowed`).
+     *
+     * @param array<string, mixed> $method
+     */
+    public static function switch(array $method): string
+    {
+        if (Json::on($method, 'enabled')) {
+            return Words::ON;
+        }
+        $allowed = self::allowed($method);
+
+        return Words::OFF . ($allowed > 0 ? ' · برای ' . Fmt::number($allowed) . ' مشتری لیست سفید روشن' : '');
+    }
+
+    /**
+     * How many customers are on the method's allow list (`counts.allowed`): offered it even while it is off.
+     *
+     * @param array<string, mixed> $method
+     */
+    public static function allowed(array $method): int
+    {
+        $counts = $method['counts'] ?? null;
+
+        return is_array($counts) && is_numeric($counts['allowed'] ?? null) ? (int) $counts['allowed'] : 0;
+    }
+
+    /**
      * Why a method switched on is offered to no customer now (plain text): its driver gone, a card method with no card
      * left to show; null when it is offered (or off: its chip says so).
      *

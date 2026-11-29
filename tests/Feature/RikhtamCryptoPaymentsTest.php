@@ -25,6 +25,7 @@ use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Users\Models\User;
 use GuzzleHttp\Client;
+use Illuminate\Support\Carbon;
 use Tests\HttpTestCase;
 use Tests\Support\FakeRikhtam;
 
@@ -172,11 +173,17 @@ final class RikhtamCryptoPaymentsTest extends HttpTestCase
         $id = $this->rikhtam->onlyInvoice();
         $payment->forceFill(['link_expires_at' => now()->subMinute()])->save();
 
-        $this->rikhtam->pick($id, 'usdt_ton', time() + 1200);
+        $this->rikhtam->pick($id, 'usdt_ton', $until = time() + 1200);
         self::assertSame(OnlineState::Waiting, $this->service(OnlinePayments::class)->check($payment), 'the shop\'s page closed, but the address Rikhtam gave still takes money');
         self::assertSame(PaymentStatus::Pending, $payment->refresh()->status);
+        self::assertSame($until, $payment->link_expires_at?->getTimestamp(), 'its end is the page\'s now: the shop asks on, and keeps the order');
+        self::assertTrue($payment->hasOpenPage());
 
-        $this->rikhtam->pick($id, 'usdt_ton', time() - 60);
+        $this->rikhtam->pick($id, 'usdt_ton', $until - 600);
+        self::assertSame(OnlineState::Waiting, $this->service(OnlinePayments::class)->check($payment));
+        self::assertSame($until, $payment->refresh()->link_expires_at?->getTimestamp(), 'never moved earlier');
+
+        Carbon::setTestNow(now()->addMinutes(21));
         self::assertSame(OnlineState::Closed, $this->service(OnlinePayments::class)->check($payment), 'and once that end passed too: closed');
     }
 

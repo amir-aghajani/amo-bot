@@ -21,7 +21,7 @@ Every operation may also return the common error shape ([errors](Store-API.md#er
 
 ## Grants
 
-The website's `staff_grants` setting holds any of `catalog`, `wallet`, `refunds`, `payments`, `extend`, `manual_orders`, `delete`, `account_security`. What each grant lets the website's admins do beyond the daily work: `catalog` (plans and categories, and the customer groups: a customer put in a «همکار» group too), `wallet` (credit or debit a customer's wallet), `refunds` (refund a payment), `payments` (reject receipts waiting for review in bulk), `extend` (add days and traffic to a service), `manual_orders` (make an order for a customer by hand, free, from their wallet or paid outside the shop, delivered at once), `delete` (delete a service permanently, or hand it to another customer), `account_security` (turn off a customer's two-factor sign-in, sign them out of every device).
+The website's `staff_grants` setting holds any of `catalog`, `wallet`, `refunds`, `payments`, `extend`, `manual_orders`, `delete`, `account_security`. What each grant lets the website's admins do beyond the daily work: `catalog` (plans and categories, and the customer groups: a customer put in a «همکار» group too), `wallet` (credit or debit a customer's wallet), `refunds` (refund a payment, or give money back to the customer's wallet with a service's delete: `refund_amount`), `payments` (reject receipts waiting for review in bulk, and set a customer's rules on the payment methods: `/users/{id}/payment-methods`), `extend` (add days and traffic to a service), `manual_orders` (make an order for a customer by hand, free, from their wallet or paid outside the shop, delivered at once), `delete` (delete a service permanently, or hand it to another customer), `account_security` (turn off a customer's two-factor sign-in, sign them out of every device).
 An operation that needs a grant says which, and also needs a sign-in from the last 15 minutes, as approving a payment
 does without a grant (`x-staff-recent`).
 
@@ -63,6 +63,8 @@ The shop's daily work; each operation answers like its panel counterpart (linked
 | [`POST /users/{id}/orders`](#post-usersidorders) | Make an order for a customer by hand («افزودن سفارش»), paid and delivered at once |
 | [`PUT /users/{id}/groups`](#put-usersidgroups) | Set a customer's groups |
 | [`PUT /users/{id}/phone-exempt`](#put-usersidphone-exempt) | Excuse a customer from the shop's phone rule, or hold them to it again |
+| [`GET /users/{id}/payment-methods`](#get-usersidpayment-methods) | «روش‌های پرداخت» on a customer's page |
+| [`PUT /users/{id}/payment-methods/{method}`](#put-usersidpayment-methodsmethod) | Set this customer's rule on one payment method |
 | [`POST /users/{id}/message`](#post-usersidmessage) | Send a customer a message from support («ارسال پیام») |
 | [`POST /users/{id}/two-factor/disable`](#post-usersidtwo-factordisable) | Turn off a customer's two-factor sign-in on the website |
 | [`POST /users/{id}/sessions/end`](#post-usersidsessionsend) | Sign a customer out of the website on every device |
@@ -95,6 +97,7 @@ The shop's daily work; each operation answers like its panel counterpart (linked
 | [`POST /subscriptions/{id}/disable`](#post-subscriptionsiddisable) | Switch a service off on its panel |
 | [`POST /subscriptions/{id}/enable`](#post-subscriptionsidenable) | Switch a service back on |
 | [`POST /subscriptions/{id}/move`](#post-subscriptionsidmove) | Move a service to another server |
+| [`GET /subscriptions/{id}/refund-quote`](#get-subscriptionsidrefund-quote) | What deleting the service would give back to its customer's wallet now («بازگشت به کیف پول» in the delete confirmation), worked out by the shop's rule («بازگشت وجه» |
 | [`POST /subscriptions/{id}/delete`](#post-subscriptionsiddelete) | Delete a service from its panel and from the shop |
 | [`GET /subscriptions/{id}/transfer`](#get-subscriptionsidtransfer) | «انتقال سرویس», before it is done |
 | [`POST /subscriptions/{id}/transfer`](#post-subscriptionsidtransfer) | Hand a service to another customer of the shop («انتقال سرویس»), found by their numeric Telegram id |
@@ -953,6 +956,61 @@ Excuse a customer from the shop's phone rule, or hold them to it again. Excused,
 | `403` | [StaffRefused](API-Schemas.md#response-staffrefused) | [ErrorResponse](API-Schemas.md#errorresponse) |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
+### GET /users/{id}/payment-methods
+
+«روش‌های پرداخت» on a customer's page: the shop's payment methods in checkout order, each with this customer's rule on it (its allow list, its block list, or none) and why it is or is not offered to them now (`state`), and how old their account is. Never the wallet nor «خارج از فروشگاه», which take no rules.
+
+- **Who:** an admin of the shop, signed in on its website, when the website grants `payments` ([grants](#grants)) and the sign-in is at most 15 minutes old.
+- **In the panels:** [`GET /api/{panel}/users/{id}/payment-methods`](Panels-API-Reference.md#get-apipanelusersidpayment-methods).
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | OK | [UserPaymentMethodsResponse](API-Schemas.md#userpaymentmethodsresponse) |
+| `401` | [SignedOut](API-Schemas.md#response-signedout) | [ErrorResponse](API-Schemas.md#errorresponse) |
+| `403` | [StaffRefused](API-Schemas.md#response-staffrefused) | [ErrorResponse](API-Schemas.md#errorresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### PUT /users/{id}/payment-methods/{method}
+
+Set this customer's rule on one payment method — `allow` (its allow list: offered it even while it is switched off, whatever their account's age), `block` (its block list: never offered it, a receipt for an open payment of it refused, none of theirs approved by itself) or null (neither: the method's own rules) —, with why (`note`; left out, a rule that stays the same keeps its note and who set it). A block makes their receipts for the method already in review support's to approve by hand, the block lifted later or not. With `expected_rule` (the rule the page showed), nothing changes when they are on another list, or none, now. Logged with who did it. Answers every method as `GET` does. A 403 for the admin's own account (nobody allows or blocks themselves); on the website's admin API, for an admin's or an agent's account (a panel's to change); for a Telegram account linked as the owner, by anyone but the owner. A 404 for a method of another shop, the wallet and «خارج از فروشگاه». A 422 on `rule`, on `note` over 255 characters, or on `expected_rule` (no rule, or no longer theirs: the message says where they are now).
+
+- **Who:** an admin of the shop, signed in on its website, when the website grants `payments` ([grants](#grants)) and the sign-in is at most 15 minutes old.
+- **In the panels:** [`PUT /api/{panel}/users/{id}/payment-methods/{method}`](Panels-API-Reference.md#put-apipanelusersidpayment-methodsmethod).
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+| `method` | path | integer | yes | A payment method of the shop (`PaymentMethodRow.id`); the wallet and «خارج از فروشگاه» take no rules (404) |
+
+**Body**, as JSON:
+
+A customer's rule on one payment method.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `rule` | [MethodRule](API-Schemas.md#methodrule) or null | yes | `allow` or `block`; null takes them off both lists. |
+| `note` | string | no | Why («رسید جعلی»), at most 255 characters; blank for none. Left out, a rule that stays the same keeps its note (and who set it, untouched); a rule set anew has none. Not read with a null rule. |
+| `expected_rule` | [MethodRule](API-Schemas.md#methodrule) or null | no | The customer's rule on this method as the screen showed it: `allow`, `block`, or null for neither list. Sent, nothing changes when they are on another list — or none — now (another admin moved them meanwhile: a block is never lifted or turned into an allow unseen): a 422 on `expected_rule` saying where they are now («این مشتری در این فاصله جابه‌جا شده و الان در «لیست سیاه» این روش است؛ …»). Show the row again as it is. Left out (or blank): not asked. |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Changed | [UserPaymentMethodsResponse](API-Schemas.md#userpaymentmethodsresponse) |
+| `401` | [SignedOut](API-Schemas.md#response-signedout) | [ErrorResponse](API-Schemas.md#errorresponse) |
+| `403` | [StaffRefused](API-Schemas.md#response-staffrefused) | [ErrorResponse](API-Schemas.md#errorresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
 ### POST /users/{id}/message
 
 Send a customer a message from support («ارسال پیام»). The shop's bot sends it to their Telegram chat (an agent's customer hears from the agent's bot), under its text «پیام پشتیبانی به مشتری» (📩 پیام از طرف پشتیبانی) unless the bot settings' `support_header` is off; a customer with no Telegram, or who blocked the bot, gets it by email when they have one and the shop's email works. It is kept on their website either way. Plain text, at most 3,500 characters as Telegram counts them, an emoji two (422 on `text`, as for an empty one). On the website's admin API, an admin's account (their own included) or an agent's is written to only from a panel (403). Answers what came of it; logged with who wrote it.
@@ -1265,7 +1323,7 @@ All payments. Newest first, or sorted by `sort` and `dir`; with the counts of re
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
 | `search` | query | string | no | The search text ("#12" finds by number) |
-| `status` | query | string | no | The status tab: a PaymentStatus, or `held` (online payments held for support and still waiting: pending, or failed with their page). Empty for all payments |
+| `status` | query | string | no | The status tab: a PaymentStatus, or `held` (online payments held for support that support has not settled yet: still waiting — pending, or failed with their page —, or held after their order closed, cancelled with it, not settled by support yet). Empty for all payments |
 | `user` | query | integer | no | A customer's id: only their rows (their page links here) |
 | `from` | query | string (date) | no | The first day to include, in the shop's time zone |
 | `to` | query | string (date) | no | The last day to include, in the shop's time zone |
@@ -1561,7 +1619,7 @@ Retry the delivery of what a paid payment bought.
 
 ### POST /payments/{id}/refund
 
-Refund a paid payment. For a purchase, a renewal or an agent's traffic, the amount goes to the customer's wallet; a wallet top-up is taken back out of the wallet, and the commission it earned the customer's referrer out of theirs (any other refund's commission stands: its money stays in the shop). What the order gave a service is taken back first: a purchase's service removed (its client off its panel, the service off the shop), a renewal's or an extra's term and traffic taken off the service and its device limit put back (an extra's devices while their period lasts), once; in an agent's shop the traffic it drew goes back to the agent. A 422 on `note` over 190 characters (it becomes the wallet line's description) or on `status`, and also when what the order added is gone or cannot be taken back (a top-up already spent, or its commission by the referrer, an agent's traffic already sold, a service whose panel fails, a purchase's service another paid or open order holds, a service handed to another customer since): then nothing is refunded. A service switched off stays off. The service's own refusals (busy, too many panel operations) come as they are.
+Refund a paid payment. For a purchase, a renewal or an agent's traffic, the amount goes to the customer's wallet; a wallet top-up is taken back out of the wallet, and the commission it earned the customer's referrer out of theirs (any other refund's commission stands: its money stays in the shop). What the order gave a service is taken back first: a purchase's service removed (its client off its panel, the service off the shop), a renewal's or an extra's term and traffic taken off the service and its device limit put back (an extra's devices while their period lasts), once; in an agent's shop the traffic it drew goes back to the agent. A 422 on `note` over 190 characters (it becomes the wallet line's description) or on `status`, and also when what the order added is gone or cannot be taken back (a top-up already spent, or its commission by the referrer, an agent's traffic already sold, a service whose panel fails, a purchase's service another paid or open order holds, a service handed to another customer since): then nothing is refunded. Refused (422 on `status`) for an order of a service support deleted giving money back (`SubscriptionDeleteRequest.refund_amount`): part of it went back then («بخشی از این سفارش با حذف سرویسش برگردانده شده است.»), or — an order that delete did not count — it was closed with the service («این سفارش با حذف سرویسش بسته شده است؛ بازپرداخت کامل آن ممکن نیست.»). A service switched off stays off. The service's own refusals (busy, too many panel operations) come as they are.
 
 - **Who:** an admin of the shop, signed in on its website, when the website grants `refunds` ([grants](#grants)) and the sign-in is at most 15 minutes old.
 - **In the panels:** [`POST /api/{panel}/payments/{id}/refund`](Panels-API-Reference.md#post-apipanelpaymentsidrefund).
@@ -1782,9 +1840,31 @@ Move an active service to another server, keeping its remaining days and traffic
 | `403` | [StaffRefused](API-Schemas.md#response-staffrefused) | [ErrorResponse](API-Schemas.md#errorresponse) |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
+### GET /subscriptions/{id}/refund-quote
+
+What deleting the service would give back to its customer's wallet now («بازگشت به کیف پول» in the delete confirmation), worked out by the shop's rule («بازگشت وجه»: `BotSettingsData.refund_basis`, `refund_fee_percent`), nothing changed: what was paid for its current period (`paid`), the share of it left (`fraction`), less the fee, rounded down to whole Toman (`amount`), why that is 0 (`reason`), and when its usage was last read from the panel (`synced_at`). Counted are the service's orders delivered and not refunded, none a prorated refund gave part of before, placed by its customer now and since it last changed hands, delivered since an order last brought it back after it ended, of a purchase, a renewal or extra traffic, time or devices (not extra devices that went with their period), delivered since the period its limits count from began — a renewal that starts the term or the traffic afresh begins one, so the term and the traffic count may begin with different orders —; each less the cashback it earned. Each is worth what is left of what it delivered itself (`orders[].left`, `orders[].worth`): the time and the traffic the service used are taken from the paid orders' days and traffic — counted or not, a previous owner's too — in the order they are used (as delivered, but extras bought while a renewal waited behind the period in use before that renewal), and from what came free (gifts, support's days or traffic, days added on the panel by hand, a grant, a prize) last — though a renewal still waiting behind the period in use is used after all that period holds, free days included — a purchase's and a renewal's traffic and term as they were delivered, whatever its plan says since; a traffic count that holds less than its orders delivered — or more, while one of them is read off its plan (delivered before that was kept) — counts none of its paid traffic as left (`reason` `unknown_usage`); for a service from before 0.11.1, what its count had used before a move or a renewed period begun is what its upgrade worked out from its orders. A service with none counted (added by its link, brought from another bot, given free, or bought by whoever had it before — an order support made by hand for its customer counts) has `paid` 0, and one that ended (its time passed or its traffic used up) `amount` 0: nothing to give back. The delete works it out again (`POST /subscriptions/{id}/delete`, `refund_amount` with `refund_fingerprint`).
+
+- **Who:** an admin of the shop, signed in on its website, when the website grants `delete` ([grants](#grants)) and the sign-in is at most 15 minutes old.
+- **In the panels:** [`GET /api/{panel}/subscriptions/{id}/refund-quote`](Panels-API-Reference.md#get-apipanelsubscriptionsidrefund-quote).
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | OK | [SubscriptionRefundQuoteResponse](API-Schemas.md#subscriptionrefundquoteresponse) |
+| `401` | [SignedOut](API-Schemas.md#response-signedout) | [ErrorResponse](API-Schemas.md#errorresponse) |
+| `403` | [StaffRefused](API-Schemas.md#response-staffrefused) | [ErrorResponse](API-Schemas.md#errorresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
 ### POST /subscriptions/{id}/delete
 
-Delete a service from its panel and from the shop. A 422 on `status` while an order of the service is not finished with — unpaid, being delivered, or failed and waiting for a retry (`pending`, `paid`, `processing`, `failed`) —, which it names: «سفارش #142 این سرویس هنوز تمام نشده است …»; deliver, cancel or refund that order first. A 403 for a shop admin's own service.
+Delete a service from its panel and from the shop. With `refund_amount` above 0, that much of what was paid for its current period goes to the customer's wallet in the same commit as the delete takes the service off the shop — a wallet line naming the service and what was paid, «بازگشت وجه سرویس amir_1 (از ۳۰۰٬۰۰۰ تومان پرداختی دوره فعلی)» — and the delete notice says so; each counted order keeps its share (`orders.refunded_amount`), in an agent's shop the traffic left of what the counted orders delivered goes back to the agent's pool — unless the client stays on its panel (`leave_panel`): it goes on using that traffic —, and a full refund of their payments, and of the service's other standing orders, is refused after. What was paid is worked out again at the delete, as `GET /subscriptions/{id}/refund-quote` does: a 422 on `refund_amount` for one that is no whole Toman, above what was paid («… بیشتر است»), above 0 for a service with nothing paid or one that ended, or when the quote is no longer the one `refund_fingerprint` names — the quote's `fingerprint` the amount was chosen from: a renewal delivered or a payment refunded since, another order counted in place of one of the same price, the same orders counting otherwise, or the shop's rule or fee changed (`PUT /bot/settings/refunds`); the message names what was paid now and the amount worked out now, and the amount is to be chosen again (found as the service is removed, after its panel took the delete, the service stays in the shop, marked deleted when its client is gone). A 422 on `refund_fingerprint` for a `refund_amount` above 0 sent without one. On the website's admin API a `refund_amount` above 0 asks the `refunds` grant too (403 without). A 422 on `status` while an order of the service is not finished with — unpaid, being delivered, or failed and waiting for a retry (`pending`, `paid`, `processing`, `failed`) —, which it names: «سفارش #142 این سرویس هنوز تمام نشده است …»; deliver, cancel or refund that order first. A 403 for a shop admin's own service.
 
 - **Who:** an admin of the shop, signed in on its website, when the website grants `delete` ([grants](#grants)) and the sign-in is at most 15 minutes old.
 - **In the panels:** [`POST /api/{panel}/subscriptions/{id}/delete`](Panels-API-Reference.md#post-apipanelsubscriptionsiddelete).
@@ -1797,12 +1877,14 @@ Delete a service from its panel and from the shop. A 422 on `status` while an or
 
 **Body**, as JSON:
 
-Delete a service from its panel and from the shop, permanently. The customer is notified only if the service was still active; the note goes with that message. `leave_panel` deletes it without contacting the panel (when it is unreachable); the client stays there. In an agent's shop this is allowed only while that panel is unreachable; the owner in the main shop may always (not the website's admins, who need the panel out of reach as any other shop's), which is how a service added by its link to the wrong customer (`SubscriptionRow.claimed_at`) is taken back for the right one to send its link again.
+Delete a service from its panel and from the shop, permanently. The customer is notified if the service was still active, or if something was given back (`refund_amount`); the note goes with that message. `leave_panel` deletes it without contacting the panel (when it is unreachable); the client stays there. In an agent's shop this is allowed only while that panel is unreachable; the owner in the main shop may always (not the website's admins, who need the panel out of reach as any other shop's), which is how a service added by its link to the wrong customer (`SubscriptionRow.claimed_at`) is taken back for the right one to send its link again.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `note` | string | no |  |
 | `leave_panel` | boolean | no |  |
+| `refund_amount` | string | no | What to give back to the customer's wallet with the delete, whole Toman from 0 to what was paid for its current period (`SubscriptionRefundQuote.paid`, worked out again now); the panels offer `SubscriptionRefundQuote.amount`. Left out, blank or 0: nothing. Refused for a service that ended. A refund above 0 also closes the service's other standing orders to a later full refund (`POST /payments/{id}/refund` refuses them). |
+| `refund_fingerprint` | string | no | With a `refund_amount` above 0: `SubscriptionRefundQuote.fingerprint` of the quote the amount was chosen from — a delete whose quote counts other orders, counts them otherwise, or follows another rule or fee (`refund_basis`, `refund_fee_percent` changed since), is refused under `refund_amount`. Usage read from the panel since does not change it. Ten characters, so a bot button carries it within Telegram's 64 bytes of button data. |
 
 **Answers**
 

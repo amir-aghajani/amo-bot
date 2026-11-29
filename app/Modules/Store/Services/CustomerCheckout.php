@@ -151,10 +151,12 @@ final class CustomerCheckout
     }
 
     /**
-     * The ways to pay a kind of order (`for`), in checkout order: the bot's (PaymentMethods::forOrder()) — every enabled
-     * method, but never the wallet for a top-up —, and with `amount` (read as the bot reads one) only those that take it:
-     * within their bounds, a card method with a card that has room for it today (or the customer's own open payment of such
-     * an order, shown again).
+     * The ways to pay a kind of order (`for`), in checkout order: the bot's (PaymentMethods::forOrder()) — those the
+     * customer may use now (switched on and their account old enough, or on its allow list; never on its block list), but
+     * never the wallet for a top-up —, and with `amount` (read as the bot reads one) only those that take it: within their
+     * bounds, a card method with a card that has room for it today (or the customer's own open payment of such an order,
+     * shown again). An `amount` of 0 (a free order) lists every way switched on or allowed, whatever their block list,
+     * account age or bounds (never a card method with no card on): the wallet settles it.
      *
      * @param array<string, mixed> $query
      * @return list<array{id: int, label: string, kind: string|null, min_amount: string|null, max_amount: string|null}>
@@ -184,7 +186,9 @@ final class CustomerCheckout
      *                             `expected_amount`
      * @throws NoServerAvailableException 422 on `server_id`: another server of the plan sells, not this one
      * @throws RequestKeyReusedException 422 on `idempotency_key`
-     * @throws MethodUnavailableException 422 on `method_id`: the price outside its bounds, or its cards full today
+     * @throws MethodUnavailableException 422 on `method_id`: the method not open to the customer (switched off, an older
+     *                                    account asked, their block list), the price outside its bounds, or its cards
+     *                                    full today
      * @throws TooManyUnpaidOrdersException 422
      * @throws TooManyAttemptsException 429
      * @throws CheckoutRefusedException 409 on `expected_amount`: another price now; 503: the shop takes no orders while
@@ -281,7 +285,9 @@ final class CustomerCheckout
      * @throws ValidationException 422 on `status` while the builder is not offered; on `gb`, `days`, `server_id`,
      *                             `name_mode`, `client_name`, `method_id` or `expected_amount`
      * @throws RequestKeyReusedException 422 on `idempotency_key`
-     * @throws MethodUnavailableException 422 on `method_id`: the price outside its bounds, or its cards full today
+     * @throws MethodUnavailableException 422 on `method_id`: the method not open to the customer (switched off, an older
+     *                                    account asked, their block list), the price outside its bounds, or its cards
+     *                                    full today
      * @throws TooManyUnpaidOrdersException 422
      * @throws TooManyAttemptsException 429
      * @throws CheckoutRefusedException 409 on `expected_amount`: another price now; 503: the shop takes no orders while
@@ -365,7 +371,9 @@ final class CustomerCheckout
      * @throws ValidationException 422 on `method`, `status`, `plan_id`, `gb`, `days`, `method_id` or `expected_amount`
      * @throws RenewalUnderWayException 422 on `status`
      * @throws RequestKeyReusedException 422 on `idempotency_key`
-     * @throws MethodUnavailableException 422 on `method_id`: the price outside its bounds, or its cards full today
+     * @throws MethodUnavailableException 422 on `method_id`: the method not open to the customer (switched off, an older
+     *                                    account asked, their block list), the price outside its bounds, or its cards
+     *                                    full today
      * @throws TooManyUnpaidOrdersException 422
      * @throws TooManyAttemptsException 429
      * @throws CheckoutRefusedException 409 on `expected_amount`: another price now; 503: the shop takes no orders while
@@ -426,7 +434,9 @@ final class CustomerCheckout
      * @throws ValidationException 422 on `status` while the service cannot take it; on `gb`/`days`/`devices` for an
      *                             amount that is no whole number or not on sale; on `method_id` or `expected_amount`
      * @throws RequestKeyReusedException 422 on `idempotency_key`
-     * @throws MethodUnavailableException 422 on `method_id`: the price outside its bounds, or its cards full today
+     * @throws MethodUnavailableException 422 on `method_id`: the method not open to the customer (switched off, an older
+     *                                    account asked, their block list), the price outside its bounds, or its cards
+     *                                    full today
      * @throws TooManyUnpaidOrdersException 422
      * @throws TooManyAttemptsException 429
      * @throws CheckoutRefusedException 409 on `expected_amount`: another price now; 503: the shop takes no orders while
@@ -457,7 +467,9 @@ final class CustomerCheckout
      * @param array<string, mixed> $input
      * @throws ValidationException 422 on `amount` or `method_id`
      * @throws RequestKeyReusedException 422 on `idempotency_key`
-     * @throws MethodUnavailableException 422 on `method_id`: the price outside its bounds, or its cards full today
+     * @throws MethodUnavailableException 422 on `method_id`: the method not open to the customer (switched off, an older
+     *                                    account asked, their block list), the price outside its bounds, or its cards
+     *                                    full today
      * @throws TooManyUnpaidOrdersException 422
      * @throws TooManyAttemptsException 429
      * @throws CheckoutRefusedException 503: the shop takes no orders while its bot is switched off
@@ -833,9 +845,11 @@ final class CustomerCheckout
     }
 
     /**
-     * The way to pay `method_id` names, while it may pay that kind of order — at some amount: whether it takes the price
-     * is asked by the checkout itself (Checkout::pay(), its bounds in the refusal). A card method `$customer`
-     * holds an open payment of is theirs to ask again, its card switched off since or not.
+     * The way to pay `method_id` names, while it may pay that kind of order at all (PaymentMethods::pickable()) — the
+     * rest is asked by the checkout itself with the price (Checkout::pay(), PaymentMethods::allow()): who may use it (its
+     * switch, the account age it asks, the customer's own rule on it — a free order whatever their rules: the wallet
+     * settles it) and what it takes (its bounds, a card with room — a card method `$customer` holds an open payment of is
+     * theirs to ask again —, a Telegram account), each refused in words of its own under `method_id`.
      *
      * @param array<string, mixed> $input
      * @throws ValidationException 422 on `method_id`
@@ -843,7 +857,7 @@ final class CustomerCheckout
     private function method(User $customer, array $input, OrderType $type): PaymentMethod
     {
         $id = Input::integerOf($input['method_id'] ?? null) ?? throw ValidationException::on('method_id', self::NO_METHOD);
-        $method = $this->methods->payable($id, $type, null, $customer);
+        $method = $this->methods->pickable($id, $type);
         if ($method !== null) {
             return $method;
         }

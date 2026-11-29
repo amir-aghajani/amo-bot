@@ -135,7 +135,9 @@ sooner than any other unpaid order — after the hold set on «کدهای تخف
 
 - «مهلت (دقیقه)» — 0 to 1440, 60 by default. An unpaid order made with a code that nothing happened to for that long,
   and whose money is not with support — its receipt in review, or its card payment sent to support's private chat — nor
-  in at its online gateway, not settled yet (a part paid, a receipt in the gateway's review, confirmations awaited), is
+  in at its online gateway, not settled yet (a part paid, a receipt in the gateway's review, confirmations awaited), nor
+  whose online page is open or still asked about once it closed
+  ([Payment methods](Payment-Methods.md#every-online-gateway)), is
   cancelled with the note «مهلت استفاده از کد تخفیف تمام شد», and the code's use is free for someone else. 0 — such an
   order waits as long as any unpaid one (48 hours by default).
 

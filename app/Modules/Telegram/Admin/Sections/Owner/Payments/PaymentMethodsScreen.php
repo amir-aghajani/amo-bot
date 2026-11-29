@@ -18,8 +18,9 @@ use App\Modules\Telegram\Admin\Ui\Words;
 /**
  * «🏦 روش‌های پرداخت» (the owner's and an agent's, the panel's page): the ways to pay in checkout order — the built-in
  * wallet and the methods added —, each a button that is its row (its chip, name and how it settles or its cards) to its
- * own screen (PaymentMethodScreen); over them only what the buttons cannot say: how many are on, and why a method
- * switched on is offered to nobody now. «➕ افزودن روش پرداخت» (PaymentDriversScreen) and «⚡️ تایید خودکار واریز» with
+ * own screen (PaymentMethodScreen); over them only what the buttons cannot say: how many are on, why a method switched
+ * on is offered to nobody now, and that one switched off is still on for the customers on its allow list
+ * (PaymentWords::switch()). «➕ افزودن روش پرداخت» (PaymentDriversScreen) and «⚡️ تایید خودکار واریز» with
  * its state (DepositSettingsScreen); how the list works folded away.
  */
 final class PaymentMethodsScreen extends BaseScreen
@@ -39,6 +40,9 @@ final class PaymentMethodsScreen extends BaseScreen
             $why = PaymentWords::unoffered($method);
             if ($why !== null) {
                 $view->line('⚠️ ' . Fmt::e((string) ($method['label'] ?? '')) . ': ' . Fmt::e($why));
+            } elseif (!Json::on($method, 'enabled') && PaymentWords::allowed($method) > 0) {
+                // Off, its chip says; still used by the customers on its allow list, which only this line says.
+                $view->line(Fmt::e((string) ($method['label'] ?? '')) . ': ' . Fmt::e(PaymentWords::switch($method)));
             }
             $buttons[] = Button::to(self::label($method, $why !== null), PaymentMethodScreen::ID, Nav::SHOW, (int) ($method['id'] ?? 0));
         }

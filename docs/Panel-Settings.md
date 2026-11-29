@@ -199,7 +199,11 @@ due. The page is saved as one form: every value checked, and all kept or none; o
 default of a later version. A start is a time of day on the shop's clock — `HH:MM`, Persian digits, a bare hour or «،»
 for the colon taken too, any space left out —, and goes by that clock at a daylight-saving change: a time the clock
 skips in spring runs once, at the first minute after it, and in the hour a fall-back repeats a task every hour or more
-often keeps running, while a daily one runs once. Every task, its default and its
+often keeps running, while a daily one runs once. «مهلت سفارش پرداخت‌نشده» is in minutes — 2880 (two days) by
+default, 10 to 43200 —, and its hint says what decides the real moment: the order goes the next time «کنار گذاشتن
+سفارش‌های رهاشده» runs (every 10 minutes by default), so up to that much later; one whose money is with support never,
+and one whose online page is open or still asked about after it closed («پرسیدن پس از بسته شدن صفحه») not until the
+asking is over. Every task, its default and its
 bounds: [the task schedule](Running-In-Production.md#the-task-schedule).
 
 ## Advanced

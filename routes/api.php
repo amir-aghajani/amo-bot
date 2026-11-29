@@ -43,6 +43,7 @@ use App\Modules\Admin\Api\OrdersController;
 use App\Modules\Admin\Api\OwnerAuthController;
 use App\Modules\Admin\Api\OwnerTelegramController;
 use App\Modules\Admin\Api\PaymentMethodsController;
+use App\Modules\Admin\Api\PaymentMethodUsersController;
 use App\Modules\Admin\Api\PaymentRikhtamController;
 use App\Modules\Admin\Api\PaymentsController;
 use App\Modules\Admin\Api\PlanCategoriesController;
@@ -62,6 +63,7 @@ use App\Modules\Admin\Api\SubscriptionsController;
 use App\Modules\Admin\Api\SystemController;
 use App\Modules\Admin\Api\TestAccountsController;
 use App\Modules\Admin\Api\TicketsController;
+use App\Modules\Admin\Api\UserPaymentMethodsController;
 use App\Modules\Admin\Api\UsersController;
 use App\Modules\Admin\Api\WebsiteController;
 use App\Modules\Admin\Api\WheelController;
@@ -96,6 +98,7 @@ use App\Modules\Store\Http\StoreMiddleware;
 use App\Modules\Store\Http\WebsiteOnlyMiddleware;
 use App\Modules\Store\Services\Storefront;
 use App\Modules\Telegram\Admin\Door\BotAdminDoor;
+use App\Modules\Tutorials\Api\TutorialsController;
 use App\Modules\Updates\Controllers\UpdateController;
 use Slim\App;
 use Slim\Routing\RouteCollectorProxy;
@@ -166,6 +169,9 @@ return static function (App $app): void {
         $shop->post('/users/{id:[0-9]+}/message', [UsersController::class, 'message']);
         $shop->post('/users/{id:[0-9]+}/two-factor/disable', [UsersController::class, 'disableTwoFactor'])->setArgument(StaffGrant::ARGUMENT, StaffGrant::AccountSecurity->value);
         $shop->post('/users/{id:[0-9]+}/sessions/end', [UsersController::class, 'endSessions'])->setArgument(StaffGrant::ARGUMENT, StaffGrant::AccountSecurity->value);
+        // A customer's payment methods and their rule on each — what keeps a fake receipt's sender off one: the payments grant.
+        $shop->get('/users/{id:[0-9]+}/payment-methods', [UserPaymentMethodsController::class, 'index'])->setArgument(StaffGrant::ARGUMENT, StaffGrant::Payments->value);
+        $shop->put('/users/{id:[0-9]+}/payment-methods/{method:[0-9]+}', [UserPaymentMethodsController::class, 'update'])->setArgument(StaffGrant::ARGUMENT, StaffGrant::Payments->value);
 
         // A «همکار» group sets its customers' prices as the plans do: the groups are the catalogue's grant (and a customer
         // put in such a group asks it too: CustomerGroups::assign()).
@@ -215,6 +221,8 @@ return static function (App $app): void {
         $shop->post('/subscriptions/{id:[0-9]+}/disable', [SubscriptionsController::class, 'disable']);
         $shop->post('/subscriptions/{id:[0-9]+}/enable', [SubscriptionsController::class, 'enable']);
         $shop->post('/subscriptions/{id:[0-9]+}/move', [SubscriptionsController::class, 'move']);
+        // What a delete would give back, under the delete's grant; money given back with it asks `refunds` too (SubscriptionActions).
+        $shop->get('/subscriptions/{id:[0-9]+}/refund-quote', [SubscriptionsController::class, 'refundQuote'])->setArgument(StaffGrant::ARGUMENT, StaffGrant::Delete->value);
         $shop->post('/subscriptions/{id:[0-9]+}/delete', [SubscriptionsController::class, 'delete'])->setArgument(StaffGrant::ARGUMENT, StaffGrant::Delete->value);
         // Handing a service to another customer takes it from its owner as surely as a delete: the same grant, its look-up too.
         $shop->get('/subscriptions/{id:[0-9]+}/transfer', [SubscriptionsController::class, 'transferRecipient'])->setArgument(StaffGrant::ARGUMENT, StaffGrant::Delete->value);
@@ -254,6 +262,10 @@ return static function (App $app): void {
         $shop->delete('/payment-methods/{id:[0-9]+}', [PaymentMethodsController::class, 'destroy']);
         $shop->get('/payment-methods/{id:[0-9]+}/webhook', [PaymentMethodsController::class, 'webhook']);
         $shop->post('/payment-methods/{id:[0-9]+}/webhook', [PaymentMethodsController::class, 'hook']);
+        $shop->get('/payment-methods/{id:[0-9]+}/users', [PaymentMethodUsersController::class, 'index']);
+        $shop->post('/payment-methods/{id:[0-9]+}/users', [PaymentMethodUsersController::class, 'store']);
+        $shop->put('/payment-methods/{id:[0-9]+}/users/{user:[0-9]+}', [PaymentMethodUsersController::class, 'update']);
+        $shop->delete('/payment-methods/{id:[0-9]+}/users/{user:[0-9]+}', [PaymentMethodUsersController::class, 'destroy']);
 
         $shop->get('/bot/settings', [BotSettingsController::class, 'index']);
         $shop->put('/bot/settings/{group:[a-z_]+}', [BotSettingsController::class, 'update']);
@@ -294,6 +306,25 @@ return static function (App $app): void {
         $shop->get('/bot/texts', [BotTextsController::class, 'index']);
         $shop->put('/bot/texts/{key:[a-z_]+}', [BotTextsController::class, 'update']);
         $shop->post('/bot/texts/{key:[a-z_]+}/reset', [BotTextsController::class, 'reset']);
+
+        // «آموزش‌ها»: the devices, their guides and the guides' media (a file as a form), a file's preview, the defaults.
+        $shop->get('/tutorials', [TutorialsController::class, 'index']);
+        $shop->post('/tutorials/defaults', [TutorialsController::class, 'defaults']);
+        $shop->post('/tutorials/platforms', [TutorialsController::class, 'storePlatform']);
+        $shop->post('/tutorials/platforms/reorder', [TutorialsController::class, 'reorderPlatforms']);
+        $shop->put('/tutorials/platforms/{id:[0-9]+}', [TutorialsController::class, 'updatePlatform']);
+        $shop->patch('/tutorials/platforms/{id:[0-9]+}', [TutorialsController::class, 'patchPlatform']);
+        $shop->delete('/tutorials/platforms/{id:[0-9]+}', [TutorialsController::class, 'destroyPlatform']);
+        $shop->post('/tutorials/platforms/{id:[0-9]+}/guides/reorder', [TutorialsController::class, 'reorderGuides']);
+        $shop->post('/tutorials/guides', [TutorialsController::class, 'storeGuide']);
+        $shop->put('/tutorials/guides/{id:[0-9]+}', [TutorialsController::class, 'updateGuide']);
+        $shop->patch('/tutorials/guides/{id:[0-9]+}', [TutorialsController::class, 'patchGuide']);
+        $shop->delete('/tutorials/guides/{id:[0-9]+}', [TutorialsController::class, 'destroyGuide']);
+        $shop->post('/tutorials/guides/{id:[0-9]+}/media', [TutorialsController::class, 'storeMedia']);
+        $shop->post('/tutorials/guides/{id:[0-9]+}/media/reorder', [TutorialsController::class, 'reorderMedia']);
+        $shop->put('/tutorials/media/{id:[0-9]+}', [TutorialsController::class, 'updateMedia']);
+        $shop->delete('/tutorials/media/{id:[0-9]+}', [TutorialsController::class, 'destroyMedia']);
+        $shop->get('/tutorials/media/{id:[0-9]+}/file', [TutorialsController::class, 'file']);
 
         $shop->get('/website', [WebsiteController::class, 'show']);
         $shop->patch('/website', [WebsiteController::class, 'update']);
@@ -526,6 +557,7 @@ return static function (App $app): void {
         $store->get('/status', [CatalogController::class, 'status']);
         $store->get('/sales', [CatalogController::class, 'sales'])->add(OptionalCustomerMiddleware::class);
         $store->get('/tutorial', [StoreController::class, 'tutorial']);
+        $store->get('/tutorial/media/{id:[0-9]+}', [StoreController::class, 'tutorialMedia']);
         $store->get('/custom-services', [CustomServicesController::class, 'show']);
         $store->get('/reviews', [StoreReviewsController::class, 'index']);
         $store->post('/reviews', [StoreReviewsController::class, 'store'])->add(OptionalCustomerMiddleware::class);

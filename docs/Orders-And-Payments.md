@@ -80,8 +80,8 @@ Then what may be done with it now:
 | «تایید و تحویل» («… شارژ کیف پول», «… افزودن حجم», «… افزودن زمان», «… افزودن کاربر») | A card payment not paid yet, its order still open — with a receipt, or without one («تایید دستی و …») | **At one press.** The order is paid and delivered at once: the service made or renewed, its extra traffic, time or devices added, the wallet charged, or the agent's traffic added. The order's other attempts to pay are cancelled — but not a receipt waiting for review, which stays yours to reject. A referrer's commission is paid, and the customer gets their service or word of it |
 | «پیوست واریز ریختم» | What «تایید و تحویل» is offered for, while the shop's Rikhtam is connected ([Payment methods](Payment-Methods.md#through-rikhtam)) — the shop's admins: a receipt waiting for review | Lists the deposits Rikhtam holds that no payment took (the last 20 days, closest sum first; one short of the order's own price marked «کمتر از مبلغ سفارش», never picked); the one picked («پیوست و تایید») is attached to this payment at Rikhtam, which sends it back, and the payment is approved as by «تایید و تحویل» — when the deposit covers the order's own price. The toast gives Rikhtam's word and its fee. Asks for a recent sign-in, as an approval does |
 | «رد کردن» | A receipt waiting for review | Asks for a reason the customer reads («دلیل رد کردن»). The payment fails; the order stays open for them to pay again |
-| «لغو پرداخت» | Any payment not paid | Asks for an optional note. Cancels this payment and — unless something else paid it — its order, with every other attempt to pay it; the customer is told when the order was cancelled. **But while another payment of the order may be the money** — a receipt waiting for review, or a card payment taken in [support's private chat](Bot-Settings.md#card-to-card-payments) —, this payment is cancelled alone: the order and that payment stay for you to decide, and the customer is told nothing |
-| «یادآوری به مشتری» | A card payment waiting for its receipt, or rejected, its order open | At one press: a reminder with «ارسال رسید» and «پرداخت دوباره» (a rejected one: «پرداخت دوباره» alone; one taken in support's private chat, shown no card: the way there instead of «ارسال رسید»). Nothing changes; the toast says whether it reached them |
+| «لغو پرداخت» | Any payment not paid — and an online payment [held after its order closed](#a-payment-held-for-support), nobody's word on it yet | Asks for an optional note. Cancels this payment and — unless something else paid it — its order, with every other attempt to pay it; the customer is told when the order was cancelled. **But while another payment of the order may be the money** — a receipt waiting for review, or a card payment taken in [support's private chat](Bot-Settings.md#card-to-card-payments) —, this payment is cancelled alone: the order and that payment stay for you to decide, and the customer is told nothing. On an online payment [held after its order closed](#a-payment-held-for-support), it cancels nothing: it records that you settled it |
+| «یادآوری به مشتری» | A card payment waiting for its receipt, or rejected, its order open | At one press: a reminder with «ارسال رسید» and «پرداخت دوباره» (a rejected one: «پرداخت دوباره» alone; one taken in support's private chat, shown no card: the way there instead of «ارسال رسید»), and until when it may be paid while that is within a day. A reminder is news of the order: its idle time — what «مهلت سفارش پرداخت‌نشده» counts — starts again from it. The toast says whether it reached them |
 | «استعلام از درگاه» | An online payment opened on its gateway and not paid — waiting, its page closed, or cancelled (the gateway may still take money on it) —, never one [held for support](#a-payment-held-for-support) | At one press: asks the gateway what came of it, as its callback, the customer's «🔄 بررسی پرداخت» and the scheduler do. Paid, it settles as an approval does — the order delivered, the customer told once —, or, its order closed meanwhile, goes [into the wallet](#money-that-came-after-its-order-closed). Still waiting, nothing changes. Its page closed unpaid, it fails («مهلت پرداخت در درگاه تمام شد»). The toast says which. An answer that does not fit the payment holds it, and a gateway that cannot be asked changes nothing: the dialog says so above its operations («درگاه این پرداخت را با سفارش یا مبلغ دیگری تایید کرد؛ …», «درگاه پرداخت الان جواب نمی‌دهد و چیزی تغییر نکرد؛ …»), and the log says why |
 | «تلاش دوباره برای تحویل» | A paid payment whose order's delivery failed or stalled ([Orders](#orders)) | At one press: the delivery again |
 | «بازپرداخت به کیف پول» («بازپرداخت شارژ» for a top-up) | A paid payment whose order is not being delivered right now — never one [gone to the wallet](#money-that-came-after-its-order-closed) | Asks first, with an optional note: [refunds](#refunds) |
@@ -158,12 +158,14 @@ rejected as «رد کردن» rejects one:
 
 The group's «رسیدها» gets one line for each hundred receipts — the most one request rejects —: how many, and who. A
 receipt someone else decided meanwhile is skipped; the toast says how many were rejected and how many were not. The
-shop's website admins may do it only while the website grants «رد یکجای رسیدها» ([Website](Website.md#the-shops-admins)).
+shop's website admins may do it only while the website grants «رسیدها و روش‌های پرداخت مشتری»
+([Website](Website.md#the-shops-admins)).
 
 ### Money that came after its order closed
 
 A customer may pay an online gateway's page after its order was paid another way, cancelled or expired — or the gateway
-may take money on a page shortly after it closed. That money is theirs:
+may take money on a page after its order closed. That money is theirs (money taken on a page while its order is still
+kept, the shop still asking the gateway about it, pays the order instead: [what runs by itself](#what-runs-by-itself)):
 
 - the payment is «پرداخت‌شده» with «به کیف پول مشتری رفت» under it — in the list, on the customer's page and among its
   order's payments;
@@ -184,7 +186,8 @@ gateway closed after it said money had come in on it — held at once
 
 - It keeps its state — «در انتظار پرداخت», as a rule; «ناموفق» for one its gateway closed —, marked «نگه داشته شده برای
   پشتیبانی» in the list, on the customer's page and among its order's payments. The tab «نگه داشته شده» lists those
-  still waiting, and the dashboard's «نیازمند توجه» counts them.
+  still waiting — and those held after their order closed, until you decide them (below) —, and the dashboard's
+  «نیازمند توجه» counts them.
 - Its dialog's «بررسی پشتیبانی» says why («درگاه این پرداخت را با سفارش یا مبلغ دیگری تایید کرد؛ …», «درگاه پولی را
   که برای این پرداخت رسیده بود تا پایان مهلت تسویه پس از بسته شدن صفحه هم تسویه نکرد؛ …», or «درگاه این پرداخت را بست، با اینکه
   پیش‌تر گفته بود پولی برای آن رسیده است؛ …»), and the report group's «خطاها» heard of it once.
@@ -197,6 +200,15 @@ what they are owed. Then press «لغو پرداخت», the one operation a held
 something else paid it. Cancelled, the payment holds nothing more: the customer's check answers as for any closed page.
 Give the customer what is theirs by hand: an order you make for them ([below](#orders-support-makes)), or their wallet
 ([Customers](Customers.md#the-wallet)).
+
+**Held after its order closed.** A gateway's answer may hold a payment whose order had closed already — dropped unpaid
+in time, or paid another way — and that was cancelled with it ([Payment methods](Payment-Methods.md#a-payment-held-for-you)).
+It is «لغوشده» and marked held, listed under «نگه داشته شده» and counted on the dashboard until you decide it; the
+report group's line says its order had closed, and the customer is told that their payment reached the shop and support
+is checking it (the bot text «پرداخت در بررسی پشتیبانی پس از بسته شدن سفارش»). Give them what is theirs by hand as
+above, then press «لغو پرداخت»: asked first («پرداخت #… تسویه‌شده ثبت شود؟», its button «ثبت تسویه»), it cancels and moves nothing and tells
+nobody — your name and your note (which the customer sees beside the payment on their account) go on it, and it leaves
+the held list («تسویه‌شده ثبت شد»).
 
 ## Orders
 
@@ -332,6 +344,13 @@ refunded, while:
 
 A purchase whose service is gone already (deleted, or its delivery failed) is refunded with nothing to remove.
 
+**An order part of which went back with its service's delete** ([money back with a
+delete](Services.md#money-back-with-a-delete)) is not refunded again: its payment offers no «بازپرداخت», and one asked
+anyway is refused — «بخشی از این سفارش با حذف سرویسش برگردانده شده است.» Nor is any other order of that service still
+standing when it was deleted with money given back — one the breakdown did not count, or counted at nothing: the delete
+settled it at nothing, and a full refund of it is refused — «این سفارش با حذف سرویسش بسته شده است؛ بازپرداخت کامل آن
+ممکن نیست.» A delete that gives nothing back closes no order.
+
 **A renewal, or a service's extra traffic, time or devices.** Once delivered, what it gave the service is taken back
 first, on its panel: a renewal's term and traffic as it gave them (even if its plan changed since), an extra's days,
 traffic or devices. Then the amount goes into the customer's wallet, less the cashback the order earned; in an agent's
@@ -398,15 +417,28 @@ How often each of these runs, and the hours below, are the defaults: you set the
 - **Deliveries left behind** — a delivery whose process stopped (the bot restarted, say) is finished by the scheduler,
   every minute, the longest-waiting first: an order paid and not started for 10 minutes, or one being delivered with no
   sign of life for 18 minutes (these two are fixed). A failed delivery waits for you.
-- **Unpaid orders expire** — an order nobody paid, with nothing done to it or its payments for **48 hours**, is
-  cancelled within ten minutes after — an order made with a discount code sooner
-  ([Discounts](Discounts.md#uses-and-giving-them-back)). It goes quietly: its rows are kept, a rejected receipt's reason
-  is kept, and the receipts uploaded for it on the website are deleted. **These orders never expire:** one whose
+- **Unpaid orders expire** — an order nobody paid, with nothing done to it or its payments for **48 hours** by default
+  («مهلت سفارش پرداخت‌نشده», set in minutes from 10 to 30 days: 30 minutes, say, gives a card's daily room back sooner),
+  is cancelled at the next run of «کنار گذاشتن سفارش‌های رهاشده» — every ten minutes by default — after; an order made
+  with a discount code sooner ([Discounts](Discounts.md#uses-and-giving-them-back)). While the moment is within a day,
+  the bot's card and the mini app's pay screen say until when it may be paid
+  ([Payment methods](Payment-Methods.md#card-to-card)). It goes quietly: its rows are kept, a rejected receipt's reason
+  is kept, and so are the receipts uploaded for it on the website — what you refused, maybe why you blocked the
+  customer — for 90 days, as long as the bank SMS they could be matched with. A receipt sent for it after is not taken: «⌛
+  مهلت پرداخت این فاکتور (سفارش #…) تمام شده بود؛ اگر واریز کرده‌اید، رسید را در «پشتیبانی» بفرستید تا بررسی شود.» (a
+  bot text, «رسید پس از پایان مهلت پرداخت»); a bank SMS of its sum within three days names it
+  ([Payment methods](Payment-Methods.md#confirmed-by-the-banks-sms)). **These orders never expire:** one whose
   receipt is with you, one whose card payment went to support's private chat
-  ([Bot settings](Bot-Settings.md#card-to-card-payments)), one whose online gateway's page still takes money, one whose
+  ([Bot settings](Bot-Settings.md#card-to-card-payments)), one whose card payment a bank deposit was held for, its
+  customer on the method's block list ([Payment methods](Payment-Methods.md#who-may-use-a-method)), one whose online
+  gateway's page still takes money — or closed, while the shop still asks the gateway about it (for two hours after it
+  closed by default, «پرسیدن پس از بسته شدن صفحه», and a payment still waiting after that until the shop's last ask
+  closes it) —, one whose
   online payment has money in at its gateway, not settled yet — a part paid, a receipt in the gateway's own review,
   confirmations awaited ([Payment methods](Payment-Methods.md#every-online-gateway)): settled, it is delivered —, and one
-  whose online payment is [held for you](#a-payment-held-for-support) and still waits.
+  whose online payment is [held for you](#a-payment-held-for-support) and still waits. **So 30 minutes is safe for card
+  to card**; an online order lives on past it while its gateway may still confirm the money, so money that comes late
+  pays the order instead of going to the wallet.
 - **Receipts approved by themselves** — a card's review window
   ([Payment methods](Payment-Methods.md#approving-receipts-by-themselves)).
 - **Online payments asked about** — a payment on an online gateway that is not paid yet (failed with its page, or

@@ -26,6 +26,10 @@ import { cn } from '@/lib/utils'
 /** What one operation is called, what it does, and whether it asks first. */
 export interface OperationSpec {
   label: string
+  /** The strip's heading where it asks other than the operation's name (a held payment's cancel settles it); its button keeps `label`. */
+  title?: string
+  /** The strip's confirm where it does other than the operation's name says (a held payment's cancel, «ثبت تسویه»). */
+  confirmLabel?: string
   icon: LucideIcon
   tone: 'primary' | 'danger' | 'neutral'
   /** The toast after the subject ("پرداخت #n …"); none for one whose answer words its own (a payment's «استعلام از درگاه»). */
@@ -46,6 +50,8 @@ export interface OperationAlternative {
   label: string
   /** What choosing it means, beside its button. */
   hint: ReactNode
+  /** It waits, taking no press — by what it sends itself; left out, whenever the strip's confirm waits (`held`). */
+  held?: boolean
 }
 
 /**
@@ -212,6 +218,13 @@ interface OperationsSectionProps<A extends string> {
   form?: (action: A) => ReactNode
   /** A second way through an operation's strip, where the subject offers one (OperationAlternative); null for none. */
   alternative?: (action: A) => OperationAlternative | null
+  /** What else the strip shows of an operation, under its warning and above its note (a service's refund on its delete). */
+  extra?: (action: A) => ReactNode
+  /**
+   * The strip's confirm and its alternative wait, taking no press (what they would send is still being read, or refused) —
+   * the alternative by its own `held` where it says one.
+   */
+  held?: (action: A) => boolean
   /** Shown instead of the strip and the buttons while the dialog asks a question of its own (the delete's). */
   override?: ReactNode
   /**
@@ -226,7 +239,7 @@ interface OperationsSectionProps<A extends string> {
  * subject moved on, a withdrawal, or another refusal when no strip is open), then the buttons, the strip, or the
  * dialog's own question. Nothing for a subject that is gone (the dialog says so above its facts).
  */
-export function OperationsSection<A extends string>({ ops, specs, subject, form, alternative, override, foot = false }: OperationsSectionProps<A>) {
+export function OperationsSection<A extends string>({ ops, specs, subject, form, alternative, extra, held, override, foot = false }: OperationsSectionProps<A>) {
   const gone = useSubjectGone()
   const root = useRef<HTMLElement>(null)
   useOperationsFocus(root, ops)
@@ -254,7 +267,15 @@ export function OperationsSection<A extends string>({ ops, specs, subject, form,
       )}
       {override ??
         (ops.pending !== null ? (
-          <OperationStrip action={ops.pending} spec={specs[ops.pending]} ops={ops} error={onStrip && !ops.movedOn ? ops.error : null} alternative={alternative?.(ops.pending) ?? null}>
+          <OperationStrip
+            action={ops.pending}
+            spec={specs[ops.pending]}
+            ops={ops}
+            error={onStrip && !ops.movedOn ? ops.error : null}
+            alternative={alternative?.(ops.pending) ?? null}
+            extra={extra?.(ops.pending)}
+            held={held?.(ops.pending) ?? false}
+          >
             {specs[ops.pending].form && form?.(ops.pending)}
           </OperationStrip>
         ) : (
@@ -328,27 +349,31 @@ interface OperationStripProps<A extends string> {
   ops: Operations<A>
   error: string | null
   alternative: OperationAlternative | null
+  extra?: ReactNode
+  held: boolean
   children?: ReactNode
 }
 
 /**
- * The second look before a worded or destructive operation: the warning, the note, the refusal of what was sent, back /
- * confirm, and under them the subject's alternative if it has one — or, for an operation with `form`, the dialog's form
- * (`children`), which has its own buttons.
+ * The second look before a worded or destructive operation: the warning, what else the dialog shows of it (`extra`), the
+ * note, the refusal of what was sent, back / confirm — held while `held` —, and under them the subject's alternative if
+ * it has one — or, for an operation with `form`, the dialog's form (`children`), which has its own buttons.
  */
-function OperationStrip<A extends string>({ action, spec, ops, error, alternative, children }: OperationStripProps<A>) {
+function OperationStrip<A extends string>({ action, spec, ops, error, alternative, extra, held, children }: OperationStripProps<A>) {
   const Icon = spec.icon
   const running = ops.running !== null
   // The alternative's hint, read with its button.
   const hint = useId()
+  const alternativeHeld = alternative?.held ?? held
 
   return (
     <div className={cn('grid gap-3 rounded-xl border p-4', spec.tone === 'danger' ? 'border-danger-line/70 bg-danger-soft/35' : 'border-border bg-fill')}>
       <div className={cn('flex items-center gap-2 text-body font-medium', spec.tone === 'danger' && 'text-danger')}>
         <Icon className="size-4" aria-hidden />
-        {spec.label}
+        {spec.title ?? spec.label}
       </div>
       {spec.confirm && <p className="text-body text-muted-foreground">{spec.confirm}</p>}
+      {extra}
       {children ?? (
         <>
           {spec.note && <NoteField note={spec.note} value={ops.note} onChange={ops.setNote} autoFocus />}
@@ -356,11 +381,12 @@ function OperationStrip<A extends string>({ action, spec, ops, error, alternativ
           <ConfirmActions
             size="sm"
             cancelLabel="برگشت"
-            confirmLabel={spec.label}
+            confirmLabel={spec.confirmLabel ?? spec.label}
             icon={spec.icon}
             destructive={spec.tone === 'danger'}
             busy={running && !ops.forced}
             waiting={running && ops.forced}
+            held={held}
             focusCancel={!spec.note}
             onCancel={ops.close}
             onConfirm={ops.confirm}
@@ -376,9 +402,9 @@ function OperationStrip<A extends string>({ action, spec, ops, error, alternativ
                 // A long choice wraps on a phone rather than push the dialog wider than the screen.
                 className="h-auto min-h-7 max-w-full shrink justify-self-end py-1 text-center whitespace-normal"
                 busy={running && ops.forced}
-                aria-disabled={running}
+                aria-disabled={running || alternativeHeld}
                 aria-describedby={hint}
-                onClick={() => ops.run({ action, note: spec.note ? ops.note : undefined, force: true })}
+                onClick={() => !alternativeHeld && ops.run({ action, note: spec.note ? ops.note : undefined, force: true })}
               >
                 {alternative.label}
               </Button>

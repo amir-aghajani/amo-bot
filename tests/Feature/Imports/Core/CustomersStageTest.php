@@ -11,6 +11,7 @@ use App\Modules\Imports\Links;
 use App\Modules\Imports\Models\ImportLink;
 use App\Modules\Imports\Records\ImportedCustomer;
 use App\Modules\Imports\Writers\CustomerWriter;
+use App\Modules\Imports\Writers\Run;
 use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Users\Enums\UserRole;
@@ -347,5 +348,68 @@ final class CustomersStageTest extends ImportTestCase
         foreach ([3030, 3131] as $telegramId) {
             self::assertTrue(User::query()->where('telegram_id', $telegramId)->firstOrFail()->created_at?->isToday());
         }
+    }
+
+    /**
+     * A newcomer whose join day the source does not know (MirzaBot's `register` «none», any Faoxima customer) joins
+     * today — what a payment method's account age reads —, and the report says so in a note: never a problem.
+     */
+    public function testANewcomerWithNoJoinDayIsANoteInTheReportNeverAProblem(): void
+    {
+        $this->migrator->customers = [
+            new ImportedCustomer('40', 4040),
+            new ImportedCustomer('41', 4141, joinedAt: new \DateTimeImmutable('2001-01-01')),
+            new ImportedCustomer('42', 4242, joinedAt: new \DateTimeImmutable('2024-03-01 10:00:00')),
+        ];
+        $known = $this->customer(['telegram_id' => 4343]);
+        $this->migrator->customers[] = new ImportedCustomer('43', 4343);
+
+        $import = $this->importAll();
+
+        self::assertTrue(User::query()->where('telegram_id', 4040)->firstOrFail()->created_at?->isToday());
+        self::assertSame(2, Run::reasons($import->counts)[ProblemReason::NoJoinDate->value] ?? 0, 'the two made today; not the dated one, nor the one the shop had');
+        self::assertSame([], self::problemRows($import), 'counted, never a row each');
+        self::assertSame([
+            'total' => 0,
+            'by_reason' => [],
+            'notes' => [['reason' => 'no_join_date', 'label' => 'مشتری بدون تاریخ عضویت در منبع؛ عمر حسابشان (برای «حداقل عمر حساب» روش‌های پرداخت) از روز انتقال شمرده می‌شود', 'count' => 2]],
+        ], $this->imports()->present($import)['problems'], 'a clean import: done, with no problems');
+        self::assertSame(['created' => 3, 'linked' => 1, 'skipped' => 0], self::counts($import)['customers']);
+        self::assertTrue($known->refresh()->created_at?->isToday());
+    }
+
+    /**
+     * A customer who pressed /start here before the import joined the other bot long before: their account counts from the
+     * earlier day (a payment method's account age) — and one an earlier import linked without it gets it on the next.
+     */
+    public function testAKnownCustomerJoinsOnTheEarlierOfTheirDayHereAndThere(): void
+    {
+        Carbon::setTestNow('2026-11-14 10:00:00');
+        $yesterday = $this->customer(['telegram_id' => 2002]);
+        $yesterday->forceFill(['created_at' => now()->subDay()])->save();
+        $older = $this->customer(['telegram_id' => 2003]);
+        $older->forceFill(['created_at' => '2023-01-01 08:00:00'])->save();
+        $unknown = $this->customer(['telegram_id' => 2005]);
+        User::query()->whereKey($unknown->id)->update(['created_at' => null]);
+        $this->migrator->customers = [
+            new ImportedCustomer('x2', 2002, joinedAt: new \DateTimeImmutable('2024-03-01 10:00:00')),
+            new ImportedCustomer('x3', 2003, joinedAt: new \DateTimeImmutable('2024-03-01 10:00:00')),
+            new ImportedCustomer('x5', 2005, joinedAt: new \DateTimeImmutable('2026-11-10 10:00:00')),
+        ];
+
+        $this->importAll();
+
+        self::assertSame('2024-03-01 10:00:00', $yesterday->refresh()->created_at?->format('Y-m-d H:i:s'), 'the other bot\'s day, earlier');
+        self::assertSame('2023-01-01 08:00:00', $older->refresh()->created_at?->format('Y-m-d H:i:s'), 'theirs here, earlier still');
+        self::assertNull($unknown->refresh()->created_at, 'unknown here — old enough for any age — never made younger');
+
+        // Linked by an import that did not keep the day (the source gave none then): the next brings it.
+        $late = $this->customer(['telegram_id' => 2004]);
+        $late->forceFill(['created_at' => now()->subDays(2)])->save();
+        $this->migrator->customers = [new ImportedCustomer('x4', 2004)];
+        $this->importAll();
+        $this->migrator->customers = [new ImportedCustomer('x4', 2004, joinedAt: new \DateTimeImmutable('2025-06-01 12:00:00'))];
+        $this->importAll();
+        self::assertSame('2025-06-01 12:00:00', $late->refresh()->created_at?->format('Y-m-d H:i:s'));
     }
 }

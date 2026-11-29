@@ -14,6 +14,7 @@ use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\OnlinePayments;
+use App\Modules\Payments\Services\PayDeadline;
 use App\Modules\Payments\Services\PaymentService;
 use App\Support\Money;
 use Illuminate\Support\Carbon;
@@ -27,11 +28,14 @@ use Illuminate\Support\Carbon;
  */
 final class OrderPresenter
 {
-    public function __construct(private readonly GatewayRegistry $gateways) {}
+    public function __construct(
+        private readonly GatewayRegistry $gateways,
+        private readonly PayDeadline $deadline,
+    ) {}
 
     /**
      * The order: its plan, server and service each as `{id, name}` (a service by its panel name, as everywhere in the
-     * API), and what it brings in traffic, days or devices.
+     * API), what it brings in traffic, days or devices, and — unpaid — until when it may still be paid (PayDeadline).
      *
      * @return array<string, mixed>
      */
@@ -62,6 +66,8 @@ final class OrderPresenter
             'traffic_bytes' => $order->traffic_bytes,
             'days' => $order->days,
             'devices' => $order->devices,
+            // One already past is none: the expiry drops the order at its next run.
+            'pay_until' => $this->payUntil($order),
             'payments' => array_values($order->payments->map($this->payment(...))->all()),
         ];
     }
@@ -69,7 +75,7 @@ final class OrderPresenter
     /**
      * One attempt to pay an order: its way to pay, how it stands, whether a receipt was sent, its verdict's note, an
      * online payment's page while it waits on it (openLink()), its gateway's tracking code (`reference`), and whether
-     * it waits for support as held (Payments\Services\OnlinePayments::awaitsSupport()).
+     * it is held for support, support's word on it not given yet (Payments\Services\OnlinePayments::awaitsDecision()).
      *
      * @return array{id: int, method: array{id: int, label: string, kind: string|null, min_amount: string|null, max_amount: string|null}, status: string, amount: string, created_at: string|null, paid_at: string|null, receipt: array{sent_at: string}|null, note: string|null, reference: string|null, held: bool, link: array{payment_id: int, url: string, expires_at: string|null, amount: string, amount_rial: string, fee: string|null, card: array{number: string, holder: string|null, bank: string|null}|null}|null}
      */
@@ -88,7 +94,7 @@ final class OrderPresenter
             'note' => in_array($payment->note, PaymentService::HELD_NOTES, true) ? sprintf(PaymentHeldException::MESSAGE, $payment->order_id) : $payment->note,
             // The gateway's own: the shop's references of other payments (a wallet line's) are no tracking code to quote.
             'reference' => $this->gateways->kind($payment->method->driver) === GatewayKind::Online ? $payment->reference : null,
-            'held' => OnlinePayments::awaitsSupport($payment),
+            'held' => OnlinePayments::awaitsDecision($payment),
             'link' => $this->openLink($payment),
         ];
     }
@@ -132,6 +138,14 @@ final class OrderPresenter
         $link = $this->gateways->forPayment($payment)->initiate($payment)->link;
 
         return $link === null ? null : $this->link($payment, $link);
+    }
+
+    /** Until when the unpaid order may still be paid (PayDeadline::of()), while that is still ahead; null otherwise. */
+    private function payUntil(Order $order): ?string
+    {
+        $until = $this->deadline->of($order);
+
+        return $until !== null && $until->isFuture() ? $until->utc()->toIso8601String() : null;
     }
 
     /** A card's holder or bank as the gateway gave it; null for none. */

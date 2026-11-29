@@ -392,6 +392,32 @@ describe('an online payment', () => {
     expect(button('لغو پرداخت')).toBeTruthy()
   })
 
+  it('held after its order closed is recorded as settled by its cancel — nothing cancelled, nobody told — never promising its order cancelled', async () => {
+    const closed = onlinePaymentRow({
+      status: 'cancelled',
+      held: true,
+      description: HELD_NOTE,
+      order: { ...onlinePaymentRow().order, status: 'cancelled' },
+      actions: { ...onlinePaymentRow().actions, check: false, cancel: true },
+    })
+    server().on('POST', '/api/admin/payments/7/cancel', json({ payment: { ...closed, reviewer: 'root', actions: { ...closed.actions, cancel: false } } }))
+    show(closed)
+
+    fireEvent.click(button('لغو پرداخت'))
+    expect(within(dialog()).getByText(`پرداخت ${idLabel(7)} تسویه‌شده ثبت شود؟`)).toBeTruthy()
+    expect(within(dialog()).getByText(/^سفارش این پرداخت پیش‌تر بسته شده است؛ با این کار چیزی لغو یا جابه‌جا نمی‌شود و پیامی برای مشتری نمی‌رود/)).toBeTruthy()
+    expect(within(dialog()).queryByText(/سفارشش هم لغو می‌شود/)).toBeNull()
+    const note = within(dialog()).getByLabelText('توضیح')
+    expect(note.getAttribute('placeholder')).toContain('پیامی برایش فرستاده نمی‌شود')
+    fireEvent.change(note, { target: { value: 'در درگاه بررسی شد و مبلغ به کیف پول برگشت' } })
+    // Nothing is cancelled: its confirm says what it does.
+    expect(within(dialog()).queryByRole('button', { name: 'لغو پرداخت' })).toBeNull()
+    fireEvent.click(button('ثبت تسویه'))
+
+    await until(() => expect(toast.success).toHaveBeenCalledWith(`پرداخت ${idLabel(7)} تسویه‌شده ثبت شد`))
+    expect(server().sent('POST', '/api/admin/payments/7/cancel')[0]?.body).toEqual({ note: 'در درگاه بررسی شد و مبلغ به کیف پول برگشت' })
+  })
+
   it('whose ask holds it for support says so twice on purpose — the refusal over its operations, and why among its facts', async () => {
     const words = `${HELD_NOTE}.`
     server().on('POST', CHECK, refusal(422, words, { status: [words] }))

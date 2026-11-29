@@ -26,6 +26,7 @@ use App\Modules\Payments\Exceptions\ReceiptInReviewException;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\Checkout;
+use App\Modules\Payments\Services\PayDeadline;
 use App\Modules\Payments\Services\PaymentMethods;
 use App\Modules\Payments\Services\PaymentSettings;
 use App\Modules\Subscriptions\Enums\ClientNameMode;
@@ -43,6 +44,7 @@ use App\Modules\Telegram\Notifications\ServiceCard;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Texts\Html;
+use App\Modules\Users\Models\User;
 use App\Support\Money;
 use App\Support\Persian;
 
@@ -98,7 +100,24 @@ final class CheckoutScreen
         private readonly PhoneAsk $phone,
         private readonly DepositSettings $deposits,
         private readonly Perks $perks,
+        private readonly PayDeadline $deadline,
     ) {}
+
+    /**
+     * The way to pay `$methodId` while `$customer` may pay a `$type` order with it (PaymentMethods::payable(): its switch,
+     * the account age it asks and their own rule on it, what it pays); null for one they may not — after a popup saying so
+     * (CheckoutMethodBlocked) when support put them on its block list: the caller draws its checkout again, without it.
+     * A `$free` order is taken whatever their block list and account age, as show() lists its ways: the wallet settles it.
+     */
+    public function method(Context $ctx, int $methodId, OrderType $type, User $customer, bool $free = false): ?PaymentMethod
+    {
+        $method = $this->methods->payable($methodId, $type, $free ? '0' : null, $customer);
+        if ($method === null && !$free && $this->methods->blocks($methodId, $customer)) {
+            $this->blocked($ctx);
+        }
+
+        return $method;
+    }
 
     /**
      * The client name kept for the purchase's checkout `$checkout` (its callback data), while the shop still offers the
@@ -204,8 +223,9 @@ final class CheckoutScreen
      * PaymentMethods::forOrder() — a method whose bounds or cards cannot take the amount is left out, but not one the
      * customer's own open payment of it waits on, and when none is left the customer is told so), the row `$instead`
      * (other things to buy) and «بازگشت» to `$back`. Something `$free` gets one «🎁 دریافت رایگان» button instead,
-     * through the first way to pay at any amount — one pay() takes, so never a card method without a card on —: the
-     * checkout settles a free order whichever is picked. With a `$quote`,
+     * through the first way that takes nothing to pay (PaymentMethods::forOrder(): any switched on, or on the customer's
+     * allow list, whatever their block list or account age — never a card method with no card on; pay() takes it the
+     * same): the checkout settles a free order whichever is picked. With a `$quote`,
      * «🏷 کد تخفیف دارم» — or «❌ حذف کد تخفیف» while a code is applied — is offered while the shop has codes, something
      * is left to pay and the customer may use one (not Perks::withheld()). A purchase's checkout says its service's name
      * under the text, with a button per way the shop lets buyers name it (nameRow()). The row `$choices` (a renewal's
@@ -220,9 +240,9 @@ final class CheckoutScreen
     {
         $ctx->session->enter(self::stateFor($checkout, $amount));
 
-        // Every method takes nothing to pay, a card method with no card on too, which pay() refuses: a free checkout lists
-        // the ways pay() takes (any amount).
-        $methods = $this->methods->forOrder($type, $free ? null : $amount, $ctx->user);
+        // A free checkout lists the ways pay() takes for nothing to pay: any switched on (or allowed) whatever the
+        // customer's block list, account age or the bounds — never a card method with no card on —: the wallet settles it.
+        $methods = $this->methods->forOrder($type, $free ? '0' : $amount, $ctx->user);
         $keyboard = InlineKeyboard::make();
         if ($free && $methods !== []) {
             $keyboard->row(InlineKeyboard::callback($this->texts->get(BotText::CheckoutFree), $pay($methods[0])));
@@ -247,8 +267,8 @@ final class CheckoutScreen
         $keyboard->row(...$methods === [] ? [] : array_reverse($choices))->row(...$instead)->row($this->buttons->back($back));
 
         if ($methods === []) {
-            // None for this amount, while some take another: that is what the customer is told.
-            $text = BotTexts::paragraphs($text, $this->texts->get($this->methods->forOrder($type, null) !== [] ? BotText::CheckoutNoMethodForAmount : BotText::CheckoutNoGateway));
+            // None for this amount, while some take another — of those this customer may use —: that is what they are told.
+            $text = BotTexts::paragraphs($text, $this->texts->get($this->methods->forOrder($type, null, $ctx->user) !== [] ? BotText::CheckoutNoMethodForAmount : BotText::CheckoutNoGateway));
         }
         $ctx->edit($text, ['reply_markup' => $keyboard->build()]);
     }
@@ -266,14 +286,24 @@ final class CheckoutScreen
      */
     public function pay(Context $ctx, int $methodId, OrderType $type, string $checkout, \Closure $price, \Closure $open, \Closure $redraw, ?string $codeFor = null): void
     {
+        // The way read first, then the price: what is paid is priced as it is now (a purchase of theirs paid elsewhere).
         $method = $this->methods->payable($methodId, $type, null, $ctx->user);
+        $quote = null;
         if ($method === null) {
-            // Switched off since the checkout was drawn.
-            $redraw();
+            // Not open to them at a price — a free order still takes it, whatever their rules on it (method()).
+            $quote = $this->priceToPay($ctx, $codeFor ?? $checkout, $checkout, $price);
+            if ($quote === null) {
+                return;
+            }
+            $method = $this->method($ctx, $methodId, $type, $ctx->user, free: !Money::isPositive($quote->amount()));
+            if ($method === null) {
+                // Switched off since the checkout was drawn — or the customer put on its block list, told so in a popup.
+                $redraw();
 
-            return;
+                return;
+            }
         }
-        $quote = $this->priceToPay($ctx, $codeFor ?? $checkout, $checkout, $price);
+        $quote ??= $this->priceToPay($ctx, $codeFor ?? $checkout, $checkout, $price);
         if ($quote === null) {
             return;
         }
@@ -330,8 +360,12 @@ final class CheckoutScreen
             $this->held($ctx, $checkout);
 
             return;
-        } catch (MethodUnavailableException) {
-            // Its bounds, or its cards' room for today, changed since the checkout was drawn: nothing paid.
+        } catch (MethodUnavailableException $e) {
+            // Its bounds, or its cards' room for today, changed since the checkout was drawn — or who may use it (its switch,
+            // the customer's account age or rule on it; their block list said in a popup): nothing paid.
+            if ($e->isBlocked()) {
+                $this->blocked($ctx);
+            }
             $redraw();
 
             return;
@@ -522,9 +556,10 @@ final class CheckoutScreen
      * The card to transfer to — its number, holder and bank (when the owner named it) —, with buttons that copy its number
      * and the amount (in Rial, the digits a banking app takes: Money::rials()); the chat now waits for the receipt
      * (ReceiptHandler). While its own bank SMS approves it (DepositSettings::approvesItself()) the line under it says to
-     * pay exactly that sum, which approves itself, the receipt only should it not (PayInstructionsAuto). It is protected
-     * while the shop protects cards (showCard()). A payment shown no card, taken in support's private chat
-     * (PaymentCards::toSupport()), gets the way there instead (toSupport()).
+     * pay exactly that sum, which approves itself, the receipt only should it not (PayInstructionsAuto). Under it, until
+     * when the order may be paid, while that is within a day (deadlineLine()). It is protected while the shop protects
+     * cards (showCard()). A payment shown no card, taken in support's private chat (PaymentCards::toSupport()), gets the
+     * way there instead (toSupport()) — no deadline: support's chat keeps the order (PayDeadline).
      */
     private function transfer(Context $ctx, Payment $payment, CardTransfer $transfer, string $checkout): void
     {
@@ -550,7 +585,24 @@ final class CheckoutScreen
 
         $suffix = $this->deposits->approvesItself($payment) ? BotText::PayInstructionsAuto : BotText::PayInstructionsSuffix;
 
-        $this->showCard($ctx, BotTexts::paragraphs($instructions, $this->texts->part($suffix)), $keyboard);
+        $this->showCard($ctx, BotTexts::paragraphs($instructions, $this->texts->part($suffix), $this->deadlineLine($payment->order)), $keyboard);
+    }
+
+    /**
+     * Until when the order may still be paid (OrderDeadline, «⏳ مهلت پرداخت: تا ساعت ۱۴:۳۰»), while its expiry is within a
+     * day (PayDeadline::soon()); empty otherwise.
+     */
+    private function deadlineLine(Order $order): Html|string
+    {
+        $until = $this->deadline->soon($order);
+
+        return $until === null ? '' : $this->texts->part(BotText::OrderDeadline, ['until' => PayDeadline::words($until)]);
+    }
+
+    /** The customer is on the picked method's block list (CheckoutMethodBlocked): said in a popup on the button tapped. */
+    private function blocked(Context $ctx): void
+    {
+        $ctx->answer($this->texts->get(BotText::CheckoutMethodBlocked), alert: true);
     }
 
     /**

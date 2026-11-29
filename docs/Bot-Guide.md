@@ -37,7 +37,7 @@ keeps on.
 | «♻️ تمدید سرویس» | The services that may be renewed — running or ended, on a plan still there, or without a plan (added by their link, or built) to pick what to renew them on —, five a page; each opens its renewal ([renewing](#renewing)) |
 | «💰 کیف پول + شارژ» | The balance («… تومان بدهی» for a debt; an agent's credit), the loyalty tier while the shop has tiers, the latest five lines, «➕ افزایش موجودی» ([the wallet](#the-wallet)) and, while the shop offers it, «💸 انتقال موجودی» on its left ([sending money](#sending-money-to-another-customer)) |
 | «👥 زیرمجموعه‌گیری» | The invite link (a tap copies it), the terms (the start gift and the plan reward while they are on), what it brought, «📤 ارسال لینک برای دوستان» — while the program runs ([Referrals](Referrals.md)) |
-| «📚 آموزش» | A short guide to connecting — the shop's, which you may reword |
+| «📚 آموزش» | The shop's intro to connecting, with a button for each device («🤖 اندروید», «🍏 آیفون و آیپد»…), two a row; a device lists its apps (⭐ before the one the shop suggests), and an app sends its pictures and videos («⏳ در حال فرستادن آموزش…» meanwhile; a second tap sends nothing twice), then its steps with its install links as buttons and «⬅️ بازگشت» to the device. With no device set up, the intro alone ([Tutorials](Tutorials.md#what-customers-see)) |
 | «☎️ پشتیبانی» | Your contact, and the tickets ([support](#support)) |
 | «🤝 نمایندگی» | The main bot only, while the program runs: the agency's terms and «📝 درخواست نمایندگی»; an agent's account — with their agency's end, this month's traffic bought against their monthly minimum, and why their bot sells nothing when it does not —, and «🔄 درخواست تمدید نمایندگی» while their agency has an end (one waiting says «⏳ درخواست تمدید نمایندگی شما در حال بررسی است.» in its place; a press that files nothing says why in a popup) ([Agency](Agency.md#renewing-an-agency)) |
 | «🎁 کد هدیه» | While gift codes are on: a code typed is redeemed — Toman into the wallet, or a plan's service ([Gift codes](Gift-Codes-And-Lucky-Wheel.md#how-a-customer-uses-a-code)) |
@@ -99,10 +99,17 @@ step says what it takes, and waits for another.
      رسید» — and one of a payment shown a card asks for its receipt here, whatever the shop does now.
    - **An online gateway** — see [paying online](#paying-online).
 
-An order left unpaid expires after 48 hours of nothing, by default ([the task schedule](Running-In-Production.md#the-task-schedule))
-— except one whose receipt is with support, whose card payment went to support's private chat, whose online page still
-takes money, whose online payment has money in at its gateway, not settled yet, or whose online payment is held for
-support and still waits.
+An order left unpaid expires after 48 hours of nothing, by default — «مهلت سفارش پرداخت‌نشده», in minutes
+([the task schedule](Running-In-Production.md#the-task-schedule)) —, except one whose receipt is with support, whose
+card payment went to support's private chat, whose card payment a bank deposit was held for (its customer blocked),
+whose online page still takes money or is still asked about once it closed, whose online payment has money in at its
+gateway, not settled yet, or whose online payment is held for support and still waits.
+
+A method support put the customer on the block list of is not on their checkout; one tapped anyway — a button of a
+checkout drawn before — is answered with a popup, «⛔️ این روش پرداخت برای شما فعال نیست؛ روش دیگری انتخاب کنید یا به
+پشتیبانی پیام دهید.» (the text «روش پرداخت برای مشتری بسته است»), and the checkout comes again without it. A method
+asking an older account than theirs, or switched off, is not there either — unless they are on its allow list
+([Payment methods](Payment-Methods.md#who-may-use-a-method)).
 
 ### Paying by card
 
@@ -111,7 +118,8 @@ named one, the amount to transfer, and your words. The card is one of the method
 that one for this payment ([Payment methods](Payment-Methods.md#its-cards-and-their-rotation)). The amount to transfer
 is in Rial, ten to the Toman, as Iran's banks count — `1200000` for a price of 120,000 Toman —, in Latin digits without
 separators, as a banking app takes it. Under the message, «📋 کپی شماره کارت» and «📋 کپی مبلغ (ریال)» copy the two
-numbers; a tap on either number in the text copies it too.
+numbers; a tap on either number in the text copies it too. While the order would expire within a day, the message ends
+with «⏳ مهلت پرداخت: تا ساعت ۱۴:۳۰» — «فردا ساعت …» for tomorrow —, on the shop's clock (the text «مهلت پرداخت سفارش»).
 
 By default the message is protected — it cannot be forwarded, saved or screenshotted — and comes as a message of its own
 in place of the checkout, which is deleted (one older than Telegram's 48 hours for deleting loses its buttons instead)
@@ -128,6 +136,13 @@ The bot says the receipt is with support — «حداکثر تا … دقیقه 
 the verdict comes later as a reply to it ([Orders and payments](Orders-And-Payments.md#receipts)). While a receipt of
 theirs waits for review, another receipt or another card payment is refused with «⏳ رسید سفارش #… هنوز در حال بررسی
 پشتیبانی است» — the wallet still pays.
+
+Two receipts are not taken, the chat back at the menu:
+
+- one for an order that expired meanwhile: «⌛ مهلت پرداخت این فاکتور (سفارش #…) تمام شده بود؛ اگر واریز کرده‌اید، رسید
+  را در «پشتیبانی» بفرستید تا بررسی شود.» (the text «رسید پس از پایان مهلت پرداخت»);
+- one from a customer support put on the method's block list: «⛔️ رسید سفارش #… پذیرفته نمی‌شود. لطفا برای پیگیری به
+  پشتیبانی پیام دهید.» (the text «رسید از مشتری مسدود»), the payment left for support to decide.
 
 ### Paying online
 
@@ -178,7 +193,9 @@ nothing came yet:
 A gateway that will not open a page says «پرداخت انجام نشد: درگاه پرداخت الان در دسترس نیست…» with «بازگشت»; nothing is
 paid, and its own reason is in the shop's log. An order whose payment is held for support is paid no other way while
 that payment waits: paying it again, by any way, says the same «پرداخت شما برای بررسی به پشتیبانی رسید؛ …», with
-«💬 پیام به پشتیبانی» and «بازگشت», and nothing is paid. Once support cancels that payment, it holds nothing more.
+«💬 پیام به پشتیبانی» and «بازگشت», and nothing is paid. Once support cancels that payment, it holds nothing more. A
+payment held once its order had closed (expired, or paid another way) tells the customer by itself: «🎧 پرداخت شما برای
+سفارش #… پس از بسته شدن آن سفارش به فروشگاه رسید و پشتیبانی در حال بررسی آن است؛ …», with «💬 پیام به پشتیبانی».
 
 ### An agent's bot whose selling is suspended
 
@@ -477,7 +494,7 @@ transfers an hour.
 | An online payment that came in after its order had closed (paid another way, cancelled, expired) | «💳 پرداخت شما برای سفارش #… پس از بسته شدن آن سفارش رسید؛ …»: its money went to their wallet, with the balance now |
 | A receipt rejected, an order cancelled, a payment refunded | A word, with your note, as a reply to their receipt |
 | A payment reminder from the panel | A nudge, with «📎 ارسال رسید» and «🔄 پرداخت دوباره» |
-| A service switched off or on, deleted (while running), moved, given days or traffic | A word — a moved one with its new link |
+| A service switched off or on, deleted (while running, or with money back to the wallet), moved, given days or traffic | A word — a moved one with its new link, a delete with the amount that went back |
 | A service handed to them, by its previous customer or support — or handed on by support | A word — theirs now with «📊 مشاهده سرویس» |
 | Money another customer sent to their wallet («انتقال موجودی») | A word, with the balance now (the sender's own notice is kept on the website, in Telegram only when they sent it from there) |
 | A service near its end or its traffic's end (when the shop turned reminders on) | A reminder, «📊 مشاهده سرویس» |

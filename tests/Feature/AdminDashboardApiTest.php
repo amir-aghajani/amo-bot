@@ -120,14 +120,17 @@ final class AdminDashboardApiTest extends HttpTestCase
     {
         $customer = $this->customer();
         $online = $this->cubePayMethod();
-        foreach ([PaymentStatus::Pending, PaymentStatus::Failed, PaymentStatus::Cancelled] as $status) {
+        foreach ([PaymentStatus::Pending, PaymentStatus::Failed] as $status) {
             $this->cardPayment($this->topUpOrder($customer, '50000.00'), $online, ['status' => $status, 'invoice' => ['held' => 'paid short']]);
         }
+        $this->cardPayment($this->topUpOrder($customer, '50000.00'), $online, ['status' => PaymentStatus::Cancelled, 'reviewer' => 'root', 'invoice' => ['held' => 'paid short']]);
+        // Held after its order was dropped unpaid: nobody's word on it yet.
+        $this->cardPayment($this->topUpOrder($customer, '50000.00', ['status' => OrderStatus::Cancelled]), $online, ['status' => PaymentStatus::Cancelled, 'link' => 'https://pay.example/x', 'invoice' => ['held' => 'paid short']]);
         $this->cardPayment($this->topUpOrder($customer, '50000.00'), $online);
 
         $attention = $this->decode($this->get('/api/admin/dashboard'))['attention'];
 
-        self::assertSame(2, $attention['held_payments'], "pending, or failed with its page; one support cancelled holds nothing, one not held is the customer's to pay");
+        self::assertSame(3, $attention['held_payments'], "pending, failed with its page, or held once its order closed with nobody's word on it; one support cancelled holds nothing, one not held is the customer's to pay");
     }
 
     public function testRevenueIsMoneyThatCameInNeverWalletSpending(): void

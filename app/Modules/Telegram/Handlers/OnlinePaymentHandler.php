@@ -64,8 +64,9 @@ final class OnlinePaymentHandler implements Handler
 
             return;
         }
-        // Left to support: its gateway is never asked again, and the customer must not pay the order again meanwhile.
-        if (OnlinePayments::awaitsSupport($payment)) {
+        // Left to support — its order waiting, or closed since with money perhaps the customer's: its gateway is never asked
+        // again, and the customer must not pay again meanwhile.
+        if (OnlinePayments::awaitsDecision($payment)) {
             $ctx->answer($this->texts->get(BotText::PayOnlineHeld), alert: true);
 
             return;

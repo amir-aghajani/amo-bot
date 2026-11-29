@@ -2,6 +2,7 @@ import { isGroup, type NavItem, type NavSection, type PanelNav } from '@/compone
 import { pageOf } from '@/lib/config'
 import { KEYWORDS } from '@/lib/settings-search/keywords'
 import { normalize } from '@/lib/settings-search/normalize'
+import { SERVER_SETTINGS } from '@/lib/settings-search/server-settings'
 import { GENERATED_SETTINGS } from '@/lib/settings-search/settings.generated'
 import type { SettingEntry } from '@/lib/settings-search/types'
 
@@ -15,6 +16,17 @@ import type { SettingEntry } from '@/lib/settings-search/types'
 interface Place {
   title: string
   trail: string[]
+}
+
+/** A single setting as a section has it: the generated index's (settings.generated), or a server-drawn section's (server-settings). */
+interface Setting {
+  key: string
+  title: string
+  anchor?: string
+  hint?: string
+  card?: string
+  part?: string
+  fold?: string
 }
 
 /** An entry with its keywords (keywords.ts, and the page header's own title for a section) and its section's for a setting. */
@@ -63,9 +75,10 @@ export function buildIndex(nav: PanelNav): SettingEntry[] {
     addSettings(item.to, { title: item.title, trail }, entry.keywords ?? [])
   }
 
-  /** The single settings of a section (or of a page with a settings card), under it. */
+  /** The single settings of a section (or of a page with a settings card), under it — a server-drawn section's too. */
   const addSettings = (path: string, place: Place, sectionKeywords: readonly string[]) => {
-    for (const setting of GENERATED_SETTINGS[path]?.settings ?? []) {
+    const settings: Setting[] = [...(GENERATED_SETTINGS[path]?.settings ?? []), ...(SERVER_SETTINGS[path] ?? [])]
+    for (const setting of settings) {
       // The card that is the section itself (its title the section's) is the section's entry already.
       if (!setting.card && same(setting.title, place.title)) continue
       const trail = [...place.trail, place.title]

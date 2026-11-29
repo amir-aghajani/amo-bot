@@ -311,6 +311,8 @@ final class ShopReports
             ...($by === null ? [] : [$this->bySupport($by, 'استعلام توسط پشتیبانی')]),
             // Its order, still open, waits for support (Payments\Services\Checkout, PaymentService::expire()).
             ...(OnlinePayments::awaitsSupport($payment) ? ['تا پشتیبانی آن را در پنل درگاه بررسی نکند، سفارشش پرداخت دیگری نمی‌گیرد و خودکار لغو نمی‌شود؛ در صفحه «پرداخت‌ها» پنل می‌شود آن را لغو کرد.'] : []),
+            // Held once its order had closed (dropped unpaid, or paid another way): the money may be the customer's.
+            ...(!OnlinePayments::awaitsSupport($payment) && OnlinePayments::awaitsDecision($payment) ? [sprintf("سفارش \u{200E}#%d پیش‌تر بسته شده بود (مهلت پرداختش تمام شده یا با روش دیگری پرداخت شده)، ولی درگاه برای این پرداخت از پولی خبر داده است؛ مشتری اگر پیگیری کند می‌شنود که پرداختش به بررسی پشتیبانی رسیده است. آن را در پنل درگاه بررسی کنید، حق مشتری را دستی بدهید (کیف پول یا سفارش دستی) و در صفحه «پرداخت‌ها» پنل «لغو پرداخت» را بزنید تا از فهرست «نگه داشته شده» بیرون برود.", $payment->order_id)] : []),
         ]), 'keyboard' => self::managing($payment->order->user)]);
     }
 
@@ -481,10 +483,13 @@ final class ShopReports
 
     /**
      * Support deleted a service (SubscriptionActions::delete()), or a refund of its purchase took it back (`$refunded`):
-     * whose, which client and where, what it still had, who of support (bySupport()) and their note — and a client left
-     * on its panel (`$leftOnPanel`), for support to remove there.
+     * whose, which client and where, what it still had, what support gave back to the customer's wallet with it
+     * (`$givenBack`, RefundQuotes), who of support (bySupport()) and their note — and a client left on its panel
+     * (`$leftOnPanel`), for support to remove there.
+     *
+     * @param numeric-string|null $givenBack
      */
-    public function serviceDeleted(Subscription $subscription, Actor $by, ?string $note, ?Order $refunded, bool $leftOnPanel): void
+    public function serviceDeleted(Subscription $subscription, Actor $by, ?string $note, ?Order $refunded, bool $leftOnPanel, ?string $givenBack = null): void
     {
         $this->report($subscription->shop(), Topic::Deletions, fn(): array => ['text' => implode("\n", [
             sprintf("🗑 <b>%s</b> · اشتراک \u{200E}#%d", $refunded === null ? 'سرویس حذف شد' : 'سرویس خرید برگشتی حذف شد', $subscription->id),
@@ -494,6 +499,7 @@ final class ShopReports
             self::leftover($subscription),
             // Before its money goes back (Payments\Services\PaymentActions::refund()): «for», not «refunded».
             ...($refunded === null ? [] : [sprintf("💸 برای برگشت مبلغ سفارش \u{200E}#%d", $refunded->id)]),
+            ...($givenBack !== null && Money::isPositive($givenBack) ? ['💰 بازگشت به کیف پول مشتری: ' . Money::format($givenBack)] : []),
             $this->bySupport($by->reviewer),
             ...self::note(self::SUPPORT_NOTE, $note),
             ...($leftOnPanel ? ['⚠️ کلاینتش روی پنل سرور ماند؛ آن را از خود پنل حذف کنید.'] : []),

@@ -5,18 +5,27 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Reports\Customers;
 
 use App\Core\Exceptions\DomainRuleException;
+use App\Core\Exceptions\ValidationException;
 use App\Modules\Auth\Actor;
+use App\Modules\Auth\StaffGrant;
+use App\Modules\Subscriptions\DTO\RefundQuote;
+use App\Modules\Subscriptions\Enums\RefundReason;
 use App\Modules\Subscriptions\Enums\SubscriptionAction;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\RefundQuotes;
 use App\Modules\Subscriptions\Services\SubscriptionActions;
+use App\Modules\Telegram\Admin\Sections\Sales\SubscriptionRefund;
 use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Update\GroupHandler;
 use App\Modules\Telegram\Update\Update;
 use App\Modules\Users\Models\User;
+use App\Support\Input;
+use App\Support\Money;
 use App\Support\Persian;
 use App\Support\Traffic;
+use App\Support\Unit;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Carbon;
 
@@ -28,7 +37,11 @@ use Illuminate\Support\Carbon;
  * A service's view says all of it — client and the customer's own name for it, plan, location, state, traffic, end,
  * devices, link — with what its state allows (SubscriptionActions::allowed()): «🔄 همگام‌سازی», «➕ زمان و حجم» (a preset,
  * asked again first, or an amount typed in reply to the bot's question), «⏸ غیرفعال» (asked first) or «▶️ فعال», «🗑 حذف»
- * (asked first). What gives is done once: a preset's «✔️ بله» carries a nonce drawn with it (CustomerCards::once()), a
+ * (asked first — with money paid for what the service still has, what would go back to the customer's wallet
+ * (RefundQuotes, its breakdown: why it is nothing, when the usage was last read) and the choice: that amount, none, or
+ * another typed in reply within what was paid, asked again on the card — the amount carrying the fingerprint of the quote
+ * it was chosen from, so one chosen of a quote that counts other orders since is refused and the choice shown afresh;
+ * none for a service that ended). What gives is done once: a preset's «✔️ بله» carries a nonce drawn with it (CustomerCards::once()), a
  * typed amount answers its question once (CustomerCards::reply()) — pressed or answered again, by anyone, nothing more is
  * given (in an agent's shop, nothing more is drawn from their pool). Every change goes through SubscriptionActions under
  * the presser's name (Actor::groupAdmin()), by its rules; a refusal is a popup and the view as the service now stands.
@@ -58,9 +71,15 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
     private const DISABLE = 'd';
     private const DISABLE_SET = 'ds';
     private const ENABLE = 'e';
-    /** The delete asked, then made. */
+    /**
+     * The delete asked, then made — with nothing given back (`rs`), or with an amount to the customer's wallet and the
+     * fingerprint of the quote it was chosen from (`rg:<subscription id>:<amount>:<fingerprint>`: a quote changed since is
+     * refused); the question for an amount typed (`rt`, asked with that fingerprint).
+     */
     private const DELETE = 'r';
     private const DELETE_SET = 'rs';
+    private const DELETE_REFUND = 'rg';
+    private const DELETE_TYPED = 'rt';
 
     /** «➕ زمان و حجم»'s presets: label, days, gigabytes. */
     private const PRESETS = [['➕ ۷ روز', 7, 0], ['➕ ۳۰ روز', 30, 0], ['➕ ۱۰ گیگ', 0, 10], ['➕ ۵۰ گیگ', 0, 50]];
@@ -83,12 +102,24 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
     private const DISABLED = '⏸ غیرفعال شد.';
     private const ENABLED = '▶️ فعال شد.';
     private const DELETED = '🗑 سرویس %s حذف شد.';
+    private const DELETED_REFUND = '🗑 سرویس %s حذف شد و %s به کیف پول مشتری برگشت.';
 
     private const HOW_MUCH = '➕ <b>چه مقدار به آن اضافه شود؟</b> مشتری خبردار می‌شود.';
     private const ASK_EXTEND = '❓ <b>%s به سرویس <code>%s</code> اضافه شود؟</b> مشتری خبردار می‌شود.';
     private const ASK_DISABLE = '❓ <b>سرویس <code>%s</code> غیرفعال شود؟</b> کلاینتش روی پنل خاموش می‌شود و مشتری خبردار می‌شود.';
     private const ASK_DELETE = '❓ <b>سرویس <code>%s</code> حذف شود؟</b> کلاینتش از پنل سرور هم پاک می‌شود و این کار برگشت ندارد.';
     private const CUSTOMER_TOLD = ' مشتری خبردار می‌شود.';
+    private const ASK_REFUND = ' چه مقدار به کیف پول مشتری برگردد؟ مبلغ همان لحظه حذف به کیف پولش می‌رود.';
+    /** Of a service not running, the delete is told only with money going back (SubscriptionActions::delete()). */
+    private const TOLD_IF_REFUND = ' اگر مبلغی برگردد مشتری خبردار می‌شود؛ بدون بازگشت وجه به او چیزی گفته نمی‌شود.';
+    private const ASK_DELETE_REFUND = '❓ <b>سرویس <code>%s</code> حذف شود و %s به کیف پول مشتری برگردد؟</b> کلاینتش از پنل سرور هم پاک می‌شود و این کار برگشت ندارد. مشتری خبردار می‌شود.';
+    /** Nothing goes back, and why (the quote's reason, or nothing paid). */
+    private const NOTHING_BACK = '💰 %s؛ چیزی به کیف پول مشتری برنمی‌گردد.';
+    private const NO_REFUNDS = '💰 بازگشت وجه با این حساب ممکن نیست؛ سرویس بدون بازگشت وجه حذف می‌شود.';
+
+    private const TYPE_REFUND = 'چند تومان از پرداخت سرویس %s به کیف پول مشتری برگردد؟ عددی از ۰ تا %s بنویسید؛ ۰ یعنی بدون بازگشت وجه. بعد، حذف روی کارت یک بار دیگر پرسیده می‌شود.';
+    private const REFUND_PLACEHOLDER = '50000';
+    private const REFUND_SET = '✏️ مبلغ ثبت شد؛ برای حذف، «✔️ بله» را روی کارت بزنید.';
 
     private const TYPE_AMOUNT = 'چند روز و چند گیگ به سرویس %s اضافه شود؟ اول روز و بعد گیگ را با یک فاصله بنویسید؛ مثلا «30 10»، یا «30 0» فقط برای روز.';
     private const TYPE_PLACEHOLDER = '30 10';
@@ -97,6 +128,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
     public function __construct(
         private readonly CustomerCards $cards,
         private readonly SubscriptionActions $actions,
+        private readonly RefundQuotes $quotes,
     ) {}
 
     public function handle(Update $update): void
@@ -135,7 +167,9 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
                 self::DISABLE_SET => $this->disable($press, $service),
                 self::ENABLE => $this->enable($press, $service),
                 self::DELETE => $this->askDelete($press, $service),
-                self::DELETE_SET => $this->delete($press, $service),
+                self::DELETE_SET => $this->delete($press, $service, 0),
+                self::DELETE_REFUND => $this->delete($press, $service, (int) $press->int(1), $press->args[2] ?? null),
+                self::DELETE_TYPED => $this->askRefund($press, $service),
                 default => $this->showService($press, $service),
             };
         } catch (DomainRuleException $e) {
@@ -149,19 +183,25 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
 
     /**
      * «✍️ مقدار دلخواه» answered: «30 10» — days, then gigabytes, in any digits — given to the service, the card back on
-     * its view; anything else asked again. A refusal is CustomerCards::reply()'s to word (the question kept).
+     * its view; «✏️ مبلغ دیگر» answered: the amount to give back with the delete (refunded()). Anything else asked
+     * again. A refusal is CustomerCards::reply()'s to word (the question kept).
      *
      * @throws DomainRuleException
      */
     public function answered(CardReply $reply): void
     {
-        $service = $reply->kind === self::EXTEND_TYPED ? self::serviceOf($reply->user, (int) $reply->int(0)) : null;
+        $service = in_array($reply->kind, [self::EXTEND_TYPED, self::DELETE_TYPED], true) ? self::serviceOf($reply->user, (int) $reply->int(0)) : null;
         if ($service === null) {
             $this->closeOnList($reply);
 
             return;
         }
         CustomerCards::mayChange($reply->user, $reply->admin);
+        if ($reply->kind === self::DELETE_TYPED) {
+            $this->refunded($reply, $service);
+
+            return;
+        }
         $amounts = self::amounts($reply->text);
         if ($amounts === null) {
             $this->cards->retry($reply, self::TYPE_HOW);
@@ -189,7 +229,9 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
 
         return match ($press->action) {
             self::OPEN => count($press->args) <= 1 && $numbers === count($press->args),
-            self::VIEW, self::SYNC, self::EXTEND, self::EXTEND_TYPED, self::DISABLE, self::DISABLE_SET, self::ENABLE, self::DELETE, self::DELETE_SET => count($press->args) === 1 && $numbers === 1,
+            self::VIEW, self::SYNC, self::EXTEND, self::EXTEND_TYPED, self::DISABLE, self::DISABLE_SET, self::ENABLE, self::DELETE, self::DELETE_SET, self::DELETE_TYPED => count($press->args) === 1 && $numbers === 1,
+            // One carrying no fingerprint is refused by the delete's own rule (`refund_fingerprint`), as a forged one.
+            self::DELETE_REFUND => $press->int(0) !== null && $press->int(1) !== null && (count($press->args) === 2 || (count($press->args) === 3 && preg_match(RefundQuotes::FINGERPRINT, $press->args[2]) === 1)),
             self::EXTEND_ASK => count($press->args) === 3 && $numbers === 3,
             self::EXTEND_SET => count($press->args) === 4 && $press->int(0) !== null && $press->int(1) !== null && $press->int(2) !== null
                 && preg_match('/^[0-9a-z]{4,12}$/', $press->args[3]) === 1,
@@ -508,11 +550,16 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
     }
 
     /**
-     * «🗑 حذف» asked again: its client goes off its panel too, for good.
+     * «🗑 حذف» asked again: its client goes off its panel too, for good. With money paid for what the service still has
+     * (RefundQuotes, as the panel's delete reads it) — and the admin may give money back —, what would go back to the
+     * customer's wallet and the choice: «🗑 حذف و بازگشت … به کیف پول» (the amount worked out, when it is any), «🗑 حذف
+     * بدون بازگشت وجه», «✏️ مبلغ دیگر» (typed in reply) — each amount carrying this quote's fingerprint —;
+     * else (nothing paid, a service that ended, no grant) «✔️ بله», a line saying why nothing goes back. `$word` answers
+     * the press (a refused amount: why).
      *
      * @throws DomainRuleException
      */
-    private function askDelete(CardPress $press, Subscription $service): void
+    private function askDelete(CardPress $press, Subscription $service, ?string $word = null, bool $alert = false): void
     {
         CustomerCards::mayChange($press->user, $press->admin);
         if (!$this->offered($service, SubscriptionAction::Delete)) {
@@ -521,31 +568,170 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
             return;
         }
 
-        $question = sprintf(self::ASK_DELETE, self::name($service->remote_name)) . ($service->isActive() ? self::CUSTOMER_TOLD : '');
-        $this->confirm($press, $service, $question, self::VIEW, CustomerCards::data(self::PREFIX, self::DELETE_SET, $press->user->id, $service->id), 'danger');
+        $question = sprintf(self::ASK_DELETE, self::name($service->remote_name));
+        $refunds = Actor::groupAdmin($press->admin)->holds(StaffGrant::Refunds);
+        $quote = $refunds ? $this->quotes->quote($service) : null;
+        if ($quote === null || !self::refundable($quote)) {
+            $why = $quote === null ? self::NO_REFUNDS : self::nothingBack($quote);
+            $this->confirm($press, $service, $question . ($service->isActive() ? self::CUSTOMER_TOLD : '') . "\n" . $why, self::VIEW, CustomerCards::data(self::PREFIX, self::DELETE_SET, $press->user->id, $service->id), 'danger', $word, $alert);
+
+            return;
+        }
+
+        $user = $press->user;
+        $amount = self::whole($quote->amount);
+        $rows = InlineKeyboard::make()
+            ->row(...($amount > 0 ? [CustomerCards::button('🗑 حذف و بازگشت ' . Money::format($amount) . ' به کیف پول', CustomerCards::data(self::PREFIX, self::DELETE_REFUND, $user->id, $service->id, $amount, $quote->fingerprint), 'danger')] : []))
+            ->row(CustomerCards::button('🗑 حذف بدون بازگشت وجه', CustomerCards::data(self::PREFIX, self::DELETE_SET, $user->id, $service->id), 'danger'))
+            ->row(CustomerCards::button('✏️ مبلغ دیگر', CustomerCards::data(self::PREFIX, self::DELETE_TYPED, $user->id, $service->id)))
+            ->row(CustomerCards::button('⬅️ انصراف', CustomerCards::data(self::PREFIX, self::VIEW, $user->id, $service->id)))
+            ->build()['inline_keyboard'];
+        $this->cards->show($press, self::text($user, $service) . "\n\n" . self::breakdown($quote) . "\n\n" . $question . self::ASK_REFUND . ($service->isActive() ? self::CUSTOMER_TOLD : self::TOLD_IF_REFUND), $rows, $word, $alert);
+    }
+
+    /** Whether a refund may go with the delete by `$quote`: something paid, of a service not over. */
+    private static function refundable(RefundQuote $quote): bool
+    {
+        return $quote->hasPaid() && !$quote->ended();
+    }
+
+    /** Why nothing goes back by `$quote`, a line: its reason, or nothing paid. */
+    private static function nothingBack(RefundQuote $quote): string
+    {
+        return sprintf(self::NOTHING_BACK, ($quote->reason ?? RefundReason::NothingPaid)->label());
     }
 
     /**
-     * «✔️ بله» on the delete: the client off its panel and the service gone; the card back on the list.
+     * What a delete would give back, a line each: what was paid for the current period, the traffic and time left —
+     * each not counted when unlimited —, the share that goes back by the shop's rule and the fee, each counted order's
+     * part of it (its share left and worth, SubscriptionRefund::ORDERS_SHOWN of them, and what the share is), the amount
+     * — and why it is nothing —, and when the usage it is worked out from was last read from the panel.
+     */
+    private static function breakdown(RefundQuote $quote): string
+    {
+        $share = static fn(?float $left, string $none): string => $left === null ? $none : Persian::number(round($left * 100)) . '٪';
+        $amount = self::whole($quote->amount);
+        $lines = $quote->lines();
+        $orders = array_map(static fn(array $line): string => "▫️ \u{200E}#" . $line['order']->id . ' ' . htmlspecialchars(SubscriptionRefund::orderWorth($line['order']->type->value, $line['amount'], $line['left'], $line['worth'])), array_slice($lines, 0, SubscriptionRefund::ORDERS_SHOWN));
+        $more = SubscriptionRefund::moreOrders(array_column($lines, 'worth'));
+
+        return implode("\n", [
+            '💰 <b>بازگشت وجه</b>',
+            '💳 پرداخت دوره فعلی: ' . Money::format($quote->paid),
+            '📶 حجم پرداختی باقی‌مانده: ' . $share($quote->trafficLeft, 'نامحدود؛ حساب نمی‌شود') . ' · ⏳ زمان پرداختی باقی‌مانده: ' . $share($quote->timeLeft, 'بدون پایان؛ حساب نمی‌شود'),
+            '📐 ' . SubscriptionRefund::SHARE . ': ' . $share($quote->fraction, '—') . ' (' . $quote->basis->label() . ') · کارمزد: ' . ($quote->feePercent > 0 ? Persian::number($quote->feePercent) . '٪' : 'ندارد'),
+            ...$orders,
+            ...($more === null ? [] : ['▫️ ' . $more]),
+            ...($lines === [] ? [] : ['ℹ️ ' . SubscriptionRefund::EACH_ORDER]),
+            '↩️ مبلغ محاسبه‌شده: <b>' . Money::format($amount) . '</b>' . ($amount === 0 && $quote->reason !== null ? ' · ' . $quote->reason->label() : ''),
+            '🕘 آخرین خواندن مصرف: ' . ($quote->syncedAt === null ? 'هنوز از پنل خوانده نشده؛ با «🔄 همگام‌سازی» دقیق می‌شود' : Persian::date($quote->syncedAt, withTime: true)),
+        ]);
+    }
+
+    /**
+     * «✏️ مبلغ دیگر»: the bot's question under the card — what was paid said, read now, the quote's fingerprint carried with
+     * the question —;
+     * the admin's reply comes back to answered(). Nothing to give back now (nothing paid, the service over): the delete
+     * asked as it now stands.
+     *
+     * @throws DomainRuleException
+     */
+    private function askRefund(CardPress $press, Subscription $service): void
+    {
+        CustomerCards::mayChange($press->user, $press->admin);
+        if (!$this->offered($service, SubscriptionAction::Delete)) {
+            $this->showService($press, $service, self::STALE, alert: true);
+
+            return;
+        }
+        $quote = $this->quotes->quote($service);
+        if (!self::refundable($quote)) {
+            $this->askDelete($press, $service, self::nothingBack($quote), alert: true);
+
+            return;
+        }
+
+        $this->cards->ask($press, self::PREFIX, self::DELETE_TYPED, [$service->id, $quote->fingerprint], sprintf(self::TYPE_REFUND, $service->remote_name, Money::format(self::whole($quote->paid))), self::REFUND_PLACEHOLDER);
+    }
+
+    /**
+     * «✏️ مبلغ دیگر» answered: whole Toman in any digits — «۵۰ هزار تومان» too —, within what was paid (read now); the card
+     * then asks the delete again with that amount and the fingerprint of the quote the question was asked from (the one
+     * read now for a question that carried none: a quote changed meanwhile is refused at the delete) — «✔️ بله» deletes,
+     * nothing given back for 0. Anything else asked again.
+     */
+    private function refunded(CardReply $reply, Subscription $service): void
+    {
+        $amount = CustomerCards::number($reply->text) ?? Input::amountOf($reply->text, Unit::Toman);
+        if ($amount === null) {
+            $this->cards->retry($reply, SubscriptionRefund::HOW);
+
+            return;
+        }
+        $quote = $this->quotes->quote($service);
+        $seen = isset($reply->args[1]) && preg_match(RefundQuotes::FINGERPRINT, $reply->args[1]) === 1 ? $reply->args[1] : $quote->fingerprint;
+        $paid = self::refundable($quote) ? self::whole($quote->paid) : 0;
+        if ($amount > $paid) {
+            $this->cards->retry($reply, $paid > 0 ? sprintf(SubscriptionRefund::ABOVE, Money::format($paid)) : sprintf(self::NOTHING_BACK, RefundReason::NothingPaid->label()));
+
+            return;
+        }
+
+        $user = $reply->user;
+        $name = self::name($service->remote_name);
+        [$question, $yes] = $amount > 0
+            ? [sprintf(self::ASK_DELETE_REFUND, $name, Money::format($amount)), CustomerCards::data(self::PREFIX, self::DELETE_REFUND, $user->id, $service->id, $amount, $seen)]
+            : [sprintf(self::ASK_DELETE, $name) . ($service->isActive() ? self::CUSTOMER_TOLD : ''), CustomerCards::data(self::PREFIX, self::DELETE_SET, $user->id, $service->id)];
+        $rows = InlineKeyboard::make()->row(
+            CustomerCards::button('⬅️ انصراف', CustomerCards::data(self::PREFIX, self::VIEW, $user->id, $service->id)),
+            CustomerCards::button('✔️ بله', $yes, 'danger'),
+        )->build()['inline_keyboard'];
+        $this->cards->done($reply, self::REFUND_SET, self::text($user, $service) . "\n\n" . $question, $rows);
+    }
+
+    /**
+     * The delete made: the client off its panel and the service gone — `$refund` (whole Toman) given back to the
+     * customer's wallet with it, `$stamp` the fingerprint of the quote it was chosen from (SubscriptionActions::delete()
+     * works it out again and refuses an amount chosen of other orders) —; the card back on the list. A refused amount (the
+     * quote changed since, the service over, a forged one) shows the delete afresh, why in a popup.
      *
      * @throws DomainRuleException|ModelNotFoundException
      */
-    private function delete(CardPress $press, Subscription $service): void
+    private function delete(CardPress $press, Subscription $service, int $refund, ?string $stamp = null): void
     {
         CustomerCards::mayChange($press->user, $press->admin);
-        $this->actions->delete($service, Actor::groupAdmin($press->admin), null, false);
-        $this->refresh($press, $service->id, sprintf(self::DELETED, $service->remote_name));
+        try {
+            $this->actions->delete($service, Actor::groupAdmin($press->admin), null, false, giveBack: $refund > 0 ? (string) $refund : null, fingerprint: $refund > 0 ? $stamp : null);
+        } catch (ValidationException $e) {
+            $now = self::serviceOf($press->user, $service->id);
+            if ($refund <= 0 || $now === null || array_intersect_key($e->errors(), ['refund_amount' => true, 'refund_fingerprint' => true]) === []) {
+                throw $e;
+            }
+            $this->askDelete($press, $now, CustomerCards::words($e), alert: true);
+
+            return;
+        }
+        $this->refresh($press, $service->id, $refund > 0 ? sprintf(self::DELETED_REFUND, $service->remote_name, Money::format($refund)) : sprintf(self::DELETED, $service->remote_name));
     }
 
-    /** A change asked again: the service's words with `$question`, «⬅️ انصراف» (to `$cancel`) and «✔️ بله» on the right. */
-    private function confirm(CardPress $press, Subscription $service, string $question, string $cancel, string $yes, string $style): void
+    /** An amount in whole Toman, rounded down, as the management's delete reads it (SubscriptionRefund::toman()). */
+    private static function whole(string $amount): int
+    {
+        return SubscriptionRefund::toman($amount);
+    }
+
+    /**
+     * A change asked again: the service's words with `$question`, «⬅️ انصراف» (to `$cancel`) and «✔️ بله» on the right;
+     * the press answered with `$word`.
+     */
+    private function confirm(CardPress $press, Subscription $service, string $question, string $cancel, string $yes, string $style, ?string $word = null, bool $alert = false): void
     {
         $rows = InlineKeyboard::make()->row(
             CustomerCards::button('⬅️ انصراف', CustomerCards::data(self::PREFIX, $cancel, $press->user->id, $service->id)),
             CustomerCards::button('✔️ بله', $yes, $style),
         )->build()['inline_keyboard'];
 
-        $this->cards->show($press, self::text($press->user, $service) . "\n\n" . $question, $rows);
+        $this->cards->show($press, self::text($press->user, $service) . "\n\n" . $question, $rows, $word, $alert);
     }
 
     /** Whether the service's state allows `$action` now (a card older than the service offers what it no longer does). */

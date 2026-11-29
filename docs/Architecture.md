@@ -121,6 +121,7 @@ module implements: `Core\Scheduling\Shops` is the Bots module's `BotShops`.
 | Telegram | The bots: update dispatch, handlers, gates, texts, keyboards, broadcasts, the report group, the shop's management in the private chat |
 | Accounts, Store | Customers' sign-in on a website or the mini app, and their accounts; the Store API, its two doors, and the mini app's settings |
 | Notifications, Support, Reviews | What the shop tells a customer; support tickets; customers' reviews |
+| Tutorials | «آموزش»: each shop's devices, guides and their media — files on the host, Telegram file ids, links —, the defaults, the bot's sending of a guide and the Store API's files ([Tutorials](Tutorials.md)) |
 | Auth | The panels' sign-in, the throttle, principals and actors, the grants a shop gives its website's admins (`StaffGrant`) |
 | Admin | The panels' controllers, the dashboard and the queues |
 | Settings, Installer, Updates | The settings screens; the web installer; the one-press update |

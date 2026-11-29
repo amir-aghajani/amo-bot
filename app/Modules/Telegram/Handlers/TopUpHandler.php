@@ -9,7 +9,6 @@ use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Models\PaymentMethod;
-use App\Modules\Payments\Services\PaymentMethods;
 use App\Modules\Telegram\Context;
 use App\Modules\Telegram\Handler;
 use App\Modules\Telegram\Keyboard\Buttons;
@@ -47,7 +46,6 @@ final class TopUpHandler implements Handler
         private readonly WalletSettings $settings,
         private readonly TopUpAmounts $random,
         private readonly OrderService $orders,
-        private readonly PaymentMethods $methods,
         private readonly CheckoutScreen $screen,
         private readonly TypedAmounts $amounts,
         private readonly Buttons $buttons,
@@ -141,7 +139,7 @@ final class TopUpHandler implements Handler
      */
     private function buy(Context $ctx, int $amount, int $methodId): void
     {
-        $method = $this->methods->payable($methodId, OrderType::WalletTopUp, null, $ctx->user);
+        $method = $this->screen->method($ctx, $methodId, OrderType::WalletTopUp, $ctx->user);
         if ($method === null || !$this->orders->topUpAllowed($amount)) {
             $this->checkout($ctx, $amount);
 

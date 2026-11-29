@@ -32,7 +32,7 @@ final class ScheduleSettings implements Intervals
     public const START_HINT = 'به وقت منطقه زمانی فروشگاه. اجراها از این ساعت شمرده می‌شوند: هر روز همین ساعت یک اجرا، و بعد هر بار به اندازه فاصله اجرا — مثلا هر ۱۰ دقیقه از ۰۰:۰۳ یعنی ۰۰:۰۳، ۰۰:۱۳، ۰۰:۲۳ و… . اجرایی که کمی دیر انجام شود، زمان اجرای بعدی را جابه‌جا نمی‌کند. اگر ساعتی بگذارید که امروز گذشته و کار از آن به بعد اجرا نشده، در نوبت بعدی یک بار اجرا می‌شود. فاصله بیشتر از یک روز از روز شنبه شمرده می‌شود؛ برای کاری که هر دقیقه اجرا می‌شود، ساعت شروع اثری ندارد.';
 
     /** The times' defaults: what the shop ran with before they were settings. */
-    public const ORDER_HOURS = 48;
+    public const ORDER_MINUTES = 48 * 60;
     public const CHECK_MINUTES = 3;
     public const LATE_HOURS = 2;
     public const LATE_CHECK_MINUTES = 15;
@@ -42,12 +42,19 @@ final class ScheduleSettings implements Intervals
     public const REPORT_DAYS = 7;
     public const REPORT_WAIT_HOURS = 24;
 
+    /**
+     * Where «مهلت سفارش پرداخت‌نشده» was kept, in hours (1 to 720), before 0.11.1 kept it in minutes: its hours times 60
+     * while no minutes are kept (48 hours reads as 2880 minutes — a shop that set it then, a backup restored from then),
+     * forgotten at the next save of the schedule.
+     */
+    public const ORDER_HOURS_KEY = 'schedule.expire_orders_hours';
+
     /** What each scheduled task is called and does, by its key (Scheduler::key()), as the owner reads it. */
     public const TASKS = [
         'auto_approve_receipts' => ['تایید خودکار رسیدها', 'رسید کارت به کارتی که تا پایان مهلت بررسی روش پرداختش بررسی نشده، خودکار تایید می‌شود.'],
         'online_payments' => ['بررسی پرداخت‌های آنلاین', 'وضعیت پرداخت‌های آنلاینی که هنوز تایید نشده‌اند از درگاه پرسیده می‌شود، اگر خبر درگاه به فروشگاه نرسیده باشد.'],
         'resume_deliveries' => ['ادامه تحویل‌های نیمه‌کاره', 'سفارش پرداخت‌شده‌ای که تحویلش با قطع شدن برنامه نیمه‌کاره مانده، دوباره تحویل داده می‌شود.'],
-        'expire_orders' => ['کنار گذاشتن سفارش‌های رهاشده', 'سفارش پرداخت‌نشده‌ای که مدتی دست نخورده کنار گذاشته می‌شود؛ سفارشی که با کد تخفیف ساخته شده، با تمام شدن مهلت کد.'],
+        'expire_orders' => ['کنار گذاشتن سفارش‌های رهاشده', 'سفارش پرداخت‌نشده‌ای که مدتی دست‌نخورده مانده کنار گذاشته می‌شود؛ سفارشی که با کد تخفیف ساخته شده، با تمام شدن مهلت کد.'],
         'send_broadcasts' => ['ارسال پیام‌های همگانی', 'هر بار، دسته‌ای از گیرندگان پیام همگانی در حال ارسال آن را می‌گیرند.'],
         'auto_renew' => ['تمدید خودکار', 'سرویس‌هایی که تمدید خودکارشان روشن است و به موعدشان نزدیک شده‌اند، از کیف پول تمدید می‌شوند.'],
         'next_period' => ['شروع دوره تمدیدشده', 'وقتی دوره پرداخت‌شده سرویس تمام شود، دوره تمدیدشده بعدی روی پنل شروع می‌شود.'],
@@ -68,7 +75,7 @@ final class ScheduleSettings implements Intervals
         'send_reports' => ['ارسال گزارش‌ها', 'گزارش‌هایی که در صف مانده‌اند، با سرعتی که تلگرام می‌پذیرد، به گروه گزارش‌ها فرستاده می‌شوند.'],
     ];
 
-    private readonly Number $orderHours;
+    private readonly Number $orderMinutes;
     private readonly Number $checkMinutes;
     private readonly Number $lateHours;
     private readonly Number $lateCheckMinutes;
@@ -80,7 +87,8 @@ final class ScheduleSettings implements Intervals
 
     public function __construct(private readonly Settings $settings)
     {
-        $this->orderHours = self::number('expire_orders_hours', self::ORDER_HOURS, 'مهلت سفارش پرداخت‌نشده', 1, 30 * 24, 'ساعت', 'سفارش پرداخت‌نشده‌ای که این مدت دست نخورده کنار گذاشته می‌شود؛ سفارشی که پولش در دست پشتیبانی است، یا درگاه پولی از پرداختش دارد ولی تسویه نکرده، هیچ‌وقت.');
+        // Its name is not `expire_orders_minutes`: that is the task's interval (intervalField()).
+        $this->orderMinutes = self::number('expire_orders_after_minutes', self::ORDER_MINUTES, 'مهلت سفارش پرداخت‌نشده', 10, 30 * 24 * 60, 'دقیقه', 'سفارش پرداخت‌نشده‌ای که این مدت دست‌نخورده مانده کنار گذاشته می‌شود؛ سفارشی که پولش در دست پشتیبانی است، یا درگاه پولی از پرداختش دارد ولی تسویه نکرده، هیچ‌وقت؛ و سفارشی که صفحه پرداخت آنلاینش هنوز باز است، یا پس از بسته شدن صفحه هنوز از درگاهش پرسیده می‌شود («پرسیدن پس از بسته شدن صفحه»)، تا وقتی پرسیدن تمام شود. این بررسی هر بار که «کنار گذاشتن سفارش‌های رهاشده» اجرا می‌شود انجام می‌شود (به‌طور پیش‌فرض هر ۱۰ دقیقه)، پس سفارش تا همان اندازه دیرتر کنار گذاشته می‌شود. ۱٬۴۴۰ دقیقه یک روز است.');
         $this->checkMinutes = self::number('online_payments_check_minutes', self::CHECK_MINUTES, 'فاصله پرسیدن، صفحه پرداخت باز', 1, 60, 'دقیقه', 'تا وقتی صفحه پرداخت درگاه باز است، هر این چند دقیقه یک بار از درگاه پرسیده می‌شود.');
         $this->lateHours = self::number('online_payments_late_hours', self::LATE_HOURS, 'پرسیدن پس از بسته شدن صفحه', 0, 72, 'ساعت', 'تا این مدت پس از بسته شدن صفحه پرداخت هنوز پرسیده می‌شود؛ درگاه ممکن است پول را دیرتر بگیرد.');
         $this->lateCheckMinutes = self::number('online_payments_late_check_minutes', self::LATE_CHECK_MINUTES, 'فاصله پرسیدن، صفحه بسته', 1, 24 * 60, 'دقیقه', 'پس از بسته شدن صفحه پرداخت، هر این چند دقیقه یک بار پرسیده می‌شود.');
@@ -148,7 +156,7 @@ final class ScheduleSettings implements Intervals
     public function timingFields(string $key): array
     {
         return match ($key) {
-            'expire_orders' => [$this->orderHours],
+            'expire_orders' => [$this->orderMinutes],
             'online_payments' => [$this->checkMinutes, $this->lateHours, $this->lateCheckMinutes, $this->reviewHours],
             'prune_accounts' => [$this->noticeDays],
             'prune_tickets' => [$this->pictureDays],
@@ -157,10 +165,33 @@ final class ScheduleSettings implements Intervals
         };
     }
 
-    /** Hours an unpaid order nobody touched waits before it is dropped (ExpireOrdersTask). */
-    public function orderHours(): int
+    /** Minutes an unpaid order nobody touched waits before it is dropped (ExpireOrdersTask). */
+    public function orderMinutes(): int
     {
-        return $this->read($this->orderHours);
+        return $this->value($this->orderMinutes);
+    }
+
+    /**
+     * A field's value as the owner set it, its default while they set none — «مهلت سفارش پرداخت‌نشده» kept in hours
+     * before 0.11.1 (ORDER_HOURS_KEY) reading as its hours times 60 while no minutes are kept (48 hours as 2880 minutes).
+     * What the schedule screen shows (Admin\Services\ScheduleScreen), so a whole-form save keeps it.
+     */
+    public function value(Number $field): int
+    {
+        if ($field->key === $this->orderMinutes->key && $this->settings->get($field->key, null, Bot::MAIN) === null) {
+            $hours = Input::integerOf($this->settings->get(self::ORDER_HOURS_KEY, null, Bot::MAIN));
+            if ($hours !== null && $hours >= 1 && $hours <= 30 * 24) {
+                return $hours * 60;
+            }
+        }
+
+        return $this->read($field);
+    }
+
+    /** The schedule saved: the hours kept before 0.11.1 are its minutes now, kept or the default — they go. */
+    public function forgetOrderHours(): void
+    {
+        $this->settings->forget(self::ORDER_HOURS_KEY, Bot::MAIN);
     }
 
     /** Minutes between two asks about an online payment whose page takes money (OnlinePaymentsTask). */

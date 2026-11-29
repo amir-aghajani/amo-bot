@@ -169,8 +169,8 @@ final class Picture
         return $scale < 1.0 ? [max(1, (int) round($width * $scale)), max(1, (int) round($height * $scale))] : [$width, $height];
     }
 
-    /** EXIF Orientation (1–8) from the JPEG's first APP1 segment; 1 for none. */
-    private static function orientation(string $jpeg): int
+    /** EXIF Orientation (1–8) from the JPEG's first APP1 segment; 1 for none (read from the bytes, no exif extension). */
+    public static function orientation(string $jpeg): int
     {
         $at = 2;
         $length = strlen($jpeg);

@@ -410,7 +410,7 @@ final class ServiceTermsTest extends TestCase
         self::assertSame(['2026-09-28 12:00:00', 1], [ServiceTerms::extra($queued(1), 3, 0)->periodEndsAt?->format('Y-m-d H:i:s'), ServiceTerms::extra($queued(1), 3, 0)->nextPeriodIpLimit], 'days bought lengthen the period in use, its devices with it');
 
         $begun = $queued(1)->forceFill(['period_ends_at' => now()->subMinute()]);
-        self::assertSame([5, 4], [ServiceTerms::extra($begun, 0, 0, devices: 3)->ipLimit, ServiceTerms::extra($begun, 0, 0, devices: 3)->nextPeriodIpLimit], 'a period whose end has passed has begun: they go onto its limit');
+        self::assertSame([4, null, null], [ServiceTerms::extra($begun, 0, 0, devices: 3)->ipLimit, ServiceTerms::extra($begun, 0, 0, devices: 3)->nextPeriodIpLimit, ServiceTerms::extra($begun, 0, 0, devices: 3)->periodEndsAt], 'a period whose end has passed has begun — begun first, as NextPeriodTask would —: they go onto its limit of one');
 
         $taken = ServiceTerms::takeBack($extra->preview($queued(1)), 0, 0, renewal: false, devices: 3, boughtAt: now());
         self::assertSame([2, 1, '2026-09-25 12:00:00'], [$taken->ipLimit, $taken->nextPeriodIpLimit, $taken->periodEndsAt?->format('Y-m-d H:i:s')], 'refunded, the period in use goes back to two; the renewal\'s one still waits');

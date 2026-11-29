@@ -142,7 +142,8 @@ function Builder({ offer }: { offer: StoreCustomServices }) {
   const current = answer !== undefined && !quoted.isPlaceholderData && !quoted.isFetching && same(answer.wanted, now) ? answer : null
   const free = answer !== undefined && Number(answer.quote.amount) === 0
   // The ways to pay the last price quoted: read again as a new price comes, never emptied while a slider moves.
-  const payment = usePaymentChoice('purchase', answer === undefined ? undefined : free ? null : answer.quote.amount)
+  // A free one asked at 0: every way switched on, whatever the customer's rules on it — the shop settles it with nothing taken.
+  const payment = usePaymentChoice('purchase', answer === undefined ? undefined : answer.quote.amount)
   const method = free ? payment.free : payment.method
 
   const ordering = useOrdering(

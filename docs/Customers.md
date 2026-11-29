@@ -126,7 +126,9 @@ admin's own account: two admins can do those things for each other, so make admi
 ## The wallet
 
 «کیف پول» shows the balance («موجودی فعلی»; a debt as «… تومان بدهی»), the form to add to it or take from it, and the
-ledger's latest 50 lines («تراکنش‌ها»: top-ups, purchases, refunds, commissions, and support's own lines, each with who
+ledger's latest 50 lines («تراکنش‌ها»: top-ups, purchases, refunds — money back with a service's delete reads «بازگشت
+وجه سرویس amir_1 (از ۳۰۰٬۰۰۰ تومان پرداختی دوره فعلی)», [Services](Services.md#money-back-with-a-delete) —,
+commissions, and support's own lines, each with who
 wrote it — a bot admin by their account's first and last name where it has one, as on the payments screen). A wallet transfer's line («انتقال
 موجودی», [Bot settings](Bot-Settings.md#wallet-transfers)) links the other customer — «به …» whom the money went to,
 «از …» whom it came from.
@@ -199,6 +201,12 @@ role and the ban.
 - **«کیف پول»** — the wallet, as above.
 - **«زیرمجموعه‌گیری»** — who brought them, whom they brought (a link to that list) and what it earned them
   ([Referrals](Referrals.md)).
+- **«روش‌های پرداخت»** — how old their account is, and each payment method but the wallet with whether it is offered
+  to them now and why — «روشن», «خاموش», «حساب جوان‌تر از ۳۰ روز», «مسدود», «مجاز» — and their rule on it, with its note
+  and who set it: «پیش‌فرض», «مجاز» (the method's allow list, at once) or «مسدود» (its block list, a note asked — why: a
+  fake receipt); leaving «مسدود» is asked first, with why they were blocked. A change made while another admin moved
+  them meanwhile changes nothing and says where they are now
+  ([who may use a method](Payment-Methods.md#who-may-use-a-method)). Nobody sets a rule on their own account.
 - **«گروه‌ها»** — their groups, with «ویرایش».
 - **«شماره موبایل»** — whether their number is verified (another country's is said to be asked again while «فقط
   شماره‌های ایران» is on), and «معاف از ارسال شماره موبایل» ([above](#excused-from-the-phone-number)).

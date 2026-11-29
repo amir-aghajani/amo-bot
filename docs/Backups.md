@@ -5,8 +5,8 @@
 «تنظیمات پنل › پشتیبان‌گیری», in the owner's panel and in each agent's: the shop's database saved to a file — downloaded
 there, and sent to the report group once a day — and put back from such a file in a few steps. The owner's backup in
 the main shop is the whole installation's; any other panel's is its own shop's. The page has four cards: «دریافت
-پشتیبان», «ارسال خودکار به گروه گزارش‌ها», «بازگردانی» and «پیش از بازگردانی‌ها». Uploaded pictures and `config.php` are
-not in a backup: keep them as well ([what a backup leaves out](#what-a-backup-leaves-out)).
+پشتیبان», «ارسال خودکار به گروه گزارش‌ها», «بازگردانی» and «پیش از بازگردانی‌ها». Uploaded pictures, the tutorials' files
+and `config.php` are not in a backup: keep them as well ([what a backup leaves out](#what-a-backup-leaves-out)).
 
 ## What a backup holds
 
@@ -21,7 +21,8 @@ reports, and what they brought ([Importing from another bot](Importing.md)) —,
 and notices; its plans and categories, with the servers and inbounds each plan sells on; its services and free tests;
 its payment methods and cards; its orders and payments; its discount codes, sales, loyalty tiers, cashback, gift codes,
 lucky wheel and draws; its referrals' commissions, gifts and alerts; its tickets and reviews; its required channels,
-broadcasts, report group, website and mini app; and its bot's settings, texts and keyboards. Nothing of the owner's is
+broadcasts, report group, website and mini app; its bot's settings, texts and keyboards; and its tutorials — devices,
+guides and their media, without the files ([Tutorials](Tutorials.md#files-and-backups)). Nothing of the owner's is
 in it, and nothing of another shop: no server, nor the agent's bot, terms, suspension or traffic — those are the main
 shop's, in the whole installation's backup. Nor what only the owner reads of the shop's own rows: why a delivery failed
 in full — the panel's address with it — is left out, and where the owner decided something in the shop (a payment, an
@@ -104,6 +105,19 @@ place to another restores no file made before it, whose data would not come back
 host's own backup of the database ([without the panel](#without-the-panel)). **A file of a newer version** is refused:
 update the shop first ([Upgrading](Upgrading.md)).
 
+**The tutorials** ([Tutorials](Tutorials.md#files-and-backups)): a backup made before 0.11.1 holds no «آموزش»: restoring
+it leaves each shop's devices, guides, media and their files exactly as they are now (a shop the backup does not bring
+back loses them with it). A backup made since 0.11.1 holds them, even when empty, and its restore replaces them. Their
+pictures and videos are never in a backup: files no restored item names any more are set aside after the restore, not
+deleted — so taking the restore back with its state from «پیش از بازگردانی‌ها» brings those files back with their
+items —, and deleted once no state kept from before a restore could name them, after 30 days at most.
+
+**The payment methods' rules** ([Payment methods](Payment-Methods.md#who-may-use-a-method)): a backup made before
+0.11.1 holds no allow or block list and no «حداقل عمر حساب». Its restore keeps them as they are now for the customers
+and methods it brings back — a blocked customer stays blocked —; the rows of a customer or a method it does not bring
+back go with them. The restore's warning says so first («لیست سفید و سیاه روش‌های پرداخت و حداقل عمر حساب در این
+پشتیبان نیست …»).
+
 **A whole installation's backup** restores only in the owner's panel, in the main shop, and replaces everything a backup
 holds, in every shop. What is never in a backup goes with it: everyone signed in to a website or the mini app signs in
 again, a chat with a bot half-way starts over, and the reports waiting for a group are dropped. An import from another
@@ -147,7 +161,10 @@ A backup is the database alone. It does not hold, and a restore does not change:
   The sync reads every running service from its panel again — what it used, when it ends —, and one whose client is gone
   reads as ended.
 - **Uploaded files** — `storage/uploads/`: the mini apps' logos, the receipts and tickets' pictures uploaded on a website
-  or in a panel, the QR backgrounds. Keep a copy of the folder (the host's File Manager compresses it).
+  or in a panel, the QR backgrounds, and the tutorials' pictures, videos and files (`storage/uploads/tutorials`). Keep a
+  copy of the folder (the host's File Manager compresses it). A tutorial's item restored without its file shows
+  «فقط در ربات» while the shop's bot still holds it by Telegram's file id, else «فایل در دسترس نیست», skipped for
+  customers until it is added again.
 - **`config.php`** — the database's settings, the owner's login, the main bot's token, `APP_URL`, and `APP_KEY`: the key
   every backup is signed with and the secrets in it are encrypted with. A backup restores only where `config.php` has
   the same `APP_KEY`: keep a copy of the file with your backups.
@@ -231,7 +248,7 @@ The files you put back must belong to the user PHP runs as: the app makes its fi
   بازگردانی‌ها» — press «دریافت فایل پشتیبان» yourself too when in doubt.
 - **Keep `config.php` with your backups.** Lost, or its `APP_KEY` changed, no backup made before restores, and the
   secrets in the database cannot be read.
-- **Keep `storage/uploads/` too**: a backup has no picture in it.
+- **Keep `storage/uploads/` too**: a backup has no picture, video or file in it — the tutorials' neither.
 - **Everyone in the report group gets the shop's data**: keep the group to your team.
 - **A backup made before 0.11.0 holds the bots' webhook secrets**, in the webhook addresses the shops kept; one made
   since holds none in the clear — the address is written without its secret even while the database still holds it

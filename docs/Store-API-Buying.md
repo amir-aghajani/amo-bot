@@ -58,6 +58,14 @@ A gateway whose payer is a Telegram account (Rialit) is never listed for a custo
 alone —, and paying with it anyway is a `422` on `method_id`, nothing ordered. `for` is required: anything but the six
 kinds is `422` on `for`.
 
+The list is this customer's: the shop may keep a way for older accounts, or for a few customers even while it is
+switched off for everyone else, and never offers one to a customer it blocked
+([who may use a method](Payment-Methods.md#who-may-use-a-method)). Paying with a way the customer may not use is a
+`422` on `method_id`, nothing ordered, in words of its own naming the way — a blocked customer's ««کارت به کارت (ملت)»
+برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام دهید.», a way switched off ««…» فعلا در دسترس نیست؛
+روش دیگری انتخاب کنید.», an account too young for it ««…» برای حساب‌های تازه فعال نیست؛ روش دیگری انتخاب کنید.»: ask the
+list again and show it without that way. Something free is taken whatever these rules say.
+
 Each way is offered for the amounts between its `min_amount` and `max_amount` (Toman; `null`: no bound).
 
 - **With `amount`** — the price to pay after its discounts (a quote's `amount`, or `POST /discount-codes/check`'s),
@@ -744,6 +752,7 @@ Only a `delivery` failure is delivered later, once support retries it; a `first_
       "traffic_bytes": null,
       "days": null,
       "devices": null,
+      "pay_until": null,
       "payments": [
         {
           "id": 88,
@@ -816,6 +825,7 @@ Only a `delivery` failure is delivered later, once support retries it; a `first_
       "traffic_bytes": null,
       "days": null,
       "devices": null,
+      "pay_until": "2026-10-09T12:10:00+00:00",
       "payments": [
         {
           "id": 89,
@@ -856,7 +866,8 @@ A wallet purchase, renewal or extra made on the site sends no notice: this answe
 | Answer | Why | The site |
 |---|---|---|
 | `422` on `method_id`: `موجودی کیف پول کافی نیست؛ ۷۰٬۰۰۰ تومان کم است.` | the wallet (with an agent's credit) does not cover the price; nothing was ordered | offer a top-up or the card |
-| `422` on `method_id`, other words | that way cannot pay this kind of order now, or it refused the payment | read the ways to pay again |
+| `422` on `method_id`: `«کارت به کارت (ملت)» برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام دهید.` (the way's own name) | support put the customer on that way's block list ([who may use a method](Payment-Methods.md#who-may-use-a-method)); nothing was ordered | read the ways to pay again — it is no longer among them — and offer the others |
+| `422` on `method_id`, other words | that way cannot pay this kind of order now — switched off, or asking an older account, for this customer —, or it refused the payment | read the ways to pay again |
 | `422` on `method_id`: `درگاه پرداخت الان در دسترس نیست؛ کمی بعد دوباره امتحان کنید یا روش دیگری را انتخاب کنید.` | an online gateway out of reach, or it would not open the payment; nothing was paid, the order stays open | offer another way, or the same a little later ([paying online](#paying-online)) |
 | `422` on `plan_id` | not on sale now | read the catalogue again (`GET /plans`, with the customer's token) |
 | `422` on `server_id` | not on that location now, while another of the plan's sells it | read the plan again (`GET /plans/{id}`) and offer its `locations` |
@@ -930,6 +941,7 @@ The answer is the order, its payment now `awaiting_review` with `receipt.sent_at
     "traffic_bytes": null,
     "days": null,
     "devices": null,
+    "pay_until": null,
     "payments": [
       {
         "id": 89,
@@ -969,7 +981,10 @@ The refusals, in the order they are asked:
    است.`), refused (`رسید این پرداخت رد شده است.`), cancelled (`این پرداخت لغو شده است.`), paid, or not a card
    transfer —, or while the shop takes one receipt at a time and another receipt of the customer's is still with
    support (`رسید سفارش #142 هنوز در حال بررسی پشتیبانی است؛ …`, naming its order; the same refuses a new card
-   checkout).
+   checkout). Two of these say what to do next: an order dropped unpaid in time (`مهلت پرداخت این فاکتور تمام شده بود؛
+   اگر واریز کرده‌اید، رسید را در «پشتیبانی» بفرستید تا بررسی شود.` — send a customer who transferred to support with
+   the receipt), and a customer support put on the method's block list (`رسید سفارش #142 پذیرفته نمی‌شود؛ لطفا برای
+   پیگیری به پشتیبانی پیام دهید.`, asked before the picture is looked at; the payment stays for support).
 4. `422` on `file` when there is none (`تصویر رسید را بفرستید.`).
 5. `503` while the server's disk is too full to take a picture (`فضای ذخیره سرور پر شده و فعلا تصویری پذیرفته نمی‌شود؛
    کمی بعد دوباره امتحان کنید.`), or once the shop took 1 GB of pictures in a day — receipts and tickets' pictures, its
@@ -985,7 +1000,8 @@ The refusals, in the order they are asked:
 
 While the shop confirms card transfers by itself («تایید خودکار واریز»: a phone app forwards the bank's deposit SMS —
 `GET /`'s `shop.card_auto_confirmed`), `transfer.auto_confirmed` is `true` — but where the method's highest amount
-leaves no room above the price: then it is `false`, and the receipt is asked for as usual — and `amount` is the order's
+leaves no room above the price, or every sum of its own is taken (about a thousand checkouts at one price within three
+days): then it is `false`, `amount` is the order's own, and the receipt is asked for as usual — and `amount` is the order's
 plus 1 to 999 Toman, a sum no other open card payment of the shop asks: its last digits are this payment's own, part of what the
 customer pays (a top-up credits all of it, a refund gives it back). Show `amount` as the sum to transfer exactly, to the
 last digit — `amount_rial` to copy —, and say no receipt is needed. A transfer of that very sum approves the payment,
@@ -1036,9 +1052,15 @@ an email or a mobile number vouches for. A transfer the bank's SMS confirmed nee
 - **Cancelled** by support — the order is `cancelled` (`order_cancelled` notice).
 - **Left alone** — an unpaid order with nothing happening for 48 hours is cancelled soon after (the shop looks every
   10 minutes; both are the defaults of the owner's
-  [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)), quietly — no notice: only `GET /orders/{id}` shows
-  it. Its payments' `note` reads `پرداخت در مهلت کامل نشد` unless one already had a note (a refused receipt keeps
-  support's reason), and a receipt uploaded for it is deleted. A receipt with support never expires.
+  [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule), and the owner may set the first as short as 10
+  minutes), quietly — no notice: only `GET /orders/{id}` shows it. Until then the order's `pay_until` says when: show it
+  with the payment while it is within a day («⏳ مهلت پرداخت: تا ساعت ۱۴:۳۰», the bot's words); it is `null` while
+  nothing drops the order (a receipt with support, a transfer taken in support's private chat, a card payment a bank
+  deposit was held for, an online payment held for support, with money in at its gateway, or whose page the shop still
+  asks about — open, closed within the owner's late hours, two by default, or still waiting for the shop's last ask),
+  and `null` once its moment passed (the
+  drop comes at the next look). Its payments' `note` reads `پرداخت در مهلت کامل نشد` unless one already had a note (a refused receipt keeps
+  support's reason); a refused receipt's upload is kept 90 days. A receipt with support never expires.
 
 To learn the outcome, read `GET /orders/{id}` while its page is open (every 15–30 seconds) until the order is
 `fulfilled`, `failed` or `cancelled`, or watch `unread_notifications` in `GET /me`.
@@ -1178,3 +1200,9 @@ in place of the shop's words to support on why. While it still waits — `pendin
 
 Show the message and send the customer to support with the order's number; support settles it at the gateway. Once
 support cancelled it, it holds nothing more: its check answers as for any closed page.
+
+**Held after its order closed.** The gateway may report money on a payment whose order had closed already — dropped
+unpaid, or paid another way —, so that the payment is `cancelled` with the order `cancelled` (or paid). It is held all
+the same: its `held` is `true` and its `note` the same words until support settles it, and the customer gets a
+`payment_held` notice ([notifications](Store-API-Notifications.md)) — their money reached the shop and support is
+checking it. Nothing is paid by it: show the note and send them to support.

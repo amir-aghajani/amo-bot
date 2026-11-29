@@ -74,6 +74,7 @@ final class CustomerCards
         'ud' => CustomerDiscount::class,
         'ux' => CustomerMessage::class,
         'uo' => CustomerOrder::class,
+        'up' => CustomerPaymentMethods::class,
     ];
 
     public function __construct(

@@ -37,7 +37,8 @@ A new shop sells once it has a bot, a server, a plan and a way to pay. In order:
 5. **The bot's rules and words** — the support contact, required channels, top-ups, renewals, the prices of extra
    traffic and time, reminders and the removal of ended services in «تنظیمات ربات» ([Bot settings](Bot-Settings.md));
    the welcome, the texts and the menu in «ربات › متن‌های ربات» and «ربات › کیبوردها»
-   ([Bot texts and keyboards](Bot-Texts-And-Keyboards.md)).
+   ([Bot texts and keyboards](Bot-Texts-And-Keyboards.md)); how to connect, device by device, in «ربات › آموزش‌ها» —
+   the shop starts with guides to the common apps; add your own pictures and videos ([Tutorials](Tutorials.md)).
 6. **The report group** — a Telegram group of you and your team, where sales, receipts, failed deliveries and tickets
    arrive with buttons to act on them, and the shop's backup once a day ([Report group](Telegram-Group.md)). Only the bot's admins can use the buttons, so
    make yourself one: start the bot from your own Telegram account, then «فروش › کاربران» › your row's menu › «مدیر ربات
@@ -102,6 +103,7 @@ live: there is no need to reload.
 | [Report group](Telegram-Group.md) | The shop's Telegram group of reports, and acting from it |
 | [Bot settings](Bot-Settings.md) | The bot's switches and rules |
 | [Bot texts and keyboards](Bot-Texts-And-Keyboards.md) | Every word the bot says, and its menu ([reference](Bot-Texts-Reference.md)) |
+| [Tutorials](Tutorials.md) | How to connect, device by device: each app's steps, install links, «اتصال سریع» address, pictures and videos — in the bot, the mini app and on the website |
 | [Website](Website.md) | A shop's own website: its address, sign-ins, captcha, reviews, and the bot's admins working the shop from it |
 | [Mini app](Mini-App.md) | The shop inside Telegram: what customers do in it, switching it on, its look, the bot's buttons that open it |
 | [Panel settings](Panel-Settings.md) | The installation's own settings, the owner's login, the look, the backups ([Backups](Backups.md)), the task schedule, AmoBot's update |

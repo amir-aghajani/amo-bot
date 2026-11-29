@@ -20,6 +20,8 @@ const FAMILIES: [family: Key, member: (id: number) => Key][] = [
   [queryKeys.everySubscription, queryKeys.subscription],
   [queryKeys.everyUser, queryKeys.user],
   [queryKeys.everyUserWallet, queryKeys.userWallet],
+  [queryKeys.everyUserPaymentMethods, queryKeys.userPaymentMethods],
+  [queryKeys.everyPaymentMethodUsers, queryKeys.paymentMethodUsers],
   [queryKeys.everyAgentTraffic, queryKeys.agentTraffic],
   [queryKeys.everyTicket, queryKeys.ticket],
   [queryKeys.dashboards, queryKeys.dashboard],

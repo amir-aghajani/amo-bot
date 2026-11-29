@@ -7,8 +7,10 @@ namespace App\Modules\Users\Services;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Security\RateLimiter;
 use App\Core\Support\FileCache;
+use App\Core\Support\FileNames;
 use App\Core\Support\Files;
 use App\Core\Support\Picture;
+use App\Core\Support\Uploads;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Telegram\Api\BotApi;
 use App\Modules\Telegram\Api\Refusal;
@@ -43,7 +45,7 @@ final class CustomerPictures
     public const TOO_MANY = 'تصویر زیادی فرستاده‌اید';
 
     /** The room the shop keeps free on the host's disk: an upload that would eat into it is refused (the container's). */
-    public const ROOM = 200 * 1024 * 1024;
+    public const ROOM = Uploads::ROOM;
 
     /**
      * The megabytes a shop's uploads may take in a day — every picture of it kept, a customer's or support's, counted by
@@ -251,16 +253,12 @@ final class CustomerPictures
     }
 
     /**
-     * A file name as the sender's device gave it, kept to show and to save the picture under: its last part alone,
-     * without the characters a viewer acts on (control codes, bidi overrides), NAME_MAX characters at most; null for
-     * none.
+     * A file name as the sender's device gave it, kept to show and to save the picture under (FileNames::clean()):
+     * NAME_MAX characters at most; null for none.
      */
     public static function cleanName(?string $name): ?string
     {
-        $clean = (string) preg_replace('/[\p{Cc}\x{202A}-\x{202E}\x{2066}-\x{2069}]+/u', '', (string) $name);
-        $clean = trim(basename(str_replace('\\', '/', $clean)));
-
-        return $clean === '' ? null : mb_substr($clean, 0, self::NAME_MAX);
+        return FileNames::clean($name, self::NAME_MAX);
     }
 
     /**

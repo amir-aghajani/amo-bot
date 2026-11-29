@@ -76,7 +76,7 @@ report is not sent. While the database cannot be read, every task runs at its de
 | «تایید خودکار رسیدها» | Card-to-card receipts nobody reviewed within their method's window, approved ([Payment methods](Payment-Methods.md#approving-receipts-by-themselves)) | minute |
 | «بررسی پرداخت‌های آنلاین» | Online payments not paid yet, asked about at their gateway — a few each run, in case a gateway's callback never came ([Payment methods](Payment-Methods.md#every-online-gateway)) | minute |
 | «ادامه تحویل‌های نیمه‌کاره» | Paid orders that a process left undelivered when it died, delivered (a failed delivery waits for support) | minute |
-| «کنار گذاشتن سفارش‌های رهاشده» | Unpaid orders nobody touched for a while, cancelled — one made with a discount code sooner, once the code's hold is over; never one whose money may be with support, nor one with money in at its online gateway, not settled yet ([Orders and payments](Orders-And-Payments.md#what-runs-by-itself)) | 10 minutes |
+| «کنار گذاشتن سفارش‌های رهاشده» | Unpaid orders nobody touched for a while, cancelled — one made with a discount code sooner, once the code's hold is over; never one whose money may be with support, nor one with money in at its online gateway, not settled yet, nor one whose online page is open or still asked about once it closed ([Orders and payments](Orders-And-Payments.md#what-runs-by-itself)) | 10 minutes |
 | «ارسال پیام‌های همگانی» | Broadcasts, a batch at a time | minute |
 | «تمدید خودکار» | The services whose «تمدید خودکار» is on and whose end is near, renewed from the wallet ([Services](Services.md#what-runs-by-itself)) | 30 minutes |
 | «شروع دوره تمدیدشده» | A renewed service's next period, begun where the paid one ended | 10 minutes |
@@ -90,7 +90,7 @@ report is not sent. While the database cannot be read, every task runs at its de
 | «پاک‌سازی حساب‌های وب‌سایت» | The websites' ended sessions, expired sign-in codes and old notices, removed | hour |
 | «پاک‌سازی تیکت‌ها» | The pictures of closed tickets and the report groups' old reports of closed tickets, removed | hour |
 | «قرعه‌کشی شبانه» | Once the shop's clock has passed the hour of the draw, the day's draw — once a day, so the interval only sets how soon after the hour it comes ([Loyalty, cashback and draws](Loyalty-Cashback-And-Draws.md#the-nightly-draw)) | 10 minutes |
-| «ارسال پشتیبان به گروه» | Each shop's backup, sent to its report group's «پشتیبان‌گیری» topic: the main shop's group gets the whole installation's, an agent's group its own shop's — in every shop whose group is connected and whose topic is on ([Backups](Backups.md#in-the-report-group)) | day (1440 minutes) |
+| «ارسال پشتیبان به گروه» | Each shop's backup, sent to its report group's «پشتیبان‌گیری» topic: the main shop's group gets the whole installation's, an agent's group its own shop's — in every shop whose group is connected and whose topic is on ([Backups](Backups.md#in-the-report-group)); the main shop's run also sets the tutorials' files straight with their items, group or none ([Tutorials](Tutorials.md#files-and-backups)) | day (1440 minutes) |
 | «پاک‌سازی انتقال‌ها» | An import from another bot left open and untouched for 7 days, cancelled; and whatever an ended import still keeps of the other bot's data — its copy of it, the uploaded file, the panels' passwords —, deleted ([Importing from another bot](Importing.md#the-imports-own-data)) | day (1440 minutes) |
 | «گزارش روزانه» | Once a shop's clock has passed its «ساعت گزارش روزانه», its day before in figures to its report group's «گزارش روزانه» topic — once a day, so the interval only sets how soon after the hour it comes ([Report group](Telegram-Group.md#the-daily-report)) | 10 minutes |
 | «بررسی نسخه تازه» | AmoBot's newest release, read from GitHub, so the dashboard says when one is out ([Upgrading](Upgrading.md)) | day (1440 minutes) |
@@ -104,9 +104,9 @@ The times the tasks decide by, each under its task:
 
 | Task | Setting | Default | From – to |
 |---|---|---|---|
-| «کنار گذاشتن سفارش‌های رهاشده» | «مهلت سفارش پرداخت‌نشده» — an unpaid order nobody touched for this long is cancelled; never one whose money is with support, nor one with money in at its online gateway, not settled yet | 48 hours | 1 – 720 hours |
+| «کنار گذاشتن سفارش‌های رهاشده» | «مهلت سفارش پرداخت‌نشده» — an unpaid order nobody touched for this long is cancelled at the task's next run, so up to its interval later; never one whose money is with support, nor one with money in at its online gateway, not settled yet, nor one whose online page is open or still asked about once it closed (below: «پرسیدن پس از بسته شدن صفحه»), so an online order may stay that much longer. In minutes: 30 gives a card's daily room back sooner, and is safe for card to card ([Orders and payments](Orders-And-Payments.md#what-runs-by-itself)) | 2880 minutes (48 hours) | 10 – 43200 minutes (30 days) |
 | «بررسی پرداخت‌های آنلاین» | «فاصله پرسیدن، صفحه پرداخت باز» — while a gateway's page is open, its payment is asked about this often | 3 minutes | 1 – 60 minutes |
-| «بررسی پرداخت‌های آنلاین» | «پرسیدن پس از بسته شدن صفحه» — still asked about this long after its page closed: a gateway may take the money late | 2 hours | 0 – 72 hours |
+| «بررسی پرداخت‌های آنلاین» | «پرسیدن پس از بسته شدن صفحه» — still asked about this long after its page closed: a gateway may take the money late. Its order is kept meanwhile, so money that comes late pays it | 2 hours | 0 – 72 hours |
 | «بررسی پرداخت‌های آنلاین» | «فاصله پرسیدن، صفحه بسته» — after its page closed, asked about this often | 15 minutes | 1 – 1440 minutes |
 | «بررسی پرداخت‌های آنلاین» | «مهلت پول تسویه‌نشده» — one on which the gateway has money it has not settled is asked about until this long after its page closed, then held for support | 48 hours | 1 – 720 hours, never less than «پرسیدن پس از بسته شدن صفحه» |
 | «پاک‌سازی حساب‌های وب‌سایت» | «نگه‌داری اعلان‌های وب‌سایت» — a customer's notices on the website kept this long | 180 days | 1 – 3650 days |
@@ -187,6 +187,14 @@ its pixels. The shop holds uploads to what a host can bear:
   with a `503` until the day is over, and the log says so once.
 - **The disk**: no picture is taken while less than 200 MB is free on the disk `storage/` is on (a `503`, and a line in
   the log).
+
+**The tutorials' files** ([Tutorials](Tutorials.md#media)) do not count toward a shop's gigabyte a day; they are kept
+in `storage/uploads/tutorials`: a picture 10 MB at most, a video, a GIF or another file 50 MB; an agent's shop 300 MB in
+all, the main shop with no quota. None is taken while less than 200 MB is free on the disk (a `503`, «فضای ذخیره سرور
+پر شده و فعلا فایلی پذیرفته نمی‌شود؛ …»). A file sent to the bot is kept on the host up to 20 MB. Files no item names
+any more after a restore are set aside in each shop's `.swept` — counted in an agent's 300 MB meanwhile —, and deleted
+once no state kept from before a restore could name them, after 30 days at most
+([Tutorials](Tutorials.md#files-and-backups)).
 
 **Backups** take room on the same disk, in `storage/backups/`: a backup made for a download (deleted after an hour), a
 file uploaded to restore (30 minutes), and the last three states kept from before a restore of each kind — the whole

@@ -95,6 +95,13 @@ interface RequestOptions {
   idempotencyKey?: string
   /** How long to wait for the answer, its body included, when it is longer than TIMEOUT_MS (a backup's). */
   timeoutMs?: number
+  /**
+   * An upload's progress as its bytes go: the share sent, 0 to 1 (a tutorial's video). The request then goes by
+   * XMLHttpRequest — the one way a browser tells an upload's progress —, answered as any other.
+   */
+  onUploadProgress?: (sent: number) => void
+  /** Gives the request up once it aborts (an upload the admin cancelled): it fails as one with no answer. */
+  signal?: AbortSignal
 }
 
 /** Whether a body carries a file (an upload): it then goes as multipart. */
@@ -160,7 +167,7 @@ async function request<T>(
   method: string,
   headers: Record<string, string>,
   body?: unknown,
-  { signIn = false, idempotencyKey, timeoutMs = TIMEOUT_MS }: RequestOptions = {},
+  { signIn = false, idempotencyKey, timeoutMs = TIMEOUT_MS, onUploadProgress, signal }: RequestOptions = {},
   reading: Reading = 'json',
 ): Promise<T> {
   const content = body === undefined ? undefined : holdsFile(body) ? formOf(body) : JSON.stringify(body)
@@ -171,12 +178,16 @@ async function request<T>(
     timedOut = true
     controller.abort()
   }, timeoutMs)
+  const giveUp = () => controller.abort()
+  if (signal?.aborted) giveUp()
+  signal?.addEventListener('abort', giveUp, { once: true })
+  const send = (address: string, init: RequestInit) => (onUploadProgress ? sendTracked(address, init, onUploadProgress) : fetch(address, init))
 
   let response: Response
   let text = ''
   let bytes: Blob | null = null
   try {
-    response = await fetch(url, {
+    response = await send(url, {
       method,
       credentials: 'same-origin',
       headers: {
@@ -200,6 +211,7 @@ async function request<T>(
     throw new ApiError(0, timedOut ? `No answer within ${timeoutMs / 1000} seconds` : 'No answer: the request did not reach the server', {}, { endpoint, timedOut, offline, foreign: true })
   } finally {
     clearTimeout(timer)
+    signal?.removeEventListener('abort', giveUp)
   }
 
   if (response.status === 204 || (response.ok && reading === 'none')) {
@@ -261,6 +273,60 @@ function retryAfterOf(response: Response): number | null {
   return Number.isNaN(until) ? null : Math.max(0, Math.ceil(until / 1000))
 }
 
+/** The statuses whose answer has no body (a Response refuses one). */
+const BODILESS = new Set([204, 205, 304])
+
+/** An XMLHttpRequest's answer headers (its one block of `name: value` lines) as a fetch answer's. */
+function headersOf(block: string): Headers {
+  const headers = new Headers()
+  for (const line of block.split(/\r?\n/)) {
+    const colon = line.indexOf(':')
+    if (colon > 0) headers.append(line.slice(0, colon).trim(), line.slice(colon + 1).trim())
+  }
+  return headers
+}
+
+/** What fetch rejects with once its signal aborts. */
+const abortError = () => new DOMException('The operation was aborted.', 'AbortError')
+
+/**
+ * `fetch` for an upload whose progress is told (`onProgress`: the share of its bytes sent, 0 to 1), by XMLHttpRequest —
+ * fetch tells none —, settled as fetch settles: with the answer, a TypeError when none came, an AbortError once
+ * `init.signal` aborts.
+ */
+function sendTracked(url: string, init: RequestInit, onProgress: (sent: number) => void): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    if (init.signal?.aborted) {
+      reject(abortError())
+      return
+    }
+    const xhr = new XMLHttpRequest()
+    const abort = () => xhr.abort()
+    const done = () => init.signal?.removeEventListener('abort', abort)
+    xhr.open(init.method ?? 'GET', url)
+    xhr.responseType = 'blob'
+    new Headers(init.headers).forEach((value, name) => xhr.setRequestHeader(name, value))
+    xhr.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable && event.total > 0) onProgress(Math.min(1, event.loaded / event.total))
+    })
+    xhr.addEventListener('load', () => {
+      done()
+      const answer = BODILESS.has(xhr.status) ? null : (xhr.response as Blob | null)
+      resolve(new Response(answer, { status: xhr.status, statusText: xhr.statusText, headers: headersOf(xhr.getAllResponseHeaders()) }))
+    })
+    xhr.addEventListener('error', () => {
+      done()
+      reject(new TypeError('Failed to fetch'))
+    })
+    xhr.addEventListener('abort', () => {
+      done()
+      reject(abortError())
+    })
+    init.signal?.addEventListener('abort', abort, { once: true })
+    xhr.send((init.body ?? null) as XMLHttpRequestBodyInit | null)
+  })
+}
+
 /** One write of an API, as lib/api-types lists them (PanelWrite, InstallWrite). */
 interface Write {
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -318,7 +384,8 @@ export function apiClient<W extends Write = never>(base: string, headers: () => 
     post: write('POST'),
     put: write('PUT'),
     patch: write('PATCH'),
-    delete: <P extends PathOf<W, 'DELETE'>>(path: P) => request<AnswerOf<W, 'DELETE', P>>(`${base}${path}`, 'DELETE', headers()),
+    /** A removal; `query` (what the screen showed: a rule list's `rule`) goes after a `?` when it holds anything. */
+    delete: <P extends PathOf<W, 'DELETE'>>(path: P, query?: URLSearchParams) => request<AnswerOf<W, 'DELETE', P>>(withQuery(`${base}${path}`, query), 'DELETE', headers()),
   }
 }
 

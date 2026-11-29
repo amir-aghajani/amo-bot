@@ -688,22 +688,33 @@ final class AdminPaymentsApiTest extends HttpTestCase
      * The online payments held for support and still waiting — pending, or failed with their page — are a tab of their
      * own («نگه داشته شده»), counted whatever the tab; one support cancelled holds nothing more.
      */
-    public function testThePaymentsHeldForSupportAndStillWaitingAreATabOfTheirOwn(): void
+    public function testThePaymentsHeldForSupportAndNotSettledByThemAreATabOfTheirOwn(): void
     {
         $online = $this->cubePayMethod();
-        $held = fn(PaymentStatus $status): Payment => $this->cardPayment($this->topUpOrder($this->ali, '50000.00'), $online, ['status' => $status, 'invoice' => ['held' => 'paid short']]);
+        $held = fn(PaymentStatus $status, array $more = [], array $order = []): Payment => $this->cardPayment($this->topUpOrder($this->ali, '50000.00', $order), $online, $more + ['status' => $status, 'invoice' => ['held' => 'paid short']]);
         $pending = $held(PaymentStatus::Pending);
         $failed = $held(PaymentStatus::Failed);
-        $held(PaymentStatus::Cancelled);
+        $held(PaymentStatus::Cancelled, ['reviewer' => 'root']);
+        // Held after its order was dropped unpaid, nobody's word on it yet: the money may be the customer's.
+        $closed = $held(PaymentStatus::Cancelled, ['link' => 'https://pay.example/x'], ['status' => OrderStatus::Cancelled]);
         $this->cardPayment($this->topUpOrder($this->ali, '50000.00'), $online);
         $this->topUpAwaitingReview('50000.00');
 
         $list = $this->decode($this->get('/api/admin/payments?status=held'));
 
-        self::assertSame([$failed->id, $pending->id], array_column($list['payments'], 'id'));
-        self::assertSame([true, true], array_column($list['payments'], 'held'));
-        self::assertSame([2, 1], [$list['meta']['held'], $list['meta']['awaiting_review']]);
-        self::assertSame(2, $this->decode($this->get('/api/admin/payments?status=paid'))['meta']['held'], 'whatever the tab');
+        self::assertSame([$closed->id, $failed->id, $pending->id], array_column($list['payments'], 'id'), 'one support cancelled is settled');
+        self::assertSame([true, true, true], array_column($list['payments'], 'held'));
+        self::assertSame([true, true, true], array_column(array_column($list['payments'], 'actions'), 'cancel'), '«لغو پرداخت» on each');
+        self::assertSame([3, 1], [$list['meta']['held'], $list['meta']['awaiting_review']]);
+        self::assertSame(3, $this->decode($this->get('/api/admin/payments?status=paid'))['meta']['held'], 'whatever the tab');
+
+        // «لغو پرداخت» on the one whose order had closed: support's word that they settled it, nothing else moves.
+        $this->telegram()->reset();
+        $row = $this->decode($this->postJson("/api/admin/payments/{$closed->id}/cancel", ['note' => 'در درگاه بررسی شد']))['payment'];
+        self::assertSame(['cancelled', 'در درگاه بررسی شد', false], [$row['status'], $row['description'], $row['actions']['cancel']]);
+        self::assertSame(self::ADMIN_USERNAME, $closed->refresh()->reviewer);
+        self::assertSame([$failed->id, $pending->id], array_column($this->decode($this->get('/api/admin/payments?status=held'))['payments'], 'id'));
+        self::assertSame([], $this->telegram()->calls(), 'nobody is told: its order had closed already');
     }
 
     public function testAPageClosedUnpaidFailsAndMayStillBeAskedAbout(): void

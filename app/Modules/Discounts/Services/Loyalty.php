@@ -11,6 +11,7 @@ use App\Modules\Orders\Models\Order;
 use App\Modules\Users\Models\User;
 use App\Support\Money;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Expression;
 
 /**
  * Loyalty tiers («سطح وفاداری»): what a customer spent in the shop (Order::spending()) puts them on the highest tier
@@ -22,10 +23,10 @@ final class Loyalty
 {
     public function __construct(private readonly Perks $perks) {}
 
-    /** What the customer spent in the shop, in Toman. */
+    /** What the customer spent in the shop, in Toman: each order at what it kept (Order::keptAmount()). */
     public function spent(User $user): string
     {
-        return Money::normalize((string) Order::spending()->where('user_id', $user->id)->sum('amount'));
+        return self::kept(Order::spending()->where('user_id', $user->id));
     }
 
     /**
@@ -113,20 +114,31 @@ final class Loyalty
         }
 
         $at = $fulfilled->copy()->utc();
-        $before = Money::normalize((string) Order::query()
+        $before = self::kept(Order::query()
             ->where('user_id', $order->user_id)
             ->where('status', OrderStatus::Fulfilled->value)
             ->whereIn('type', OrderType::FOR_THEMSELVES)
             ->whereKeyNot($order->id)
             ->where(static fn(Builder $query) => $query
                 ->where('fulfilled_at', '<', $at)
-                ->orWhere(static fn(Builder $tie) => $tie->where('fulfilled_at', $at)->where('id', '<', $order->id)))
-            ->sum('amount'));
+                ->orWhere(static fn(Builder $tie) => $tie->where('fulfilled_at', $at)->where('id', '<', $order->id))));
 
         $was = self::tierFor($before, $tiers);
-        $now = self::tierFor(Money::add($before, $order->amount), $tiers);
+        $now = self::tierFor(Money::add($before, $order->kept()), $tiers);
 
         return $now !== null && $now->id !== $was?->id ? $now : null;
+    }
+
+    /**
+     * The orders of `$orders` added up at what each kept (Order::keptAmount()): a prorated refund's share no spending.
+     *
+     * @param Builder<Order> $orders
+     */
+    private static function kept(Builder $orders): string
+    {
+        $sum = $orders->sum(new Expression(Order::keptAmount($orders->getQuery()->getGrammar())));
+
+        return Money::normalize(is_numeric($sum) ? (string) $sum : '0');
     }
 
     /**

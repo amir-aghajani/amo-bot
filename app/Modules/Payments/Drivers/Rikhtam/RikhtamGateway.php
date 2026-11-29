@@ -13,6 +13,8 @@ use App\Modules\Payments\DTO\OnlineVerdict;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Models\Payment;
 use GuzzleHttp\ClientInterface;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Carbon;
 
 /**
  * A Rikhtam crypto method's gateway, on Rikhtam's one address (RikhtamApi, the gateway's «کلید امنیتی» in each call): an
@@ -20,7 +22,8 @@ use GuzzleHttp\ClientInterface;
  * customer picks on Rikhtam's page — and the customer sent to its page, then back to the shop on an https shop. The money
  * goes on the chain straight to the merchant's own wallet, set in Rikhtam's panel. What came of it is asked of the
  * invoice (crypto_status): paid is paid; new (no coin chosen yet) and wait (a coin's address given) wait while the page
- * takes money — or the end Rikhtam set for the coin's address, picked late on its page, lies ahead —, closed after;
+ * takes money — or the end Rikhtam set for the coin's address, picked late on its page, lies ahead: that end becomes the
+ * page's (waiting()) —, closed after;
  * expired and canceled are closed — an underpaid or late transfer is never confirmed by Rikhtam on its own, it reports it
  * in its panel. An answer naming another order or invoice is held. Rikhtam's crypto.paid notification, to the shop's one
  * Rikhtam address (Urls::RIKHTAM_WEBHOOK), is only a reason to ask; accepts() tells whose it is. Its details kept on the
@@ -140,10 +143,33 @@ final class RikhtamGateway implements OnlineGateway
             'paid' => OnlineVerdict::paid($id),
             // Not paid: maybe not yet — the customer may still be picking a coin on Rikhtam's page, or paying to the address
             // it gave until the end it set for it, which a coin picked late puts past the page's own.
-            'new', 'wait' => self::end($answer['expires'] ?? null) !== null ? OnlineVerdict::waiting() : self::whilePageOpen($payment),
+            'new', 'wait' => self::waiting($payment, self::end($answer['expires'] ?? null)),
             'expired', 'canceled' => OnlineVerdict::closed(),
             default => throw new GatewayUnavailableException(self::refusal("said crypto invoice {$id} is in a state the shop does not know", $status, $answer)),
         };
+    }
+
+    /**
+     * Not paid yet: waiting while the end Rikhtam set for the coin's address lies ahead, else while the page takes money.
+     * An end later than the page's becomes the page's (`link_expires_at`, quietly: asking is no news of the payment), so
+     * the shop asks on — and keeps its order (Payment::keepsOrder()) — as long as Rikhtam takes money on it, not only its
+     * own hour and late hours. Never moved earlier.
+     */
+    private static function waiting(Payment $payment, ?\DateTimeImmutable $end): OnlineVerdict
+    {
+        if ($end === null) {
+            return self::whilePageOpen($payment);
+        }
+        if ($payment->link_expires_at === null || $end > $payment->link_expires_at->toDateTimeImmutable()) {
+            $payment->newQuery()->whereKey($payment->id)
+                ->where(static fn(Builder $page) => $page->whereNull('link_expires_at')->orWhere('link_expires_at', '<', $end))
+                ->toBase()
+                ->update(['link_expires_at' => $end]);
+            $payment->link_expires_at = Carbon::instance($end);
+            $payment->syncOriginalAttribute('link_expires_at');
+        }
+
+        return OnlineVerdict::waiting();
     }
 
     /** Until when a page takes money: the end Rikhtam gave (end()), else PAGE_MINUTES from now. */

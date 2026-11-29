@@ -10,7 +10,9 @@ namespace App\Modules\Telegram\Admin\Sections\Panel\Search;
  * the panel's is a screen of the bot's (SECTIONS), its settings opening that screen unless SETTINGS says otherwise: a
  * field of the card by its API name (opened as its button would: a typed field asked, a switch shown on its card or
  * part), a part of the card, another screen, or — the panel alone sets it — the screen that says why. SettingsParityTest
- * fails while a section of the panel's has no place here, or a place names a screen or a field the bot has not.
+ * fails while a section of the panel's has no place here, or a place names a screen or a field the bot has not. What the
+ * bot sets that the panel's index has no entry for (a payment method's lists and account age, the unpaid order's
+ * lifetime) is added by hand (BOT_ONLY).
  *
  * A search reads what is typed as the panel's search does (normalize(): Persian however it was typed, Arabic letters
  * and digits and half-spaces folded), finds every word typed (AND) in an entry's title, its other words, its place or
@@ -85,6 +87,7 @@ final class SettingsIndex
         '/tests' => ['ts', 'اکانت‌های تست', ['فروشگاه'], ['test', 'trial', 'free', 'تست', 'اکانت رایگان', 'رایگان']],
         '/tests/servers' => ['tsr', 'سرورهای اکانت تست', ['فروشگاه', 'اکانت تست'], ['test server', 'سرور تست', 'حجم تست', 'مدت تست']],
         '/tests/settings' => ['tss', 'تنظیمات اکانت تست', ['فروشگاه', 'اکانت تست'], ['test', 'trial', 'free', 'تست', 'اکانت تست', 'رایگان', 'سهمیه', 'quota']],
+        '/tutorials' => ['tu', 'آموزش‌ها', ['ربات'], ['tutorial', 'tutorials', 'guide', 'guides', 'how to connect', 'آموزش', 'آموزش اتصال', 'راهنما', 'راهنمای اتصال', 'برنامه', 'برنامه‌ها', 'اپ', 'کلاینت', 'client', 'اندروید', 'android', 'آیفون', 'ios', 'iphone', 'ویندوز', 'windows', 'مک', 'mac', 'ویدیو آموزشی', 'اتصال سریع', 'v2rayng', 'happ', 'hiddify', 'streisand']],
         '/users' => ['us', 'کاربران', ['فروش'], ['user', 'users', 'customer', 'customers', 'مشتری', 'مشتری‌ها', 'کاربر', 'اعضا', 'member']],
         '/users/groups' => ['ug', 'گروه‌های کاربران', ['فروشگاه'], ['group', 'groups', 'segment', 'گروه مشتری', 'دسته مشتری', 'vip', 'همکار']],
         '/website-settings/connection' => ['wsc', 'اتصال وب‌سایت', [...self::SETTINGS_MENU, 'تنظیمات وب‌سایت'], ['website', 'site', 'api', 'store api', 'cors', 'origin', 'domain', 'key', 'سایت', 'وب سایت', 'دامنه', 'کلید']],
@@ -97,6 +100,20 @@ final class SettingsIndex
         '/wheel' => ['wh', 'جایزه‌های گردونه', ['تخفیف و جوایز', 'گردونه شانس'], ['wheel', 'spin', 'lucky wheel', 'گردونه', 'شانس', 'چرخونه']],
         '/wheel/settings' => ['whs', 'قوانین گردونه', ['تخفیف و جوایز', 'گردونه شانس'], ['wheel', 'spin', 'lucky', 'گردونه', 'گردونه شانس', 'قوانین گردونه']],
         '/wheel/spins' => ['whn', 'چرخش‌ها', ['تخفیف و جوایز', 'گردونه شانس'], ['spin', 'spins', 'چرخش', 'برنده‌ها']],
+    ];
+
+    /**
+     * What the bot sets that the panel's settings search has no entry for — a payment method's own «دسترسی», kept in each
+     * method's dialog there, and the unpaid order's lifetime, one of the schedule's tasks the panel draws from the server —,
+     * each found after the panel's: [its key, the bot screen it opens, its title, its hint, the
+     * menus it is under, other words it is looked for by].
+     *
+     * @var list<array{0: string, 1: string, 2: string, 3: string, 4: list<string>, 5: list<string>}>
+     */
+    private const BOT_ONLY = [
+        ['payment-method-lists', 'pm', 'لیست سفید و لیست سیاه روش پرداخت', 'برای هر روش پرداخت، مثلا کارت به کارت: مشتری‌هایی که حتی وقتی روش خاموش است یا حسابشان جوان است از آن استفاده می‌کنند (لیست سفید)، و مشتری‌هایی که هرگز آن را نمی‌بینند و رسیدشان خودکار تایید نمی‌شود (لیست سیاه)، مثلا بعد از رسید جعلی. روش را باز کنید و لیستش را بزنید.', ['فروشگاه', 'روش‌های پرداخت'], ['whitelist', 'blacklist', 'allow list', 'block list', 'card whitelist', 'card blacklist', 'لیست سفید', 'لیست سیاه', 'مسدود کارت به کارت', 'مسدودسازی کارت به کارت', 'کارت به کارت اختصاصی', 'رسید جعلی', 'دسترسی روش پرداخت', 'مسدود', 'مجاز']],
+        ['payment-method-age', 'pm', 'حداقل عمر حساب', 'روش پرداخت فقط به مشتری‌هایی نشان داده می‌شود که دست‌کم این تعداد روز از عضویتشان گذشته باشد، مثلا کارت به کارت فقط برای مشتری‌های با سابقه بیش از ۳۰ روز. روش را باز کنید و حداقل عمر حساب را بزنید.', ['فروشگاه', 'روش‌های پرداخت'], ['account age', 'min account days', 'عمر حساب', 'سابقه عضویت', 'تاریخ عضویت', 'کاربر جدید', 'کاربران تازه', 'فیلتر امنیتی', 'کارت به کارت']],
+        ['unpaid-order-lifetime', 'ppj', 'مهلت سفارش پرداخت‌نشده', 'سفارش پرداخت‌نشده‌ای که این مدت دست‌نخورده مانده خودکار کنار گذاشته (لغو) می‌شود؛ سفارشی که پولش در دست پشتیبانی است، یا درگاهش هنوز پرسیده می‌شود، نه. در «زمان‌بندی کارها»، «کنار گذاشتن سفارش‌های رهاشده» را بزنید.', [...self::SETTINGS_MENU, 'تنظیمات پنل', 'زمان‌بندی کارها'], ['unpaid order', 'order timeout', 'invoice expiry', 'مهلت سفارش', 'مهلت پرداخت', 'لغو خودکار', 'لغو خودکار سفارش', 'لغو خودکار فاکتور', 'انقضای فاکتور', 'انقضای سفارش', 'فاکتور پرداخت‌نشده', 'سفارش پرداخت‌نشده', 'سفارش‌های رهاشده', '۳۰ دقیقه']],
     ];
 
     /** Why the panel's own login is the panel's alone. */
@@ -224,6 +241,9 @@ final class SettingsIndex
             'wallet_topup_random_min' => ['f' => 'topup_random_min'],
             'wallet_topup_random_max' => ['f' => 'topup_random_max'],
             'wallet_topup_unique_max' => ['f' => 'topup_unique_max'],
+            'بازگشت-وجه' => ['s' => 'bsb', 'w' => ['refund', 'refunds', 'عودت', 'عودت وجه', 'برگشت وجه', 'برگشت پول', 'حذف سرویس', 'لغو سرویس']],
+            'refund_basis' => ['s' => 'bsb', 'f' => 'refund_basis', 'w' => ['prorated', 'حجم باقیمانده', 'زمان باقیمانده', 'روزهای باقیمانده', 'محاسبه عودت']],
+            'refund_fee_percent' => ['s' => 'bsb', 'f' => 'refund_fee_percent', 'w' => ['refund fee', 'کارمزد عودت', 'کارمزد بازگشت وجه', 'کسر کارمزد']],
         ],
         '/bot-settings/wallet-transfers' => [
             'مشتری-ها-بتوانند-موجودی-کیف-پولشان-را-به-مشتری-د' => ['f' => 'wallet_transfer_enabled'],
@@ -362,7 +382,7 @@ final class SettingsIndex
             'پلن-ها-و-دسته-بندی-ها' => ['f' => 'grant_catalog'],
             'کیف-پول-مشتری' => ['f' => 'grant_wallet'],
             'بازپرداخت' => ['f' => 'grant_refunds'],
-            'رد-یکجای-رسیدها' => ['f' => 'grant_payments'],
+            'رسیدها-و-روش-های-پرداخت-مشتری' => ['f' => 'grant_payments', 'w' => ['رد یکجای رسیدها']],
             'افزایش-زمان-و-حجم-سرویس' => ['f' => 'grant_extend'],
             'افزودن-سفارش-برای-مشتری' => ['f' => 'grant_manual_orders'],
             'حذف-یا-انتقال-سرویس' => ['f' => 'grant_delete'],
@@ -428,7 +448,7 @@ final class SettingsIndex
      * Every entry: each section of the panel's, then its settings, in the panel's order — a card that is its section
      * itself (its title the section's, or the one card of the section's page) is the section's entry already: one result
      * for the one screen both open. The one card under a title of its own is still found as it was, by its title and
-     * what it says (find()), and shown as the section.
+     * what it says (find()), and shown as the section. What the bot alone indexes (BOT_ONLY) comes last.
      *
      * @return list<SettingsEntry>
      */
@@ -476,6 +496,9 @@ final class SettingsIndex
                 }
                 $entries[] = $entry;
             }
+        }
+        foreach (self::BOT_ONLY as [$key, $screen, $title, $hint, $under, $words]) {
+            $entries[] = new SettingsEntry($key, $title, $hint, $under, $words, $screen);
         }
         self::$cards = $cards;
 

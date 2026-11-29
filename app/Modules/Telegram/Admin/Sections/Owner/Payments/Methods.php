@@ -12,7 +12,7 @@ use App\Modules\Telegram\Admin\Ui\Json;
 
 /**
  * The payment methods as the API answers them, for the screens that work on one: the list in checkout order, one of
- * it, the gateway drivers described, and a method saved whole again with its cards changed (PUT
+ * it, the gateway drivers described, and a method saved whole again with its cards or its account age changed (PUT
  * /payment-methods/{id} takes the whole form — a card method's every card).
  */
 final class Methods
@@ -84,13 +84,31 @@ final class Methods
      */
     public static function saveCards(Admin $admin, Encrypter $crypt, array $method, array $cards): array
     {
-        $driver = self::driver($admin, (string) ($method['driver'] ?? '')) ?? [];
-        $form = new DescribedForm(Json::rows($driver, 'fields'), $crypt);
-        $config = Json::part($method, 'config');
-        $body = $form->payload($form->draft($config)) + ['cards' => $cards];
-        $saved = $admin->api->put('/payment-methods/' . (int) ($method['id'] ?? 0), $body)['method'] ?? [];
+        $saved = self::saveWith($admin, $crypt, $method, ['cards' => $cards])['method'] ?? [];
 
         return is_array($saved) ? $saved : [];
+    }
+
+    /**
+     * A method saved again as it is with `$changes` over it (its account age, a card method's cards): the label, switch
+     * and bounds kept, the driver's fields as kept (a secret unsent: kept), a card method's cards as they are unless
+     * `$changes` names them — the API's whole answer (`method`, and `webhook` for a gateway that registers one).
+     *
+     * @param array<string, mixed> $method
+     * @param array<string, mixed> $changes
+     * @return array<string, mixed>
+     * @throws ApiRefusal
+     */
+    public static function saveWith(Admin $admin, Encrypter $crypt, array $method, array $changes): array
+    {
+        $driver = self::driver($admin, (string) ($method['driver'] ?? '')) ?? [];
+        $form = new DescribedForm(Json::rows($driver, 'fields'), $crypt);
+        $body = $form->payload($form->draft(Json::part($method, 'config')));
+        if (($method['driver'] ?? null) === 'manual') {
+            $body['cards'] = self::cards($method);
+        }
+
+        return $admin->api->put('/payment-methods/' . (int) ($method['id'] ?? 0), $changes + $body);
     }
 
     /**

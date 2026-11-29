@@ -27,6 +27,7 @@ export function checkout(type: StoreOrder['type'], amount: string): StoreCheckou
         traffic_bytes: null,
         days: null,
         devices: null,
+        pay_until: null,
         payments: [],
       },
       transfer: storeTransfer({ payment_id: 70, amount, amount_rial: `${Number(amount) * 10}` }),

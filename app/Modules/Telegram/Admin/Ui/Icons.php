@@ -48,6 +48,8 @@ final class Icons
     public const TEXTS = '📝';
     /** The texts' premium emoji: the plain emoji each drawn premium in every text («💎 ایموجی پرمیوم متن‌ها»). */
     public const PREMIUM_TEXTS = '💎';
+    /** «📚 آموزش‌ها»: the devices, their guides and media customers get under «📚 آموزش». */
+    public const TUTORIALS = '📚';
     public const KEYBOARDS = '⌨️';
     public const CHANNELS = '📢';
     public const REPORT_GROUP = '📋';

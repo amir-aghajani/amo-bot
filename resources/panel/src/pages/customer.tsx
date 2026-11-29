@@ -8,6 +8,7 @@ import { LoyaltyCard } from '@/components/customer/loyalty-card'
 import { ManualOrderDialog } from '@/components/customer/manual-order-dialog'
 import { MessageDialog } from '@/components/customer/message-dialog'
 import { OrdersCard } from '@/components/customer/orders-card'
+import { PaymentRulesCard } from '@/components/customer/payment-rules-card'
 import { PaymentsCard } from '@/components/customer/payments-card'
 import { PhoneCard } from '@/components/customer/phone-card'
 import { AgencyCard, GroupsCard, ReferralCard, WalletCard } from '@/components/customer/profile-cards'
@@ -47,8 +48,8 @@ export interface CustomerPageProps {
 /**
  * One customer (`/users/:id`, both panels), where support answers them from: identity, account actions, a message sent
  * them through the shop's bot (MessageDialog) and an order made for them by hand (ManualOrderDialog), their latest
- * services, payments, orders and tickets, wallet, referral facts, personal discount, phone rule (excused or not), groups,
- * website account and agency. The page is keyed on the customer, so nothing of one (a draft, an open dialog) is left on
+ * services, payments, orders and tickets, wallet, referral facts, personal discount, payment methods (each one's rule
+ * for them), phone rule (excused or not), groups, website account and agency. The page is keyed on the customer, so nothing of one (a draft, an open dialog) is left on
  * another.
  */
 export function CustomerPage(props: CustomerPageProps) {
@@ -164,6 +165,8 @@ function CustomerView({ id, servers = shopServerChoices, serverPage, traffic, ag
           {/* While the shop has loyalty tiers: one the customer is on, or the next to reach. */}
           {(loyalty.tier || loyalty.next) && <LoyaltyCard loyalty={loyalty} />}
           <DiscountCard customer={user} invalidates={elsewhere} onSaved={changed} />
+          {/* Which payment methods they are offered, and their rule on each (the method's allow and block lists). */}
+          <PaymentRulesCard customer={user} />
           <PhoneCard customer={user} invalidates={elsewhere} onSaved={changed} />
           {/* The groups' counts move too. */}
           <GroupsCard customer={user} invalidates={[...elsewhere, queryKeys.customerGroups]} onSaved={changed} />

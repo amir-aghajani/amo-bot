@@ -598,23 +598,30 @@ final class Imports
     }
 
     /**
-     * The problems by reason, in ProblemReason's order: the rows of import_problems counted, and the reasons only counted.
+     * The problems by reason, in ProblemReason's order: the rows of import_problems counted, and the reasons only counted
+     * — and apart from them, never in their total, the notes on what came (ProblemReason::noted(): `notes`).
      *
-     * @return array{total: int, by_reason: list<array{reason: string, label: string, count: int}>}
+     * @return array{total: int, by_reason: list<array{reason: string, label: string, count: int}>, notes: list<array{reason: string, label: string, count: int}>}
      */
     private static function problemsByReason(Import $import): array
     {
         $rows = $import->problems()->toBase()->selectRaw('reason, COUNT(*) AS aggregate')->groupBy('reason')->pluck('aggregate', 'reason')->all();
         $counted = Run::reasons($import->counts);
         $byReason = [];
+        $notes = [];
         foreach (ProblemReason::cases() as $reason) {
             $count = (int) ($rows[$reason->value] ?? 0) + ($counted[$reason->value] ?? 0);
             if ($count > 0) {
-                $byReason[] = ['reason' => $reason->value, 'label' => $reason->label(), 'count' => $count];
+                $line = ['reason' => $reason->value, 'label' => $reason->label(), 'count' => $count];
+                if ($reason->noted()) {
+                    $notes[] = $line;
+                } else {
+                    $byReason[] = $line;
+                }
             }
         }
 
-        return ['total' => array_sum(array_column($byReason, 'count')), 'by_reason' => $byReason];
+        return ['total' => array_sum(array_column($byReason, 'count')), 'by_reason' => $byReason, 'notes' => $notes];
     }
 
     /** @return list<ImportPhase> The phases of an import under way. */

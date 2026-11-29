@@ -615,7 +615,7 @@ final class OnlinePaymentsTest extends HttpTestCase
         self::assertSame(PaymentStatus::Pending, $payment->refresh()->status);
 
         // Its order never expires meanwhile, however idle: what the gateway settles pays it. Asked on all the same.
-        Carbon::setTestNow($payment->updated_at->copy()->addHours(ScheduleSettings::ORDER_HOURS)->addMinute());
+        Carbon::setTestNow($payment->updated_at->copy()->addMinutes(ScheduleSettings::ORDER_MINUTES)->addMinute());
         $this->service(ExpireOrdersTask::class)->run();
         self::assertSame([PaymentStatus::Pending, OrderStatus::Pending], [$payment->refresh()->status, $payment->order->status]);
         $asked = $verifies();
@@ -636,7 +636,7 @@ final class OnlinePaymentsTest extends HttpTestCase
         self::assertSame($asked, $verifies());
 
         // Held, its order waits for support however idle it stays: support settles it with the customer, or cancels it.
-        Carbon::setTestNow(now()->addHours(ScheduleSettings::ORDER_HOURS));
+        Carbon::setTestNow(now()->addMinutes(ScheduleSettings::ORDER_MINUTES));
         $this->service(ExpireOrdersTask::class)->run();
         self::assertSame([PaymentStatus::Pending, OrderStatus::Pending], [$payment->refresh()->status, $payment->order->refresh()->status]);
     }
@@ -659,7 +659,7 @@ final class OnlinePaymentsTest extends HttpTestCase
         self::assertSame([PaymentStatus::Failed, PaymentService::NOTE_CLOSED_WITH_MONEY, true], [$payment->status, $payment->note, OnlinePayments::awaitsSupport($payment)], 'closed, held — not asked about for two more days');
         self::assertStringContainsString(PaymentService::NOTE_CLOSED_WITH_MONEY, (string) ReportMessage::query()->where('topic', Topic::Errors->value)->value('text'));
         self::assertSame(PaymentService::NOTE_CLOSED_WITH_MONEY . '.', $this->service(PaymentActions::class)->refusal($payment, 'check'));
-        self::assertTrue($payment->order->refresh()->status === OrderStatus::Pending && Order::expirable()->whereKey($payment->order_id)->doesntExist(), 'its order waits for support');
+        self::assertTrue($payment->order->refresh()->status === OrderStatus::Pending && Order::expirable(ScheduleSettings::LATE_HOURS, ScheduleSettings::REVIEW_HOURS)->whereKey($payment->order_id)->doesntExist(), 'its order waits for support');
     }
 
     public function testAnOrderWithMoneyInAtTheGatewayNeverExpiresAndIsDeliveredOnceTheGatewaySettlesIt(): void
@@ -672,11 +672,11 @@ final class OnlinePaymentsTest extends HttpTestCase
         $start = now()->copy();
 
         // Its page closed, past the code's hold, then past the idle hours: never dropped, not even a candidate.
-        foreach ([61, ScheduleSettings::ORDER_HOURS * 60 + 1] as $minutes) {
+        foreach ([61, ScheduleSettings::ORDER_MINUTES + 1] as $minutes) {
             Carbon::setTestNow($start->copy()->addMinutes($minutes));
             $task->run();
             self::assertSame([PaymentStatus::Pending, OrderStatus::Pending], [$payment->refresh()->status, $payment->order->refresh()->status], "{$minutes} minutes on");
-            self::assertTrue(Order::expirable()->whereKey($payment->order_id)->doesntExist());
+            self::assertTrue(Order::expirable(ScheduleSettings::LATE_HOURS, ScheduleSettings::REVIEW_HOURS)->whereKey($payment->order_id)->doesntExist());
         }
 
         // The gateway settles it: it pays this order, which is delivered — nothing goes to the wallet instead.
@@ -706,7 +706,7 @@ final class OnlinePaymentsTest extends HttpTestCase
         Carbon::setTestNow($closed->copy()->addHour()->addMinutes(61));
         $this->service(ExpireOrdersTask::class)->run();
         self::assertSame([PaymentStatus::Failed, OrderStatus::Pending], [$payment->refresh()->status, $payment->order->refresh()->status]);
-        self::assertTrue(Order::expirable()->whereKey($payment->order_id)->doesntExist());
+        self::assertTrue(Order::expirable(ScheduleSettings::LATE_HOURS, ScheduleSettings::REVIEW_HOURS)->whereKey($payment->order_id)->doesntExist());
         self::assertFalse($this->service(PaymentService::class)->expire($payment->order, now()), 'nor does the expiry itself drop it');
 
         // REVIEW_HOURS after its page closed, the task (still asking it) leaves it to support; its order waits for them.
@@ -714,7 +714,7 @@ final class OnlinePaymentsTest extends HttpTestCase
         $this->service(OnlinePaymentsTask::class)->run();
         $payment->refresh();
         self::assertSame([PaymentStatus::Failed, PaymentService::NOTE_UNSETTLED, true], [$payment->status, $payment->note, OnlinePayments::awaitsSupport($payment)]);
-        Carbon::setTestNow(now()->addHours(ScheduleSettings::ORDER_HOURS));
+        Carbon::setTestNow(now()->addMinutes(ScheduleSettings::ORDER_MINUTES));
         $this->service(ExpireOrdersTask::class)->run();
         self::assertSame(OrderStatus::Pending, $payment->order->refresh()->status);
     }
@@ -800,14 +800,21 @@ final class OnlinePaymentsTest extends HttpTestCase
         self::assertCount(1, $this->cubePay->callsTo(CubePayGateway::CREATE));
     }
 
-    public function testAnOrderWhosePageStillTakesMoneyDoesNotExpire(): void
+    public function testAnOrderWhosePageTheShopStillAsksAboutDoesNotExpire(): void
     {
         $payment = $this->topUp('50000')->payment();
         $expiry = $this->service(PaymentService::class);
 
         self::assertFalse($expiry->expire($payment->order, now()->addMinute()), 'a discount code\'s short hold, or an idle checkout: the page is open');
         Carbon::setTestNow(now()->addMinutes(31));
-        self::assertTrue($expiry->expire($payment->order, now()->addMinute()), 'its page closed');
+        self::assertFalse($expiry->expire($payment->order, now()->addMinute()), 'its page closed, not asked about since: CubePay may match a late bank text');
+        $this->service(OnlinePayments::class)->check($payment);
+        self::assertFalse($expiry->expire($payment->order, now()->addMinute()), 'asked, but within the late hours the shop asks on');
+        Carbon::setTestNow(now()->addHours(ScheduleSettings::LATE_HOURS));
+        self::assertFalse($expiry->expire($payment->order, now()->addMinute()), 'its late hours over, still pending: the task\'s last ask is due');
+        $this->service(OnlinePaymentsTask::class)->run();
+        self::assertSame(PaymentStatus::Failed, $payment->refresh()->status, 'that ask closed it');
+        self::assertTrue($expiry->expire($payment->order, now()->addMinute()), 'the shop asks no more');
         self::assertSame(OrderStatus::Cancelled, $payment->order->refresh()->status);
     }
 

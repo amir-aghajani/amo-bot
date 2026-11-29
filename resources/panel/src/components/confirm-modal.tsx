@@ -79,6 +79,8 @@ interface ConfirmActionsProps {
   busy?: boolean
   /** Another way out of the same strip runs (an operation's alternative): both buttons wait, neither spins. */
   waiting?: boolean
+  /** The confirm alone waits, taking no press, while back stays free: what it would send is still being read (a refund's quote). */
+  held?: boolean
   /** The buttons of an inline strip are a size down. */
   size?: 'sm' | 'default'
   /** Inline (a strip that takes the place of the button pressed), cancel takes the focus as it appears; in a dialog, the dialog gives it. */
@@ -99,6 +101,7 @@ export function ConfirmActions({
   destructive = false,
   busy = false,
   waiting = false,
+  held = false,
   size = 'default',
   focusCancel = false,
   onCancel,
@@ -119,8 +122,8 @@ export function ConfirmActions({
         size={size}
         icon={icon}
         busy={running}
-        aria-disabled={waiting || undefined}
-        onClick={() => pressed.press(onConfirm)}
+        aria-disabled={waiting || held || undefined}
+        onClick={() => !held && pressed.press(onConfirm)}
         className="max-md:h-11"
       >
         {confirmLabel}

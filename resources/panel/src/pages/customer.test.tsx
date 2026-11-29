@@ -2,7 +2,7 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { describe, expect, it } from 'vitest'
-import type { AgentRow, OrdersResponse, PaymentsResponse, SubscriptionsResponse, TicketsResponse, UserDetailResponse, UserWalletResponse } from '@/lib/api-types'
+import type { AgentRow, OrdersResponse, PaymentsResponse, SubscriptionsResponse, TicketsResponse, UserDetailResponse, UserPaymentMethodsResponse, UserWalletResponse } from '@/lib/api-types'
 import { AuthProvider, RequireAuth } from '@/lib/auth'
 import { idLabel } from '@/lib/direction'
 import { queryKeys } from '@/lib/query-keys'
@@ -42,6 +42,7 @@ function answers({ detail = json(DETAIL) }: { detail?: Answer } = {}) {
     .on('GET', '/api/admin/orders', json({ orders: [orderRow()], meta: { ...META, sort: 'created', dir: 'desc', stuck: 0, sold: 0, sold_amount: '0.00' } } satisfies OrdersResponse))
     .on('GET', '/api/admin/users/10/wallet', json({ user: CUSTOMER, transactions: [] } satisfies UserWalletResponse))
     .on('GET', '/api/admin/tickets', json({ tickets: [ticketRow()], meta: { ...META, open: 1 } } satisfies TicketsResponse))
+    .on('GET', '/api/admin/users/10/payment-methods', json({ account_days: 40, methods: [] } satisfies UserPaymentMethodsResponse))
 }
 
 /** The page at `at`, in a panel signed in to the main bot's shop that gives it `props` — as the app mounts it, behind RequireAuth. */
@@ -434,6 +435,7 @@ describe('another customer’s page', () => {
     server()
       .on('GET', '/api/admin/users/11', json({ ...DETAIL, user: sara } satisfies UserDetailResponse))
       .on('GET', '/api/admin/users/11/wallet', json({ user: sara, transactions: [] } satisfies UserWalletResponse))
+      .on('GET', '/api/admin/users/11/payment-methods', json({ account_days: 2, methods: [] } satisfies UserPaymentMethodsResponse))
     const { router } = open()
     await until(() => expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('امیر'))
 

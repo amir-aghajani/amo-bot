@@ -11,6 +11,7 @@ use App\Modules\Auth\Services\Reviewers;
 use App\Modules\Backups\Exceptions\BackupRefusedException;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Telegram\Admin\OwnerLinks;
+use App\Modules\Tutorials\Services\TutorialFiles;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
 
@@ -26,7 +27,13 @@ use Illuminate\Database\Query\Builder;
  *   gone now goes as its key would have it (SHOP_REFERENCES); an owner's row naming a shop's row keeps it when the
  *   file brings it back, and names none when it does not (OWNERS_REFERENCES). All of it in statements over sets of
  *   rows, never one a row: a shop with many orders restores as a small one does.
- * Either way the bots' webhook addresses the restored settings keep lose their secret (maskWebhookAddresses()).
+ * Either way the bots' webhook addresses the restored settings keep lose their secret (maskWebhookAddresses()), and once
+ * it is committed the guides' files of the scope are set straight with the restored rows (TutorialFiles::sweep()): one a
+ * row names that an earlier restore put aside comes back, and one no row names is put aside — a state kept from before
+ * this restore names it, and restoring that state brings it back. A file made before 0.11.1 holds none of «آموزش»'s
+ * tables: the scope's devices, guides and media then stay as they are — what was built since is not lost to a restore
+ * of the day before —, those of a shop the file does not bring back aside; nor the payment methods' allow and block
+ * lists and least account age: those of a customer and a method it brings back stay too (keepMethodRules()).
  * Columns a later version dropped are left out, columns it added take their default; a file of an older version (no
  * older than BackupTables::OLDEST_RESTORABLE) then goes through the upgrades since (each safe to repeat), as a
  * database of that version would — after the restore's commit, not in it: an upgrade's own changes to a table commit
@@ -37,8 +44,20 @@ final class Restorer
     /** The values one insert carries at most: under any driver's limit (SQLite's oldest, 999). */
     private const INSERT_VALUES = 900;
 
+    /**
+     * «آموزش»'s tables (0.11.1), a parent before its children: a file made before them holds none, and they are left as
+     * they are — they name only the bots and one another.
+     */
+    private const TUTORIALS = ['tutorial_platforms', 'tutorial_guides', 'tutorial_media'];
+
+    /** The payment methods' allow and block lists (0.11.1): a file made before them holds no such table. */
+    private const RULES = 'payment_method_users';
+
     /** @var array<string, list<string>> */
     private array $columns = [];
+
+    /** @var array<string, list<string>> The columns the file holds of each table it restores rows into, as the restore goes */
+    private array $fileColumns = [];
 
     public function __construct(
         private readonly Connection $db,
@@ -46,18 +65,19 @@ final class Restorer
         private readonly BackupReader $reader,
         private readonly Application $app,
         private readonly Reviewers $reviewers,
+        private readonly TutorialFiles $tutorialFiles,
     ) {}
 
     /**
-     * What restoring the file would leave out or change for what is gone since it was made — a shop's — and whether it
-     * can be restored at all.
+     * What restoring the file would leave out or change for what is gone since it was made — a shop's —, what it leaves as
+     * it is (a file made before 0.11.1), and whether it can be restored at all.
      *
      * @throws \App\Core\Exceptions\ValidationException when it cannot: services on servers that are gone
      */
     public function analyse(string $path, BackupContents $contents): BackupAnalysis
     {
         if (!$contents->scope->isShop()) {
-            return new BackupAnalysis([], []);
+            return new BackupAnalysis([], [], self::beforeTutorials($contents), self::beforeRules($contents));
         }
 
         $named = [];
@@ -86,7 +106,7 @@ final class Restorer
             $counts[$rule][$table] = ($counts[$rule][$table] ?? 0) + $rows;
         }
 
-        return new BackupAnalysis($missing, $counts);
+        return new BackupAnalysis($missing, $counts, self::beforeTutorials($contents), self::beforeRules($contents));
     }
 
     /**
@@ -98,12 +118,17 @@ final class Restorer
     {
         $scope = $contents->scope;
         $tables = BackupTables::of($scope, $this->schema->tables());
+        $keptTutorials = self::beforeTutorials($contents) ? array_values(array_intersect($tables, self::TUTORIALS)) : [];
+        $tables = array_values(array_diff($tables, $keptTutorials));
+        $keepsRules = self::beforeRules($contents);
         $deleteActs = ForeignKeys::deleteActs($this->db);
+        $this->fileColumns = [];
 
-        $restored = ForeignKeys::without($this->db, fn(): array => $this->db->transaction(function () use ($path, $scope, $tables, $analysis, $deleteActs): array {
+        $restored = ForeignKeys::without($this->db, fn(): array => $this->db->transaction(function () use ($path, $scope, $tables, $analysis, $deleteActs, $keptTutorials, $keepsRules): array {
             $owners = $scope->isShop() ? $this->ownersRows($scope, $deleteActs) : null;
             $bots = $scope->isShop() ? [] : $this->db->table('bots')->get(['id', 'panel_epoch', 'webhook_secret'])->all();
             $links = $scope->isShop() ? null : $this->ownerLinks();
+            $methods = $this->methodsNow($scope, $keepsRules);
             foreach (array_diff(BackupTables::TRANSIENT, BackupTables::KEPT_ON_RESTORE, $scope->isShop() ? BackupTables::OWNERS_TRANSIENT : []) as $table) {
                 $this->db->table($table)->when($scope->shop !== null, static fn(Builder $query) => $query->where('bot_id', $scope->shop))->delete();
             }
@@ -112,6 +137,10 @@ final class Restorer
             }
 
             $restored = $this->insertAll($path, $tables, $analysis);
+            $this->keepMethodRules($methods);
+            if (!$scope->isShop()) {
+                $this->dropTutorialsOfBotsGone($keptTutorials);
+            }
             if ($owners !== null) {
                 $this->putBack($owners);
             } elseif ($links !== null) {
@@ -123,12 +152,91 @@ final class Restorer
             return $restored;
         }));
 
+        // The guides' files are in no backup: the scope's set straight with the restored rows (never throws).
+        $this->tutorialFiles->sweep($scope->shop);
+
         // Not part of the restore's transaction: the rows stand whether or not the upgrades go through (see above).
         if (version_compare($contents->appVersion, Application::VERSION, '<')) {
             (new Upgrades($this->db))->run($this->app->basePath('database/upgrades'), $contents->appVersion, Application::VERSION, static fn(string $version) => null);
         }
 
         return $restored;
+    }
+
+    /** Whether the file was made before «آموزش» (0.11.1): it holds none of its tables — one since holds them all, empty or not. */
+    private static function beforeTutorials(BackupContents $contents): bool
+    {
+        return array_intersect(self::TUTORIALS, array_keys($contents->rows)) === [];
+    }
+
+    /** Whether the file was made before the payment methods' allow and block lists (0.11.1): it holds no table of them. */
+    private static function beforeRules(BackupContents $contents): bool
+    {
+        return !array_key_exists(self::RULES, $contents->rows);
+    }
+
+    /**
+     * What of the scope's payment methods a file made before 0.11.1 does not hold, read before their rows go (a delete
+     * may apply its key's rule: ForeignKeys::deleteActs()): each method's least account age, and — `$rules`, the file
+     * holding no lists — the allow and block lists' rows.
+     *
+     * @return array{ages: array<int, int>, rules: list<array<string, mixed>>}
+     */
+    private function methodsNow(BackupScope $scope, bool $rules): array
+    {
+        $ages = [];
+        foreach ($this->rowsOf('payment_methods', $scope)->whereNotNull('min_account_days')->get(['id', 'min_account_days']) as $method) {
+            $ages[(int) $method->id] = (int) $method->min_account_days;
+        }
+
+        return ['ages' => $ages, 'rules' => $rules ? array_values(array_map(static fn(object $row): array => (array) $row, $this->rowsOf(self::RULES, $scope)->get()->all())) : []];
+    }
+
+    /**
+     * After the file's rows went in (methodsNow() read before): the lists' rows put back as they were — those of a customer
+     * and a method the file brought back; the others go —, and each method the file brought back without a least account
+     * age (a column it did not hold) keeping the one it had.
+     *
+     * @param array{ages: array<int, int>, rules: list<array<string, mixed>>} $before
+     */
+    private function keepMethodRules(array $before): void
+    {
+        if (!in_array('min_account_days', $this->fileColumns['payment_methods'] ?? ['min_account_days'], true)) {
+            $byAge = [];
+            foreach ($before['ages'] as $id => $days) {
+                $byAge[$days][] = $id;
+            }
+            foreach ($byAge as $days => $ids) {
+                foreach (array_chunk($ids, self::INSERT_VALUES) as $chunk) {
+                    $this->db->table('payment_methods')->whereIn('id', $chunk)->update(['min_account_days' => $days]);
+                }
+            }
+        }
+
+        if ($before['rules'] === []) {
+            return;
+        }
+        foreach (array_chunk($before['rules'], max(1, intdiv(self::INSERT_VALUES, count($before['rules'][0])))) as $chunk) {
+            $this->db->table(self::RULES)->insert($chunk);
+        }
+        // The keys are not checked while a restore runs: a row naming a customer or a method the file did not bring back goes.
+        $this->db->table(self::RULES)
+            ->where(fn(Builder $rows) => $rows->whereNotIn('user_id', $this->db->table('users')->select('id'))->orWhereNotIn('payment_method_id', $this->db->table('payment_methods')->select('id')))
+            ->delete();
+    }
+
+    /**
+     * The «آموزش» rows a whole installation's restore kept (a file made before it: restore()) of a shop the file does not
+     * bring back — made since — go: no row names a bot that is not there. Its media first, then its guides, then its
+     * devices; their files go with the sweep after.
+     *
+     * @param list<string> $kept The tutorial tables kept, in BackupTables' order (a parent before its children)
+     */
+    private function dropTutorialsOfBotsGone(array $kept): void
+    {
+        foreach (array_reverse($kept) as $table) {
+            $this->db->table($table)->whereNotIn('bot_id', $this->db->table('bots')->select('id'))->delete();
+        }
     }
 
     /**
@@ -220,6 +328,7 @@ final class Restorer
 
     /**
      * Every row of the file into its table, a batch at a time; a shop's row naming what is gone, as its key would have it.
+     * The columns the file holds of each table are noted (`fileColumns`).
      *
      * @param list<string> $tables
      * @return array<string, int>
@@ -241,6 +350,7 @@ final class Restorer
             if ($table !== $batchTable) {
                 $this->flush($batchTable, $batchColumns, $batch, $restored);
                 [$batchTable, $batchColumns] = [$table, $columns];
+                $this->fileColumns[$table] = $columns;
             }
 
             [$parentColumn, $parent] = BackupTables::CHILDREN[$table] ?? [null, null];

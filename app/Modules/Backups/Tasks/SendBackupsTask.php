@@ -34,7 +34,8 @@ use Psr\Log\LoggerInterface;
  * A run short of time starts no backup once its turn is over (Budget); a shop left out so — or one whose turn never
  * came, the run having stopped half-way — goes first at the next run: a shop whose backup went at the last one gives
  * its turn while another missed one (BEGUN), so no shop misses out run after run. Every run prunes the backups'
- * folder too (Backups::prune()), whether or not any shop sends.
+ * folder too (Backups::prune()), whether or not any shop sends; the main shop's sets every shop's guides' files straight
+ * with their rows (Backups::tidyTutorials()).
  */
 final class SendBackupsTask implements Task
 {
@@ -60,6 +61,9 @@ final class SendBackupsTask implements Task
     public function run(): void
     {
         $this->backups->prune();
+        if (CurrentBot::isMain()) {
+            $this->backups->tidyTutorials();
+        }
         $shop = CurrentBot::id();
         $chatId = $this->group->sendingTo();
         if ($chatId === null || !$this->reports->enabled(Topic::Backups)) {

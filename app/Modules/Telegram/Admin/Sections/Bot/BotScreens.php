@@ -22,6 +22,7 @@ use App\Modules\Telegram\Admin\Sections\Bot\Settings\GeneralCard;
 use App\Modules\Telegram\Admin\Sections\Bot\Settings\PaymentsCard;
 use App\Modules\Telegram\Admin\Sections\Bot\Settings\QrCard;
 use App\Modules\Telegram\Admin\Sections\Bot\Settings\ReferralCard;
+use App\Modules\Telegram\Admin\Sections\Bot\Settings\RefundsCard;
 use App\Modules\Telegram\Admin\Sections\Bot\Settings\RemindersCard;
 use App\Modules\Telegram\Admin\Sections\Bot\Settings\RenewalCard;
 use App\Modules\Telegram\Admin\Sections\Bot\Settings\ReportTopicsCard;
@@ -34,9 +35,13 @@ use App\Modules\Telegram\Admin\Sections\Bot\Texts\PremiumTextsScreen;
 use App\Modules\Telegram\Admin\Sections\Bot\Texts\TextGroupScreen;
 use App\Modules\Telegram\Admin\Sections\Bot\Texts\TextScreen;
 use App\Modules\Telegram\Admin\Sections\Bot\Texts\TextsScreen;
+use App\Modules\Telegram\Admin\Sections\Bot\Tutorials\GuideScreen;
+use App\Modules\Telegram\Admin\Sections\Bot\Tutorials\MediaScreen;
+use App\Modules\Telegram\Admin\Sections\Bot\Tutorials\PlatformScreen;
+use App\Modules\Telegram\Admin\Sections\Bot\Tutorials\TutorialsScreen;
 use App\Modules\Telegram\Admin\Ui\Words;
 
-/** The management screens of keyboards, bot texts, broadcasts, mass gifts and the bot settings cards: their ids (Telegram\Admin\Ui\Screens) and classes. */
+/** The management screens of keyboards, bot texts, tutorials, broadcasts, mass gifts and the bot settings cards: their ids (Telegram\Admin\Ui\Screens) and classes. */
 final class BotScreens
 {
     /** The sections the bot's screens are in: «مدیریت › ربات» (the «🤖 ربات» menu, `hb`). */
@@ -59,6 +64,10 @@ final class BotScreens
         TextScreen::ID => TextScreen::class,
         PremiumEmojisScreen::ID => PremiumEmojisScreen::class,
         PremiumTextsScreen::ID => PremiumTextsScreen::class,
+        TutorialsScreen::ID => TutorialsScreen::class,
+        PlatformScreen::ID => PlatformScreen::class,
+        GuideScreen::ID => GuideScreen::class,
+        MediaScreen::ID => MediaScreen::class,
         KeyboardsScreen::ID => KeyboardsScreen::class,
         KeyboardScreen::ID => KeyboardScreen::class,
         KeyboardButtonScreen::ID => KeyboardButtonScreen::class,
@@ -71,6 +80,7 @@ final class BotScreens
         GeneralCard::ID => GeneralCard::class,
         ClientNamesCard::ID => ClientNamesCard::class,
         WalletCard::ID => WalletCard::class,
+        RefundsCard::ID => RefundsCard::class,
         WalletTransfersCard::ID => WalletTransfersCard::class,
         PaymentsCard::ID => PaymentsCard::class,
         RenewalCard::ID => RenewalCard::class,

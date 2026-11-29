@@ -41,9 +41,10 @@ const WALLET: WalletMethodRow = {
   config: {},
   min_amount: null,
   max_amount: null,
+  min_account_days: null,
   enabled: true,
   sort: 1,
-  counts: { payments: 3 },
+  counts: { payments: 3, allowed: 0, blocked: 0 },
   created_at: '2026-09-01T10:00:00Z',
   updated_at: '2026-10-06T09:00:00Z',
   registers_webhook: false,
@@ -171,6 +172,7 @@ describe('the payment methods', () => {
       enabled: true,
       min_amount: '',
       max_amount: '500000',
+      min_account_days: '',
       instructions: '',
       auto_approve_after: '0',
       cards: [
@@ -236,6 +238,7 @@ describe('the payment methods', () => {
       enabled: true,
       min_amount: '',
       max_amount: '',
+      min_account_days: '',
     })
   })
 
@@ -270,7 +273,7 @@ describe('the payment methods', () => {
   })
 
   it('offer no delete for a method payments were made with: it stays, switched off if need be', async () => {
-    showMethods([WALLET, cardMethodRow({ counts: { payments: 9 } })])
+    showMethods([WALLET, cardMethodRow({ counts: { payments: 9, allowed: 0, blocked: 0 } })])
 
     fireEvent.pointerDown(await screen.findByRole('button', { name: 'عملیات کارت به کارت (ملت)' }), { button: 0, ctrlKey: false, pointerType: 'mouse' })
     fireEvent.click(await screen.findByRole('menuitem', { name: 'حذف' }))

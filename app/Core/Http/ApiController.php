@@ -24,9 +24,6 @@ abstract class ApiController
     /** What a panel shows as it is: pictures, and a sticker's video. */
     private const INLINE = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/webm'];
 
-    /** The longest file name an answer carries: enough for any a person gives a file. */
-    private const FILENAME_MAX = 120;
-
     protected function json(Response $response, mixed $data, int $status = 200): Response
     {
         return Json::respond($response, $data, $status);
@@ -57,15 +54,8 @@ abstract class ApiController
         }
 
         $disposition = $inline ? 'inline' : 'attachment';
-        if ($filename === null) {
-            return $response->withHeader('Content-Disposition', $disposition);
-        }
 
-        // The real name (RFC 5987) for today's browsers, a plain-ASCII one for the rest — nothing that can break the header.
-        $filename = mb_substr($filename, 0, self::FILENAME_MAX);
-        $ascii = (string) preg_replace('/[^A-Za-z0-9._-]/u', '_', $filename);
-
-        return $response->withHeader('Content-Disposition', sprintf("%s; filename=\"%s\"; filename*=UTF-8''%s", $disposition, $ascii, rawurlencode($filename)));
+        return $response->withHeader('Content-Disposition', $filename === null ? $disposition : FileResponder::disposition($filename, $disposition));
     }
 
     /**

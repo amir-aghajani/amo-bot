@@ -50,7 +50,7 @@ describe('a card method’s cards', () => {
     fireEvent.click(screen.getByRole('button', { name: 'حذف کارت ۱' }))
     expect(sent()).toEqual([])
     expect(document.activeElement).toBe(add())
-    expect(screen.getByText('دست کم یک کارت لازم است.')).toBeTruthy()
+    expect(screen.getByText('دست‌کم یک کارت لازم است.')).toBeTruthy()
   })
 
   it('keep a card payments were shown: no remove, its number as it is, what it took today against its cap', () => {

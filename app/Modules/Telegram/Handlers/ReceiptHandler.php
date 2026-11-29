@@ -8,6 +8,7 @@ use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Payments\Deposits\Services\DepositSettings;
 use App\Modules\Payments\Drivers\Manual\ManualGateway;
 use App\Modules\Payments\Enums\PaymentStatus;
+use App\Modules\Payments\Exceptions\ReceiptBlockedException;
 use App\Modules\Payments\Exceptions\ReceiptInReviewException;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Services\PaymentService;
@@ -30,7 +31,10 @@ use App\Support\Persian;
  * a plain message is told the exact sum approves itself, the receipt only should it not (ReceiptWaitingAuto). A
  * reminder's «ارسال رسید» is the same callback, entering the state again. While the shop takes one receipt at a time
  * (ReceiptsInReview), a customer whose other receipt is in review is told so and the flow ends. A receipt sent as an album is its first picture: the chat waits on the album
- * (ALBUM) so its other pictures pass unanswered, and anything else sent then is served as at no step.
+ * (ALBUM) so its other pictures pass unanswered, and anything else sent then is served as at no step. A customer support
+ * put on the payment's method's block list is sent to support, the receipt not taken (ReceiptBlocked); one whose order was
+ * dropped unpaid in time is told the deadline passed, and to send the receipt to support should they have paid
+ * (ReceiptOrderExpired).
  */
 final class ReceiptHandler implements Handler
 {
@@ -85,12 +89,17 @@ final class ReceiptHandler implements Handler
         $payment = Payment::query()->whereRelation('order', 'user_id', $ctx->user->id)->find((int) ($args[0] ?? 0));
 
         if ($payment === null || !$this->payments->awaitsReceipt($payment)) {
-            $this->closed($ctx);
+            $payment !== null && PaymentService::expiredUnpaid($payment) ? $this->expired($ctx, $payment) : $this->closed($ctx);
 
             return;
         }
         try {
+            $this->payments->allowReceipt($payment);
             $this->inReview->allowReceipt($ctx->user, $payment);
+        } catch (ReceiptBlockedException $e) {
+            $this->blocked($ctx, $e);
+
+            return;
         } catch (ReceiptInReviewException $e) {
             $this->stillInReview($ctx, $e);
 
@@ -117,15 +126,20 @@ final class ReceiptHandler implements Handler
         // another of theirs may have come from the website meanwhile.
         try {
             $taken = $this->inReview->submit($ctx->user, $payment, fn(): bool => $this->payments->submitReceipt($payment, $picture['file_id'], $update->caption(), $picture['name'], $update->messageId()));
+        } catch (ReceiptBlockedException $e) {
+            $this->blocked($ctx, $e);
+
+            return;
         } catch (ReceiptInReviewException $e) {
             $this->stillInReview($ctx, $e);
 
             return;
         }
         if (!$taken) {
-            // An earlier picture (an album's) was taken first and answered, or the payment closed meanwhile.
+            // An earlier picture (an album's) was taken first and answered, or the payment closed meanwhile — its order
+            // dropped unpaid in that same moment, said as for a late receipt.
             if ($payment->refresh()->status !== PaymentStatus::AwaitingReview) {
-                $this->closed($ctx);
+                PaymentService::expiredUnpaid($payment) ? $this->expired($ctx, $payment) : $this->closed($ctx);
             }
 
             return;
@@ -147,10 +161,27 @@ final class ReceiptHandler implements Handler
         $this->menu->show($ctx, $this->texts->render(BotText::ReceiptInReview, ['order' => $refused->inReview->order_id]));
     }
 
-    /** The payment no longer waits for a receipt (paid, cancelled, expired): the flow ends at the menu. */
+    /** The payment no longer waits for a receipt (paid, cancelled): the flow ends at the menu. */
     private function closed(Context $ctx): void
     {
         $ctx->session->clear();
         $this->menu->show($ctx, $this->texts->get(BotText::OrderNotPending));
+    }
+
+    /**
+     * Its order was dropped unpaid in time (PaymentService::expiredUnpaid()): the deadline passed, and a transfer made goes
+     * to support with its receipt; the flow ends at the menu.
+     */
+    private function expired(Context $ctx, Payment $payment): void
+    {
+        $ctx->session->clear();
+        $this->menu->show($ctx, $this->texts->render(BotText::ReceiptOrderExpired, ['order' => $payment->order_id]));
+    }
+
+    /** Support put the customer on the payment's method's block list: the receipt is not taken, they write to support. */
+    private function blocked(Context $ctx, ReceiptBlockedException $refused): void
+    {
+        $ctx->session->clear();
+        $this->menu->show($ctx, $this->texts->render(BotText::ReceiptBlocked, ['order' => $refused->payment->order_id]));
     }
 }

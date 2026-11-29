@@ -130,6 +130,9 @@ final class ImportsApiTest extends HttpTestCase
         self::assertSame(['total' => 2, 'by_reason' => [
             ['reason' => 'not_telegram', 'label' => 'شناسه تلگرام معتبر ندارد', 'count' => 1],
             ['reason' => 'not_on_panel', 'label' => 'روی پنلش پیدا نشد', 'count' => 1],
+        ], 'notes' => [
+            // The two brought new with no join day in the source: a note, never among the problems.
+            ['reason' => 'no_join_date', 'label' => 'مشتری بدون تاریخ عضویت در منبع؛ عمر حسابشان (برای «حداقل عمر حساب» روش‌های پرداخت) از روز انتقال شمرده می‌شود', 'count' => 2],
         ]], $done['problems']);
         self::assertSame(0, ImportRow::query()->where('import_id', $id)->count(), 'the staged copy gone once it ended');
 

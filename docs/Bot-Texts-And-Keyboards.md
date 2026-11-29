@@ -174,8 +174,8 @@ In the bot: «💎 ایموجی پرمیوم متن‌ها» ([Managing the shop
   anywhere — under the last row to make a new one —, or use its dialog. ▲▼ moves a row; its bin removes it.
 - **A button** — «افزودن دکمه», or a tap on one:
   - «دکمه» — what it does: «خرید اشتراک», «اپلیکیشن» (the shop's mini app, [below](#the-mini-apps-button)), «اکانت
-    تست», «سرویس‌های من», «تمدید سرویس», «کیف پول + شارژ», «زیرمجموعه‌گیری», «نمایندگی», «آموزش» (the text «آموزش», a
-    short guide you may reword), «پشتیبانی», «کد هدیه» or «گردونه شانس». Each once.
+    تست», «سرویس‌های من», «تمدید سرویس», «کیف پول + شارژ», «زیرمجموعه‌گیری», «نمایندگی», «آموزش» (the text «آموزش»
+    above the shop's devices and their guides, [Tutorials](Tutorials.md)), «پشتیبانی», «کد هدیه» or «گردونه شانس». Each once.
   - «متن دکمه» — its label, 64 characters, an emoji welcome; no two alike (a keyboard's tap arrives as its label).
   - «آیکون دکمه» — a premium emoji before the label (seen only as [above](#premium-emoji)). A premium emoji's tag pasted
     into the label is offered «انتقال به آیکون دکمه». Without one, «ایموجی پرمیوم متن‌ها» may give the button its icon

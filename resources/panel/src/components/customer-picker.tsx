@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { UserIdentity } from '@/components/user-identity'
 import { api } from '@/lib/api'
-import type { UserRow, UsersResponse } from '@/lib/api-types'
+import type { UserRow, UsersResponse, UserStatus } from '@/lib/api-types'
 import { messageOf } from '@/lib/failure'
 import { formatNumber } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
@@ -20,22 +20,27 @@ interface CustomerPickerProps {
   id: string
   picked: UserRow | null
   onPick: (customer: UserRow | null) => void
-  /** Why the server would not open the preview as the customer picked (not this shop's, banned). */
+  /** Only the customers of this status (the mini app's preview: `active`, no banned one); left out, all of them, the banned marked. */
+  status?: UserStatus
+  /** Why the server would not take the customer picked (not this shop's, banned, their own account). */
   error?: string
+  /** A word beside a customer listed, where it is known to matter (a method's list: one on it already); none by default. */
+  mark?: (customer: UserRow) => string | undefined
 }
 
 /**
- * «مشتری» of the mini app's preview: the shop's customers who are not banned — the newest while nothing is typed, else
- * those the search finds by name, @username, Telegram id or phone (the users list's own search, `GET /users`) —, one
- * picked with a press, then shown with «تغییر» to pick another. Read only while its section is on screen.
+ * «مشتری», one of the shop's customers picked for something (the mini app's preview, a payment method's lists): the
+ * newest while nothing is typed, else those the search finds by name, @username, Telegram id or email (the users list's
+ * own search, `GET /users`) — of `status` alone where it is given —, one picked with a press, then shown with «تغییر»
+ * to pick another, each listed with `mark`'s word if it has one. Read only while its section is on screen.
  */
-export function CustomerPicker({ id, picked, onPick, error }: CustomerPickerProps) {
+export function CustomerPicker({ id, picked, onPick, status, error, mark }: CustomerPickerProps) {
   const [typed, setTyped] = useState('')
   const search = useSettled(typed.trim())
   const shown = useSectionShown()
   const found = useQuery({
-    queryKey: queryKeys.previewCustomers(search),
-    queryFn: () => api.get<UsersResponse>('/users', new URLSearchParams({ status: 'active', ...(search === '' ? {} : { search }) })),
+    queryKey: queryKeys.customerPicker(status ?? null, search),
+    queryFn: () => api.get<UsersResponse>('/users', new URLSearchParams({ ...(status === undefined ? {} : { status }), ...(search === '' ? {} : { search }) })),
     enabled: shown && picked === null,
     placeholderData: keepPreviousData,
   })
@@ -50,7 +55,7 @@ export function CustomerPicker({ id, picked, onPick, error }: CustomerPickerProp
       <div className="grid gap-1.5">
         <span className="text-body font-medium">مشتری</span>
         <div className="flex items-center gap-2 rounded-lg border border-border bg-fill p-2 ps-2.5">
-          <UserIdentity user={picked} avatar className="flex-1" />
+          <UserIdentity user={picked} avatar status={picked.status} className="flex-1" />
           <Button variant="ghost" size="sm" onClick={() => onPick(null)}>
             تغییر
           </Button>
@@ -93,17 +98,21 @@ export function CustomerPicker({ id, picked, onPick, error }: CustomerPickerProp
         <div className="grid gap-1">
           <span className="text-caption text-faint">{search === '' ? 'تازه‌ترین مشتری‌ها' : 'مشتری‌های پیدا شده'}</span>
           <ul aria-label="مشتری‌ها" className="grid gap-0.5 rounded-lg border border-border p-1">
-            {users.slice(0, SHOWN).map((user) => (
-              <li key={user.id}>
-                <button
-                  type="button"
-                  onClick={() => onPick(user)}
-                  className="flex w-full items-center rounded-md px-2 py-1.5 text-start transition-colors outline-none hover:bg-fill-hover focus-visible:focus-ring"
-                >
-                  <UserIdentity user={user} avatar />
-                </button>
-              </li>
-            ))}
+            {users.slice(0, SHOWN).map((user) => {
+              const word = mark?.(user)
+              return (
+                <li key={user.id}>
+                  <button
+                    type="button"
+                    onClick={() => onPick(user)}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start transition-colors outline-none hover:bg-fill-hover focus-visible:focus-ring"
+                  >
+                    <UserIdentity user={user} avatar status={user.status} className="min-w-0 flex-1" />
+                    {word !== undefined && <span className="shrink-0 text-caption text-muted-foreground">{word}</span>}
+                  </button>
+                </li>
+              )
+            })}
           </ul>
           {more > 0 && <span className="text-caption text-faint">{`و ${formatNumber(more)} مشتری دیگر؛ برای پیدا کردنشان جستجو کنید.`}</span>}
         </div>

@@ -96,6 +96,12 @@ export function Outcome({ state, onAgain }: OutcomeProps) {
           )}
 
           {state.counts !== null && <Counts counts={state.counts} />}
+          {/* Notes on what came — never among «آنچه نیامد»: «۱۲ مشتری بدون تاریخ عضویت در منبع؛ …». */}
+          {state.problems.notes.map((note) => (
+            <Callout key={note.reason} tone="info" icon={Info} className="text-footnote">
+              {formatNumber(note.count)} {note.label}
+            </Callout>
+          ))}
 
           <div className="flex flex-wrap items-center gap-2">
             <Button icon={Plus} onClick={onAgain}>

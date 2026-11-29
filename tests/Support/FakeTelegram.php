@@ -7,9 +7,11 @@ namespace Tests\Support;
 use App\Core\Support\Sleeper;
 use App\Modules\Telegram\Api\BotApi;
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\ResponseException;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Promise\FulfilledPromise;
 use GuzzleHttp\Promise\PromiseInterface;
+use GuzzleHttp\Promise\RejectedPromise;
 use GuzzleHttp\Psr7\Response;
 use Psr\Http\Message\RequestInterface;
 use Tests\Fakes\NullSleeper;
@@ -64,10 +66,32 @@ final class FakeTelegram
         if (isset($this->answers[$method])) {
             $answer = ($this->answers[$method])($params, self::tokenIn($request));
 
-            return new FulfilledPromise($answer instanceof Response ? $answer : self::ok($answer));
+            return self::delivered($request, $options, $answer instanceof Response ? $answer : self::ok($answer));
         }
 
-        return new FulfilledPromise(array_shift($this->queue) ?? self::ok(['message_id' => ++$this->messageId]));
+        return self::delivered($request, $options, array_shift($this->queue) ?? self::ok(['message_id' => ++$this->messageId]));
+    }
+
+    /**
+     * The answer as a transport hands it over — what Guzzle's own MockHandler does with these options: `on_headers` sees
+     * it first (what it throws fails the request), and a `sink` (a file's path) gets its body.
+     *
+     * @param array<string, mixed> $options
+     */
+    private static function delivered(RequestInterface $request, array $options, Response $response): PromiseInterface
+    {
+        if (isset($options['on_headers']) && is_callable($options['on_headers'])) {
+            try {
+                ($options['on_headers'])($response);
+            } catch (\Throwable $e) {
+                return new RejectedPromise(new ResponseException('An error was encountered during the on_headers event', $request, $response, $e));
+            }
+        }
+        if (is_string($options['sink'] ?? null)) {
+            file_put_contents($options['sink'], (string) $response->getBody());
+        }
+
+        return new FulfilledPromise($response);
     }
 
     /**

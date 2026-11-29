@@ -81,6 +81,12 @@ final class PaymentScreen extends BaseScreen
     /** The panel's words for a cancellation, asked first. */
     private const CANCELLING = 'این پرداخت لغو می‌شود؛ سفارشش هم لغو می‌شود و مشتری خبردار می‌شود، مگر رسید پرداخت دیگری از همین سفارش در انتظار بررسی باشد.';
 
+    /**
+     * «لغو پرداخت» on an online payment held for support after its order had closed (settlesHeld()), asked first: support's
+     * word that they settled it — nothing is cancelled, nobody is told.
+     */
+    private const SETTLING_HELD = 'سفارش این پرداخت پیش‌تر بسته شده است؛ با این کار چیزی لغو یا جابه‌جا نمی‌شود و پیامی برای مشتری نمی‌رود: فقط نام شما و توضیحتان روی پرداخت ثبت می‌شود و از فهرست «نگه داشته شده» بیرون می‌رود. پیش از آن، پرداخت را در پنل درگاه بررسی کنید و حق مشتری را دستی بدهید (کیف پول یا سفارش دستی).';
+
     /** What rejecting does, as the panel's bulk dismissal says it of each receipt. */
     private const REJECTING = 'پرداخت ناموفق می‌شود و سفارشش باز می‌ماند تا مشتری دوباره بپردازد یا خودش منقضی شود. مشتری در تلگرام یا با ایمیل خبردار می‌شود.';
 
@@ -148,21 +154,27 @@ final class PaymentScreen extends BaseScreen
                     ->example('مبلغ رسید با سفارش نمی‌خواند')
                     ->limits(Sales::NOTE_LIMIT));
             case 'cx':
+                $settles = self::settlesHeld(self::payment($admin, $id));
+
                 return Sales::choose(
                     $admin,
-                    'پرداخت ' . Fmt::id($id) . ' لغو شود؟',
-                    Fmt::e(self::CANCELLING),
+                    'پرداخت ' . Fmt::id($id) . ($settles ? ' تسویه‌شده ثبت شود؟' : ' لغو شود؟'),
+                    Fmt::e($settles ? self::SETTLING_HELD : self::CANCELLING),
                     true,
                     Button::to(Sales::WITH_NOTE, self::ID, 'cxn', $id),
                     Button::to(Sales::WITHOUT_NOTE, self::ID, 'cxg', $id),
                     Button::to(Words::CANCEL, self::ID, 'show', $id),
                 );
             case 'cxg':
-                return $this->decided($admin, $id, 'cancel', null, Sales::CANCEL . ' پرداخت ' . Fmt::id($id) . ' لغو شد');
+                return $this->decided($admin, $id, 'cancel', null, self::cancelled($admin, $id));
             case 'cxn':
-                return $admin->ask((new Prompt('توضیح برای مشتری', self::ID, 'cxn', [$id], 'مشتری این متن را با خبر لغو می‌بیند.'))
-                    ->example('سفارش تکراری بود')
-                    ->limits(Sales::NOTE_LIMIT));
+                return self::settlesHeld(self::payment($admin, $id))
+                    ? $admin->ask((new Prompt('توضیح', self::ID, 'cxn', [$id], 'روی پرداخت ثبت می‌شود و مشتری آن را کنار پرداخت در حسابش می‌بیند؛ پیامی برایش فرستاده نمی‌شود.'))
+                        ->example('در درگاه بررسی شد و مبلغ به کیف پول برگشت')
+                        ->limits(Sales::NOTE_LIMIT))
+                    : $admin->ask((new Prompt('توضیح برای مشتری', self::ID, 'cxn', [$id], 'مشتری این متن را با خبر لغو می‌بیند.'))
+                        ->example('سفارش تکراری بود')
+                        ->limits(Sales::NOTE_LIMIT));
             case 'rm':
                 $answer = $admin->api->post("/payments/{$id}/remind");
                 $payment = self::row($answer);
@@ -219,7 +231,7 @@ final class PaymentScreen extends BaseScreen
 
         return match ($action) {
             'non' => $this->decided($admin, $id, 'reject', $answer->text(), Sales::REJECT . ' پرداخت ' . Fmt::id($id) . ' رد شد', ($args[1] ?? '') === self::QUEUE),
-            'cxn' => $this->decided($admin, $id, 'cancel', $answer->text(), Sales::CANCEL . ' پرداخت ' . Fmt::id($id) . ' لغو شد'),
+            'cxn' => $this->decided($admin, $id, 'cancel', $answer->text(), self::cancelled($admin, $id)),
             'rfn' => $this->refunded($admin, $id, $answer->text()),
             default => $this->show($admin, $args),
         };
@@ -242,6 +254,23 @@ final class PaymentScreen extends BaseScreen
     private static function row(array $answer): array
     {
         return Json::part($answer, 'payment');
+    }
+
+    /**
+     * Whether «لغو پرداخت» on the payment is support's word on an online payment held after its order had closed
+     * (Payments\Services\PaymentService::cancel()) — cancelled already, held, and still to be settled — not a cancellation.
+     *
+     * @param array<string, mixed> $payment
+     */
+    private static function settlesHeld(array $payment): bool
+    {
+        return Json::text($payment, 'status') === 'cancelled' && Json::on($payment, 'held') && Json::on(Json::part($payment, 'actions'), 'cancel');
+    }
+
+    /** The toast of «لغو پرداخت» done: cancelled — or, on a payment held after its order closed, settled. */
+    private static function cancelled(Admin $admin, int $id): string
+    {
+        return Sales::CANCEL . ' پرداخت ' . Fmt::id($id) . (self::settlesHeld(self::payment($admin, $id)) ? ' تسویه‌شده ثبت شد' : ' لغو شد');
     }
 
     /**

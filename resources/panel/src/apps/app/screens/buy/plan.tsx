@@ -88,9 +88,9 @@ function Checkout({ plan, fresh, reread }: CheckoutProps) {
   const code = useDiscountCheck(server === null ? null : { for: 'purchase', plan_id: plan.id, server_id: server.id })
   const amount = code.applied?.quote.amount ?? plan.offer_price
   const free = Number(amount) === 0
-  // A free order names a way to pay, whatever its bounds (no card transfer while another is): the shop settles it with
-  // nothing taken.
-  const payment = usePaymentChoice('purchase', free ? null : amount)
+  // A free order names a way to pay, asked at 0 — whatever its bounds and the customer's rules on it (no card transfer
+  // while another is) —: the shop settles it with nothing taken.
+  const payment = usePaymentChoice('purchase', amount)
   const method = free ? payment.free : payment.method
 
   const ordering = useOrdering(

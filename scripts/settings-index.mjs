@@ -86,6 +86,8 @@ const SECTIONS = {
   '/payment-methods': ['components/payments/deposits/deposit-settings-card.tsx#DepositSettings'],
   // «متن‌های ربات»: its own settings are the premium emoji card at its top; the texts themselves are the page.
   '/bot-texts': ['components/bot-texts/premium-texts-card.tsx#PremiumTextsCard'],
+  // «آموزش‌ها»: devices, guides and media, no settings — the header's words alone are its.
+  '/tutorials': [],
 }
 
 /**
@@ -99,6 +101,7 @@ const ABOUT = {
   '/settings/schedule': 'apps/admin/settings/schedule-section.tsx#SCHEDULE_DESCRIPTION',
   '/settings/import': 'components/imports/imports-section.tsx#IMPORTS_DESCRIPTION',
   '/payment-methods': 'pages/payment-methods.tsx#DESCRIPTION',
+  '/tutorials': 'pages/tutorials.tsx#DESCRIPTION',
   '/payments': 'pages/payments.tsx#HEADERS.payments',
   '/payments/deposits': 'pages/payments.tsx#HEADERS.deposits',
   '/users': 'pages/users.tsx#HEADERS.users',

@@ -53,6 +53,7 @@ Anyone can call these; only the store key is needed.
 | [`GET /status`](#get-status) | Server status |
 | [`GET /sales`](#get-sales) | The timed sales running now («فروش ویژه») |
 | [`GET /tutorial`](#get-tutorial) | The shop's tutorial («آموزش») |
+| [`GET /tutorial/media/{id}`](#get-tutorialmediaid) | A guide's file (a media item's `url` of `GET /tutorial`), public under the store key, so `<img>` and `<video>` take it without a header |
 | [`GET /custom-services`](#get-custom-services) | «سرویس دلخواه» |
 | [`GET /reviews`](#get-reviews) | The approved reviews, newest first, a page at a time |
 | [`POST /reviews`](#post-reviews) | Write a review |
@@ -510,7 +511,7 @@ The timed sales running now («فروش ویژه»): each one's name, percent, e
 
 ### GET /tutorial
 
-The shop's tutorial («آموزش»): the very text the bot shows under its «آموزش» button, in Telegram's HTML.
+The shop's tutorial («آموزش»): the very text the bot shows under its «آموزش» button, in Telegram's HTML (`text`), and the devices it offers under it (`platforms`) — each switched on and with a guide switched on, in the shop's order —, each with its guides switched on and their media, in order. A file's `url` is its address under this API (`GET /tutorial/media/{id}`), null for one only the bot can send (`in_bot_only`); a link's is its own address. An item whose file is gone from the host and that the bot cannot send either is left out.
 
 - **Who:** anyone.
 
@@ -519,6 +520,30 @@ The shop's tutorial («آموزش»): the very text the bot shows under its «آ
 | Status | What it is | Body |
 |---|---|---|
 | `200` | OK | [StoreTutorialResponse](#storetutorialresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### GET /tutorial/media/{id}
+
+A guide's file (a media item's `url` of `GET /tutorial`), public under the store key, so `<img>` and `<video>` take it without a header: a picture, a video or a GIF inline, any other file a download (`application/octet-stream` with `Content-Disposition: attachment`), with `X-Content-Type-Options: nosniff`, `Cache-Control: public` and a max-age, and an ETag. Byte ranges are served (`Accept-Ranges: bytes`), as iOS plays a video only with them: one range is a 206 with `Content-Range` (one open at its end of a picture, a video or a GIF, 2 MB at most), one it cannot serve a 416 (`Range` says which); with `If-None-Match` naming its ETag, a 304. A 404 for an item `GET /tutorial` does not show (its guide or its device switched off — an item has no switch of its own), a link, or a file not on the host.
+
+- **Who:** anyone.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+| `Range` | header | string | no | One byte range of the file, as a browser's `<video>` asks it: `bytes=<first>-<last>`, `bytes=<first>-` (on from there: of a picture, a video or a GIF 2 MB at most, a 206 whose `Content-Range` gives the whole file's size — the player asks the next part as it needs it; a download to its end, so one resumed is not cut short) or `bytes=-<n>` (its last n bytes); a last byte past the end is the end. A 416 for one that starts past the file's end, for the last 0 bytes (`bytes=-0`) and for any range of an empty file; several ranges, another unit or a malformed one are answered with the whole file. |
+| `If-None-Match` | header | string | no | The ETag of the copy the client holds: while it is the file's, the answer is a 304 without a body. |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | [TutorialFile](API-Schemas.md#response-tutorialfile) | the bytes, as `image/jpeg`, `image/png`, `image/webp`, `image/gif`, `video/mp4`, `application/octet-stream` |
+| `206` | [TutorialFilePart](API-Schemas.md#response-tutorialfilepart) | the bytes, as `image/jpeg`, `image/png`, `image/webp`, `image/gif`, `video/mp4`, `application/octet-stream` |
+| `304` | [NotModified](API-Schemas.md#response-notmodified) | none |
+| `416` | [RangeNotSatisfiable](API-Schemas.md#response-rangenotsatisfiable) | none |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
 ### GET /custom-services
@@ -1637,7 +1662,7 @@ Extra devices for a service: how many, and the payment method.
 
 ### GET /payment-methods
 
-The payment methods for a kind of order, in checkout order. The same as the bot's checkout offers: every enabled method, except the wallet for a wallet top-up — and, given the amount to pay, only the methods that take it: within their bounds (`min_amount`, `max_amount`), and a card-to-card method with a card that has room for it today — or one the customer holds an unpaid payment of, for that kind and amount, which asking again shows them on its card.
+The payment methods for a kind of order, in checkout order. The same as the bot's checkout offers this customer: every enabled method whose account age they meet (`PaymentMethodRow.min_account_days` in the panels), and any method — switched off or not, whatever their account's age — support put them on the allow list of, never one support put them on the block list of; except the wallet for a wallet top-up — and, given the amount to pay, only the methods that take it: within their bounds (`min_amount`, `max_amount`), and a card-to-card method with a card that has room for it today — or one the customer holds an unpaid payment of, for that kind and amount, which asking again shows them on its card.
 
 - **Who:** the signed-in customer ([the customer scheme](#the-customer-scheme)).
 
@@ -1646,7 +1671,7 @@ The payment methods for a kind of order, in checkout order. The same as the bot'
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
 | `for` | query | string: `purchase`, `renewal`, `wallet_topup`, `extra_traffic`, `extra_time`, `extra_devices` | yes | The kind of order: a purchase, a renewal, a wallet top-up, or a service's extra traffic, time or devices. Anything else is a 422 on `for`. |
-| `amount` | query | string | no | The amount to pay, in Toman (after its discounts): whole Toman, as the bot reads one (Persian digits and separators accepted). Left out: every method of the kind, whatever its bounds. Anything else is a 422 on `amount`. |
+| `amount` | query | string | no | The amount to pay, in Toman (after its discounts): whole Toman, as the bot reads one (Persian digits and separators accepted). Left out: every method of the kind, whatever its bounds. 0, a free order: every method of the kind switched on (or on the customer's allow list), whatever their block list, their account's age and its bounds — never a card-to-card method with no card switched on —: the shop settles it with nothing taken, whichever is named. Anything else is a 422 on `amount`. |
 
 **Answers**
 
@@ -1680,7 +1705,7 @@ The customer's orders, newest first, each with its payments. Filter by status an
 
 ### POST /orders
 
-Buy a plan on one of its locations, paid with `method_id`. The same checkout as the bot's purchases, at the customer's price: the lowest of the price, the first-purchase price (`first_purchase_price`, until they have bought a service) and the agent price (`agent_price`, for an agent or a member of a group with agent prices). For a customer the perks do not reach (`GET /me` `perks` false), their agent price where the plan has one and the price elsewhere, with no sale, tier or code — a `discount_code` is a 422. The order is created only with the payment method. The service is named on its panel by the shop's pattern, or — while the shop offers it (`shop.name_modes` of `GET /`) — by a random name or the one the customer typed (`name_mode`, `client_name`). The wallet pays at once (the service is delivered, or the order fails and waits for support); a card waits for its receipt (`POST /payments/{id}/receipt`); an online gateway answers its page to pay on (`link`) and tells the shop once paid (`POST /payments/{id}/check` asks it sooner). A 422 on `plan_id` for a plan not on sale now (switched off, on no location that can deliver it now, or in an agent's shop more traffic than the agent has left to sell); on `server_id` for a server it is not sold on now while another location is; on `name_mode` for a way of naming the shop does not offer; on `client_name` for a typed name that is refused; on `method_id` for a method that cannot pay it, a wallet short of the price (the message says how much is missing), or an online gateway that would not open the payment (the order stays open); on `idempotency_key` for a key used for a different order or first sent with another `method_id`. A 422 (no field) while the customer has 5 unpaid orders; paid or expired orders free the room. A 422 on `status` for a card method while the shop takes one receipt at a time and the customer's last receipt is still in review (the message names its order; nothing is ordered, and the wallet still pays). A 422 on `status`, with any method, for an order whose online payment is held for support (the message names the order: nothing is paid — tell the customer not to pay again but to write to support). A 409 on `expected_amount` when the request names the amount the website showed and the order costs another now (nothing ordered; the message says the price now). A 409 when the order was paid or closed at the same moment elsewhere, or, for a repeated request, when the order was cancelled since (with its own message). A 429 with `Retry-After` past 30 ordering requests in 10 minutes (purchases, renewals and top-ups together, repeats included). A 503 while the shop takes no orders because its bot is switched off or — an agent's shop — the main shop suspended its selling (`shop.taking_orders` of `GET /`), repeats included. Repeated with the same `Idempotency-Key`, it returns the order that key made, as it is now: never a second order or a second charge.
+Buy a plan on one of its locations, paid with `method_id`. The same checkout as the bot's purchases, at the customer's price: the lowest of the price, the first-purchase price (`first_purchase_price`, until they have bought a service) and the agent price (`agent_price`, for an agent or a member of a group with agent prices). For a customer the perks do not reach (`GET /me` `perks` false), their agent price where the plan has one and the price elsewhere, with no sale, tier or code — a `discount_code` is a 422. The order is created only with the payment method. The service is named on its panel by the shop's pattern, or — while the shop offers it (`shop.name_modes` of `GET /`) — by a random name or the one the customer typed (`name_mode`, `client_name`). The wallet pays at once (the service is delivered, or the order fails and waits for support); a card waits for its receipt (`POST /payments/{id}/receipt`); an online gateway answers its page to pay on (`link`) and tells the shop once paid (`POST /payments/{id}/check` asks it sooner). A 422 on `plan_id` for a plan not on sale now (switched off, on no location that can deliver it now, or in an agent's shop more traffic than the agent has left to sell); on `server_id` for a server it is not sold on now while another location is; on `name_mode` for a way of naming the shop does not offer; on `client_name` for a typed name that is refused; on `method_id` for a method that cannot pay it, one not open to this customer — in its own words naming it: support blocked them, e.g. `«کارت به کارت (ملت)» برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام دهید.`, it is switched off, or it asks an older account (a free order is taken whatever their rules) —, a wallet short of the price (the message says how much is missing), or an online gateway that would not open the payment (the order stays open); on `idempotency_key` for a key used for a different order or first sent with another `method_id`. A 422 (no field) while the customer has 5 unpaid orders; paid or expired orders free the room. A 422 on `status` for a card method while the shop takes one receipt at a time and the customer's last receipt is still in review (the message names its order; nothing is ordered, and the wallet still pays). A 422 on `status`, with any method, for an order whose online payment is held for support (the message names the order: nothing is paid — tell the customer not to pay again but to write to support). A 409 on `expected_amount` when the request names the amount the website showed and the order costs another now (nothing ordered; the message says the price now). A 409 when the order was paid or closed at the same moment elsewhere, or, for a repeated request, when the order was cancelled since (with its own message). A 429 with `Retry-After` past 30 ordering requests in 10 minutes (purchases, renewals and top-ups together, repeats included). A 503 while the shop takes no orders because its bot is switched off or — an agent's shop — the main shop suspended its selling (`shop.taking_orders` of `GET /`), repeats included. Repeated with the same `Idempotency-Key`, it returns the order that key made, as it is now: never a second order or a second charge.
 
 - **Who:** the signed-in customer ([the customer scheme](#the-customer-scheme)).
 
@@ -1734,7 +1759,7 @@ One of the customer's orders, with its payments. Another customer's order is a 4
 
 ### POST /payments/{id}/receipt
 
-Upload the receipt of a card transfer. For the payment the checkout returned (`transfer.payment_id`): a picture, with an optional note from the customer. Support always reviews it (in the panel or the report group): a card method's automatic approval window applies only to receipts sent in the bot, never to uploads. Returns the order, with the payment awaiting review. A 404 for another customer's payment; a 422 on `status` while the payment awaits no receipt (one was already sent, or it was rejected, paid, cancelled, or is not a card transfer), or while the shop takes one receipt at a time and another receipt of the customer's is still in review (the message names its order), on `file` when it is not a JPEG, PNG or WebP of at most 10 MB, or on `note` when it is too long. A 429 with `Retry-After` past 10 pictures in an hour (receipts and ticket pictures share this budget). A 503 while the host has less than 200 MB of free disk, once the shop's uploads for the day reach 1024 MB, or while the shop takes no orders (its bot is switched off). A form larger than PHP accepts is a 413; a form field that is not UTF-8 is a 422 on that field.
+Upload the receipt of a card transfer. For the payment the checkout returned (`transfer.payment_id`): a picture, with an optional note from the customer. Support reviews it (in the panel or the report group); a card method's automatic approval window («تایید خودکار») takes an upload by itself only when the customer's account is a Telegram account (signed in with Telegram, as every mini app customer is) — never one only an email or a mobile number vouches for, nor a customer on the method's block list. Returns the order, with the payment awaiting review. A 404 for another customer's payment; a 422 on `status` while the payment awaits no receipt (one was already sent, or it was rejected, paid, cancelled, or is not a card transfer) — its order dropped unpaid once its time ran out: «مهلت پرداخت این فاکتور تمام شده بود؛ اگر واریز کرده‌اید، رسید را در «پشتیبانی» بفرستید تا بررسی شود.» —, for a payment whose method support blocked for the customer (send them to support), or while the shop takes one receipt at a time and another receipt of the customer's is still in review (the message names its order), on `file` when it is not a JPEG, PNG or WebP of at most 10 MB, or on `note` when it is too long. A 429 with `Retry-After` past 10 pictures in an hour (receipts and ticket pictures share this budget). A 503 while the host has less than 200 MB of free disk, once the shop's uploads for the day reach 1024 MB, or while the shop takes no orders (its bot is switched off). A form larger than PHP accepts is a 413; a form field that is not UTF-8 is a 422 on that field.
 
 - **Who:** the signed-in customer ([the customer scheme](#the-customer-scheme)).
 
@@ -2368,7 +2393,7 @@ The result of a token check: whether it passed, the action and host it was solve
 
 ### StoreCheckout
 
-The outcome of a checkout (a purchase, renewal, extra traffic, time or devices, or top-up). A checkout that paid nothing is a refusal instead: a wallet short of the price (a 422 on `method_id`, saying how much is missing), a price another than the website showed (a 409 on `expected_amount`, saying the price now), an online gateway that would not open the payment (a 422 on `method_id`, in the customer's words; the order stays open), an order whose online payment is held for support (a 422 on `status`, naming the order), or an order paid or closed at the same moment elsewhere (a 409).
+The outcome of a checkout (a purchase, renewal, extra traffic, time or devices, or top-up). A checkout that paid nothing is a refusal instead: a method support blocked for this customer (a 422 on `method_id`, naming it, e.g. `«کارت به کارت (ملت)» برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام دهید.`), a wallet short of the price (a 422 on `method_id`, saying how much is missing), a price another than the website showed (a 409 on `expected_amount`, saying the price now), an online gateway that would not open the payment (a 422 on `method_id`, in the customer's words; the order stays open), an order whose online payment is held for support (a 422 on `status`, naming the order), or an order paid or closed at the same moment elsewhere (a 409).
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -2376,7 +2401,7 @@ The outcome of a checkout (a purchase, renewal, extra traffic, time or devices, 
 | `order` | [StoreOrder](#storeorder) | yes |  |
 | `transfer` | object or null | yes | For `transfer`: where to send the money, and the payment the receipt is for. Null otherwise. A payment taken in support's private chat (made while the bot setting «هدایت پرداخت کارت به کارت به پیوی پشتیبانی» is on) is shown no card: `card`, `holder` and `bank` are null and `contact` says where to go — tell the customer to send the order's number there, get the card from support, and send the receipt to support too; support approves the payment in its panel — while `auto_confirmed`, the exact sum approves it by itself, the receipt to support only if it does not. |
 | `transfer.payment_id` | integer | yes | The payment to upload the receipt for. |
-| `transfer.amount` | string | yes | The amount to transfer, in Toman: the payment's own. A wallet top-up's may be a few Toman more than the order's (the bot setting of a random sum added to card-to-card top-ups), so its receipt is told apart; the whole of it is credited. While the shop confirms transfers by itself (`auto_confirmed`), every card payment's is 1 to 999 Toman more than its order's (held within the method's most, so none when the order's is that most already), a sum no other card payment of the shop may still be paid at asks: part of what the customer pays (a top-up credits it, a refund gives it back). |
+| `transfer.amount` | string | yes | The amount to transfer, in Toman: the payment's own. A wallet top-up's may be a few Toman more than the order's (the bot setting of a random sum added to card-to-card top-ups), so its receipt is told apart; the whole of it is credited. While the shop confirms transfers by itself (`auto_confirmed`), a card payment's is 1 to 999 Toman more than its order's (held within the method's most, so none when the order's is that most already), a sum no other card payment of the shop may still be paid at asks: part of what the customer pays (a top-up credits it, a refund gives it back). Once every such sum is taken (or none fits under the method's most), it asks the order's own amount and may share it with another payment: the bank SMS of a shared sum approves nothing by itself, so the customer sends the receipt. |
 | `transfer.amount_rial` | string | yes | `amount` in Rial — ten to the Toman, as Iran's banks count —: whole, in Latin digits, no separators (`1200000` for 120000 Toman). What a banking app takes: copy these digits. |
 | `transfer.card` | string or null | yes | The card number: 16 digits, no separators. Each payment is shown one of its method's cards, picked at random, and always that one after — the same card on a request made again. Null while the card is given in support's private chat (`contact`). |
 | `transfer.holder` | string or null | yes | The card holder's name. Null while the card is given in support's private chat (`contact`). |
@@ -2595,9 +2620,9 @@ A renewal queued after the current period (whose unused traffic is not carried o
 
 ### StoreNoticeType
 
-The kind of notice; one for each message the bot sends a customer on its own. Payments: approved (the service delivered or the wallet charged, or the delivery failed and support will finish it), an online payment that came in once its order had closed (its money put in the wallet), receipt rejected, order cancelled by support, payment refunded to the wallet, wallet top-up refunded, payment reminder. «انتقال موجودی»: money they sent another customer from their wallet (kept here whichever door they used; in Telegram only when they sent it from the website), money another customer sent them. Services: switched off, back on, deleted, moved (with its new link), given away by support («انتقال سرویس», to its previous owner) or received from another customer (to its new one), given days or traffic; reminders («یادآوری») of a service ending soon or running low on traffic; auto-renewal («تمدید خودکار») done, short of money, or paid but not delivered. Referrals: a new customer joined through their link, a commission, a commission taken back (the wallet top-up that earned it refunded), a start gift («هدیه شروع», for the referrer or the new customer), a free service for invitations («جایزه دعوت»). Agency: request approved or rejected, agency changed or ended, the bot's traffic too low for an order. Account security: two-factor sign-in turned off (by support or by them) or on, a way in added or removed, a password set, another account merged into it, the second step locked after failed codes, emailed codes locked after failures (these go to every channel they have: Telegram and email). Tickets: support's answer, and closing. Rewards: moved up a loyalty tier («سطح وفاداری»), cashback earned («کش‌بک»), won the nightly draw («قرعه‌کشی شبانه»). Support: a message support wrote by hand («ارسال پیام»).
+The kind of notice; one for each message the bot sends a customer on its own. Payments: approved (the service delivered or the wallet charged, or the delivery failed and support will finish it), an online payment that came in once its order had closed (its money put in the wallet), one that reached the shop once its order had closed with an answer support must check (held for support: not to pay again), receipt rejected, order cancelled by support, payment refunded to the wallet, wallet top-up refunded, payment reminder. «انتقال موجودی»: money they sent another customer from their wallet (kept here whichever door they used; in Telegram only when they sent it from the website), money another customer sent them. Services: switched off, back on, deleted, moved (with its new link), given away by support («انتقال سرویس», to its previous owner) or received from another customer (to its new one), given days or traffic; reminders («یادآوری») of a service ending soon or running low on traffic; auto-renewal («تمدید خودکار») done, short of money, or paid but not delivered. Referrals: a new customer joined through their link, a commission, a commission taken back (the wallet top-up that earned it refunded), a start gift («هدیه شروع», for the referrer or the new customer), a free service for invitations («جایزه دعوت»). Agency: request approved or rejected, agency changed or ended, the bot's traffic too low for an order. Account security: two-factor sign-in turned off (by support or by them) or on, a way in added or removed, a password set, another account merged into it, the second step locked after failed codes, emailed codes locked after failures (these go to every channel they have: Telegram and email). Tickets: support's answer, and closing. Rewards: moved up a loyalty tier («سطح وفاداری»), cashback earned («کش‌بک»), won the nightly draw («قرعه‌کشی شبانه»). Support: a message support wrote by hand («ارسال پیام»).
 
-String: `payment_settled`, `payment_credited`, `payment_rejected`, `order_cancelled`, `payment_refunded`, `topup_refunded`, `wallet_sent`, `wallet_received`, `payment_reminder`, `service_disabled`, `service_enabled`, `service_deleted`, `service_moved`, `service_transferred`, `service_received`, `service_granted`, `expiry_reminder`, `traffic_reminder`, `auto_renewed`, `auto_renew_short`, `renewal_failed`, `referral_joined`, `referral_commission`, `referral_commission_back`, `referral_start_gift`, `referral_reward`, `agency_approved`, `agency_rejected`, `agency_changed`, `agency_revoked`, `agency_traffic_short`, `agency_expiring`, `agency_minimum_short`, `agency_suspended`, `agency_resumed`, `agency_renewed`, `agency_renewal_rejected`, `two_factor_disabled`, `way_in_added`, `way_in_removed`, `password_changed`, `two_factor_enabled`, `account_merged`, `second_step_locked`, `email_codes_failed`, `ticket_answered`, `ticket_closed`, `loyalty_tier_up`, `cashback_earned`, `lottery_won`, `support_message`.
+String: `payment_settled`, `payment_credited`, `payment_held`, `payment_rejected`, `order_cancelled`, `payment_refunded`, `topup_refunded`, `wallet_sent`, `wallet_received`, `payment_reminder`, `service_disabled`, `service_enabled`, `service_deleted`, `service_moved`, `service_transferred`, `service_received`, `service_granted`, `expiry_reminder`, `traffic_reminder`, `auto_renewed`, `auto_renew_short`, `renewal_failed`, `referral_joined`, `referral_commission`, `referral_commission_back`, `referral_start_gift`, `referral_reward`, `agency_approved`, `agency_rejected`, `agency_changed`, `agency_revoked`, `agency_traffic_short`, `agency_expiring`, `agency_minimum_short`, `agency_suspended`, `agency_resumed`, `agency_renewed`, `agency_renewal_rejected`, `two_factor_disabled`, `way_in_added`, `way_in_removed`, `password_changed`, `two_factor_enabled`, `account_merged`, `second_step_locked`, `email_codes_failed`, `ticket_answered`, `ticket_closed`, `loyalty_tier_up`, `cashback_earned`, `lottery_won`, `support_message`.
 
 ### StoreNotification
 
@@ -2651,6 +2676,7 @@ One of the customer's orders: what it was for, its status, and its payments (new
 | `traffic_bytes` | integer or null | yes | The traffic it adds, in bytes: a service's extra traffic, a built service's traffic, or an agent's traffic for their bot (`traffic` orders); null otherwise. |
 | `days` | integer or null | yes | The extra days it adds to its service, or a built service's term; null otherwise. |
 | `devices` | integer or null | yes | The devices it adds to its service's IP limit (extra devices), or a built service's limit; null otherwise. |
+| `pay_until` | string (date-time) or null | yes | An unpaid (`pending`) order's deadline: if nothing changes it by then, it is dropped (the shop's «مهلت سفارش پرداخت‌نشده», counted from its last change, or a discount code's hold), at most the shop's housekeeping interval later. Show it with the payment while it is within a day («⏳ مهلت پرداخت: تا ساعت ۱۴:۳۰», «… تا فردا ساعت ۱۴:۳۰»). Null for any other order, once it is past (the housekeeping drops the order at its next run), and for one nothing drops meanwhile: one of its payments may still settle (a receipt in review, a transfer taken in support's private chat, a bank deposit or an online payment held for support, money in at its gateway, or an online page the shop still asks its gateway about — open, closed within the shop's «پرسیدن پس از بسته شدن صفحه», or still pending with its last ask due). |
 | `payments` | list of [StorePayment](#storepayment) | yes |  |
 
 ### StoreOrderResponse
@@ -2699,7 +2725,7 @@ A payment attempt for an order.
 | `receipt.sent_at` | string (date-time) | yes |  |
 | `note` | string or null | yes | The note on its latest decision, as the bot shows it to the customer: support's (a rejection's reason, or a cancellation or refund note) or the shop's own (the order paid another way, left unpaid, or its service handed to another customer; an online payment whose page closed unpaid, or that came in once its order had closed and went to the wallet; for one held for support, whatever its status, that it is with support and not to be paid again — in place of the shop's words to support on why); null if none. |
 | `reference` | string or null | yes | An online payment's tracking code at its gateway, as the gateway gave it — its invoice once opened, or what settled it (Zarinpal's ref_id, AtlasPay's tracking code): what the customer quotes to the gateway or to support. Null for every other payment, and before its page is opened. |
-| `held` | boolean | yes | An online payment held for support and still waiting (its `note` says so): its order is paid no more meanwhile — send the customer to support. False otherwise. |
+| `held` | boolean | yes | An online payment held for support that support has not settled yet (its `note` says so) — its order still waiting, or closed since with money the gateway reported: its order is paid no more meanwhile — send the customer to support. False otherwise. |
 | `link` | [StorePayLink](#storepaylink) or null | yes | An online payment still waiting on its gateway (`pending`), while its page takes money: where to pay it, as the checkout gave it. Null for any other payment, once `expires_at` has passed, and for one held for support (`POST /payments/{id}/check` says so): its order is paid no more meanwhile. |
 
 ### StorePaymentCheck
@@ -3238,11 +3264,55 @@ A message in their ticket, from them or from support (the support person is neve
 |---|---|---|---|
 | `recipient` | [StoreRecipient](#storerecipient) | yes |  |
 
+### StoreTutorialGuide
+
+A guide of a device, usually one VPN app.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer | yes |  |
+| `title` | string | yes | The app's name (v2rayNG). |
+| `body` | string or null | yes | Its steps, in Telegram's HTML (render it as `text`); null for none. |
+| `links` | list of [TutorialLink](API-Schemas.md#tutoriallink) | yes | Where it is installed from, in order, each to open as a link; empty for none. |
+| `import_url` | string or null | yes | The address that hands the app a subscription link («اتصال سریع»), a template to fill in: `{link}` with the service's subscription link as it is, `{link_encoded}` with the link URL-encoded (encodeURIComponent), `{name}` with the service's name URL-encoded; a template that ends in `#{name}` drops that end when the link has a `#` of its own. It starts with the app's own scheme in lower case (`v2rayng:`, `happ:`), never one no VPN app has (javascript, data, vbscript, file, blob, about, view-source, chrome, chrome-extension, edge, microsoft-edge, moz-extension, resource, res, jar, mhtml, mk, its, content, intent, android-app, itms, itms-apps, itms-services, shortcuts, workflow, jnlp, shell, search, search-ms, help, x-man-page, app-settings, prefs, smb, afp, nfs, ftp, ftps, sftp, ssh, telnet, vnc, rdp, mailto, sms, tel, callto, facetime, facetime-audio, sip, webcal, tg, market, a proxy's config (vless, vmess, ss, ssr, trojan, tuic, hysteria, hysteria2, hy2, wireguard, wg, socks, socks4, socks5, juicity, naive, naive+https, naive+quic, anytls, shadowtls, brook, mieru), or any that starts with ms- or x-apple), and its own words hold no other address than the link: open it only at the customer's tap. Null: the app takes no such address, and the link is added in it by hand. |
+| `featured` | boolean | yes | ⭐ «پیشنهادی»: the one the shop suggests. |
+| `media` | list of [StoreTutorialMedia](#storetutorialmedia) | yes | Its pictures, videos, GIFs, files and links, in order. |
+
+### StoreTutorialMedia
+
+A guide's picture, video, GIF, file or link.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer | yes |  |
+| `kind` | [TutorialMediaKind](API-Schemas.md#tutorialmediakind) | yes |  |
+| `url` | string or null | yes | A file's absolute address (`GET /tutorial/media/{id}`: a picture for `<img>`, a video for `<video controls playsinline preload="metadata">` — byte ranges are served —, a GIF, a document to download); a link's own address. Null for a file only the bot can send (`in_bot_only`). |
+| `label` | string or null | yes | A link's button text; null for a file. |
+| `caption` | string or null | yes | Shown with it, in Telegram's HTML (render it as `text`); null for none. |
+| `file_name` | string or null | yes | A file's name, for a download; null for a link, or a file sent to the bot with none. |
+| `mime` | string or null | yes | A file's type as it is served; null for a link. |
+| `size` | integer or null | yes | A file's size in bytes; null for a link, or while unknown. |
+| `in_bot_only` | boolean | yes | The file is the bot's alone — sent to the bot and not kept on the host (larger than the 20 MB Telegram hands over, say), or gone from the host while the bot still holds it: say to see it in the bot (`url` is null). False for a link. |
+
+### StoreTutorialPlatform
+
+A device under «آموزش» («دستگاه»), with its guides.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer | yes |  |
+| `name` | string | yes | As the bot's button shows it; a plain emoji may lead it («🤖 اندروید»). |
+| `emoji_id` | string or null | yes | The premium emoji the bot draws for the name's leading emoji (Telegram's custom emoji id); a page shows the plain one. Null for none. |
+| `kind` | [TutorialPlatformKind](API-Schemas.md#tutorialplatformkind) | yes |  |
+| `note` | string or null | yes | Shown above its guides, in Telegram's HTML (render it as `text`); null for none. |
+| `guides` | list of [StoreTutorialGuide](#storetutorialguide) | yes | Its guides switched on, in order: at least one. |
+
 ### StoreTutorialResponse
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `text` | string | yes | The tutorial in Telegram's HTML (`<b>`, `<i>`, `<u>`, `<s>`, `<a href>`, `<code>`, `<pre>`, `<blockquote>`, `<tg-spoiler>`, `<tg-emoji>`), as the bot sends it: render only those tags and escape the rest. |
+| `text` | string | yes | The tutorial in Telegram's HTML (`<b>`, `<i>`, `<u>`, `<s>`, `<a href>`, `<code>`, `<pre>`, `<blockquote>`, `<tg-spoiler>`, `<tg-emoji>`), as the bot sends it: render only those tags and escape the rest. Above the devices, the intro to them. |
+| `platforms` | list of [StoreTutorialPlatform](#storetutorialplatform) | yes | The devices under it, in the shop's order: each switched on, with a guide switched on. Show the customer's own device first (by `kind`). Empty: the text alone, as the bot shows it then. |
 
 ### StoreTwoFactorResponse
 

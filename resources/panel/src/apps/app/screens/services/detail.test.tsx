@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { keys, queryClient } from '@/apps/app/lib/query'
 import ServiceScreen from '@/apps/app/screens/services/detail'
 import * as app from '@/apps/app/test/app'
-import { API, service } from '@/apps/app/test/rows'
+import { API, service, tutorialRow } from '@/apps/app/test/rows'
 import { Toaster } from '@/apps/app/ui/toaster'
 import type { StoreSubscription } from '@/lib/api-types'
 import { until } from '@/test/render'
@@ -13,7 +13,8 @@ vi.mock('@/apps/app/config', () => import('@/apps/app/test/config'))
 
 /*
  * A service's page (screens/services/detail): its rings, read from its server as it opens (whether it is connected),
- * its link to copy with the shop's QR card and the apps to add it to; each action only while the service and the shop
+ * its link to copy with the shop's QR card and the apps to add it to (the shop's guides, `GET /tutorial`: their own tests
+ * are parts/connect's); each action only while the service and the shop
  * allow it — renaming it (`PATCH label`), its «تمدید خودکار» (`PATCH auto_renew`), a new link after the customer
  * confirms, a read now that may be refused for a while, the renewal on Telegram's main button. A panel's preview shows
  * its last copy, asking its server nothing by itself.
@@ -21,10 +22,11 @@ vi.mock('@/apps/app/config', () => import('@/apps/app/test/config'))
 
 const SERVICE = `${API}/subscriptions/9`
 
-/** The page of `subscription`, its server read as it opens (connected now), its QR card drawn. */
+/** The page of `subscription`, its server read as it opens (connected now), its QR card drawn, the shop's guides read. */
 function open(subscription: StoreSubscription = service(), shop = app.shop()) {
   server()
     .on('GET', SERVICE, json({ subscription }))
+    .on('GET', `${API}/tutorial`, json(tutorialRow()))
     .on('POST', `${SERVICE}/refresh`, json({ subscription: { ...subscription, presence: { online: true, last_online_at: null } } }))
     .on('GET', `${SERVICE}/qr`, { kind: 'response', status: 200, body: 'JPEG', type: 'image/jpeg' })
   render(app.screen(<ServiceScreen />, { at: '/services/9', route: '/services/:id', shop }))
@@ -55,9 +57,9 @@ describe('a service’s page', () => {
     expect(screen.getByRole('link', { name: 'افزودن به Hiddify' }).getAttribute('href')).toBe(`hiddify://import/${link}#ali_1`)
     expect(screen.getByRole('link', { name: 'افزودن به Streisand' }).getAttribute('href')).toBe(`streisand://import/${link}#ali_1`)
 
-    // v2rayN has no such address: its link to copy, and the steps.
-    fireEvent.click(screen.getByRole('button', { name: /v2rayN/ }))
-    expect(await screen.findByText(/تنظیمات گروه اشتراک/)).toBeTruthy()
+    // v2rayN has no such address: no tile — its guide is in «آموزش».
+    expect(screen.queryByRole('link', { name: 'افزودن به v2rayN' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'افزودن به v2rayN' })).toBeNull()
   })
 
   it('inside Telegram, opens an app’s bridge page — which says itself when the app did not open', async () => {
@@ -262,6 +264,7 @@ describe('a service’s page', () => {
       .on('GET', SERVICE, json({ subscription: service() }))
       .on('POST', `${SERVICE}/refresh`, refusal(502, 'اطلاعات این سرویس الان از سرور خوانده نشد؛ کمی بعد دوباره تلاش کنید.'))
       .on('GET', `${SERVICE}/qr`, { kind: 'response', status: 200, body: 'JPEG', type: 'image/jpeg' })
+      .on('GET', `${API}/tutorial`, json(tutorialRow()))
     render(app.screen(<ServiceScreen />, { at: '/services/9', route: '/services/:id' }))
 
     await screen.findByText(/اطلاعات این سرویس الان از سرور خوانده نشد؛ کمی بعد دوباره تلاش کنید. اطلاعات زیر مربوط به ۵ دقیقه قبل است./)
@@ -273,6 +276,7 @@ describe('a service’s page', () => {
     server()
       .on('GET', SERVICE, json({ subscription: service() }))
       .on('GET', `${SERVICE}/qr`, { kind: 'response', status: 200, body: 'JPEG', type: 'image/jpeg' })
+      .on('GET', `${API}/tutorial`, json(tutorialRow()))
     render(app.screen(<ServiceScreen />, { at: '/services/9', route: '/services/:id' }))
 
     await screen.findByText('به‌روزرسانی: ۵ دقیقه قبل')
@@ -287,6 +291,7 @@ describe('a service’s page', () => {
     server()
       .on('GET', SERVICE, json({ subscription: service() }))
       .on('GET', `${SERVICE}/qr`, { kind: 'response', status: 200, body: 'JPEG', type: 'image/jpeg' })
+      .on('GET', `${API}/tutorial`, json(tutorialRow()))
       .on('POST', `${SERVICE}/refresh`, refusal(403, 'پیش‌نمایش فقط برای دیدن است؛ این کار را مشتری خودش انجام می‌دهد.'))
     render(
       <>

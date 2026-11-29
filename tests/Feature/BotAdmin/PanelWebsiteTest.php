@@ -78,6 +78,8 @@ final class PanelWebsiteTest extends BotTestCase
 
         $this->tapAs(Nav::to('wss'));
         self::assertStringContainsString('دو مدیر این کارها را برای هم انجام می‌دهند', $this->said()[0], 'the panel\'s warning');
+        self::assertStringContainsString('رسیدها و روش‌های پرداخت مشتری', $this->said()[0] . implode("\n", $this->buttonLabels(0)), 'the payments grant named for all it gives: receipts at once and each method\'s allow and block lists');
+        self::assertStringNotContainsString('رد یکجای رسیدها', $this->said()[0] . implode("\n", $this->buttonLabels(0)));
         $this->tapAs(Nav::to('wss', 'e', 3));
         self::assertSame(['wallet'], $this->site()->staffGrants());
         $this->tapAs(Nav::to('wss', 'e', 2));

@@ -143,6 +143,8 @@ describe('extras for a service', () => {
 
     await until(() => expect(server().sent('POST', `${SERVICE}/extra-traffic`)).toHaveLength(1))
     expect(server().sent('POST', `${SERVICE}/extra-traffic`)[0]?.body).toEqual({ gb: 10, method_id: WALLET.id, expected_amount: '0.00' })
+    // Asked at 0: the shop lists every way switched on, whatever the customer's rules on it (the wallet settles it).
+    expect(server().sent('GET', `${API}/payment-methods`).at(-1)?.query.toString()).toBe('for=extra_traffic&amount=0')
   })
 
   it('says devices are priced for the days left of the period', async () => {

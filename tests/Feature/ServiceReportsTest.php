@@ -6,9 +6,11 @@ namespace Tests\Feature;
 
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Models\Plan;
+use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\RefundQuotes;
 use App\Modules\Subscriptions\Services\TestAccounts;
 use App\Modules\Subscriptions\Tasks\CleanupServicesTask;
 use App\Modules\Telegram\Messages;
@@ -24,7 +26,8 @@ use Tests\HttpTestCase;
 /**
  * What the report group hears of the services that come and go outside a sale: a free test taken («اکانت‌های تست») —
  * whose, which client and where, its terms, and the customer's count —; a service support deleted, with what it still
- * had, who and their note, a client left on its panel said; a purchase's service a refund took back; and the ended
+ * had, what went back to the wallet with it, who and their note, a client left on its panel said; a purchase's service a
+ * refund took back; and the ended
  * services the clean-up removed, in one report a run, as many as fit, the free tests left out («حذف سرویس‌ها»). A topic
  * switched off hears none of it.
  */
@@ -90,6 +93,21 @@ final class ServiceReportsTest extends HttpTestCase
             '🎧 توسط پشتیبانی',
             '📝 توضیح پشتیبانی: درخواست خود مشتری',
         ]), $this->reported(Topic::Deletions), "the owner's own login is never named");
+    }
+
+    public function testARefundGivenWithTheDeleteIsReportedWithItsAmount(): void
+    {
+        $service = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1'));
+        $this->purchaseOrder($this->ali, $this->plan, $this->server, ['status' => OrderStatus::Fulfilled, 'subscription_id' => $service->id, 'fulfilled_at' => now()]);
+
+        $response = $this->postJson("/api/admin/subscriptions/{$service->id}/delete", ['note' => 'درخواست خود مشتری', 'refund_amount' => '50000', 'refund_fingerprint' => $this->service(RefundQuotes::class)->quote($service)->fingerprint]);
+
+        self::assertSame(204, $response->getStatusCode(), (string) $response->getBody());
+        self::assertStringContainsString(implode("\n", [
+            '📥 حجم باقی‌مانده: ۳۰ گیگابایت · 📅 پایان: ' . Messages::expiry($service->expires_at, $service->duration_hours),
+            '💰 بازگشت به کیف پول مشتری: ۵۰٬۰۰۰ تومان',
+            '🎧 توسط پشتیبانی',
+        ]), $this->reported(Topic::Deletions), 'what went back, after what it still had');
     }
 
     public function testADeletedTestOrOneItsPanelLostIsSaidSoAndAClientLeftOnThePanelToo(): void

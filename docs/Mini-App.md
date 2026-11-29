@@ -26,11 +26,16 @@ Each part shows only while the shop offers it, as the bot's buttons do.
 - **Paying** — the shop's own ways, as in the bot: the wallet, card-to-card — the card and the amount to copy (the amount
   in Rial), then a photo of the receipt sent from the phone — or one of the shop's online gateways, whose page opens in
   Telegram and whose outcome the app follows by itself ([Payment methods](Payment-Methods.md)). The mini app adds no way
-  to pay.
+  to pay, and offers each customer the methods the bot would ([who may use a method](Payment-Methods.md#who-may-use-a-method)).
+  While an unpaid order would expire within a day, its pay screen says until when — «مهلت پرداخت: تا ساعت ۱۴:۳۰», «فردا»
+  before the hour for tomorrow; a receipt for an order that expired, or from a customer on the method's block list, is
+  refused in the same words as on the website.
 - **Services** — each service's page: its usage, end and devices, its subscription link to copy and the shop's QR card
-  (enlarged with a tap, kept with a long press), and «اتصال سریع», which adds the link to v2rayNG, Happ, Hiddify or
-  Streisand with one tap — Telegram opens only web addresses, so the tap goes through a small page of the shop's that
-  hands the link to the app — and gives v2rayN's steps with the link to copy (as for any app that did not open).
+  (enlarged with a tap, kept with a long press), and «اتصال سریع», which adds the link with one tap to each app whose
+  guide in «آموزش» has an import address — v2rayNG, Happ, Hiddify and Streisand by default, those of the customer's
+  device first ([Tutorials](Tutorials.md#quick-connect-addresses)) —; Telegram opens only web addresses, so the tap goes
+  through a small page of the shop's that hands the link to the app at a tap on its button, and says to install the app
+  and tap again when it did not open.
   Then renewing — early too, within the shop's renewal window —, extra traffic, time and devices, «تمدید خودکار», a new
   link, the customer's own name for the service ([Services](Services.md#a-customers-own-name-for-a-service)), handing it
   to another customer, a ticket about it, and adding a service by its link ([Services added by their
@@ -47,7 +52,8 @@ Each part shows only while the shop offers it, as the bot's buttons do.
   their own messages show one tick once sent and two once support has read them
   ([Support tickets](Support-Tickets.md#read-ticks)); a closed ticket is rated with one to five stars.
 - **The tutorial** — the bot's «آموزش» text as you worded it ([Bot texts and keyboards](Bot-Texts-And-Keyboards.md)),
-  then short guides of the app's own to adding the link in v2rayNG, Happ, Streisand and v2rayN.
+  then the shop's devices as tabs, the customer's own first, each with its guides — their steps, pictures, videos,
+  files, links and install links —, as you set them in «ربات › آموزش‌ها» ([Tutorials](Tutorials.md)).
 - **Reviews** — the approved reviews with their average, and a review of their own, which waits for your approval, while
   the app takes them ([below](#appearance)).
 - **The account** («حساب من») — the customer's card; the ways their account signs in: their Telegram, always, an email

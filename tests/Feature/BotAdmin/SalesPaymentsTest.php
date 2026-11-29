@@ -265,6 +265,29 @@ final class SalesPaymentsTest extends BotTestCase
         self::assertSame(PaymentStatus::Cancelled, $payment->refresh()->status);
     }
 
+    /**
+     * «لغو پرداخت» on an online payment held for support after its order was dropped unpaid: asked first in its own words —
+     * nothing is cancelled, nobody told —, then support's name goes on it.
+     */
+    public function testSettlingAPaymentHeldAfterItsOrderClosedPromisesNoCancellation(): void
+    {
+        $this->owner();
+        $order = $this->topUpOrder($this->ali, '50000.00', ['status' => OrderStatus::Cancelled]);
+        $payment = $this->cardPayment($order, $this->cubePayMethod(), ['status' => PaymentStatus::Cancelled, 'link' => 'https://pay.example/x', 'link_expires_at' => now()->subHour(), 'invoice' => ['held' => 'paid short']]);
+
+        $this->send($this->tap(Nav::to('pyv', 'cx', $payment->id), chat: 7001));
+        $asked = $this->said()[0];
+        self::assertStringContainsString('تسویه‌شده ثبت شود؟', $asked);
+        self::assertStringContainsString('پیامی برای مشتری نمی‌رود', $asked);
+        self::assertStringNotContainsString('سفارشش هم لغو می‌شود', $asked);
+
+        $this->telegram()->reset();
+        $this->send($this->tap(Nav::to('pyv', 'cxg', $payment->id), chat: 7001));
+        self::assertStringContainsString('تسویه‌شده ثبت شد', (string) $this->popup());
+        self::assertSame([PaymentStatus::Cancelled, false], [$payment->refresh()->status, $payment->reviewer === null]);
+        self::assertSame([], $this->telegram()->sentTo((int) $this->ali->telegram_id), 'the customer is not told');
+    }
+
     public function testAnOnlinePaymentIsAskedOfItsGateway(): void
     {
         $this->owner();

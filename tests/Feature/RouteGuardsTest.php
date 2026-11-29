@@ -23,6 +23,9 @@ use App\Modules\Telegram\Broadcasts\Audience;
 use App\Modules\Telegram\Broadcasts\BroadcastMode;
 use App\Modules\Telegram\Broadcasts\BroadcastService;
 use App\Modules\Telegram\Emoji\CustomEmojis;
+use App\Modules\Tutorials\Enums\MediaKind;
+use App\Modules\Tutorials\Models\TutorialGuide;
+use App\Modules\Tutorials\Models\TutorialMedia;
 use App\Modules\Users\Models\User;
 use Psr\Http\Message\ResponseInterface;
 use Slim\Interfaces\RouteInterface;
@@ -77,6 +80,9 @@ final class RouteGuardsTest extends HttpTestCase
         '/cashback/rules' => 'cashback_rule',
         '/discount-codes' => 'discount_code',
         '/sales' => 'sale',
+        '/tutorials/platforms' => 'tutorial_platform',
+        '/tutorials/guides' => 'tutorial_guide',
+        '/tutorials/media' => 'tutorial_media',
     ];
 
     /** A premium emoji's picture and animation are no row of a shop's: any a text carries is drawn, kept or not. */
@@ -94,7 +100,7 @@ final class RouteGuardsTest extends HttpTestCase
 
     /**
      * What a website or the mini app answers its visitor before they sign in, under its base address: the shop, what it
-     * sells (read as a customer's own when their token comes with it) and on sale now, its guide, its reviews — one
+     * sells (read as a customer's own when their token comes with it) and on sale now, its guide and the guide's files, its reviews — one
      * written too (a customer's own when their token comes with it) —, the ways in, and the mini app's logo.
      */
     private const STORE_PUBLIC = [
@@ -104,6 +110,7 @@ final class RouteGuardsTest extends HttpTestCase
         '/status',
         '/sales',
         '/tutorial',
+        '/tutorial/media/1',
         '/custom-services',
         '/reviews',
         '/auth/mini-app',
@@ -218,7 +225,7 @@ final class RouteGuardsTest extends HttpTestCase
         $this->openShop(CurrentBot::main());
         foreach ($routes as [$method, $path]) {
             // A file, or a look-up that needs what it looks up (a transfer's recipient), is no row read as it is.
-            if ($method === 'GET' && !str_ends_with($path, '/receipt') && !str_ends_with($path, '/attachment') && !str_ends_with($path, '/transfer')) {
+            if ($method === 'GET' && !str_ends_with($path, '/receipt') && !str_ends_with($path, '/attachment') && !str_ends_with($path, '/transfer') && !str_ends_with($path, '/file')) {
                 self::assertSame(200, $this->get('/api/admin' . $path)->getStatusCode(), "the owner in the main shop on GET {$path}");
             }
         }
@@ -391,14 +398,14 @@ final class RouteGuardsTest extends HttpTestCase
 
         $this->loginAsStaff($website, $sara);
         $granted = array_values(array_filter($routes, static fn(array $route): bool => $route[2] !== null));
-        self::assertCount(27, $granted, 'the operations a grant opens');
+        self::assertCount(30, $granted, 'the operations a grant opens');
         foreach ($granted as [$method, $path]) {
             self::assertSame([403, StaffMiddleware::NOT_GRANTED], [$this->ask($method, $path)->getStatusCode(), $this->decode($this->ask($method, $path))['message'] ?? null], "{$method} {$path}");
         }
 
         $website->forceFill(['staff_grants' => array_map(static fn(StaffGrant $grant): string => $grant->value, StaffGrant::cases())])->save();
         $this->bearer($this->customerSession($sara, ['method' => SignInMethod::Telegram, 'authenticated_at' => now()->subSeconds(CustomerSessions::RECENT_SECONDS + 1)]));
-        self::assertCount(30, array_filter($routes, static fn(array $route): bool => $route[3]), 'the operations a grant opens, approving a payment, and a Rikhtam deposit attached to one (its list too)');
+        self::assertCount(33, array_filter($routes, static fn(array $route): bool => $route[3]), 'the operations a grant opens, approving a payment, and a Rikhtam deposit attached to one (its list too)');
         foreach ($routes as [$method, $path, , $recent]) {
             $response = $this->ask($method, $path);
             $asked = $response->getStatusCode() === 403 && $response->getHeaderLine('WWW-Authenticate') === RecentSignInMiddleware::CHALLENGE;
@@ -476,6 +483,9 @@ final class RouteGuardsTest extends HttpTestCase
         $ticket = $this->ticket($customer);
         $this->service(CustomEmojis::class)->remember([['id' => '111', 'emoji' => '🔥']]);
         $broadcast = $this->service(BroadcastService::class)->start($this->admin(), ['message_id' => 5, 'mode' => BroadcastMode::Copy, 'audience' => Audience::ALL, 'pin' => false], 77);
+        // «آموزش»: the main shop's default devices and guides, and a link of one of them.
+        $guide = TutorialGuide::query()->oldest('id')->firstOrFail();
+        $link = TutorialMedia::query()->create(['guide_id' => $guide->id, 'kind' => MediaKind::Link, 'url' => 'https://example.com/video', 'label' => 'ویدیو']);
 
         return [
             'broadcast' => (string) $broadcast->id,
@@ -500,6 +510,9 @@ final class RouteGuardsTest extends HttpTestCase
             'cashback_rule' => (string) $this->cashbackRule()->id,
             'discount_code' => (string) $this->discountCode()->id,
             'sale' => (string) $this->sale()->id,
+            'tutorial_platform' => (string) $guide->platform_id,
+            'tutorial_guide' => (string) $guide->id,
+            'tutorial_media' => (string) $link->id,
         ];
     }
 

@@ -118,7 +118,7 @@ export function CardsEditor({ cards, onChange, errors, idPrefix }: CardsEditorPr
           </ul>
         )}
 
-        <AddRow noun="کارت" count={cards.length} most={PAYMENT_CARDS.MOST} onAdd={add} empty="دست کم یک کارت لازم است." />
+        <AddRow noun="کارت" count={cards.length} most={PAYMENT_CARDS.MOST} onAdd={add} empty="دست‌کم یک کارت لازم است." />
       </FieldGroup>
     </div>
   )

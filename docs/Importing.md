@@ -234,9 +234,11 @@ By their Telegram account:
 
 - **A customer the shop has already** — they started this bot before — keeps what they have, and gains only what they
   lack: a username, a name, a mobile number, a discount of their own (while theirs is 0); a ban, or an admin's role,
-  when the other bot gave it and its switch is on.
+  when the other bot gave it and its switch is on. The day they joined the other bot becomes theirs here when it is
+  earlier — what a payment method's «حداقل عمر حساب» counts ([Payment methods](Payment-Methods.md#who-may-use-a-method)).
 - **Anyone else** becomes a customer quietly, as though they had always been here: no newcomer report to the group, no
-  referral gift, joined on the day they joined the other bot.
+  referral gift, joined on the day they joined the other bot. One the other bot kept no join day for joins today, and
+  the report counts them («مشتری بدون تاریخ عضویت در منبع؛ …»): their account is as young as a newcomer's.
 - **Your own Telegram accounts** — linked from «مدیریت از ربات» — never come banned nor admins, whatever the other bot
   says: the rest of them comes, and the report lists each under «فروشگاه آن را نپذیرفت».
 - **One who bought in the other bot is no newcomer here**: no plan's first-purchase price

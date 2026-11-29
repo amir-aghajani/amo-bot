@@ -82,6 +82,7 @@ final class StoreOrdersTest extends HttpTestCase
             'traffic_bytes' => null,
             'days' => null,
             'devices' => null,
+            'pay_until' => null,
             'payments' => [[
                 'id' => $paid->id,
                 'method' => ['id' => $this->card->id, 'label' => 'کارت به کارت (ملت)', 'kind' => 'manual', 'min_amount' => null, 'max_amount' => null],
@@ -116,6 +117,8 @@ final class StoreOrdersTest extends HttpTestCase
             'traffic_bytes' => null,
             'days' => null,
             'devices' => null,
+            // Unpaid: dropped once untouched for the shop's two days (ScheduleSettings::orderMinutes()).
+            'pay_until' => '2026-10-09T12:01:00+00:00',
             'payments' => [[
                 'id' => $pending->id,
                 'method' => ['id' => $this->card->id, 'label' => 'کارت به کارت (ملت)', 'kind' => 'manual', 'min_amount' => null, 'max_amount' => null],

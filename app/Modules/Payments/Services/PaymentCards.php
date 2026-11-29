@@ -12,8 +12,8 @@ use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Payments\Deposits\Services\Deposits;
 use App\Modules\Payments\Deposits\Services\DepositSettings;
 use App\Modules\Payments\Drivers\Manual\CardNumber;
+use App\Modules\Payments\DTO\CardSum;
 use App\Modules\Payments\Enums\PaymentStatus;
-use App\Modules\Payments\Models\Deposit;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentCard;
 use App\Modules\Payments\Models\PaymentMethod;
@@ -43,8 +43,9 @@ use Illuminate\Database\Eloquent\Builder;
  * While the shop listens to its bank SMS («تایید خودکار واریز», Deposits\Services\DepositSettings), every card payment —
  * a purchase, a renewal, an extra as much as a top-up — asks 1 to VERIFIED_EXTRA_MAX Toman more, a sum no other card
  * payment of the shop may still be paid at asks (whatever its method or card: takenWhileListening()): the SMS's sum then
- * names one payment (Deposits). The few Toman are part of what the customer paid: a top-up credits them, a refund gives
- * them back.
+ * names one payment (Deposits). Should none be left, it asks the amount itself — marked as sharing its sum when another
+ * payment asks that too, which no SMS then approves (amountFor()). The few Toman are part of what the customer paid: a
+ * top-up credits them, a refund gives them back.
  */
 final class PaymentCards
 {
@@ -113,21 +114,26 @@ final class PaymentCards
     /**
      * What a new payment of the method shown `$card` asks for a `$type` order of `$amount`: the amount itself — or, for a
      * top-up (while the shop listens to its bank SMS, any order), the amount and 1 to extra() Toman more at random, a sum
-     * no other open payment to the card asks (any, should every one be asked). Listening, a sum takenWhileListening()
-     * leaves free; shown no card (toSupport()), one no other open payment of the method shown none asks. `$keeping`: the
-     * payment shown no card that is shown `$card` now — it keeps its sum, unless another payment asks it too. In the
-     * caller's transaction, after pick(): those payments are read as they stand — the method's row locked first (every
-     * card method's of the shop, in one order, while listening), so of two payments at once the second waits for the
-     * first's sum.
+     * no other open payment to the card asks. Listening, a sum takenWhileListening() leaves free; shown no card
+     * (toSupport()), one no other open payment of the method shown none asks. `$keeping`: the payment shown no card that
+     * is shown `$card` now — it keeps its sum, unless another payment asks it too. In the caller's transaction, after
+     * pick(): those payments are read as they stand — the method's row locked first (every card method's of the shop, in
+     * one order, while listening), so of two payments at once the second waits for the first's sum.
+     *
+     * Should every such sum be asked (listening: about a thousand checkouts at one price within the SMS's three days —
+     * abandoned ones count, a late SMS may still name them), it asks the amount itself; and when that one is asked too, it
+     * shares its sum (CardSum::$shared): no SMS approves it by itself — the SMS of a payment gone may not approve another —,
+     * and the customer is asked for the receipt (DepositSettings::approvesItself()). Never a sum handed out as if it were
+     * its own.
      */
-    public function amountFor(PaymentMethod $method, ?PaymentCard $card, OrderType $type, string $amount, ?Payment $keeping = null): string
+    public function amountFor(PaymentMethod $method, ?PaymentCard $card, OrderType $type, string $amount, ?Payment $keeping = null): CardSum
     {
         $most = $this->extra($method, $type, $amount);
-        if ($most <= 0) {
-            return Money::normalize($keeping->amount ?? $amount);
+        $listening = $this->deposits->enabled();
+        if ($most <= 0 && !$listening) {
+            return new CardSum(Money::normalize($keeping->amount ?? $amount), $keeping !== null && $keeping->sharesSum());
         }
 
-        $listening = $this->deposits->enabled();
         if ($listening) {
             PaymentMethod::query()->where('driver', $method->driver)->orderBy('id')->lockForUpdate()->get();
         } elseif ($card === null) {
@@ -144,12 +150,16 @@ final class PaymentCards
         }
         $asked = array_flip($open->lockForUpdate()->pluck('amount')->map(static fn(mixed $sum): string => Money::normalize((string) $sum))->all());
         if ($keeping !== null && !isset($asked[Money::normalize($keeping->amount)])) {
-            return Money::normalize($keeping->amount);
+            return new CardSum(Money::normalize($keeping->amount), $keeping->sharesSum());
         }
-        $free = array_values(array_filter(range(1, $most), static fn(int $extra): bool => !isset($asked[Money::add($amount, $extra)])));
-        $extra = $free === [] ? random_int(1, $most) : $free[random_int(0, count($free) - 1)];
+        $free = $most <= 0 ? [] : array_values(array_filter(range(1, $most), static fn(int $extra): bool => !isset($asked[Money::add($amount, $extra)])));
+        if ($free !== []) {
+            return new CardSum(Money::add($amount, $free[random_int(0, count($free) - 1)]));
+        }
+        // None of its own left: the amount itself, shared when another payment asks it too.
+        $plain = Money::normalize($amount);
 
-        return Money::add($amount, $extra);
+        return new CardSum($plain, shared: isset($asked[$plain]));
     }
 
     /**
@@ -330,22 +340,14 @@ final class PaymentCards
 
     /**
      * The shop's card payments (of `$driver`) whose sum a new one may not ask while the shop listens to its bank SMS: any
-     * its SMS may still approve (Deposits: waiting for the transfer or the receipt's review, or refused on an open order),
-     * and any whose sum a customer may have been shown within Deposits::LISTENS_BACK_HOURS — refused, dropped, or paid
-     * with no SMS naming it yet —: a late transfer of it must find no other payment to pay.
+     * a late SMS may still name (Deposits::stillNamed() — the one rule Deposits judges a shared sum by): a late transfer
+     * of it must find no other payment to pay.
      *
      * @return Builder<Payment>
      */
     private static function takenWhileListening(string $driver): Builder
     {
-        $recently = now()->subHours(Deposits::LISTENS_BACK_HOURS);
-
-        return Payment::query()->whereRelation('method', 'driver', $driver)->where(static fn(Builder $taken) => $taken
-            ->whereIn('status', [PaymentStatus::Pending->value, PaymentStatus::AwaitingReview->value])
-            ->orWhere(static fn(Builder $refused) => $refused->where('status', PaymentStatus::Failed->value)->whereRelation('order', 'status', OrderStatus::Pending->value))
-            ->orWhere(static fn(Builder $closed) => $closed->whereIn('status', [PaymentStatus::Failed->value, PaymentStatus::Cancelled->value])->where('updated_at', '>=', $recently))
-            ->orWhere(static fn(Builder $paid) => $paid->where('status', PaymentStatus::Paid->value)->where('paid_at', '>=', $recently)
-                ->whereNotIn('id', Deposit::query()->select('payment_id')->whereNotNull('payment_id'))));
+        return Deposits::stillNamed(Payment::query()->whereRelation('method', 'driver', $driver));
     }
 
     /** The most a payment of the method for a `$type` order of `$amount` may ask: with the few Toman amountFor() may add. */

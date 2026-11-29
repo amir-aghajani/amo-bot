@@ -22,8 +22,9 @@ use Illuminate\Support\Carbon;
 use Tests\DatabaseTestCase;
 
 /**
- * Expiring unpaid orders: an order untouched (with its payments) for the shop's order hours
- * (ScheduleSettings::orderHours(), ORDER_HOURS unless set otherwise in «زمان‌بندی کارها») is cancelled quietly with its
+ * Expiring unpaid orders: an order untouched (with its payments) for the shop's order minutes
+ * (ScheduleSettings::orderMinutes(), ORDER_MINUTES unless set otherwise in «زمان‌بندی کارها», or in hours before 0.11.1)
+ * is cancelled quietly with its
  * unpaid payments, in every shop; a receipt waiting for support, a card transfer taken in support's private chat, a
  * payment that moved within the window, or a receipt that arrived after the task read the order keeps it.
  */
@@ -60,19 +61,37 @@ final class ExpireOrdersTest extends DatabaseTestCase
         $this->service(PaymentActions::class)->reject($refused, $this->panelActor(), 'ناخوانا');
         $this->telegram()->reset();
 
-        $this->runAfter(ScheduleSettings::ORDER_HOURS * 60 - 1);
+        $this->runAfter(ScheduleSettings::ORDER_MINUTES - 1);
         self::assertSame(OrderStatus::Pending, $order->refresh()->status, 'a minute short of the window');
 
-        $this->runAfter(ScheduleSettings::ORDER_HOURS * 60);
+        $this->runAfter(ScheduleSettings::ORDER_MINUTES);
         self::assertSame([OrderStatus::Cancelled, OrderService::NOTE_EXPIRED], [$order->refresh()->status, $order->notes]);
         self::assertSame([PaymentStatus::Cancelled, OrderService::NOTE_EXPIRED], [$unfinished->refresh()->status, $unfinished->note]);
         self::assertSame([PaymentStatus::Cancelled, 'ناخوانا'], [$refused->refresh()->status, $refused->note], 'a refused receipt keeps the reason its customer was told');
         self::assertSame([], $this->telegram()->calls(), 'the customer walked away: nobody is told');
     }
 
-    public function testTheOwnersHoursTakeTheDefaultsPlace(): void
+    public function testTheOwnersMinutesTakeTheDefaultsPlace(): void
     {
-        $this->service(Settings::class)->set('schedule.expire_orders_hours', 3, Bot::MAIN);
+        $this->service(Settings::class)->set('schedule.expire_orders_after_minutes', 30, Bot::MAIN);
+        $order = $this->topUpOrder($this->ali, '50000.00');
+        $this->cardPayment($order, $this->card);
+
+        $this->runAfter(29);
+        self::assertSame(OrderStatus::Pending, $order->refresh()->status, 'a minute short of the owner\'s thirty minutes');
+        $this->runAfter(30);
+        self::assertSame(OrderStatus::Cancelled, $order->refresh()->status, 'long before the default two days');
+    }
+
+    /**
+     * Hours kept before 0.11.1 (a shop that set them then, a backup restored from then) read as so many minutes while no
+     * minutes are kept; minutes kept win, and hours no field took are the default.
+     */
+    public function testTheHoursKeptBeforeMinutesReadAsMinutesUntilMinutesAreKept(): void
+    {
+        $settings = $this->service(Settings::class);
+        $settings->set(ScheduleSettings::ORDER_HOURS_KEY, 3, Bot::MAIN);
+        self::assertSame(180, $this->service(ScheduleSettings::class)->orderMinutes());
         $order = $this->topUpOrder($this->ali, '50000.00');
         $this->cardPayment($order, $this->card);
 
@@ -80,6 +99,12 @@ final class ExpireOrdersTest extends DatabaseTestCase
         self::assertSame(OrderStatus::Pending, $order->refresh()->status, 'a minute short of the owner\'s three hours');
         $this->runAfter(3 * 60);
         self::assertSame(OrderStatus::Cancelled, $order->refresh()->status, 'long before the default two days');
+
+        $settings->set('schedule.expire_orders_after_minutes', 45, Bot::MAIN);
+        self::assertSame(45, $this->service(ScheduleSettings::class)->orderMinutes(), 'minutes kept win over the hours');
+        $settings->set(ScheduleSettings::ORDER_HOURS_KEY, 'nonsense', Bot::MAIN);
+        $settings->forget('schedule.expire_orders_after_minutes', Bot::MAIN);
+        self::assertSame(ScheduleSettings::ORDER_MINUTES, $this->service(ScheduleSettings::class)->orderMinutes(), 'hours no field took: the default');
     }
 
     public function testAReceiptWaitingForSupportKeepsItsOrderWhateverItsAge(): void
@@ -124,10 +149,10 @@ final class ExpireOrdersTest extends DatabaseTestCase
         Carbon::setTestNow(Carbon::parse(self::OPENED)->addDay());
         $this->service(PaymentActions::class)->reject($payment, $this->panelActor(), null);
 
-        $this->runAfter((ScheduleSettings::ORDER_HOURS + 2) * 60);
+        $this->runAfter(ScheduleSettings::ORDER_MINUTES + 2 * 60);
         self::assertSame(OrderStatus::Pending, $order->refresh()->status, 'idle itself, but its payment moved within the window');
 
-        $this->runAfter((24 + ScheduleSettings::ORDER_HOURS) * 60);
+        $this->runAfter(24 * 60 + ScheduleSettings::ORDER_MINUTES);
         self::assertSame(OrderStatus::Cancelled, $order->refresh()->status, 'two days after the refusal, it goes');
     }
 
@@ -135,12 +160,12 @@ final class ExpireOrdersTest extends DatabaseTestCase
     {
         $order = $this->topUpOrder($this->ali, '50000.00');
         $payment = $this->cardPayment($order, $this->card);
-        Carbon::setTestNow(Carbon::parse(self::OPENED)->addHours(ScheduleSettings::ORDER_HOURS + 1));
+        Carbon::setTestNow(Carbon::parse(self::OPENED)->addMinutes(ScheduleSettings::ORDER_MINUTES + 60));
         // The task read the order idle, with its payments; the customer's receipt landed before it got to it.
         $read = Order::payable()->with('payments')->findOrFail($order->id);
         $this->receipt($payment);
 
-        self::assertFalse($this->service(PaymentService::class)->expire($read, now()->subHours(ScheduleSettings::ORDER_HOURS)));
+        self::assertFalse($this->service(PaymentService::class)->expire($read, now()->subMinutes(ScheduleSettings::ORDER_MINUTES)));
 
         self::assertSame(OrderStatus::Pending, $order->refresh()->status);
         self::assertSame(PaymentStatus::AwaitingReview, $payment->refresh()->status, 'the receipt waits for support');

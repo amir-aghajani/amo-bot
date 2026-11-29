@@ -32,7 +32,10 @@ Rough order of work. Items marked ✅ exist in the code today; `[ ]` are open.
 - ✅ Notifications: payment settled / rejected / refunded, an online payment that came after its order closed gone to the wallet, a service ending soon or its traffic running low («یادآوری»), a service granted, moved, switched off or deleted, an automatic renewal
 - ✅ Referrals («زیرمجموعه‌گیری») and agency («نمایندگی»): invite links and commissions; agents' requests, levels, prepaid traffic and a bot of their own
 - ✅ Support tickets: opened and answered in the bot, in the mini app, on the website, from both panels and from the report group
-- ✅ «آموزش»: a short guide the shop ships, which the owner rewords
+- ✅ «آموزش»: each shop's own tutorials by device — every app's steps, install links, quick-connect address, pictures,
+  videos, files and links —, from defaults; in the bot, the mini app and on the website, edited in both panels and in the
+  bot ([Tutorials](Tutorials.md))
+- [ ] Tutorials: the main shop's offered to agents' shops as they are, and tutorials of a plan's own
 - ✅ Extra traffic and time for a service («حجم و زمان اضافه»), hourly plans, first-purchase and agent prices
 - ✅ Discounts and rewards: discount codes, timed sales, a customer's own discount, loyalty tiers, cashback, gift codes,
   the lucky wheel, a nightly draw among the day's buyers, referral start gifts and plan rewards with fake-referral alerts
@@ -66,7 +69,7 @@ Rough order of work. Items marked ✅ exist in the code today; `[ ]` are open.
 ## The Telegram mini app
 - ✅ The shop's customer side inside Telegram, shipped with AmoBot and served on the shop's own address (`{APP_URL}/app/{key}/`) as a third door of the Store API: the same account, services, wallet and rules as the bot and the website; every shop its own (each agent's too), switched on and styled in «مینی‌اپ تلگرام» — its name, colour, logo, announcement, full screen and reviews
 - ✅ Signed in by the launch data Telegram signs with the bot's token, no password; what moves a service or money away asks a recent sign-in — the launch's first 15 minutes, or the device's fingerprint or face
-- ✅ Home (services, wallet, banners, shortcuts, notifications); buying (categories, locations, the plans' labels, discount codes, the custom builder, the free test); paying by the wallet, a card receipt or an online gateway; services (the QR card, quick connect to v2rayNG, Happ, Hiddify and Streisand, renewals, extras, a name of the customer's own, handing over, adding by link); the wallet (top-ups, history, invoices kept as pictures, gift codes, transfers); the club (loyalty, cashback, the lucky wheel, the nightly draw, referrals); support as a chat with read ticks and ratings; the tutorial with connection guides; reviews; the account (an email added, the fingerprint, sessions, the phone number)
+- ✅ Home (services, wallet, banners, shortcuts, notifications); buying (categories, locations, the plans' labels, discount codes, the custom builder, the free test); paying by the wallet, a card receipt or an online gateway; services (the QR card, quick connect to the apps the shop's tutorials name, renewals, extras, a name of the customer's own, handing over, adding by link); the wallet (top-ups, history, invoices kept as pictures, gift codes, transfers); the club (loyalty, cashback, the lucky wheel, the nightly draw, referrals); support as a chat with read ticks and ratings; the tutorial with connection guides; reviews; the account (an email added, the fingerprint, sessions, the phone number)
 - ✅ The bot opens it: its menu button beside the message box, and «📱 اپلیکیشن فروشگاه» in its menu
 
 ## Panels

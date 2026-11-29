@@ -170,6 +170,22 @@ A customer picks an amount, or types any other from the least to 500,000,000 —
 «میلیون» and «تومان» are fine: «۵۰ هزار تومان» ([amounts typed](Bot-Guide.md#amounts-typed)). A top-up is paid by any
 way to pay but the wallet.
 
+## Money back on a delete
+
+«بازگشت وجه», the wallet section's second card (in the bot «🔙 بازگشت وجه», opened from the wallet's card) — what a
+service's delete offers to give back to the customer's wallet, of what they paid for its current period
+([Services](Services.md#money-back-with-a-delete)):
+
+- **«مبنای محاسبه»** — «کمتر حجم و زمان باقی‌مانده» (the default: the customer used more of one, and that one counts),
+  «فقط زمان باقی‌مانده» (however much traffic was used) or «فقط حجم باقی‌مانده» (however much time passed). Under the
+  default, a service with unlimited traffic, or that never ends, is counted by the other alone; under «فقط حجم
+  باقی‌مانده» a service with unlimited traffic, and under «فقط زمان باقی‌مانده» one that never ends, gets nothing back.
+  The card works an example out by the rule chosen.
+- **«کسر کارمزد (٪)»** — 0 to 100, 0 by default: that much of the amount worked out is kept.
+
+The amount is only offered: support sees it with its breakdown before each delete, and gives back that, less, more up
+to what was paid, or nothing.
+
 ## Wallet transfers
 
 «انتقال موجودی», in every shop — whether a customer may send money from their wallet to another customer of the shop,

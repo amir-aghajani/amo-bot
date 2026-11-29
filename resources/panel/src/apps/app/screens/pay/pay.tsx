@@ -5,6 +5,7 @@ import { useNavigate, useParams } from 'react-router'
 import { rememberedCheckout } from '@/apps/app/lib/checkout'
 import { keys, queryClient } from '@/apps/app/lib/query'
 import { store } from '@/apps/app/lib/store'
+import { PayDeadline } from '@/apps/app/screens/pay/parts/deadline'
 import { OnlinePayment } from '@/apps/app/screens/pay/parts/gateway'
 import { orderNumber, orderSubject } from '@/apps/app/screens/pay/parts/order-words'
 import { Closed, Delivered, Failed, OrderFacts, Outcome, PayAgain, Underway } from '@/apps/app/screens/pay/parts/outcome'
@@ -104,7 +105,7 @@ function useEndNews(status: OrderStatus | undefined): void {
   }, [status])
 }
 
-/** The order's payment, as it stands. */
+/** The order's payment, as it stands — one still to be paid under its deadline, while that is within a day. */
 function Payment({ order, remembered }: { order: StoreOrder; remembered: StoreCheckout | null }) {
   switch (order.status) {
     case 'fulfilled':
@@ -121,6 +122,16 @@ function Payment({ order, remembered }: { order: StoreOrder; remembered: StoreCh
       break
   }
 
+  return (
+    <>
+      <PayDeadline order={order} />
+      <Pending order={order} remembered={remembered} />
+    </>
+  )
+}
+
+/** An order still to be paid: its card, its gateway, or — none yet, or the wallet refused — the way to pay again. */
+function Pending({ order, remembered }: { order: StoreOrder; remembered: StoreCheckout | null }) {
   const payment = order.payments[0]
   if (payment?.method.kind === 'manual') {
     const transfer = remembered?.transfer

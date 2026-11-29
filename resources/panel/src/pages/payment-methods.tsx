@@ -5,6 +5,7 @@ import { ErrorState } from '@/components/error-state'
 import { Dash, ListView, RowTitleButton } from '@/components/list-view'
 import { Page, useReadFailure } from '@/components/page'
 import { PageHeader } from '@/components/page-header'
+import { accessLine, offButAllowed } from '@/components/payments/access-rules'
 import { AddMethodModal } from '@/components/payments/add-method-modal'
 import { DepositSettings } from '@/components/payments/deposits/deposit-settings-card'
 import { gatewayIcon, hasNote, MethodNote } from '@/components/payments/gateways'
@@ -90,16 +91,21 @@ export function PaymentMethodsPage() {
               // longer installed cannot take payments, switched on or not, and says so here.
               const bounds = boundsLine(method)
               const manual = method.driver === 'manual' && 'cards' in method ? method : null
+              // Who may pay with it: switched off, those its allow list still lets in; its age rule and lists' counts.
+              const allowed = offButAllowed(method)
+              const rules = accessLine(method)
               const summary =
                 method.kind === null ? (
                   <span className="text-warning">به مشتری پیشنهاد نمی‌شود؛ درایورش نصب نیست.</span>
                 ) : (
-                  (method.summary || manual || bounds || hasNote(method)) && (
+                  (method.summary || manual || bounds || hasNote(method) || allowed || rules) && (
                     <span className="grid gap-0.5">
+                      {allowed && <span className="text-info">{allowed}</span>}
                       {method.summary && <MethodSummary summary={method.summary} />}
                       {manual && <CardLines cards={manual.cards} toSupport={manual.to_support} />}
                       <MethodNote method={method} />
                       {bounds && <span className="text-muted-foreground">{bounds}</span>}
+                      {rules && <span className="text-muted-foreground">{rules}</span>}
                     </span>
                   )
                 )
@@ -164,6 +170,8 @@ export function PaymentMethodsPage() {
       <EditorModal
         editor={editor}
         size="md"
+        // A method that takes rules opens in two parts (its settings, «دسترسی»): as tall as the screen, whichever is shown.
+        tall={editor.row !== null && !editor.row.builtin}
         title={(method) => (method ? `ویرایش «${method.label}»` : '')}
         // A payment keeps the card it was shown: a card paid to keeps its number, and is switched off rather than removed.
         description={(method) =>

@@ -9,6 +9,160 @@ screen shows it to every shop before it updates ([Releasing](Releasing.md#publis
 While a version is being made its changes collect under **Unreleased**; releasing it renames that heading to
 `## Version <version>`. The versions follow [Semantic Versioning](https://semver.org/).
 
+## Version 0.11.1
+
+### Added
+
+- **«آموزش», by device** — «ربات › آموزش‌ها», in both panels and in the bot's «⚙️ مدیریت» («🤖 ربات › 📚 آموزش‌ها»):
+  the devices customers pick («🤖 اندروید»…), each with a guide for every app — its steps, its install links, the address
+  that hands it a service's link («اتصال سریع») — and its pictures, videos, GIFs, files and links, uploaded in the panel
+  or sent to the bot. The bot's «📚 آموزش» shows a button for each device under its text; a device lists its apps, ⭐
+  on the one you suggest; an app — «⏳ در حال فرستادن آموزش…» as it goes, never twice for a second tap — sends its
+  pictures and videos, then its steps with its links as buttons, one guide at a time to a chat. The mini app's
+  «آموزش» shows the same, the customer's own device first, and its «اتصال سریع» opens every app your guides give an
+  address — not only v2rayNG, Happ, Hiddify and Streisand —, through a page that opens only an address one of the guides
+  of a shop on this installation makes, filled in for one subscription link. Every shop starts with Android, iPhone and
+  iPad, Windows and Mac, each with its common apps and the steps the mini app carried; «بازگرداندن پیش‌فرض‌ها» adds back
+  the ones a shop lacks, and changes nothing it has. An agent's shop has its own, its files 300 MB in all. A file sent to
+  the bot is kept on the host too up to 20 MB; a larger one is shown in the bot alone. Pictures are kept without their
+  metadata — no camera details, no location —, and one too long or too large for Telegram's photos goes to the bot as a
+  file; videos, GIFs and other files are kept as they came, so export a video without its location
+  ([Tutorials](Tutorials.md)).
+- **Who may use each payment method** — every method but the wallet gets «دسترسی» in its dialog: «حداقل عمر حساب
+  (روز)» (a younger account is not offered it; a customer brought from another bot counts from the day they joined
+  it), a «لیست سفید» of customers who may use it even while it is switched off or their account is younger — card to
+  card off for everyone but a few trusted customers, say —, and a «لیست سیاه» of customers who never may — after a fake
+  receipt. A blocked customer does not see it (a button of an older checkout gets a popup, «⛔️ این روش پرداخت برای شما
+  فعال نیست؛ …», and the checkout again without it), and a receipt for their open payment of it is refused; their
+  receipts for it already in review become yours to approve by hand, for good. Something free is taken whatever the
+  rules say. The rules are also set from a customer's page («روش‌های پرداخت»: each method's state for them, and their
+  rule), the report group's customer card («💳 روش‌های پرداخت») and «⚙️ مدیریت»'s payment method screen — lifting a
+  block from a customer's page, their card or a list's «برداشتن» asks first, and a change drawn from a screen that showed
+  the customer elsewhere, another admin having moved them meanwhile, changes nothing; the methods' list says them
+  («فقط برای حساب‌های بالای ۳۰ روز · ۲ در لیست سفید · ۱ در لیست سیاه», «خاموش · برای ۳ مشتری لیست سفید روشن»). The
+  bot, the mini app and the website follow them alike ([Payment methods](Payment-Methods.md#who-may-use-a-method)). A
+  customer brought from another bot that kept no join day for them joins on the day of the import, and the import's
+  report counts them («مشتری بدون تاریخ عضویت در منبع؛ …»).
+- **Money back when a service is deleted** — the delete, in the panel, the bot's «⚙️ مدیریت» or the report group's
+  customer card, shows what of what was paid for the service's current period is left — each paid order on a line of
+  its own, by what is left of what it delivered («#12 تمدید: ۴۰٪ از ۱۲۰٬۰۰۰ تومان = ۴۸٬۰۰۰ تومان»), the paid orders used
+  in the order the service used them and the free days and traffic (support's extend, a grant, a prize) last, the share
+  that goes back («سهم برگشتی») —, when the usage was last read, and why when it is nothing, and offers it back to the
+  customer's wallet: «بازگرداندن به کیف پول», the amount yours to change from 0 to what was paid. The new card «بازگشت
+  وجه» in the wallet settings sets the rule — the less of the traffic and the time left (default), or one of them alone
+  — and «کسر کارمزد (٪)». The money lands with the delete, a wallet line naming the service and what was paid and who
+  gave it, and the delete's notice tells the customer how much — after your own wording of «حذف سرویس» too, should it
+  leave out `%note%`. In an agent's shop the unused traffic of those orders goes back to the agent's pool — unless the
+  client stays on its panel, still using it. An order part of which went back is not refunded in full later, nor is any
+  other order of the service the delete closed; and the customer's spending for the loyalty tiers, the nightly draw's
+  entries and the daily report count each order less what went back of it. Nothing goes back for a service that ended,
+  or one with nothing paid (a gift, added by its link, imported, bought by its previous owner), nor — unless you switch
+  it on — when the client stays on its panel; an amount chosen from a breakdown that changed since — the orders, or your
+  rule or fee — is refused, to be chosen again ([Services](Services.md#money-back-with-a-delete)).
+- **Until when an unpaid order may be paid** — while the order would expire within a day, the bot's card-to-card
+  invoice, support's reminder («یادآوری به مشتری», which also counts the order's idle time afresh) and the mini app's pay
+  screen end with «⏳ مهلت پرداخت: تا ساعت ۱۴:۳۰». A receipt sent after it expired is
+  answered «⌛ مهلت پرداخت این فاکتور … تمام شده بود؛ اگر واریز کرده‌اید، رسید را در «پشتیبانی» بفرستید …», and a bank
+  SMS of its sum that came late names the order for support
+  ([Orders and payments](Orders-And-Payments.md#what-runs-by-itself)).
+
+### Changed
+
+- **«مهلت سفارش پرداخت‌نشده» is set in minutes** — 10 minutes to 30 days, still 2880 (48 hours) by default, so nothing
+  changes until you set it. Set it to 30, say, to give a card's daily room held by abandoned checkouts back sooner: that
+  is safe for card to card. The order goes at the next run of «کنار گذاشتن سفارش‌های رهاشده» (every 10 minutes by
+  default), so up to that much later; what kept an order before still keeps it, and **an online order is kept while
+  the shop still asks its gateway** — its page open, then «پرسیدن پس از بسته شدن صفحه» (2 hours by default) —, so money
+  the gateway confirms late pays the order instead of going to the wallet: an online order may outlive a short limit by
+  that much. A website receipt refused before its order expired is kept 90 days, no longer deleted with the order
+  ([the task schedule](Running-In-Production.md#the-task-schedule)).
+- **A blocked customer is never approved automatically** — their receipt never passes the review window, not even
+  after the block is lifted, and a bank SMS or Rikhtam deposit matching their payment is left unmatched and reported to
+  the report group, its order kept open for you; support still approves the payment by hand, or attaches the deposit
+  ([Payment methods](Payment-Methods.md#confirmed-by-the-banks-sms)).
+- **No card payment is handed a sum a late SMS could name** — while «تایید خودکار واریز» is on and every sum of its own
+  is taken (about a thousand checkouts at one price within three days), a payment asks the price itself and its customer
+  sends the receipt; one whose sum another payment asks too is never approved by an SMS. And an SMS is held for support
+  whenever another card payment of its sum may still be the one paid: one still open, or one refused, dropped or approved
+  without an SMS in the last three days — two payments of one plain price from before you switched it on, say.
+- **An online payment held after its order closed is followed up** — when a gateway reports money on a payment whose
+  order had closed already (dropped unpaid, or paid another way), the payment is listed with the held ones and counted on
+  the dashboard, the report group's line says its order had closed, and the customer is told their payment reached the
+  shop and support is checking it (the new bot text «پرداخت در بررسی پشتیبانی پس از بسته شدن سفارش»). Give them what is
+  theirs by hand, then «لغو پرداخت» records that you settled it — nothing else moves
+  ([Orders and payments](Orders-And-Payments.md#a-payment-held-for-support)).
+
+### Upgrading
+
+- **Update from «تنظیمات پنل › به‌روزرسانی»**: nothing else to do. The update makes the tutorials' tables and gives
+  every shop the default devices and guides — an update stopped half-way gives the shops left theirs when it runs again
+  —, this once: a shop that empties its «آموزش» later is never refilled; «بازگرداندن پیش‌فرض‌ها» adds them back by hand.
+- **Look at your «آموزش» text if you reworded it**: its default is now a short intro above the device buttons, and a
+  shop that reworded it — before, it was the whole tutorial — keeps its words, which now show above the buttons. Shorten
+  them to an intro in «ربات › متن‌های ربات» (the steps now live in each guide), or reset the text to the new default
+  (its row's «بازگشت به متن پیش‌فرض», the bot's «↩️ پیش‌فرض»).
+- **Keep `storage/uploads/tutorials`**: the tutorials' pictures, videos and files are kept there, a folder for each
+  shop, and like the other uploads they are not in a backup. Copy it with the rest of `storage/uploads/` when the shop
+  moves to another host; without it, those items show «فایل در دسترس نیست». A backup made before 0.11.1 restores
+  without touching the tutorials, and keeps the payment methods' allow and block lists and «حداقل عمر حساب» as they are
+  for the customers and methods it brings back; files a restore leaves unnamed are set aside, so taking the restore back
+  brings them back too ([Backups](Backups.md#restoring)).
+- Tools of your own on the panels' API: the shop's «آموزش» is under `/tutorials` — `GET /tutorials` (the devices, their
+  guides and media, the limits and what the files take), the devices', guides' and media's writes and reorders, a file
+  as a multipart `file` or a link as JSON (`POST /tutorials/guides/{id}/media`; a `503` while the host's disk is nearly
+  full), a file's preview (`GET /tutorials/media/{id}/file`, byte ranges) and `POST /tutorials/defaults`; a media row
+  says `as_file` for a picture the bot sends as a file. `GET /changes` gains `tutorials`, and the bot texts gain
+  `tutorial_platform`, `tutorial_sending` and `tutorial_gone`.
+- **A «مهلت سفارش پرداخت‌نشده» you set keeps its length**: set in hours before, it reads as those hours in minutes —
+  48 hours as 2880 minutes — until the schedule is next saved, which keeps it in minutes. A restored older backup reads
+  the same way.
+- **Refunds of services from before 0.11.1 rest on what could be filled in**: the update — and the restore of an older
+  backup — fills in what their past orders delivered, the traffic they used before past moves and renewed periods began,
+  when they last changed hands and when they were last brought back after ending. What 0.11.0 kept nowhere stays
+  unknown, and the amount worked out may then be more than is fair — free traffic given before a move or a traffic
+  reset, a service brought back by extra traffic or a «ریست زمان» renewal, a service handed back and forth longer ago
+  than the shop keeps its website notices («نگه‌داری اعلان‌های وب‌سایت», 180 days by default) —, or count nothing of the traffic, for an order whose plan was edited since. The amount is only offered:
+  look at it before you give it ([Services](Services.md#money-back-with-a-delete)).
+- **Look at your website admins' grants: two now cover more.** «رد یکجای رسیدها» is now «رسیدها و روش‌های پرداخت
+  مشتری»: an admin who held it also allows and blocks customers on the payment methods. «بازپرداخت» beside «حذف یا
+  انتقال سرویس» now also gives money back to the wallet with a delete. Switch them off for an admin who should not
+  ([Website](Website.md#the-shops-admins)).
+- **Breaking for tools of your own on the panels' API**: `PUT /schedule` reads `expire_orders_after_minutes` (minutes,
+  10 to 43200) in place of `expire_orders_hours`, which is no longer read — a request without the new field is refused
+  (`422`), so a tool that writes the schedule must send it. New: `GET` and `POST /payment-methods/{id}/users`, `PUT`
+  and `DELETE /payment-methods/{id}/users/{user}` (a method's two lists; the `DELETE` takes `rule`, and the others
+  `expected_rule`, the state the screen showed: changed meanwhile, a `422` and nothing changed),
+  `GET /users/{id}/payment-methods` and `PUT /users/{id}/payment-methods/{method}` (a customer's rules),
+  `GET /subscriptions/{id}/refund-quote`, and `PUT /bot/settings/refunds` (`refund_basis`, `refund_fee_percent`). A
+  method's row has `min_account_days` and `counts.allowed` and `counts.blocked` beside `counts.payments`, and its saves
+  take `min_account_days`; `POST /subscriptions/{id}/delete` takes `refund_amount`, with `refund_fingerprint` (the
+  `fingerprint` of the quote it was chosen from — required with an amount above 0, and refused once the quote, the rule
+  or the fee changed), and the quote (`SubscriptionRefundQuote`) says `reason`, `synced_at`, `fingerprint` and, for each
+  of its `orders`, `left` and `worth` (0 when nothing goes back). A payment held after its order closed is in the `held`
+  list too. An import's `problems` gains `notes` (always present): what came with a note, `no_join_date` among them. The
+  bot texts
+  gain `checkout_method_blocked`, `order_deadline`, `payment_held`, `receipt_blocked`, `receipt_order_expired` and
+  `service_deleted_refund`.
+
+### For website developers
+
+- **`GET /tutorial` keeps `text` and adds `platforms`**: the devices the bot offers under it, each with its guides —
+  steps, install `links`, `import_url` for «اتصال سریع», `featured` — and their media. A file's `url` is
+  `GET /tutorial/media/{id}`, public under the store key and served with byte ranges, so `<video>` plays on iPhones too
+  — a range open at its end of a file shown inline (a picture, a video, a GIF) is answered 2 MB at a time —; a file only
+  the bot holds comes with
+  `url: null` and `in_bot_only: true` ([Store API: the shop](Store-API-Shop.md#the-tutorial)).
+- **An order carries `pay_until`** (always present): an unpaid order's deadline, `null` for any other, for one nothing
+  drops meanwhile, and once its moment passed. Show it with the payment while it is within a day
+  ([Store API: buying](Store-API-Buying.md#the-review)).
+- **`GET /payment-methods` is the customer's own list**, as the bot's checkout offers it: a way may ask an older
+  account, or be kept for a few customers while it is off. Paying with one the customer may not use is a `422` on
+  `method_id`, in words of its own naming the way — blocked, switched off, or asking an older account; something free
+  is taken whatever the rules say. A receipt from a customer on the method's block list, and one for an order that
+  expired, are `422` on `status` with what to do next ([Store API: buying](Store-API-Buying.md#ways-to-pay)).
+- **A payment held after its order closed** keeps `held: true` until support settles it, and its customer gets the new
+  notice `payment_held` ([Store API: buying](Store-API-Buying.md#a-payment-held-for-support)).
+
 ## Version 0.11.0
 
 ### Added

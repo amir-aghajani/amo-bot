@@ -39,7 +39,7 @@ without the right to manage topics.
 | «خریدها» | A service sold and delivered: the customer, the plan, the location, the service, the amount and the way it was paid, the referrer's commission; a service a customer added to their account by its link: the customer, the service and its location ([Services added by their link](Service-Claims.md#who-gets-it)); a service handed to another customer: from whom, to whom, the service, its location, and whether its customer or support did it ([Services](Services.md#handing-a-service-to-another-customer)); under an order support made by hand, «🎧 ثبت دستی توسط پشتیبانی» and how it was paid ([Orders and payments](Orders-And-Payments.md)) |
 | «تمدیدها» | A renewal — by which method, unless «تمدید پلن فعلی» — and the new end; extra traffic, time or devices bought for a service («حجم، زمان و کاربر اضافه»), and what the service has now |
 | «اکانت‌های تست» | A free test taken — on the bot, the website or the mini app: the customer, the service, its location, its traffic and end, and how many tests the customer has taken in the shop ([Test accounts](Test-Accounts.md#what-a-test-is)) |
-| «حذف سرویس‌ها» | A service support deleted («🗑»): the customer, the service and its plan («اکانت تست» for a test), its location, the traffic and time it still had (or that its panel had lost it already), who of support and their note, and a client left on its panel when «حذف فقط از فروشگاه» was chosen; a purchase's service a refund took back, with its order ([Services](Services.md#a-services-dialog)); and the ended services «حذف خودکار سرویس‌های منقضی‌شده» removed («🧹»), one report a run: each by its client, customer and location, as many as fit a message, then how many more. A test the clean-up removes is not reported — its taking was |
+| «حذف سرویس‌ها» | A service support deleted («🗑»): the customer, the service and its plan («اکانت تست» for a test), its location, the traffic and time it still had (or that its panel had lost it already), who of support and their note, a client left on its panel when «حذف فقط از فروشگاه» was chosen, and «💰 بازگشت به کیف پول مشتری: …» when money went back with it ([Services](Services.md#money-back-with-a-delete)); a purchase's service a refund took back, with its order ([Services](Services.md#a-services-dialog)); and the ended services «حذف خودکار سرویس‌های منقضی‌شده» removed («🧹»), one report a run: each by its client, customer and location, as many as fit a message, then how many more. A test the clean-up removes is not reported — its taking was |
 | «شارژ کیف پول» | A wallet top-up, and the balance; money one customer sent another («انتقال موجودی»), with both balances; an online payment that came after its order closed, its amount gone to the customer's wallet («💳 پرداخت آنلاین پس از بسته شدن سفارش») |
 | «رسیدها» | A copy of each card receipt with what it pays for and the card it was shown («🏦 کارت: …», or «🏦 کارت در پیوی پشتیبانی داده شد» for one taken in support's private chat), «✅ تایید» and «❌ رد»; then its verdict as a reply to it; receipts support dismissed at once («🗑»): how many, and support's note; and the bank deposits (an SMS ForApp forwarded, or one Rikhtam reported) that approved nothing while «تایید خودکار واریز» is on — «💰 واریز بدون پرداخت», «⚠️ واریز با چند پرداخت هم‌مبلغ» ([Payment methods](Payment-Methods.md#confirmed-by-the-banks-sms)) |
 | «کاربران جدید» | A newcomer, and who brought them; a referrer whose referrals look made up ([Referrals](Referrals.md)) |
@@ -66,8 +66,9 @@ change on the next):
   is no income — its money came in with the top-up —, so it is in the sales and not here: the two never add up.
 - **«فروش»** — the orders paid that day, by kind: purchases, renewals, extra traffic, time and devices, top-ups and, in
   the main bot's group, agents' traffic — how many and their amount. An order counts the day its payment was accepted
-  (a receipt approved the next morning, on that morning); one refunded since counts for nothing, and a service given
-  free — a prize, a referral's gift, support's free order — is no sale, here or below.
+  (a receipt approved the next morning, on that morning); one refunded since counts for nothing, one part of which went
+  back with its service's delete counts what it kept (given back in full, a sale of 0 Toman), and a service given free —
+  a prize, a referral's gift, support's free order — is no sale, here or below.
 - **«پرفروش‌ترین پلن‌ها»** — the five plans sold most in purchases and renewals, with their amount («سرویس دلخواه یا پلن
   حذف‌شده» for services customers built and plans deleted since), and the three servers sold on most.
 - New customers, buyers and free tests of the day; the services running now; what waits on you now — receipts to
@@ -139,12 +140,29 @@ back to the front:
   «➕ زمان و حجم» — 7 or 30 days, 10 or 50 GB, or «✍️ مقدار دلخواه» (reply «30 10» for 30 days and 10 GB) —, asked
   first, the customer told, and given once: its «✔️ بله» pressed twice, or by two admins, says it was done already (in
   an agent's shop, their traffic is drawn once); «⏸ غیرفعال» (asked first) / «▶️ فعال»; «🗑 حذف», asked first: the
-  client goes off its panel too. While an order of the service is open, the service says which one holds its delete.
+  client goes off its panel too. With money paid for its current period, the question shows what would go back to the
+  customer's wallet — what was paid, «حجم پرداختی باقی‌مانده» and «زمان پرداختی باقی‌مانده», «سهم برگشتی» with the rule,
+  the fee, each counted order's line (its share left of its amount, and what that is worth), the amount (with why, when
+  it is 0) and «🕘 آخرین خواندن مصرف» — and offers «🗑 حذف و بازگشت ۵۰٬۰۰۰ تومان به کیف پول» and
+  «🗑 حذف بدون بازگشت وجه», which delete at once, or «✏️ مبلغ دیگر»: reply with the amount — «۵۰ هزار تومان» too —, up
+  to what was paid, and the card asks once more with it, «✔️ بله». An amount chosen from a breakdown that changed since is
+  refused in a popup and the choice shown afresh; for a service that ended, or with nothing paid, the delete is asked
+  with a line saying why nothing goes back ([money back with a delete](Services.md#money-back-with-a-delete)). While an order of the service is open, the
+  service says which one holds its delete.
 - **«👛 کیف پول»** — the balance, an agent's credit, the ledger's latest five lines and who wrote them. «➕ افزایش
   موجودی» / «➖ کاهش موجودی» ask for the amount — any digits, «۵۰ هزار تومان» too — and, on a second line, a note the
   customer reads in their wallet's history ([The wallet](Customers.md#the-wallet)); a decrease that would leave the
   balance below zero is asked first — the debt it leaves («موجودی بعد از آن: … تومان بدهی»), «✅ تایید» / «⬅️ انصراف» —
   and written once, however often «تایید» is pressed.
+- **«💳 روش‌های پرداخت»** — where support spots a fake receipt: how old their account is, and each payment method but the
+  wallet with whether it is offered to them now — 🟢 روشن, ⏸ خاموش, ⏳ حساب جوان‌تر از ۳۰ روز, 🚫 مسدود, ✅ مجاز — and
+  their rule's note. A method opens its rule, why and who set it when, and «✅ مجاز» (its allow list: offered even while
+  it is off or their account is young), «🚫 مسدود» (its block list: never offered, nothing of theirs approved by itself)
+  — asked first: «✍️ با توضیح» asks why in a reply, «🚫 بدون توضیح» blocks at once — and «↩️ پیش‌فرض», off both lists.
+  Taking a customer off the block list («✅ مجاز» or «↩️ پیش‌فرض» on a blocked method) asks first too, with why they
+  were blocked — «✔️ بله» —, as the panel does. Buttons drawn before another admin changed the rule never undo it
+  unseen: the method is shown as it stands now. Your own account, an agent's and a Telegram account linked as the owner
+  are shown read only ([who may use a method](Payment-Methods.md#who-may-use-a-method)).
 - **«➕ سرویس دستی»** — a service made for them, as the panel's «افزودن سفارش» makes one: a plan (those that can be
   delivered now), a server, how it is paid — «🎁 رایگان», «👛 از کیف پول» or «💵 پرداخت بیرون از فروشگاه» at the plan's
   price, or «✍️ مبلغ دیگر» —, then the summary and «✔️ بله، ساخته شود». It is delivered at once and the customer told; a
@@ -188,7 +206,7 @@ so; press the card's button again for another change.
 
 Every press rewrites the card as the account now stands, so whoever reads the group sees the same; the panel shows the
 change as well, and the log keeps who made it. From the group an admin never changes **their own account** nor **an
-agent's** — the card shows them with «🔒» and why, and only what reads: services, wallet, history, website sign-in —,
+agent's** — the card shows them with «🔒» and why, and only what reads: services, wallet, payment methods, history, website sign-in —,
 never bans an admin (take the role first), puts one in a «همکار» group, changes an admin's own discount or website
 sign-in, or makes an admin of someone with their own discount or in a «همکار» group (take those off first, or make
 them an admin from the panel or the bot's management): those are the panel's, and the bot's management's

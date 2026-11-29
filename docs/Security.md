@@ -199,6 +199,12 @@ logged with who asked it.
 - Uploads are judged by their bytes, held to a size, written again without anything of the sender's file but its
   pixels (where PHP has `gd`), kept outside the web root and handed back as attachments unless they are pictures the
   panels show.
+- The tutorials' files ([Tutorials](Tutorials.md#media)) are served publicly, under the store key, to anyone who has
+  the shop's tutorial. Their pictures are kept without metadata — written again with their pixels alone where PHP has
+  `gd`, else their EXIF, text and location blocks cut out —; videos, GIFs and other files are kept byte for byte (a
+  phone's MP4 may carry where it was filmed), pictures and videos shown inline with `nosniff` and a sandboxing
+  `Content-Security-Policy`, every other file a download. A script or a web page is refused by its content, whatever its
+  name.
 - A server's SOCKS5 proxy carries that panel's requests alone: Telegram, mail and every other outgoing call never go
   through it.
 

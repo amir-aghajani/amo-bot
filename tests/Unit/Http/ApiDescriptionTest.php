@@ -43,7 +43,7 @@ final class ApiDescriptionTest extends TestCase
 
     /**
      * What a website or the mini app answers its visitor before they sign in, under its base address: the shop, what it
-     * sells and on sale now, its guide, its reviews, the ways in — and the mini app's logo.
+     * sells and on sale now, its guide and the guide's files, its reviews, the ways in — and the mini app's logo.
      */
     private const STORE_PUBLIC = [
         '',
@@ -52,6 +52,7 @@ final class ApiDescriptionTest extends TestCase
         '/status',
         '/sales',
         '/tutorial',
+        '/tutorial/media/{id}',
         '/custom-services',
         '/reviews',
         '/auth/mini-app',

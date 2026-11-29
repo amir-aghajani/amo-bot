@@ -135,7 +135,7 @@ export function PageTabs<T extends string>({ value, tabs, onChange, size = 'md',
       onScroll={edges}
       // The row clips what reaches past it (it scrolls sideways): its padding is the room a focused tab's ring takes, the
       // negative margin keeps the labels where they stand.
-      className={cn('relative -mx-1 scrollbar-none flex items-center gap-5 overflow-x-auto overflow-y-hidden border-b border-border p-1', size === 'sm' && 'gap-4', className)}
+      className={cn('relative -mx-1 scrollbar-none flex shrink-0 items-center gap-5 overflow-x-auto overflow-y-hidden border-b border-border p-1', size === 'sm' && 'gap-4', className)}
       style={{ maskImage: fade(hidden) }}
     >
       {tabs.map(({ value: tabValue, label, icon: Icon }, place) => {

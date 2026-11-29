@@ -185,18 +185,21 @@ final class RefundsInEveryOrderTest extends DatabaseTestCase
         $this->refund($renewal);
         self::assertSame([SubscriptionStatus::Active, null, 7 * 24], [$service->refresh()->status, $service->expires_at, $service->duration_hours], 'the renewal\'s refund takes nothing of the seven days paid for since');
 
-        $this->inEveryOrder($twoDaysLeft, $build, refundedAt: '2026-11-13 12:00:00', ended: true);
+        // The renewal's period had begun on 10-12 (NextPeriodTask yet to start it): the days bought begin it first, so what
+        // was left of the two days' traffic went with that period, and its device limit went back to the plan's then.
+        $this->inEveryOrder($twoDaysLeft, $build, refundedAt: '2026-11-13 12:00:00', ended: true, then: [2 => 1, 4 => '2026-10-12 12:00:00']);
     }
 
     /**
      * A service of `$state` with the orders `$build` makes on it, refunded in every order at REFUNDED_AT (or
      * `$refundedAt`): each ends it as it was before them — or, `$ended`, ended now with the traffic it had (a deadline
-     * long gone ends at the refund).
+     * long gone ends at the refund) —, but for what `$then` says changed meanwhile (by its place in state()).
      *
      * @param array<string, mixed> $state
      * @param \Closure(Subscription): list<Order> $build
+     * @param array<int, mixed> $then
      */
-    private function inEveryOrder(array $state, \Closure $build, string $refundedAt = self::REFUNDED_AT, bool $ended = false): void
+    private function inEveryOrder(array $state, \Closure $build, string $refundedAt = self::REFUNDED_AT, bool $ended = false, array $then = []): void
     {
         $permutations = null;
         $start = null;
@@ -207,7 +210,7 @@ final class RefundsInEveryOrderTest extends DatabaseTestCase
             $before = self::state($service);
             $orders = $build($service);
             $permutations ??= self::permutations(count($orders));
-            $start ??= $ended ? [$refundedAt, null, $before[2], $before[3], $before[4], SubscriptionStatus::Expired->value] : $before;
+            $start ??= array_replace($ended ? [$refundedAt, null, $before[2], $before[3], $before[4], SubscriptionStatus::Expired->value] : $before, $then);
 
             Carbon::setTestNow($refundedAt);
             foreach ($permutations[$run] as $i) {

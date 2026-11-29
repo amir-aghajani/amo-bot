@@ -54,7 +54,8 @@ const AREA_QUERIES: Record<Area, readonly QueryKey[]> = {
   // The catalogue — and an agent's smallest plan on sale, which their traffic is held against (account, dashboard); the
   // discount codes and sales limited to plans or categories, which a category renamed or removed changes.
   plans: [queryKeys.plans, queryKeys.planCategories, queryKeys.planOptions, queryKeys.account, queryKeys.dashboards, queryKeys.discountCodes, queryKeys.sales],
-  payment_methods: [queryKeys.paymentMethods],
+  // The methods, their cards, and who is on their allow and block lists — in a method's dialog and on a customer's page.
+  payment_methods: [queryKeys.paymentMethods, queryKeys.everyPaymentMethodUsers, queryKeys.everyUserPaymentMethods],
   // The orders, the payments made for them, a customer's and an agent's bot's counts, each plan's sales, the dashboard,
   // the sidebar's count of the stuck ones, each discount code's uses, each loyalty tier's customers, whether a test's
   // customer bought after it.
@@ -141,6 +142,8 @@ const AREA_QUERIES: Record<Area, readonly QueryKey[]> = {
   rewards: [queryKeys.giftCodes, queryKeys.giftCodeBatches, queryKeys.wheelPrizes, queryKeys.wheelSpins, queryKeys.loyaltyTiers, queryKeys.everyUser, queryKeys.cashbackRules, queryKeys.lotteryDraws],
   // The discount codes and the timed sales.
   discounts: [queryKeys.discountCodes, queryKeys.sales],
+  // «آموزش‌ها»: the devices, their guides and their media, and the space their files take.
+  tutorials: [queryKeys.tutorials],
 }
 
 /**

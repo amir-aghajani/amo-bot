@@ -50,6 +50,8 @@ final class ChangeFeed
         'bot_hidden_servers' => 'plans',
         'payment_methods' => 'payment_methods',
         'payment_cards' => 'payment_methods',
+        // A method's allow and block lists: its card's counts, and the customer page's «روش‌های پرداخت».
+        'payment_method_users' => 'payment_methods',
         'orders' => 'orders',
         'payments' => 'payments',
         // A bank SMS forwarded (Payments\Deposits): its list and its card's status follow the payments.
@@ -83,6 +85,9 @@ final class ChangeFeed
         'lottery_winners' => 'rewards',
         'discount_codes' => 'discounts',
         'sales' => 'discounts',
+        'tutorial_platforms' => 'tutorials',
+        'tutorial_guides' => 'tutorials',
+        'tutorial_media' => 'tutorials',
     ];
 
     /** The areas that are the installation's, not a shop's — the servers and the owner's work on them: one number each. */

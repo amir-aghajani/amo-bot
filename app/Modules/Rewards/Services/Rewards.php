@@ -118,13 +118,14 @@ final class Rewards
 
     /**
      * Whether the service can take it: active and no free test (removed once it ends), and for days one that ends some day
-     * with traffic left — no later, with them, than the last day the shop keeps (ServiceTerms::daysLeft()) —, for traffic
-     * one with a quota and time left.
+     * with time and traffic left — a deadline passed though no sync has said so yet is over: days would bring it back —, no
+     * later, with them, than the last day the shop keeps (ServiceTerms::daysLeft()); for traffic one with a quota and time
+     * left.
      */
     private static function takes(Subscription $subscription, Reward $reward): bool
     {
         return $subscription->isActive() && !$subscription->is_test && match ($reward->kind) {
-            RewardKind::Days => $subscription->hasTerm() && !$subscription->isExpiredByTraffic() && ServiceTerms::daysLeft($subscription) >= $reward->dayCount(),
+            RewardKind::Days => $subscription->hasTerm() && !$subscription->isExpiredByTime() && !$subscription->isExpiredByTraffic() && ServiceTerms::daysLeft($subscription) >= $reward->dayCount(),
             RewardKind::Traffic => $subscription->traffic_limit_bytes > 0 && !$subscription->isExpiredByTime(),
             default => false,
         };

@@ -7,6 +7,7 @@ namespace App\Modules\Backups;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Scheduling\Scheduler;
 use App\Core\Support\Files;
+use App\Core\Support\Uploads;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Backups\Exceptions\BackupRefusedException;
 use App\Modules\Backups\Tasks\SendBackupsTask;
@@ -16,6 +17,7 @@ use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Reports\ReportGroupState;
 use App\Modules\Telegram\Reports\ReportSettings;
 use App\Modules\Telegram\Reports\Topic;
+use App\Modules\Tutorials\Services\TutorialFiles;
 use Psr\Http\Message\UploadedFileInterface;
 use Psr\Log\LoggerInterface;
 
@@ -62,6 +64,7 @@ final class Backups
         private readonly ReportSettings $reports,
         private readonly ReportGroupState $group,
         private readonly Scheduler $scheduler,
+        private readonly TutorialFiles $tutorialFiles,
     ) {}
 
     /**
@@ -237,12 +240,10 @@ final class Backups
         return $path;
     }
 
-    /** What PHP takes in one upload here, bytes: the smaller of its two limits. */
+    /** What PHP takes in one upload here, bytes (Uploads::limit()); 0 for no limit. */
     public static function uploadLimit(): int
     {
-        $limits = array_filter([self::iniBytes('upload_max_filesize'), self::iniBytes('post_max_size')], static fn(int $bytes): bool => $bytes > 0);
-
-        return $limits === [] ? 0 : min($limits);
+        return Uploads::limit();
     }
 
     /** A backup file's name: what it is of — the installation, or the shop's bot — and when; `$kind` before the date. */
@@ -272,6 +273,36 @@ final class Backups
         foreach ([...glob($this->folder('made') . '/*') ?: [], ...glob($this->folder('kept') . '/*/*.part') ?: []] as $file) {
             if ($now - (int) filemtime($file) > self::MADE_MINUTES * 60) {
                 @unlink($file);
+            }
+        }
+    }
+
+    /**
+     * Every shop's guides' files set straight with their rows (SendBackupsTask, once a day in the main shop): a file no row
+     * names for an hour put aside, one a write that died left deleted (TutorialFiles::sweep()); and the files put aside
+     * before the oldest state kept from before a restore that could name them — the whole installation's, and an agent's
+     * shop's own (the main shop is kept with the installation) — deleted (TutorialFiles::purge()): until then, restoring
+     * a kept state brings its files back. With no state kept, a file put aside waits for the next day's run. A shop whose
+     * tidy fails is logged and passed over: never the backups that run after it.
+     */
+    public function tidyTutorials(): void
+    {
+        $now = time();
+        $installation = $this->oldestKept(BackupScope::installation());
+        try {
+            $shops = $this->tutorialFiles->shops();
+        } catch (\Throwable $e) {
+            $this->logger->warning('The tutorial files were not tidied: {message}', ['message' => $e->getMessage()]);
+
+            return;
+        }
+        foreach ($shops as $shop) {
+            try {
+                $this->tutorialFiles->sweep($shop, TutorialFiles::ORPHAN_AGE);
+                $own = $shop === Bot::MAIN ? null : $this->oldestKept(BackupScope::shop($shop));
+                $this->tutorialFiles->purge($shop, min($installation ?? $now, $own ?? $now));
+            } catch (\Throwable $e) {
+                $this->logger->warning('The tutorial files of shop {shop} were not tidied: {message}', ['shop' => $shop, 'message' => $e->getMessage()]);
             }
         }
     }
@@ -316,6 +347,14 @@ final class Backups
         $version = $this->reader->version($path);
 
         return $version === null || version_compare($version, self::MASKED_SINCE, '<');
+    }
+
+    /** When the oldest state kept from before a restore of `$scope` was made, a unix time; null for none. */
+    private function oldestKept(BackupScope $scope): ?int
+    {
+        $times = array_map(static fn(string $path): int => (int) filemtime($path), glob($this->folder . '/kept/' . self::scopeFolder($scope) . '/*.json.gz') ?: []);
+
+        return $times === [] ? null : min($times);
     }
 
     /** The scope's state now, kept before a restore. */
@@ -378,21 +417,5 @@ final class Backups
         }
 
         return $folder;
-    }
-
-    private static function iniBytes(string $key): int
-    {
-        $value = trim((string) ini_get($key));
-        if ($value === '') {
-            return 0;
-        }
-        $number = (int) $value;
-
-        return match (strtolower(substr($value, -1))) {
-            'g' => $number * 1024 ** 3,
-            'm' => $number * 1024 ** 2,
-            'k' => $number * 1024,
-            default => $number,
-        };
     }
 }

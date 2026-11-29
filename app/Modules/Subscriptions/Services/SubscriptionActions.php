@@ -11,6 +11,7 @@ use App\Modules\Agency\Exceptions\TrafficShortException;
 use App\Modules\Agency\Services\TrafficPool;
 use App\Modules\Auth\Actor;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
+use App\Modules\Auth\StaffGrant;
 use App\Modules\Bots\Exceptions\SellingSuspendedException;
 use App\Modules\Catalog\Exceptions\NoServerAvailableException;
 use App\Modules\Catalog\Services\ServerSelector;
@@ -21,6 +22,7 @@ use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
 use App\Modules\Subscriptions\DTO\Gift;
+use App\Modules\Subscriptions\DTO\RefundQuote;
 use App\Modules\Subscriptions\Enums\SubscriptionAction;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Exceptions\MoveException;
@@ -28,6 +30,7 @@ use App\Modules\Subscriptions\Exceptions\ServiceBusyException;
 use App\Modules\Subscriptions\Exceptions\TermTooLongException;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Reports\ShopReports;
+use App\Support\Money;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -35,10 +38,10 @@ use Psr\Log\LoggerInterface;
 
 /**
  * The subscriptions screen's operations on one service — both panels, and the website's admin API: read the panel
- * again, add days and traffic, switch off or on, move to another server, delete. Each is allowed by the service's state
- * (allowed()) and by who asks (the Actor), done on the panel by ProvisioningService, and told to the customer here (a
- * switch always; an extension unless the admin says not to; a move with its new link; a delete only of a service that
- * still ran; a sync never).
+ * again, add days and traffic, switch off or on, move to another server, delete (with part of what was paid given back
+ * to the wallet, RefundQuotes). Each is allowed by the service's state (allowed()) and by who asks (the Actor), done on
+ * the panel by ProvisioningService, and told to the customer here (a switch always; an extension unless the admin says
+ * not to; a move with its new link; a delete of a service that still ran, or with money given back; a sync never).
  *
  * Rules by who asks:
  * - A panel's failure is a 502 worded for the reader: the owner gets the diagnosis, anyone else the summary.
@@ -68,6 +71,19 @@ final class SubscriptionActions
     /** Why a service is not deleted while an order of it is not finished with (%d: that order's number). */
     public const OPEN_ORDER = 'سفارش #%d این سرویس هنوز تمام نشده است (در انتظار پرداخت، در حال تحویل یا تحویل ناموفق)؛ اول آن را تحویل، لغو یا بازپرداخت کنید، بعد سرویس را حذف کنید.';
 
+    /**
+     * Refusals of money given back with a delete (`refund_amount`), the paid amount for each %s — and for QUOTE_STALE and
+     * QUOTE_CHANGED, what was paid now and the amount worked out now —; and of one sent without the fingerprint of the
+     * quote the amount was chosen from (`refund_fingerprint`).
+     */
+    public const REFUND_NOT_WHOLE = 'مبلغ بازگشت به کیف پول را به تومان و عدد صحیح بنویسید.';
+    public const NOTHING_PAID = 'برای دوره فعلی این سرویس پرداختی از مشتری فعلی‌اش ثبت نشده است (سرویس‌هایی که با لینک اضافه شده یا از ربات دیگر منتقل شده‌اند، هدیه یا خرید صاحب قبلی)؛ چیزی به کیف پول برنمی‌گردد.';
+    public const ENDED = 'این سرویس تمام شده است (زمانش گذشته یا حجمش تمام شده)؛ برای سرویس تمام‌شده چیزی به کیف پول برنمی‌گردد.';
+    public const ABOVE_PAID = 'مبلغ بازگشت به کیف پول از پرداختی دوره فعلی این سرویس (%s) بیشتر است.';
+    public const QUOTE_STALE = 'محاسبه بازگشت وجه این سرویس از وقتی مبلغ را دیدید تغییر کرده است: پرداختی دوره فعلی الان %s و مبلغ محاسبه‌شده %s است. مبلغ را دوباره بررسی کنید.';
+    public const QUOTE_CHANGED = 'محاسبه بازگشت وجه این سرویس همین حالا تغییر کرد و سرویس هنوز در فروشگاه است: پرداختی دوره فعلی الان %s و مبلغ محاسبه‌شده %s است. مبلغ را دوباره بررسی کنید.';
+    public const QUOTE_UNSEEN = 'همراه مبلغ بازگشت، شناسه محاسبه‌ای که مبلغ از آن انتخاب شده هم باید فرستاده شود؛ محاسبه بازگشت وجه را دوباره باز کنید.';
+
     /** The column withOpenOrder() reads a service with: the number of its open order, or null. */
     private const OPEN_ORDER_COLUMN = 'open_order_id';
 
@@ -76,6 +92,7 @@ final class SubscriptionActions
         private readonly CustomerNotifier $notifier,
         private readonly ShopReports $reports,
         private readonly TrafficPool $pool,
+        private readonly RefundQuotes $quotes,
         private readonly RateLimiter $limiter,
         private readonly ConnectionInterface $db,
         private readonly LoggerInterface $logger,
@@ -206,29 +223,52 @@ final class SubscriptionActions
 
     /**
      * Delete the service for good: its client off the panel and its row gone (ProvisioningService::delete()). Refused
-     * while an order of it is not finished with (Order::OPEN: unpaid, being delivered, or failed and waiting for
-     * support): it would be left with no service to deliver to. Asked under the service's row lock, as an order for it is
-     * opened (OrderService::holding()), before its panel is — and again as the row is removed, so one opened while the
-     * panel deleted the client keeps the row (marked deleted: its client is gone) and the refusal names it. The report
-     * group hears every one (ShopReports::serviceDeleted(), in the transaction that removes the row); the customer only
-     * when a running service was taken away — and not at all for a refund, which says it in its own message.
+     * while an order of it is not finished with (Order::OPEN) — asked under the service's row lock before its panel is,
+     * and again as the row is removed. The report group hears every one; the customer when a running service was taken
+     * away, or money given back — not for a refund, which says it in its own message.
+     *
+     * With `$giveBack` above 0 («بازگشت به کیف پول», whole Toman), that much goes to the customer's wallet (RefundQuotes):
+     * asked of an actor who holds `refunds`, with the fingerprint of the quote the amount was chosen from, refused
+     * (refusal()) before the panel is asked and again under the row lock with the orders locked; the credit and what goes
+     * with it (RefundQuotes::give()) are written in the transaction that removes the row, never for a service kept, and
+     * logged with the amount and who gave it. In full: docs/Internals-Commerce.md, «Payments».
      *
      * @param bool $leavePanel do not contact the panel (out of reach): the row goes and the client stays on the panel
      *                         for the admin to remove
      * @param Order|null $refunded the purchase whose refund takes the service back (RefundedDeliveries)
-     * @throws ActorRefusedException 403 a shop admin's own service
-     * @throws ValidationException 422 on `status` (OPEN_ORDER), on `leave_panel`
+     * @param numeric-string|null $giveBack what to give back to the customer's wallet; null or 0 for nothing
+     * @param string|null $fingerprint the fingerprint of the quote the amount was chosen from (`refund_fingerprint`,
+     *                                 RefundQuotes::FINGERPRINT); asked with any `$giveBack` above 0
+     * @throws ActorRefusedException 403 a shop admin's own service; money given back without `refunds`
+     * @throws ValidationException 422 on `status` (OPEN_ORDER), on `leave_panel`, on `refund_amount`, on `refund_fingerprint`
      * @throws PanelFailedException|ServiceBusyException|TooManyAttemptsException
      * @throws ModelNotFoundException when the service is gone meanwhile
      */
-    public function delete(Subscription $subscription, Actor $actor, ?string $note, bool $leavePanel, ?Order $refunded = null): void
+    public function delete(Subscription $subscription, Actor $actor, ?string $note, bool $leavePanel, ?Order $refunded = null, ?string $giveBack = null, ?string $fingerprint = null): void
     {
         self::notTheirOwn($subscription, $actor);
+        $giveBack = $giveBack !== null && Money::isPositive($giveBack) ? Money::normalize($giveBack) : null;
+        if ($giveBack !== null && $refunded !== null) {
+            throw new \LogicException('A refund of its purchase gives a service\'s money back by itself.');
+        }
+        if ($giveBack !== null && !$actor->holds(StaffGrant::Refunds)) {
+            throw ActorRefusedException::refundsNotGranted();
+        }
+        // A quote's fingerprint as RefundQuotes makes it — a button's data that is anything else is no quote's.
+        if ($giveBack !== null && preg_match(RefundQuotes::FINGERPRINT, $fingerprint ?? '') !== 1) {
+            throw ValidationException::on('refund_fingerprint', self::QUOTE_UNSEEN);
+        }
         self::unlessOpen($this->db->transaction(static function () use ($subscription): ?int {
             $subscription->newModelQuery()->whereKey($subscription->id)->lockForUpdate()->value('id');
 
             return self::orderHolding($subscription, Order::OPEN);
         }));
+        if ($giveBack !== null) {
+            $refusal = self::refusal($giveBack, (string) $fingerprint, $this->quotes->quote($subscription));
+            if ($refusal !== null) {
+                throw $refusal;
+            }
+        }
         if ($leavePanel) {
             $this->mayLeave($subscription, $actor);
         }
@@ -236,16 +276,66 @@ final class SubscriptionActions
         $running = $subscription->isActive();
         // A client the panel had lost already is left nowhere.
         $leftOnPanel = $leavePanel && $subscription->status !== SubscriptionStatus::Deleted;
-        $open = static fn(Subscription $held): bool => self::orderHolding($held, Order::OPEN) !== null;
-        $reported = fn(Subscription $gone) => $this->reports->serviceDeleted($gone, $actor, $note, $refunded, $leftOnPanel);
-        if (!$this->onPanel($subscription, $actor, fn(): bool => $this->provisioning->delete($subscription, $leavePanel, kept: $open, removed: $reported))) {
+        [$quote, $refused, $given] = [null, null, null];
+        $kept = function (Subscription $held) use ($giveBack, $fingerprint, &$quote, &$refused): bool {
+            if (self::orderHolding($held, Order::OPEN) !== null) {
+                return true;
+            }
+            if ($giveBack === null) {
+                return false;
+            }
+            // Worked out again under the lock, its orders still the service's: what is counted may have changed.
+            $quote = $this->quotes->held($held);
+            $refused = self::refusal($giveBack, (string) $fingerprint, $quote, removing: true);
+
+            return $refused !== null;
+        };
+        $removed = function (Subscription $gone) use ($actor, $note, $refunded, $leftOnPanel, $giveBack, &$quote, &$given): void {
+            $this->reports->serviceDeleted($gone, $actor, $note, $refunded, $leftOnPanel, $giveBack !== null && $quote !== null ? $giveBack : null);
+            $given = null;
+            if ($giveBack !== null && $quote !== null) {
+                $this->quotes->give($gone, $quote, $giveBack, $actor->reviewer, $leftOnPanel);
+                $given = $giveBack;
+            }
+        };
+        if (!$this->onPanel($subscription, $actor, fn(): bool => $this->provisioning->delete($subscription, $leavePanel, kept: $kept, removed: $removed))) {
+            if ($refused !== null) {
+                throw $refused;
+            }
             self::unlessOpen(self::orderHolding($subscription, Order::OPEN));
 
             return;
         }
-        if ($running && $refunded === null) {
-            $this->notifier->serviceDeleted($subscription, $note);
+        if ($given !== null) {
+            $this->logger->info('Gave {amount} back to the wallet of user {user} with the delete of subscription {id} ({name}), by {actor}', [
+                'amount' => $given,
+                'user' => $subscription->user_id,
+                'id' => $subscription->id,
+                'name' => $subscription->remote_name,
+                'actor' => $actor->label(),
+            ]);
         }
+        if (($running && $refunded === null) || $given !== null) {
+            $this->notifier->serviceDeleted($subscription, $note, $given);
+        }
+    }
+
+    /**
+     * Why `$giveBack` may not go back by `$quote` — nothing paid, the service ended, the quote is not the one the admin saw
+     * (`$fingerprint`: QUOTE_STALE, or QUOTE_CHANGED when found `$removing`, under the row lock), or more than was paid —,
+     * under `refund_amount`; null when it may.
+     */
+    private static function refusal(string $giveBack, string $fingerprint, RefundQuote $quote, bool $removing = false): ?ValidationException
+    {
+        $words = match (true) {
+            !$quote->hasPaid() => self::NOTHING_PAID,
+            $quote->ended() => self::ENDED,
+            !$quote->seenAs($fingerprint) => sprintf($removing ? self::QUOTE_CHANGED : self::QUOTE_STALE, Money::format($quote->paid), Money::format($quote->amount)),
+            Money::compare($giveBack, $quote->paid) > 0 => sprintf(self::ABOVE_PAID, Money::format($quote->paid)),
+            default => null,
+        };
+
+        return $words !== null ? ValidationException::on('refund_amount', $words) : null;
     }
 
     /**

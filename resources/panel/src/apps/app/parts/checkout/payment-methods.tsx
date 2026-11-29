@@ -49,8 +49,10 @@ interface PaymentChoice {
 
 /**
  * The ways to pay an order of `kind` at `amount` (after its discounts, Toman as the API writes it), and the customer's
- * pick. `null`: every way of the kind, whatever its bounds (a free order, an amount not chosen yet); `undefined`: the
- * order is not priced yet, and nothing is read.
+ * pick. A free order (0) is asked at 0: every way switched on (or on the customer's allow list), whatever its bounds and
+ * the customer's block list or account age — the shop settles it with nothing taken. `null`: every way of the kind the
+ * customer may use, whatever its bounds (an amount not chosen yet); `undefined`: the order is not priced yet, and
+ * nothing is read.
  */
 export function usePaymentChoice(kind: PaymentKind, amount: string | null | undefined): PaymentChoice {
   const asked = amount === null || amount === undefined ? null : amountDraft(amount)
@@ -109,8 +111,19 @@ export function PaymentMethods({ choice, error }: PaymentMethodsProps) {
   if (methods.isError) {
     return <ErrorView error={methods.error} retry={() => void methods.refetch()} />
   }
+  // None offered — none takes this amount, or none is open to this customer (a method switched off, one their account is
+  // too young for, or one support blocked them from): the refusal of the way they had picked stays said above it.
   if (list.length === 0) {
-    return <Notice tone="warning">برای این مبلغ روش پرداختی نیست؛ مبلغ دیگری انتخاب کنید یا با پشتیبانی تماس بگیرید.</Notice>
+    return (
+      <>
+        {error !== undefined && (
+          <div role="alert">
+            <Notice tone="danger">{error}</Notice>
+          </div>
+        )}
+        <Notice tone="warning">الان روش پرداختی برای این سفارش نیست؛ مبلغ دیگری را امتحان کنید یا با پشتیبانی تماس بگیرید.</Notice>
+      </>
+    )
   }
 
   return (

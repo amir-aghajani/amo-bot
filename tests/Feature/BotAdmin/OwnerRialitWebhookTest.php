@@ -143,7 +143,7 @@ final class OwnerRialitWebhookTest extends BotTestCase
         $this->send($this->tap(Nav::to('pmv', 'show', $method->id), chat: self::OWNER));
         $screen = $this->said()[0];
         self::assertStringContainsString('🔗 وب‌هوک ریالیت: ⚠️ ' . GatewayWebhooks::OUT_OF_REACH, $screen, 'why, on its line');
-        self::assertStringContainsString('وضعیت: <b>🟢 فعال</b>', $screen, 'the screen still whole');
+        self::assertStringContainsString('وضعیت: <b>🟢 روشن</b>', $screen, 'the screen still whole');
         self::assertContains(Nav::to('pmv', 'on', $method->id, 0), $this->callbacks($this->window()));
         self::assertContains(Nav::to('pmv', 'look', $method->id), $this->callbacks($this->window()));
 

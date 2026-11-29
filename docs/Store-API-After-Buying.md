@@ -233,7 +233,7 @@ service's own, `null` for the rest (an agent's `traffic` order says its traffic 
 
 | Order `status` | |
 |---|---|
-| `pending` | waiting to be paid — a card's receipt to come, refused, or with support; an online gateway's page to pay on (its payment says which) |
+| `pending` | waiting to be paid — a card's receipt to come, refused, or with support; an online gateway's page to pay on (its payment says which); `pay_until` says until when, unless nothing drops it meanwhile |
 | `paid` | paid; the delivery has not started |
 | `processing` | paid; the delivery is under way |
 | `fulfilled` | delivered (`fulfilled_at`; `subscription` the service delivered, renewed or given its extras) |

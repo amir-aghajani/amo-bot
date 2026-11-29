@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { ADMIN_NAV } from '@/apps/admin/nav'
 import { AGENT_NAV } from '@/apps/agent/nav'
 import { isGroup, navOfShop, type PanelNav } from '@/components/shell/nav'
+import type { ScheduleRequest } from '@/lib/api-types'
 import { buildIndex, searchSettings, type SettingEntry, type SettingKind } from '@/lib/settings-search'
 import { KEYWORDS } from '@/lib/settings-search/keywords'
 import { GENERATED_SETTINGS } from '@/lib/settings-search/settings.generated'
@@ -132,5 +133,36 @@ describe('searching a panel’s index', () => {
 
   it('finds a setting by its section the owner’s way and its own words', () => {
     expect(first('بکاپ ارسال خودکار')).toBe('setting:/settings/backups#ارسال-خودکار-به-گروه-گزارش-ها')
+  })
+
+  it('finds who may pay with a method — in its dialog — and what a deleted service gives back, in both panels', () => {
+    for (const index of [ADMIN, AGENT]) {
+      for (const query of ['لیست سفید', 'لیست سیاه', 'مسدود کارت به کارت', 'حداقل عمر حساب', 'سابقه عضویت', 'فیلتر امنیتی', 'whitelist', 'blacklist', 'Card Blacklist', 'Card Whitelist']) {
+        expect(first(query, index), query).toBe('page:/payment-methods')
+      }
+      for (const query of ['بازگشت وجه', 'عودت', 'refund']) expect(first(query, index), query).toBe('setting:/bot-settings/wallet#بازگشت-وجه')
+      expect(first('کارمزد عودت', index)).toBe('setting:/bot-settings/wallet#refund_fee_percent')
+    }
+  })
+
+  it('finds the unpaid order’s lifetime — a field the schedule draws from the server — by the words owners use, in the owner’s panel alone', () => {
+    // The schedule's field as the server names it (a rename there breaks the typecheck here): drawn as `schedule_<name>`.
+    const name: keyof ScheduleRequest = 'expire_orders_after_minutes'
+    const unpaid = `setting:/settings/schedule#schedule_${name}`
+    expect(entryOf(ADMIN, unpaid)).toMatchObject({
+      kind: 'setting',
+      title: 'مهلت سفارش پرداخت‌نشده',
+      path: '/settings/schedule',
+      trail: ['تنظیمات پنل', 'زمان‌بندی کارها', 'کنار گذاشتن سفارش‌های رهاشده'],
+      anchor: `schedule_${name}`,
+    })
+    for (const query of ['مهلت سفارش', 'مهلت سفارش پرداخت‌نشده', 'مهلت سفارش پرداخت نشده', 'فاکتور پرداخت‌نشده', 'انقضای فاکتور', 'لغو خودکار', 'لغو خودکار فاکتور', '۳۰ دقیقه', '30 دقیقه']) {
+      expect(first(query), query).toBe(unpaid)
+    }
+    // The website admins' payments grant, by its new name and its old one.
+    for (const query of ['رسیدها و روش‌های پرداخت مشتری', 'رد یکجای رسیدها']) expect(first(query), query).toBe('setting:/website-settings/staff#رسیدها-و-روش-های-پرداخت-مشتری')
+    // An agent's panel has no schedule: the words find what it has, never the owner's field.
+    expect(entryOf(AGENT, unpaid)).toBeUndefined()
+    expect(searchSettings(AGENT, 'مهلت سفارش').map((match) => match.entry.path)).not.toContain('/settings/schedule')
   })
 })

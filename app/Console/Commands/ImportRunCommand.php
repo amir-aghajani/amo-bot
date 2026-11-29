@@ -98,7 +98,7 @@ final class ImportRunCommand extends Command
     }
 
     /**
-     * A written import's report: what each kind came to, and its problems by reason.
+     * A written import's report: what each kind came to, its problems by reason, and the notes on what came.
      *
      * @param array<string, mixed> $state Imports::present()
      */
@@ -114,10 +114,14 @@ final class ImportRunCommand extends Command
             ));
         }
 
-        /** @var array{total: int, by_reason: list<array{reason: string, label: string, count: int}>} $problems */
+        /** @var array{total: int, by_reason: list<array{reason: string, label: string, count: int}>, notes: list<array{reason: string, label: string, count: int}>} $problems */
         $problems = $state['problems'];
         foreach ($problems['by_reason'] as $reason) {
             $io->writeln("  {$reason['reason']}: {$reason['count']} ({$reason['label']})");
+        }
+        // Notes on what came: never problems.
+        foreach ($problems['notes'] as $note) {
+            $io->writeln("  note {$note['reason']}: {$note['count']} ({$note['label']})");
         }
         $io->success(sprintf('Import #%d is done%s. Its report is in the owner\'s panel.', $state['id'], $problems['total'] > 0 ? ", with {$problems['total']} problem(s)" : ''));
     }

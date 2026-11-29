@@ -304,7 +304,7 @@ final class LifecycleTest extends ImportTestCase
         self::assertSame(['action' => 'skip', 'server_id' => null], (array) $state['proposed']['panels']->manual);
         self::assertSame(['balances' => true, 'admins' => false, 'channels' => false], array_intersect_key($state['proposed'], array_flip(['balances', 'admins', 'channels'])));
         self::assertNull($state['counts']);
-        self::assertSame(['total' => 0, 'by_reason' => []], $state['problems']);
+        self::assertSame(['total' => 0, 'by_reason' => [], 'notes' => []], $state['problems']);
         self::assertSame(['stage' => null, 'stage_label' => null, 'done' => 0, 'total' => null], $state['progress']);
 
         $this->imports()->choose($import, ['panels' => ['same-origin' => ['action' => 'skip'], 'elsewhere' => ['action' => 'add']]]);
@@ -329,7 +329,7 @@ final class LifecycleTest extends ImportTestCase
         self::assertSame(['c3', 'c4'], array_map(static fn(ImportProblem $problem): string => $problem->source_key, $page['problems']));
         self::assertSame(0, $this->imports()->problems($import, 'used_up', null, 1)['total']);
         self::assertSame(0, $this->imports()->problems($import, null, 'cards', 1)['total']);
-        self::assertSame(['total' => 5, 'by_reason' => [['reason' => 'not_telegram', 'label' => 'شناسه تلگرام معتبر ندارد', 'count' => 5]]], $this->imports()->present($import)['problems']);
+        self::assertSame(['total' => 5, 'by_reason' => [['reason' => 'not_telegram', 'label' => 'شناسه تلگرام معتبر ندارد', 'count' => 5]], 'notes' => []], $this->imports()->present($import)['problems']);
     }
 
     private function uploaded(string $dump): Import

@@ -28,6 +28,7 @@ use App\Modules\Payments\Drivers\Rikhtam\RikhtamGateway;
 use App\Modules\Payments\Drivers\Variza\VarizaGateway;
 use App\Modules\Payments\Drivers\Wallet\WalletGateway;
 use App\Modules\Payments\Drivers\Zarinpal\ZarinpalGateway;
+use App\Modules\Payments\Enums\MethodRule;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Exceptions\BuiltinMethodException;
 use App\Modules\Payments\Exceptions\MethodInUseException;
@@ -35,6 +36,8 @@ use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\MethodSettings;
 use App\Modules\Payments\Models\PaymentCard;
 use App\Modules\Payments\Models\PaymentMethod;
+use App\Modules\Payments\Models\PaymentMethodUser;
+use App\Modules\Payments\Services\MethodAccess;
 use App\Modules\Payments\Services\PaymentCards;
 use App\Modules\Payments\Services\PaymentMethods;
 use App\Support\Validation;
@@ -408,7 +411,7 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
             }
         };
         $settings = $this->service(MethodSettings::class);
-        $methods = new PaymentMethods(new GatewayRegistry(new Registry([$driver]), $settings), $this->service(PaymentCards::class), $settings, $this->service(ConnectionInterface::class));
+        $methods = new PaymentMethods(new GatewayRegistry(new Registry([$driver]), $settings), $this->service(PaymentCards::class), $settings, new MethodAccess(), $this->service(ConnectionInterface::class));
         $form = ['label' => 'درگاه', 'merchant' => 'm-1', 'test_mode' => false];
 
         $method = $methods->create(['driver' => 'gateway', 'api_key' => 'secret1', 'test_mode' => true, 'test_key' => 'tk-1'] + $form);
@@ -641,6 +644,31 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
         self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
         $row = $this->decode($response)['method'];
         self::assertSame(['ارز: انتخاب مشتری در صفحه ریختم', true], [$row['summary'], $row['config']['secret']['set']]);
+    }
+
+    /**
+     * A row says the account age it asks and counts its allow and block lists beside its payments — what its card shows
+     * («فقط برای حساب‌های بالای ۳۰ روز · ۲ در لیست سفید · ۱ در لیست سیاه»), and its switch off but allowed («خاموش · برای
+     * ۲ مشتری لیست سفید روشن»).
+     */
+    public function testARowSaysItsAccountAgeAndCountsItsLists(): void
+    {
+        $method = $this->cardMethod();
+        $method->forceFill(['min_account_days' => 30, 'enabled' => false])->save();
+        $customers = [];
+        foreach ([MethodRule::Allow, MethodRule::Allow, MethodRule::Block] as $place => $rule) {
+            $customers[] = $customer = $this->customer(['telegram_id' => 7000 + $place]);
+            PaymentMethodUser::query()->create(['payment_method_id' => $method->id, 'user_id' => $customer->id, 'rule' => $rule, 'note' => null, 'created_by' => 'admin']);
+        }
+        PaymentMethodUser::query()->create(['payment_method_id' => $this->cardMethod('کارت دیگر')->id, 'user_id' => $customers[0]->id, 'rule' => MethodRule::Block]);
+
+        $row = array_column($this->decode($this->get('/api/admin/payment-methods'))['methods'], null, 'id')[$method->id];
+        self::assertSame([30, false, ['payments' => 0, 'allowed' => 2, 'blocked' => 1]], [$row['min_account_days'], $row['enabled'], $row['counts']]);
+        $wallet = array_column($this->decode($this->get('/api/admin/payment-methods'))['methods'], null, 'driver')['wallet'];
+        self::assertSame([null, ['payments' => 0, 'allowed' => 0, 'blocked' => 0]], [$wallet['min_account_days'], $wallet['counts']], 'the wallet takes no rules');
+
+        $switched = $this->decode($this->patchJson("/api/admin/payment-methods/{$method->id}", ['enabled' => true]))['method'];
+        self::assertSame([2, 1], [$switched['counts']['allowed'], $switched['counts']['blocked']], 'one row, counted the same');
     }
 
     private function addMethod(string $label, string $card): int

@@ -225,7 +225,7 @@ final class BotTexts
             $variables[] = [
                 'name' => $name,
                 'description' => $description ?? $meaning,
-                'sample' => $sample,
+                'sample' => TextCatalog::SAMPLES[$text->value][$name] ?? $sample,
                 'html' => in_array($name, TextCatalog::HTML_VARIABLES, true),
                 'required' => in_array($name, $spec->required, true),
             ];

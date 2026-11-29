@@ -354,6 +354,8 @@ export interface ChangesResponse {
     rewards?: number
     /** Discount codes and timed sales. A code's use count changes with orders. */
     discounts?: number
+    /** «آموزش»: the devices, their guides and the guides' media. The bot moves it too when it keeps the Telegram file id of a file it sent the first time. */
+    tutorials?: number
   }
 }
 
@@ -637,7 +639,7 @@ export interface DashboardResponse {
     open_tickets: number
     /** Reviews waiting for approval (the reviews list's `pending` tab). */
     pending_reviews: number
-    /** Online payments held for support and still waiting (the payments list's `held` tab). */
+    /** Online payments held for support that support has not settled yet — still waiting, or held after their order closed (the payments list's `held` tab). */
     held_payments: number
     /** Servers whose panel failed its last check. Always 0 in an agent's shop. */
     servers_with_errors: number
@@ -892,7 +894,7 @@ export interface PaymentRow {
   checked_at: string | null
   /** Paid after its order had closed (paid another way, cancelled or expired): the online gateway took the money when the order no longer waited for it, so it went to the customer's wallet («پرداخت آنلاین #12 پس از بسته شدن سفارش #7») and `description` says so. It paid nothing of the order: it is neither retried nor refunded here. */
   to_wallet: boolean
-  /** An online payment held for support: its gateway took money on it that does not fit — for another order or amount, or less than asked that the customer accepted (AtlasPay) —, kept money on it unsettled for two days (by default) after its page closed, or closed it after saying money had come in on it (held at once). `description` says why. It is never asked about again, and only «لغو پرداخت» is offered here, once support has settled it with the customer at the gateway; while it is still waiting (pending, or failed with its page), its order never expires and nothing of it is paid any other way — cancelled, it holds nothing. */
+  /** An online payment held for support: its gateway took money on it that does not fit — for another order or amount, or less than asked that the customer accepted (AtlasPay) —, kept money on it unsettled for two days (by default) after its page closed, or closed it after saying money had come in on it (held at once). `description` says why. It is never asked about again, and only «لغو پرداخت» is offered here, once support has settled it with the customer at the gateway; while it is still waiting (pending, or failed with its page), its order never expires and nothing of it is paid any other way — cancelled, it holds nothing. One held after its order had closed (dropped unpaid, or paid another way: `status` already `cancelled`, no `reviewer`) is listed in the `held` tab and counted on the dashboard until support presses «لغو پرداخت» (`actions.cancel`): that writes support's name on it, and nothing else moves. */
   held: boolean
   created_at: string | null
   /** Which operations its current state allows (the server decides). */
@@ -924,7 +926,7 @@ export interface PaymentsResponse {
     dir: SortDirection
     /** Receipts waiting for review, regardless of the filters. */
     awaiting_review: number
-    /** Online payments held for support and still waiting (the `held` tab), regardless of the filters. */
+    /** Online payments held for support that support has not settled yet — still waiting, or held after their order closed (the `held` tab) —, regardless of the filters. */
     held: number
     /** How many of the listed payments (tab, search and dates) are paid. */
     paid: number
@@ -1195,11 +1197,59 @@ export interface SubscriptionMoveRequest {
   leave_previous?: boolean
 }
 
-/** Delete a service from its panel and from the shop, permanently. The customer is notified only if the service was still active; the note goes with that message. `leave_panel` deletes it without contacting the panel (when it is unreachable); the client stays there. In an agent's shop this is allowed only while that panel is unreachable; the owner in the main shop may always (not the website's admins, who need the panel out of reach as any other shop's), which is how a service added by its link to the wrong customer (`SubscriptionRow.claimed_at`) is taken back for the right one to send its link again. */
+/** Delete a service from its panel and from the shop, permanently. The customer is notified if the service was still active, or if something was given back (`refund_amount`); the note goes with that message. `leave_panel` deletes it without contacting the panel (when it is unreachable); the client stays there. In an agent's shop this is allowed only while that panel is unreachable; the owner in the main shop may always (not the website's admins, who need the panel out of reach as any other shop's), which is how a service added by its link to the wrong customer (`SubscriptionRow.claimed_at`) is taken back for the right one to send its link again. */
 export interface SubscriptionDeleteRequest {
   note?: string
   leave_panel?: boolean
+  /** What to give back to the customer's wallet with the delete, whole Toman from 0 to what was paid for its current period (`SubscriptionRefundQuote.paid`, worked out again now); the panels offer `SubscriptionRefundQuote.amount`. Left out, blank or 0: nothing. Refused for a service that ended. A refund above 0 also closes the service's other standing orders to a later full refund (`POST /payments/{id}/refund` refuses them). */
+  refund_amount?: string
+  /** With a `refund_amount` above 0: `SubscriptionRefundQuote.fingerprint` of the quote the amount was chosen from — a delete whose quote counts other orders, counts them otherwise, or follows another rule or fee (`refund_basis`, `refund_fee_percent` changed since), is refused under `refund_amount`. Usage read from the panel since does not change it. Ten characters, so a bot button carries it within Telegram's 64 bytes of button data. */
+  refund_fingerprint?: string
 }
+
+/** What deleting a service would give back now (`GET /subscriptions/{id}/refund-quote`). */
+export interface SubscriptionRefundQuote {
+  /** What was paid for its current period, in Toman: its counted orders' amounts, each less the cashback it earned — the orders since the period of the share `basis` counts began (of either share, for `both`). 0 for a service with none: nothing to give back, a `refund_amount` above 0 refused. */
+  paid: string
+  /** The share of the traffic paid for that is left, 0 to 1: of the traffic the counted orders delivered to its current traffic count, what is left once what the count used is taken from it first and from what came free last — or, with no counted order that delivered traffic, of the count's whole (its quota and what it used before a move or a renewed period begun started the panel's counters afresh). Null for unlimited traffic, which is not counted. */
+  traffic_left: number | null
+  /** The share of the time paid for that is left, 0 to 1: of the days the counted orders delivered to its current term, what is left once the time the term has run is taken from them first and from what came free (support's days, a grant, a prize) last — or, with no counted order that delivered days, of the term. Null for a service that never ends, which is not counted. One waiting for its first connection has all of it left. */
+  time_left: number | null
+  /** The share of `paid` that is left by `basis`, 0 to 1, before the fee: each counted order is worth what is left of what it delivered itself — the time (its days left ÷ its days; extra devices, what is left of the period they last), the traffic (its traffic left ÷ its traffic), or for `both` the less of those it has (a purchase or renewal both, extra traffic the traffic alone, extra time and devices the time alone); an order without the measure the rule names, or delivered before that measure's period began, is worth nothing. 0 when `reason` says why nothing goes back. */
+  fraction: number
+  /** The shop's fee (`BotSettingsData.refund_fee_percent`), 0 to 100, taken off the share. */
+  fee_percent: number
+  /** What would go back, in Toman: what the counted orders are worth (`paid` × `fraction`, worked out exactly; `fraction` is shown to four places), less `fee_percent` of it, rounded down to whole Toman once. What the delete confirmation offers; support may give back less (0 to `paid`). 0 for a service that ended. */
+  amount: string
+  basis: RefundBasis
+  /** Why `amount` is 0; null when it is not — or when the fee or rounding down alone brings it there. */
+  reason: RefundReason | null
+  /** When the service's usage was last read from its panel — the numbers the quote is worked out from; null when never. */
+  synced_at: string | null
+  /** Names the orders counted, what each counts towards `paid`, `basis` and `fee_percent` (10 characters of 0-9 and a-z; usage read since changes nothing): sent back with a delete that gives money back (`SubscriptionDeleteRequest.refund_fingerprint`), which is refused once the quote counts other orders, counts them otherwise, or the shop's rule or fee changed. */
+  fingerprint: string
+  /** The orders counted, in the order they were delivered, each with its own share left and what that is worth — each order counts the unused part of what it delivered itself, so `fraction` is their worths over `paid`, not a product of `traffic_left` and `time_left`; empty for a service with none. */
+  orders: {
+    id: number
+    type: OrderType
+    /** What it counts towards `paid`, in Toman: its amount less the cashback it earned. */
+    amount: string
+    /** Its own share left by `basis`, 0 to 1 as a decimal to four places, rounded down (for example `0.8333`): of the time it delivered, of its traffic, or for `both` the less of those it has — the same rules as `fraction`. `0.0000` on every line of a quote whose `reason` gives nothing back. */
+    left: string
+    /** What that share is worth before the fee, in Toman to the cent, rounded down: `amount` × its exact share left. The worths add up to `paid` × `fraction` (before rounding) — `0.00` on every line when `reason` gives nothing back; a delete giving money back splits `refund_amount` over the orders by them. */
+    worth: string
+  }[]
+}
+
+export interface SubscriptionRefundQuoteResponse {
+  quote: SubscriptionRefundQuote
+}
+
+/** Why a prorated refund comes to nothing (`SubscriptionRefundQuote.reason`): `nothing_paid` no order counts (added by its link or brought from another bot, given free, or bought by whoever had it before); `ended` its time passed or its traffic is used up — a `refund_amount` above 0 is refused; `not_counted` the shop's rule counts a share none of the orders counted has (the time of a service that never ends, unlimited traffic, or orders without it: extra traffic by the time alone, extra time by the traffic alone); `used_up` all that was paid for is used, and what is left came free; `unknown_usage` its traffic count holds less than its orders delivered — something took traffic away that nothing kept (its quota lowered on the panel by hand, an order read off its plan) —, or more while an order is read off its plan (delivered before what it delivered was kept), so how much came free is not known and none of the traffic paid for is taken as left. */
+export type RefundReason = 'nothing_paid' | 'ended' | 'not_counted' | 'used_up' | 'unknown_usage'
+
+/** What of a deleted service is left to give back («بازگشت وجه»): `both` the less of the traffic and the time left — the customer used more of one, and that one counts —, `time` the time left alone, `traffic` the traffic left alone. */
+export type RefundBasis = 'both' | 'time' | 'traffic'
 
 /** «انتقال سرویس»: whom to hand the service to — a customer of the shop, by their numeric Telegram id; they must have started the bot once. */
 export interface SubscriptionTransferRequest {
@@ -3112,11 +3162,18 @@ export interface WalletMethodRow {
   min_amount: string | null
   /** The most amount to pay it is offered for, in Toman; null for no most. */
   max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
   enabled: boolean
   sort: number
   counts: {
     /** The number of payments made with it. A method with payments cannot be deleted. */
     payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
   }
   created_at: string | null
   updated_at: string | null
@@ -3140,11 +3197,18 @@ export interface ManualMethodRow {
   min_amount: string | null
   /** The most amount to pay it is offered for, in Toman; null for no most. */
   max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
   enabled: boolean
   sort: number
   counts: {
     /** The number of payments made with it. A method with payments cannot be deleted. */
     payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
   }
   created_at: string | null
   updated_at: string | null
@@ -3172,11 +3236,18 @@ export interface CubePayMethodRow {
   min_amount: string | null
   /** The most amount to pay it is offered for, in Toman; null for no most. */
   max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
   enabled: boolean
   sort: number
   counts: {
     /** The number of payments made with it. A method with payments cannot be deleted. */
     payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
   }
   created_at: string | null
   updated_at: string | null
@@ -3200,11 +3271,18 @@ export interface ZarinpalMethodRow {
   min_amount: string | null
   /** The most amount to pay it is offered for, in Toman; null for no most. */
   max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
   enabled: boolean
   sort: number
   counts: {
     /** The number of payments made with it. A method with payments cannot be deleted. */
     payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
   }
   created_at: string | null
   updated_at: string | null
@@ -3228,11 +3306,18 @@ export interface AtlasPayMethodRow {
   min_amount: string | null
   /** The most amount to pay it is offered for, in Toman; null for no most. */
   max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
   enabled: boolean
   sort: number
   counts: {
     /** The number of payments made with it. A method with payments cannot be deleted. */
     payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
   }
   created_at: string | null
   updated_at: string | null
@@ -3256,11 +3341,18 @@ export interface AbanMethodRow {
   min_amount: string | null
   /** The most amount to pay it is offered for, in Toman; null for no most. */
   max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
   enabled: boolean
   sort: number
   counts: {
     /** The number of payments made with it. A method with payments cannot be deleted. */
     payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
   }
   created_at: string | null
   updated_at: string | null
@@ -3284,11 +3376,18 @@ export interface PlisioMethodRow {
   min_amount: string | null
   /** The most amount to pay it is offered for, in Toman; null for no most. */
   max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
   enabled: boolean
   sort: number
   counts: {
     /** The number of payments made with it. A method with payments cannot be deleted. */
     payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
   }
   created_at: string | null
   updated_at: string | null
@@ -3312,11 +3411,18 @@ export interface AqayePardakhtMethodRow {
   min_amount: string | null
   /** The most amount to pay it is offered for, in Toman; null for no most. */
   max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
   enabled: boolean
   sort: number
   counts: {
     /** The number of payments made with it. A method with payments cannot be deleted. */
     payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
   }
   created_at: string | null
   updated_at: string | null
@@ -3340,11 +3446,18 @@ export interface VarizaMethodRow {
   min_amount: string | null
   /** The most amount to pay it is offered for, in Toman; null for no most. */
   max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
   enabled: boolean
   sort: number
   counts: {
     /** The number of payments made with it. A method with payments cannot be deleted. */
     payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
   }
   created_at: string | null
   updated_at: string | null
@@ -3368,11 +3481,18 @@ export interface BluepalMethodRow {
   min_amount: string | null
   /** The most amount to pay it is offered for, in Toman; null for no most. */
   max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
   enabled: boolean
   sort: number
   counts: {
     /** The number of payments made with it. A method with payments cannot be deleted. */
     payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
   }
   created_at: string | null
   updated_at: string | null
@@ -3396,11 +3516,18 @@ export interface RialitMethodRow {
   min_amount: string | null
   /** The most amount to pay it is offered for, in Toman; null for no most. */
   max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
   enabled: boolean
   sort: number
   counts: {
     /** The number of payments made with it. A method with payments cannot be deleted. */
     payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
   }
   created_at: string | null
   updated_at: string | null
@@ -3424,11 +3551,18 @@ export interface RikhtamMethodRow {
   min_amount: string | null
   /** The most amount to pay it is offered for, in Toman; null for no most. */
   max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
   enabled: boolean
   sort: number
   counts: {
     /** The number of payments made with it. A method with payments cannot be deleted. */
     payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
   }
   created_at: string | null
   updated_at: string | null
@@ -3454,11 +3588,18 @@ export interface UnregisteredMethodRow {
   min_amount: string | null
   /** The most amount to pay it is offered for, in Toman; null for no most. */
   max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
   enabled: boolean
   sort: number
   counts: {
     /** The number of payments made with it. A method with payments cannot be deleted. */
     payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
   }
   created_at: string | null
   updated_at: string | null
@@ -3622,6 +3763,8 @@ export interface ManualMethodRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** Shown to the customer with the card; blank for none. */
   instructions?: string
   /** Minutes a receipt sent in the bot (or uploaded by a Telegram account: any mini app customer, or a website customer signed in with Telegram) may wait for review before it is approved automatically; blank or 0 for manual approval only. */
@@ -3650,6 +3793,8 @@ export interface CubePayMethodRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The API token as CubePay's bot shows it: 8 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `token`). */
   token?: string
   /** True empties the kept token, which is refused: a CubePay method cannot go without one (type another instead). */
@@ -3670,6 +3815,8 @@ export interface ZarinpalMethodRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The merchant's 36-character code as Zarinpal's panel shows it (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx). Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `merchant_id`). */
   merchant_id?: string
   /** True empties the kept code, which is refused: a Zarinpal method cannot go without one (type another instead). */
@@ -3688,6 +3835,8 @@ export interface AtlasPayMethodRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The API key as AtlasPay (or Rialit's dashboard) gives it: 8 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). */
   api_key?: string
   /** True empties the kept key, which is refused: an AtlasPay or Rialit method cannot go without one (type another instead). */
@@ -3704,6 +3853,8 @@ export interface VarizaMethodRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The API key as Variza's profile shows it: 16 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). */
   api_key?: string
   /** True empties the kept key, which is refused: a Variza method cannot go without one (type another instead). */
@@ -3726,6 +3877,8 @@ export interface RikhtamMethodRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The gateway's «کلید امنیتی» as Rikhtam's panel shows it: 8 to 255 Latin letters, digits and signs, no spaces — the same key the shop's Rikhtam deposits are heard with. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `secret`). */
   secret?: string
   /** True empties the kept key, which is refused: a Rikhtam method cannot go without one (type another instead). */
@@ -3744,6 +3897,8 @@ export interface BluepalMethodRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The gateway's merchant id as Bluepal's dashboard shows it: 2 to 64 Latin letters, digits, `-` and `_` (Persian digits are taken). A 422 on `merchant_id` without one, or of another shape. */
   merchant_id: string
   /** The API key as Bluepal's dashboard shows it (`sk_live_…`, or the key of the gateway's sandbox, where no money moves — a payment there still delivers its order): 8 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). */
@@ -3762,6 +3917,8 @@ export interface AqayePardakhtMethodRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The gateway's pin as AqayePardakht's panel shows it: 4 to 128 Latin letters, digits, `_` and `-`; `sandbox` for its test service, where no money moves — a payment there still delivers its order. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `pin`). */
   pin?: string
   /** True empties the kept pin, which is refused: an AqayePardakht method cannot go without one (type another instead). */
@@ -3778,6 +3935,8 @@ export interface PlisioMethodRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The secret key as Plisio's panel shows it: 16 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). */
   api_key?: string
   /** True empties the kept key, which is refused: a Plisio method cannot go without one (type another instead). */
@@ -3798,6 +3957,8 @@ export interface AbanMethodRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The API key as AbanGateway's panel shows it once, when it is made: `ag_live_` — or `ag_test_` for its test mode, where no money moves — and 48 lowercase letters and digits. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). */
   api_key?: string
   /** True empties the kept key, which is refused: an AbanGateway method cannot go without one (type another instead). */
@@ -3818,6 +3979,8 @@ export interface ManualMethodCreateRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** Shown to the customer with the card; blank for none. */
   instructions?: string
   /** Minutes a receipt sent in the bot (or uploaded by a Telegram account: any mini app customer, or a website customer signed in with Telegram) may wait for review before it is approved automatically; blank or 0 for manual approval only. */
@@ -3838,6 +4001,8 @@ export interface CubePayMethodCreateRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The API token as CubePay's bot shows it: 8 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `token`). */
   token?: string
   /** True empties the kept token, which is refused: a CubePay method cannot go without one (type another instead). */
@@ -3860,6 +4025,8 @@ export interface ZarinpalMethodCreateRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The merchant's 36-character code as Zarinpal's panel shows it (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx). Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `merchant_id`). */
   merchant_id?: string
   /** True empties the kept code, which is refused: a Zarinpal method cannot go without one (type another instead). */
@@ -3880,6 +4047,8 @@ export interface AtlasPayMethodCreateRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The API key as AtlasPay (or Rialit's dashboard) gives it: 8 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). */
   api_key?: string
   /** True empties the kept key, which is refused: an AtlasPay or Rialit method cannot go without one (type another instead). */
@@ -3898,6 +4067,8 @@ export interface RialitMethodCreateRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The API key as Rialit's dashboard shows it: 8 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Required: a new method is refused without one (a 422 on `api_key`). */
   api_key?: string
   /** True empties the key, which is refused: a Rialit method cannot go without one. */
@@ -3916,6 +4087,8 @@ export interface VarizaMethodCreateRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The API key as Variza's profile shows it: 16 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). */
   api_key?: string
   /** True empties the kept key, which is refused: a Variza method cannot go without one (type another instead). */
@@ -3940,6 +4113,8 @@ export interface BluepalMethodCreateRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The gateway's merchant id as Bluepal's dashboard shows it: 2 to 64 Latin letters, digits, `-` and `_` (Persian digits are taken). A 422 on `merchant_id` without one, or of another shape. */
   merchant_id: string
   /** The API key as Bluepal's dashboard shows it (`sk_live_…`, or the key of the gateway's sandbox, where no money moves — a payment there still delivers its order): 8 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). */
@@ -3960,6 +4135,8 @@ export interface AqayePardakhtMethodCreateRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The gateway's pin as AqayePardakht's panel shows it: 4 to 128 Latin letters, digits, `_` and `-`; `sandbox` for its test service, where no money moves — a payment there still delivers its order. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `pin`). */
   pin?: string
   /** True empties the kept pin, which is refused: an AqayePardakht method cannot go without one (type another instead). */
@@ -3978,6 +4155,8 @@ export interface PlisioMethodCreateRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The secret key as Plisio's panel shows it: 16 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). */
   api_key?: string
   /** True empties the kept key, which is refused: a Plisio method cannot go without one (type another instead). */
@@ -4000,6 +4179,8 @@ export interface RikhtamMethodCreateRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The gateway's «کلید امنیتی» as Rikhtam's panel shows it: 8 to 255 Latin letters, digits and signs, no spaces — the same key the shop's Rikhtam deposits are heard with. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `secret`). */
   secret?: string
   /** True empties the kept key, which is refused: a Rikhtam method cannot go without one (type another instead). */
@@ -4020,6 +4201,8 @@ export interface AbanMethodCreateRequest {
   min_amount?: AmountInput | null
   /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
   max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
   /** The API key as AbanGateway's panel shows it once, when it is made: `ag_live_` — or `ag_test_` for its test mode, where no money moves — and 48 lowercase letters and digits. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). */
   api_key?: string
   /** True empties the kept key, which is refused: an AbanGateway method cannot go without one (type another instead). */
@@ -4059,6 +4242,94 @@ export type PaymentMethodUpdateRequest =
 /** A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code or a sale. A JSON boolean only (a 422 on `enabled` otherwise). */
 export interface PaymentMethodSwitchRequest {
   enabled: boolean
+}
+
+/** A customer's rule on one payment method, above its switch and its account age. `allow` («لیست سفید»): offered it even while it is switched off, whatever their account's age — still within its amounts, a card method's room for the day, and a Telegram account where its gateway asks one. `block` («لیست سیاه»): never offered it — a checkout with it refused, a receipt for an open payment of it refused (the customer is sent to support), and none of their receipts or bank SMS approving itself (support decides). The wallet and «خارج از فروشگاه» take no rules. */
+export type MethodRule = 'allow' | 'block'
+
+/** A customer on a payment method's allow list or block list. */
+export interface PaymentMethodUserRow {
+  user: UserRef
+  rule: MethodRule
+  /** Why («رسید جعلی»); null for none. */
+  note: string | null
+  /** Who put them on it or last changed it, as a decision names its admin; null when unknown. */
+  created_by: string | null
+  /** When they were put on a list. */
+  created_at: string | null
+  /** When their rule or note last changed. */
+  updated_at: string | null
+}
+
+export interface PaymentMethodUsersResponse {
+  /** The latest change first (`updated_at`: put on a list, moved to the other or the note changed). */
+  users: PaymentMethodUserRow[]
+  meta: PageMeta
+}
+
+export interface PaymentMethodUserResponse {
+  user: PaymentMethodUserRow
+}
+
+/** A customer to put on a payment method's allow list or block list. */
+export interface PaymentMethodUserCreateRequest {
+  /** A customer of the shop (`UserRef.id`). */
+  user_id: number
+  rule: MethodRule
+  /** Why («رسید جعلی»), at most 255 characters; blank for none. Left out, a customer already on this same list keeps the note they have (and who set it, untouched); one put on it or moved from the other list has none. */
+  note?: string
+  /** The customer's rule on this method as the screen showed it: `allow`, `block`, or null for neither list. Sent, nothing changes when they are on another list — or none — now (another admin moved them meanwhile: a block is never lifted or turned into an allow unseen): a 422 on `expected_rule` saying where they are now («این مشتری در این فاصله جابه‌جا شده و الان در «لیست سیاه» این روش است؛ …»). Show the row again as it is. Left out (or blank): not asked. */
+  expected_rule?: MethodRule | null
+}
+
+/** A customer's rule on the method again: the list, and why. */
+export interface PaymentMethodUserRequest {
+  rule: MethodRule
+  /** Why («رسید جعلی»), at most 255 characters; blank for none. Left out, a customer already on this same list keeps the note they have (and who set it, untouched); one put on it or moved from the other list has none. */
+  note?: string
+  /** The customer's rule on this method as the screen showed it: `allow`, `block`, or null for neither list. Sent, nothing changes when they are on another list — or none — now (another admin moved them meanwhile: a block is never lifted or turned into an allow unseen): a 422 on `expected_rule` saying where they are now («این مشتری در این فاصله جابه‌جا شده و الان در «لیست سیاه» این روش است؛ …»). Show the row again as it is. Left out (or blank): not asked. */
+  expected_rule?: MethodRule | null
+}
+
+/** A payment method as one customer is offered it (`GET /users/{id}/payment-methods`). */
+export interface UserPaymentMethod {
+  /** The method (`PaymentMethodRow.id`). */
+  id: number
+  label: string
+  driver: string
+  /** Null for a driver no longer installed. */
+  kind: GatewayKind | null
+  /** Its switch. */
+  enabled: boolean
+  /** The account age it asks (`PaymentMethodRow.min_account_days`); null or 0 for none. */
+  min_account_days: number | null
+  /** This customer's rule on it; null for none: its own rules hold. */
+  rule: MethodRule | null
+  /** Why the rule; null without one, or none written. */
+  note: string | null
+  /** Who set the rule or last changed it; null without one. */
+  created_by: string | null
+  /** When the rule was set or last changed; null without one. */
+  ruled_at: string | null
+  /** Why it is or is not offered to them now — its amounts and a card method's room for the day aside: `on` offered (switched on, their account old enough); `off` not offered: switched off — or, whatever its switch and allow list, not usable by them at all: its driver is no longer installed (`kind` null), or its gateway takes only a payer with a Telegram account and they have none; `young` not offered, their account younger than `min_account_days`; `blocked` never offered, on its block list; `allowed` offered, on its allow list, whatever its switch and their account's age. A free order (nothing to pay) is taken whatever their block list or age: the wallet settles it. */
+  state: 'on' | 'off' | 'young' | 'blocked' | 'allowed'
+}
+
+export interface UserPaymentMethodsResponse {
+  /** How old the customer's account is, in whole days since `UserRow.created_at` (for a customer brought by an import, the day they joined the other bot). Null when that is unknown: old enough for any age a method asks (`state` is never `young` for them), so no age is shown. */
+  account_days: number | null
+  /** In checkout order; never the wallet nor «خارج از فروشگاه». */
+  methods: UserPaymentMethod[]
+}
+
+/** A customer's rule on one payment method. */
+export interface UserPaymentMethodRequest {
+  /** `allow` or `block`; null takes them off both lists. */
+  rule: MethodRule | null
+  /** Why («رسید جعلی»), at most 255 characters; blank for none. Left out, a rule that stays the same keeps its note (and who set it, untouched); a rule set anew has none. Not read with a null rule. */
+  note?: string
+  /** The customer's rule on this method as the screen showed it: `allow`, `block`, or null for neither list. Sent, nothing changes when they are on another list — or none — now (another admin moved them meanwhile: a block is never lifted or turned into an allow unseen): a 422 on `expected_rule` saying where they are now («این مشتری در این فاصله جابه‌جا شده و الان در «لیست سیاه» این روش است؛ …»). Show the row again as it is. Left out (or blank): not asked. */
+  expected_rule?: MethodRule | null
 }
 
 /** Telegram's button colours (`style` on KeyboardButton and InlineKeyboardButton). Null means the client's default look. */
@@ -4260,6 +4531,212 @@ export interface PremiumTextsResponse {
     /** The most emoji the map holds. */
     max: number
   }
+}
+
+/** Which device a platform is for: `android`, `ios` (iPhone and iPad), `windows`, `macos`, `linux`, `tv` or `other`. The mini app shows the platform of the customer's own device first and draws its icon by it; customers never read it as text. */
+export type TutorialPlatformKind = 'android' | 'ios' | 'windows' | 'macos' | 'linux' | 'tv' | 'other'
+
+/** What a guide's media item is: a picture (`photo`: JPEG, PNG or WebP), an MP4 `video`, a GIF (`animation`: a GIF, or a silent MP4 Telegram keeps as one), any other file (`document`), or a `link` — an address with a button label, and no file. */
+export type TutorialMediaKind = 'photo' | 'video' | 'animation' | 'document' | 'link'
+
+/** A place to install or download a guide's app: its button's label and its address. */
+export interface TutorialLink {
+  /** 1 to 32 characters: «Google Play». */
+  label: string
+  /** An http or https address written whole (`https://…`), at most 512 characters, to a domain (not localhost, not an IP address), with no user name or password and no space or invisible character (a zero-width non-joiner in its path is fine). */
+  url: string
+}
+
+/** A guide's picture, video, GIF, file or link, as the editors show it. A file item is held by a file on the host (`has_file`), by a Telegram file id of the shop's bot (`in_telegram`), or both: with neither — its file gone from the host (backups hold no tutorial files), a file id of a bot whose token changed — it is «فایل در دسترس نیست», skipped wherever it is shown until it is sent again. */
+export interface TutorialMedia {
+  id: number
+  kind: TutorialMediaKind
+  /** The name the file was uploaded, or sent to the bot, with (cleaned); null for a link or a file sent with none. */
+  file_name: string | null
+  /** The file's type as it is served (`image/jpeg`, `video/mp4`, `application/octet-stream` for a document…); null for a link. */
+  mime: string | null
+  /** The file's size in bytes — a picture's as the shop keeps it, written again without its metadata (camera, location); null for a link, or while unknown. */
+  size: number | null
+  /** The file is on the host: its preview is `GET /tutorials/media/{id}/file`, and the mini app and the website show it. False for a link. */
+  has_file: boolean
+  /** The shop's bot, with its token now, holds the file by a Telegram file id and sends it by that. Without the file on the host it is «فقط در ربات»: the bot sends it, and the mini app and the website say to see it in the bot. False for a link. */
+  in_telegram: boolean
+  /** A picture on the host Telegram takes as no photo for its size — width and height together over 10000 pixels, or one side over 20 times the other (a long scrolling screenshot) —: the bot sends it as a file, on its own, never in the album; the mini app and the website show it as a picture. False for anything else. */
+  as_file: boolean
+  /** A link's address; null for a file. */
+  url: string | null
+  /** A link's button text («🎬 دیدن ویدیو» when left blank); null for a file. */
+  label: string | null
+  /** Telegram HTML shown with it; null for none. */
+  caption: string | null
+  sort: number
+}
+
+/** A guide of a platform, usually one VPN app: its steps, where it is installed from, the address that hands it a subscription link, and its media. */
+export interface TutorialGuide {
+  id: number
+  /** The platform it is under. */
+  platform_id: number
+  /** The app's name (v2rayNG), unique on its platform. */
+  title: string
+  /** The premium emoji the bot draws for the title's leading emoji (Telegram's custom emoji id): on its button as its icon, in its text in the emoji's place. Null for none. */
+  emoji_id: string | null
+  /** Its steps, in Telegram HTML; null for none. */
+  body: string | null
+  /** Where it is installed from, in order (the bot's URL buttons); empty for none. */
+  links: TutorialLink[]
+  /** The address that hands the app a subscription link (the mini app's «اتصال سریع»), a template: `{link}` the link as it is, `{link_encoded}` the link URL-encoded, `{name}` the service's name URL-encoded (TutorialGuideRequest says the rest). The bot does not use it. Null: the app takes no such address. */
+  import_url: string | null
+  /** ⭐ «پیشنهادی». */
+  featured: boolean
+  is_active: boolean
+  sort: number
+  /** Its pictures, videos, GIFs, files and links, in order. */
+  media: TutorialMedia[]
+}
+
+/** A device customers pick under «📚 آموزش» («دستگاه»), with its guides. */
+export interface TutorialPlatform {
+  id: number
+  /** Unique in the shop; a plain emoji may lead it («🤖 اندروید»). */
+  name: string
+  /** The premium emoji the bot draws for the name's leading emoji (Telegram's custom emoji id): on its button as its icon, in its text in the emoji's place. Null for none. */
+  emoji_id: string | null
+  kind: TutorialPlatformKind
+  /** Telegram HTML shown above its guides; null for none. */
+  note: string | null
+  /** Customers see it while it is on and has a guide switched on. */
+  is_active: boolean
+  sort: number
+  /** In order, switched off ones too. */
+  guides: TutorialGuide[]
+}
+
+export interface TutorialsResponse {
+  /** Every platform, switched off ones too, in the shop's order. */
+  platforms: TutorialPlatform[]
+  /** What the shop's «آموزش» holds at most; past it, a change is refused (a 422). */
+  limits: {
+    /** Platforms a shop: 20. */
+    platforms: number
+    /** Guides a platform: 30. */
+    guides: number
+    /** Media items a guide: 10, a Telegram album's most. */
+    media: number
+    /** Install links a guide: 6. */
+    links: number
+    /** A picture: 10 MB. */
+    photo_bytes: number
+    /** A video or a GIF: 50 MB. */
+    video_bytes: number
+    /** Any other file: 50 MB. */
+    document_bytes: number
+    /** The most PHP takes in one upload on this host (the smaller of its upload_max_filesize and post_max_size): a larger file is refused before the limits above. 0 when PHP sets none. */
+    upload_bytes: number
+  }
+  /** What the shop's files on the host take. */
+  usage: {
+    /** Their bytes, all together. */
+    bytes: number
+    /** The most an agent's shop's files may take in all (300 MB); null for the main shop, which has no quota. */
+    quota: number | null
+  }
+  /** The platform kinds the editors offer, in order, each with its name. */
+  kinds: {
+    kind: TutorialPlatformKind
+    /** «اندروید». */
+    label: string
+  }[]
+}
+
+export interface TutorialPlatformResponse {
+  platform: TutorialPlatform
+}
+
+export interface TutorialGuideResponse {
+  guide: TutorialGuide
+}
+
+export interface TutorialMediaResponse {
+  media: TutorialMedia
+}
+
+export interface TutorialDefaultsResponse {
+  /** What «بازگرداندن پیش‌فرض‌ها» added. */
+  added: {
+    platforms: number
+    /** To the platforms it added and to the shop's own. */
+    guides: number
+  }
+}
+
+/** A platform to add or update. */
+export interface TutorialPlatformRequest {
+  /** 1 to 64 characters, unique in the shop; a plain emoji may lead it («🤖 اندروید»). */
+  name: string
+  /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): the name must start with an emoji while one is set. Blank or null for none. Left out: none for a new one; an existing one keeps its own while its name still starts with an emoji. */
+  emoji_id?: string | null
+  /** A TutorialPlatformKind. Left out: `other` for a new platform, unchanged for an existing one. */
+  kind?: string
+  /** Telegram HTML shown above its guides, as the bot texts take it, at most 1024 characters as shown. Blank or null for none. Left out: none for a new platform, unchanged for an existing one. */
+  note?: string | null
+  /** Left out: on for a new platform, unchanged for an existing one. */
+  is_active?: boolean
+}
+
+/** A guide to add or update. */
+export interface TutorialGuideRequest {
+  /** A platform of the shop. Another than the guide's own moves it there, after its guides. */
+  platform_id: number
+  /** 1 to 64 characters, unique on its platform. */
+  title: string
+  /** The premium emoji the bot draws for the title's leading emoji (a custom emoji id, digits): the title must start with an emoji while one is set. Blank or null for none. Left out: none for a new one; an existing one keeps its own while its title still starts with an emoji. */
+  emoji_id?: string | null
+  /** Its steps, in Telegram HTML as the bot texts take it, at most 4096 characters as shown. Blank or null for none. Left out: none for a new guide, unchanged for an existing one. */
+  body?: string | null
+  /** Where it is installed from, in order; the list replaces the guide's. At most 6, each a `label` of 1 to 32 characters and an http or https `url` as TutorialLink says. Left out: none for a new guide, unchanged for an existing one. */
+  links?: TutorialLink[]
+  /** The address that hands the app a subscription link (the mini app's «اتصال سریع»): a template holding `{link}` (the link as it is) or `{link_encoded}` (the link URL-encoded), and maybe `{name}` (the service's name URL-encoded); one that ends in `#{name}` drops that end when the link has a `#` of its own. It starts with the app's scheme in lower case (`^[a-z][a-z0-9+.-]{1,31}:`), never one no VPN app has — javascript, data, vbscript, file, blob, about, view-source, chrome, chrome-extension, edge, microsoft-edge, moz-extension, resource, res, jar, mhtml, mk, its, content, intent, android-app, itms, itms-apps, itms-services, shortcuts, workflow, jnlp, shell, search, search-ms, help, x-man-page, app-settings, prefs, smb, afp, nfs, ftp, ftps, sftp, ssh, telnet, vnc, rdp, mailto, sms, tel, callto, facetime, facetime-audio, sip, webcal, tg, market, a proxy's config (vless, vmess, ss, ssr, trojan, tuic, hysteria, hysteria2, hy2, wireguard, wg, socks, socks4, socks5, juicity, naive, naive+https, naive+quic, anytls, shadowtls, brook, mieru), or any that starts with ms- or x-apple —, holds no other placeholder, no space or invisible character and no other address in its own words (`://`, as written or URL-decoded), and is at most 512 characters: `v2rayng://install-sub?url={link_encoded}#{name}`, `happ://add/{link}`. Blank or null for none. Left out: none for a new guide, unchanged for an existing one. */
+  import_url?: string | null
+  /** ⭐ «پیشنهادی». Left out: not for a new guide, unchanged for an existing one. */
+  featured?: boolean
+  /** Left out: on for a new guide, unchanged for an existing one. */
+  is_active?: boolean
+}
+
+/** A guide's switches: either, or both. JSON booleans only. */
+export interface TutorialGuidePatchRequest {
+  is_active?: boolean
+  /** ⭐ «پیشنهادی». */
+  featured?: boolean
+}
+
+/** A link to add to a guide, as JSON (a file comes as a form: TutorialMediaUploadRequest). */
+export interface TutorialMediaLinkRequest {
+  kind: 'link'
+  /** An http or https address (a video on YouTube or Aparat, a channel post, a file elsewhere) written whole (`https://…`), at most 512 characters, to a domain (not localhost, not an IP address), with no user name or password and no space or invisible character (a zero-width non-joiner in its path is fine). */
+  url: string
+  /** Its button's text, at most 64 characters. Blank, null or left out: «🎬 دیدن ویدیو». */
+  label?: string | null
+  /** Telegram HTML shown with it, at most 1024 characters as shown. Blank, null or left out: none. */
+  caption?: string | null
+}
+
+/** A file to add to a guide, as a browser form uploads it; its kind is told by its content (`POST /tutorials/guides/{id}/media` says how). */
+export interface TutorialMediaUploadRequest {
+  file: Blob
+  /** Telegram HTML shown with it, at most 1024 characters as shown. Blank or left out: none. */
+  caption?: string
+}
+
+/** A media item's words: a field sent changes, one left out stays. */
+export interface TutorialMediaRequest {
+  /** Telegram HTML shown with it, at most 1024 characters as shown. Blank or null for none. */
+  caption?: string | null
+  /** A link's address: http or https, written whole (`https://…`), at most 512 characters, to a domain (not localhost, not an IP address), with no user name or password and no space or invisible character (a zero-width non-joiner in its path is fine). A file has none. */
+  url?: string
+  /** A link's button text, at most 64 characters; blank or null for «🎬 دیدن ویدیو». A file has none. */
+  label?: string | null
 }
 
 /** What a gift code gives: Toman in the wallet, or a free service of a plan. */
@@ -4896,6 +5373,10 @@ export interface SaleRequest {
 }
 
 export interface BotSettingsData {
+  /** «بازگشت وجه»: what of a service support deletes is left to give back to its customer's wallet, of what was paid for its current period — the less of the traffic and the time left (`both`, the default), or one of them alone (`GET /subscriptions/{id}/refund-quote`). */
+  refund_basis: RefundBasis
+  /** «کسر کارمزد (٪)»: the percent taken off what a delete would give back, 0 to 100; 0 by default. */
+  refund_fee_percent: number
   /** «کدهای تخفیف»: how many minutes an order made with a discount code may stay unpaid. After that, if untouched, no receipt is with support and no money is in at its online gateway unsettled (a part paid, a receipt in the gateway's review, confirmations awaited), it is cancelled and the code's use is freed. 0: as long as any unpaid order (two days by default). */
   hold_minutes: number
   /** «همکارها فقط با قیمت همکاری»: whoever pays agent prices (an agent, or in a «همکار» group) goes without the customers' perks, whatever they buy — no sale, loyalty tier, discount code, first-purchase price, cashback, lucky wheel or nightly draw; a plan's agent price where it has one, the regular price elsewhere (a plan without one, extras, a built service); their own discount stays. */
@@ -5149,6 +5630,7 @@ export type BotSettingsGroup =
   | 'general'
   | 'channels'
   | 'wallet'
+  | 'refunds'
   | 'wallet_transfers'
   | 'payments'
   | 'renewal'
@@ -5313,6 +5795,7 @@ export type BotSettingsRequest =
   | BotGeneralSettingsRequest
   | BotChannelsSettingsRequest
   | BotWalletSettingsRequest
+  | BotRefundsSettingsRequest
   | BotWalletTransfersSettingsRequest
   | BotPaymentsSettingsRequest
   | BotRenewalSettingsRequest
@@ -5496,6 +5979,13 @@ export interface BotWalletSettingsRequest {
   topup_random_round: WholeNumberInput
   /** Toman, 0 to 9999. */
   topup_unique_max: WholeNumberInput
+}
+
+/** «بازگشت وجه» (`BotSettingsData.refund_*`). */
+export interface BotRefundsSettingsRequest {
+  refund_basis: RefundBasis
+  /** Percent, 0 to 100. */
+  refund_fee_percent: WholeNumberInput
 }
 
 /** «انتقال موجودی» (`BotSettingsData.wallet_transfer_*`). */
@@ -6080,8 +6570,8 @@ export interface ScheduleRequest {
   check_releases_start: string
   /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `send_reports`'s runs are counted from (ScheduleStart); 00:00 by default. */
   send_reports_start: string
-  /** Hours an unpaid order nobody touched waits before it is dropped (one whose money may be with support never is). 1 to 720; 48 by default. */
-  expire_orders_hours: WholeNumberInput
+  /** «مهلت سفارش پرداخت‌نشده»: minutes an unpaid order nobody touched waits before it is dropped — never while one of its payments may still settle: its money with support (a receipt in review, a card transfer taken in support's private chat, an online payment held for support, a bank deposit held for a customer on the method's block list), money its online gateway holds unsettled, or an online page that is open or that the shop still asks its gateway about once it closed (within `online_payments_late_hours`, or still pending with its last ask due, no longer than `online_payments_review_hours`); a renewal or an extra of a service handed to another customer since only while its page is open —, checked each time `expire_orders` runs — so up to its interval (`expire_orders_minutes`) later. 10 to 43200 (30 days); 2880 (two days) by default. Before 0.11.1 it was `expire_orders_hours`: hours kept then are read times 60 (48 hours reads as 2880 minutes) until the schedule is saved again. */
+  expire_orders_after_minutes: WholeNumberInput
   /** Minutes between two asks to its gateway about an online payment whose page still takes money. 1 to 60; 3 by default. */
   online_payments_check_minutes: WholeNumberInput
   /** Hours after its page closed that an online payment is still asked about (a gateway may take money late). 0 to 72; 2 by default. */
@@ -6461,7 +6951,7 @@ export type ImportPhase = 'reading' | 'review' | 'importing' | 'done' | 'failed'
 /** The stages an import writes in, in this order: the servers its panels are added as, the customer groups, the customers (with their balances), who brought whom, the plans, the services, the discount codes, the gift codes, the required channels and the bank cards. */
 export type ImportStage = 'servers' | 'groups' | 'customers' | 'referrals' | 'plans' | 'services' | 'discount_codes' | 'gift_codes' | 'channels' | 'cards'
 
-/** Why an import did not bring something. Only counted, with no row of its own (the owner's own choice, or nothing to act on): `reseller` (a customer or service of the other bot's reseller bots, not chosen), `panel_skipped` (its panel was left behind, or could not be added), `not_chosen`, `used_up`, `expired`, `ended`, `removed` (an earlier import brought it and the owner deleted it from the shop since: never brought back). Each of the others is a row naming the thing: `unreadable`, `not_telegram` (no valid Telegram id), `no_customer` (a service whose customer did not come), `not_on_panel` (its client is not on the panel), `panel_unreachable` (the panel did not answer: running an import again later picks it up), `no_link` (the panel gives it no subscription link), `kept_already` (the same client is another customer's service in the shop), `server_not_added`, `plan_no_server`, `agents_only_plan`, `code_taken`, `scope_lost`, `multi_use_gift`, `channel_refused`, `card_invalid`, `one_customer` (a gift code the other bot kept for one customer), `refused` (the shop's own check of it refused it: its words in `detail`), `failed` (writing it failed unexpectedly: the app's log has it). */
+/** Why an import did not bring something. Only counted, with no row of its own (the owner's own choice, or nothing to act on): `reseller` (a customer or service of the other bot's reseller bots, not chosen), `panel_skipped` (its panel was left behind, or could not be added), `not_chosen`, `used_up`, `expired`, `ended`, `removed` (an earlier import brought it and the owner deleted it from the shop since: never brought back), `no_join_date` (a note, never a problem: only in `ImportProblemsSummary.notes` — a customer brought new whose join day the other bot's data does not hold counts as joined on the day of the import, what a payment method's `min_account_days` reads). Each of the others is a row naming the thing: `unreadable`, `not_telegram` (no valid Telegram id), `no_customer` (a service whose customer did not come), `not_on_panel` (its client is not on the panel), `panel_unreachable` (the panel did not answer: running an import again later picks it up), `no_link` (the panel gives it no subscription link), `kept_already` (the same client is another customer's service in the shop), `server_not_added`, `plan_no_server`, `agents_only_plan`, `code_taken`, `scope_lost`, `multi_use_gift`, `channel_refused`, `card_invalid`, `one_customer` (a gift code the other bot kept for one customer), `refused` (the shop's own check of it refused it: its words in `detail`), `failed` (writing it failed unexpectedly: the app's log has it). */
 export type ImportProblemReason =
   | 'reseller'
   | 'panel_skipped'
@@ -6470,6 +6960,7 @@ export type ImportProblemReason =
   | 'expired'
   | 'ended'
   | 'removed'
+  | 'no_join_date'
   | 'unreadable'
   | 'not_telegram'
   | 'no_customer'
@@ -6634,10 +7125,13 @@ export interface ImportReasonCount {
   count: number
 }
 
-/** What an import could not bring, by reason — the counted ones with the rest. */
+/** What an import could not bring, by reason — the counted ones with the rest —, and apart from it the notes on what did come. */
 export interface ImportProblemsSummary {
+  /** The problems of `by_reason`; never the notes. */
   total: number
   by_reason: ImportReasonCount[]
+  /** Notes on what came, never problems nor in `total` — `no_join_date`: customers brought new whose join day the source does not hold (`label` reads after the count: «۱۲ مشتری بدون تاریخ عضویت در منبع؛ …»). */
+  notes: ImportReasonCount[]
 }
 
 /** An import from another bot, as the owner's page shows it in every phase. */
@@ -6844,7 +7338,7 @@ export interface Website {
   }
 }
 
-/** What each grant lets the website's admins do beyond the daily work: `catalog` (plans and categories, and the customer groups: a customer put in a «همکار» group too), `wallet` (credit or debit a customer's wallet), `refunds` (refund a payment), `payments` (reject receipts waiting for review in bulk), `extend` (add days and traffic to a service), `manual_orders` (make an order for a customer by hand, free, from their wallet or paid outside the shop, delivered at once), `delete` (delete a service permanently, or hand it to another customer), `account_security` (turn off a customer's two-factor sign-in, sign them out of every device). */
+/** What each grant lets the website's admins do beyond the daily work: `catalog` (plans and categories, and the customer groups: a customer put in a «همکار» group too), `wallet` (credit or debit a customer's wallet), `refunds` (refund a payment, or give money back to the customer's wallet with a service's delete: `refund_amount`), `payments` (reject receipts waiting for review in bulk, and set a customer's rules on the payment methods: `/users/{id}/payment-methods`), `extend` (add days and traffic to a service), `manual_orders` (make an order for a customer by hand, free, from their wallet or paid outside the shop, delivered at once), `delete` (delete a service permanently, or hand it to another customer), `account_security` (turn off a customer's two-factor sign-in, sign them out of every device). */
 export type StaffGrant = 'catalog' | 'wallet' | 'refunds' | 'payments' | 'extend' | 'manual_orders' | 'delete' | 'account_security'
 
 export interface WebsiteResponse {
@@ -7644,8 +8138,61 @@ export interface StoreSalesResponse {
 }
 
 export interface StoreTutorialResponse {
-  /** The tutorial in Telegram's HTML (`<b>`, `<i>`, `<u>`, `<s>`, `<a href>`, `<code>`, `<pre>`, `<blockquote>`, `<tg-spoiler>`, `<tg-emoji>`), as the bot sends it: render only those tags and escape the rest. */
+  /** The tutorial in Telegram's HTML (`<b>`, `<i>`, `<u>`, `<s>`, `<a href>`, `<code>`, `<pre>`, `<blockquote>`, `<tg-spoiler>`, `<tg-emoji>`), as the bot sends it: render only those tags and escape the rest. Above the devices, the intro to them. */
   text: string
+  /** The devices under it, in the shop's order: each switched on, with a guide switched on. Show the customer's own device first (by `kind`). Empty: the text alone, as the bot shows it then. */
+  platforms: StoreTutorialPlatform[]
+}
+
+/** A device under «آموزش» («دستگاه»), with its guides. */
+export interface StoreTutorialPlatform {
+  id: number
+  /** As the bot's button shows it; a plain emoji may lead it («🤖 اندروید»). */
+  name: string
+  /** The premium emoji the bot draws for the name's leading emoji (Telegram's custom emoji id); a page shows the plain one. Null for none. */
+  emoji_id: string | null
+  kind: TutorialPlatformKind
+  /** Shown above its guides, in Telegram's HTML (render it as `text`); null for none. */
+  note: string | null
+  /** Its guides switched on, in order: at least one. */
+  guides: StoreTutorialGuide[]
+}
+
+/** A guide of a device, usually one VPN app. */
+export interface StoreTutorialGuide {
+  id: number
+  /** The app's name (v2rayNG). */
+  title: string
+  /** Its steps, in Telegram's HTML (render it as `text`); null for none. */
+  body: string | null
+  /** Where it is installed from, in order, each to open as a link; empty for none. */
+  links: TutorialLink[]
+  /** The address that hands the app a subscription link («اتصال سریع»), a template to fill in: `{link}` with the service's subscription link as it is, `{link_encoded}` with the link URL-encoded (encodeURIComponent), `{name}` with the service's name URL-encoded; a template that ends in `#{name}` drops that end when the link has a `#` of its own. It starts with the app's own scheme in lower case (`v2rayng:`, `happ:`), never one no VPN app has (javascript, data, vbscript, file, blob, about, view-source, chrome, chrome-extension, edge, microsoft-edge, moz-extension, resource, res, jar, mhtml, mk, its, content, intent, android-app, itms, itms-apps, itms-services, shortcuts, workflow, jnlp, shell, search, search-ms, help, x-man-page, app-settings, prefs, smb, afp, nfs, ftp, ftps, sftp, ssh, telnet, vnc, rdp, mailto, sms, tel, callto, facetime, facetime-audio, sip, webcal, tg, market, a proxy's config (vless, vmess, ss, ssr, trojan, tuic, hysteria, hysteria2, hy2, wireguard, wg, socks, socks4, socks5, juicity, naive, naive+https, naive+quic, anytls, shadowtls, brook, mieru), or any that starts with ms- or x-apple), and its own words hold no other address than the link: open it only at the customer's tap. Null: the app takes no such address, and the link is added in it by hand. */
+  import_url: string | null
+  /** ⭐ «پیشنهادی»: the one the shop suggests. */
+  featured: boolean
+  /** Its pictures, videos, GIFs, files and links, in order. */
+  media: StoreTutorialMedia[]
+}
+
+/** A guide's picture, video, GIF, file or link. */
+export interface StoreTutorialMedia {
+  id: number
+  kind: TutorialMediaKind
+  /** A file's absolute address (`GET /tutorial/media/{id}`: a picture for `<img>`, a video for `<video controls playsinline preload="metadata">` — byte ranges are served —, a GIF, a document to download); a link's own address. Null for a file only the bot can send (`in_bot_only`). */
+  url: string | null
+  /** A link's button text; null for a file. */
+  label: string | null
+  /** Shown with it, in Telegram's HTML (render it as `text`); null for none. */
+  caption: string | null
+  /** A file's name, for a download; null for a link, or a file sent to the bot with none. */
+  file_name: string | null
+  /** A file's type as it is served; null for a link. */
+  mime: string | null
+  /** A file's size in bytes; null for a link, or while unknown. */
+  size: number | null
+  /** The file is the bot's alone — sent to the bot and not kept on the host (larger than the 20 MB Telegram hands over, say), or gone from the host while the bot still holds it: say to see it in the bot (`url` is null). False for a link. */
+  in_bot_only: boolean
 }
 
 export interface StoreTestAccountResponse {
@@ -7924,7 +8471,7 @@ export interface StorePayment {
   note: string | null
   /** An online payment's tracking code at its gateway, as the gateway gave it — its invoice once opened, or what settled it (Zarinpal's ref_id, AtlasPay's tracking code): what the customer quotes to the gateway or to support. Null for every other payment, and before its page is opened. */
   reference: string | null
-  /** An online payment held for support and still waiting (its `note` says so): its order is paid no more meanwhile — send the customer to support. False otherwise. */
+  /** An online payment held for support that support has not settled yet (its `note` says so) — its order still waiting, or closed since with money the gateway reported: its order is paid no more meanwhile — send the customer to support. False otherwise. */
   held: boolean
   /** An online payment still waiting on its gateway (`pending`), while its page takes money: where to pay it, as the checkout gave it. Null for any other payment, once `expires_at` has passed, and for one held for support (`POST /payments/{id}/check` says so): its order is paid no more meanwhile. */
   link: StorePayLink | null
@@ -7986,6 +8533,8 @@ export interface StoreOrder {
   days: number | null
   /** The devices it adds to its service's IP limit (extra devices), or a built service's limit; null otherwise. */
   devices: number | null
+  /** An unpaid (`pending`) order's deadline: if nothing changes it by then, it is dropped (the shop's «مهلت سفارش پرداخت‌نشده», counted from its last change, or a discount code's hold), at most the shop's housekeeping interval later. Show it with the payment while it is within a day («⏳ مهلت پرداخت: تا ساعت ۱۴:۳۰», «… تا فردا ساعت ۱۴:۳۰»). Null for any other order, once it is past (the housekeeping drops the order at its next run), and for one nothing drops meanwhile: one of its payments may still settle (a receipt in review, a transfer taken in support's private chat, a bank deposit or an online payment held for support, money in at its gateway, or an online page the shop still asks its gateway about — open, closed within the shop's «پرسیدن پس از بسته شدن صفحه», or still pending with its last ask due). */
+  pay_until: string | null
   payments: StorePayment[]
 }
 
@@ -8260,7 +8809,7 @@ export interface StoreReceiptRequest {
   note?: string
 }
 
-/** The outcome of a checkout (a purchase, renewal, extra traffic, time or devices, or top-up). A checkout that paid nothing is a refusal instead: a wallet short of the price (a 422 on `method_id`, saying how much is missing), a price another than the website showed (a 409 on `expected_amount`, saying the price now), an online gateway that would not open the payment (a 422 on `method_id`, in the customer's words; the order stays open), an order whose online payment is held for support (a 422 on `status`, naming the order), or an order paid or closed at the same moment elsewhere (a 409). */
+/** The outcome of a checkout (a purchase, renewal, extra traffic, time or devices, or top-up). A checkout that paid nothing is a refusal instead: a method support blocked for this customer (a 422 on `method_id`, naming it, e.g. `«کارت به کارت (ملت)» برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام دهید.`), a wallet short of the price (a 422 on `method_id`, saying how much is missing), a price another than the website showed (a 409 on `expected_amount`, saying the price now), an online gateway that would not open the payment (a 422 on `method_id`, in the customer's words; the order stays open), an order whose online payment is held for support (a 422 on `status`, naming the order), or an order paid or closed at the same moment elsewhere (a 409). */
 export interface StoreCheckout {
   /** `settled`: paid at once (by the wallet). The order is `fulfilled` (the service is in `subscription`) or `failed` (the money is taken and support will finish it; the order's internal notes are never shown). Also returned when a repeated request's order was paid since (by card or online too) and is finished: delivered, failed or `refunded`. `transfer`: transfer to the card in `transfer`, then upload the receipt (`POST /payments/{id}/receipt`); the payment waits for the receipt, or support has it — while `transfer.auto_confirmed`, the exact sum is approved by itself, the receipt only if it is not. `link`: pay on the online gateway's page in `link`; the gateway tells the shop by itself, and `POST /payments/{id}/check` asks it now. `processing`: paid, and the delivery is in progress. */
   outcome: 'settled' | 'transfer' | 'link' | 'processing'
@@ -8269,7 +8818,7 @@ export interface StoreCheckout {
   transfer: {
     /** The payment to upload the receipt for. */
     payment_id: number
-    /** The amount to transfer, in Toman: the payment's own. A wallet top-up's may be a few Toman more than the order's (the bot setting of a random sum added to card-to-card top-ups), so its receipt is told apart; the whole of it is credited. While the shop confirms transfers by itself (`auto_confirmed`), every card payment's is 1 to 999 Toman more than its order's (held within the method's most, so none when the order's is that most already), a sum no other card payment of the shop may still be paid at asks: part of what the customer pays (a top-up credits it, a refund gives it back). */
+    /** The amount to transfer, in Toman: the payment's own. A wallet top-up's may be a few Toman more than the order's (the bot setting of a random sum added to card-to-card top-ups), so its receipt is told apart; the whole of it is credited. While the shop confirms transfers by itself (`auto_confirmed`), a card payment's is 1 to 999 Toman more than its order's (held within the method's most, so none when the order's is that most already), a sum no other card payment of the shop may still be paid at asks: part of what the customer pays (a top-up credits it, a refund gives it back). Once every such sum is taken (or none fits under the method's most), it asks the order's own amount and may share it with another payment: the bank SMS of a shared sum approves nothing by itself, so the customer sends the receipt. */
     amount: string
     /** `amount` in Rial — ten to the Toman, as Iran's banks count —: whole, in Latin digits, no separators (`1200000` for 120000 Toman). What a banking app takes: copy these digits. */
     amount_rial: string
@@ -8528,10 +9077,11 @@ export interface StoreReferralResponse {
   rewards: number
 }
 
-/** The kind of notice; one for each message the bot sends a customer on its own. Payments: approved (the service delivered or the wallet charged, or the delivery failed and support will finish it), an online payment that came in once its order had closed (its money put in the wallet), receipt rejected, order cancelled by support, payment refunded to the wallet, wallet top-up refunded, payment reminder. «انتقال موجودی»: money they sent another customer from their wallet (kept here whichever door they used; in Telegram only when they sent it from the website), money another customer sent them. Services: switched off, back on, deleted, moved (with its new link), given away by support («انتقال سرویس», to its previous owner) or received from another customer (to its new one), given days or traffic; reminders («یادآوری») of a service ending soon or running low on traffic; auto-renewal («تمدید خودکار») done, short of money, or paid but not delivered. Referrals: a new customer joined through their link, a commission, a commission taken back (the wallet top-up that earned it refunded), a start gift («هدیه شروع», for the referrer or the new customer), a free service for invitations («جایزه دعوت»). Agency: request approved or rejected, agency changed or ended, the bot's traffic too low for an order. Account security: two-factor sign-in turned off (by support or by them) or on, a way in added or removed, a password set, another account merged into it, the second step locked after failed codes, emailed codes locked after failures (these go to every channel they have: Telegram and email). Tickets: support's answer, and closing. Rewards: moved up a loyalty tier («سطح وفاداری»), cashback earned («کش‌بک»), won the nightly draw («قرعه‌کشی شبانه»). Support: a message support wrote by hand («ارسال پیام»). */
+/** The kind of notice; one for each message the bot sends a customer on its own. Payments: approved (the service delivered or the wallet charged, or the delivery failed and support will finish it), an online payment that came in once its order had closed (its money put in the wallet), one that reached the shop once its order had closed with an answer support must check (held for support: not to pay again), receipt rejected, order cancelled by support, payment refunded to the wallet, wallet top-up refunded, payment reminder. «انتقال موجودی»: money they sent another customer from their wallet (kept here whichever door they used; in Telegram only when they sent it from the website), money another customer sent them. Services: switched off, back on, deleted, moved (with its new link), given away by support («انتقال سرویس», to its previous owner) or received from another customer (to its new one), given days or traffic; reminders («یادآوری») of a service ending soon or running low on traffic; auto-renewal («تمدید خودکار») done, short of money, or paid but not delivered. Referrals: a new customer joined through their link, a commission, a commission taken back (the wallet top-up that earned it refunded), a start gift («هدیه شروع», for the referrer or the new customer), a free service for invitations («جایزه دعوت»). Agency: request approved or rejected, agency changed or ended, the bot's traffic too low for an order. Account security: two-factor sign-in turned off (by support or by them) or on, a way in added or removed, a password set, another account merged into it, the second step locked after failed codes, emailed codes locked after failures (these go to every channel they have: Telegram and email). Tickets: support's answer, and closing. Rewards: moved up a loyalty tier («سطح وفاداری»), cashback earned («کش‌بک»), won the nightly draw («قرعه‌کشی شبانه»). Support: a message support wrote by hand («ارسال پیام»). */
 export type StoreNoticeType =
   | 'payment_settled'
   | 'payment_credited'
+  | 'payment_held'
   | 'payment_rejected'
   | 'order_cancelled'
   | 'payment_refunded'
@@ -8905,6 +9455,8 @@ export type PanelWrite =
   | { method: 'PUT'; path: `/users/${number}/groups`; body: UserGroupsRequest; answer: UserResponse }
   /** Excuse a customer from the shop's phone rule, or hold them to it again. Excused, they are never asked for their phone number, wherever the shop asks it (`phone_required`). On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403). Logged with who did it. */
   | { method: 'PUT'; path: `/users/${number}/phone-exempt`; body: UserPhoneExemptRequest; answer: UserResponse }
+  /** Set this customer's rule on one payment method — `allow` (its allow list: offered it even while it is switched off, whatever their account's age), `block` (its block list: never offered it, a receipt for an open payment of it refused, none of theirs approved by itself) or null (neither: the method's own rules) —, with why (`note`; left out, a rule that stays the same keeps its note and who set it). A block makes their receipts for the method already in review support's to approve by hand, the block lifted later or not. With `expected_rule` (the rule the page showed), nothing changes when they are on another list, or none, now. Logged with who did it. Answers every method as `GET` does. A 403 for the admin's own account (nobody allows or blocks themselves); on the website's admin API, for an admin's or an agent's account (a panel's to change); for a Telegram account linked as the owner, by anyone but the owner. A 404 for a method of another shop, the wallet and «خارج از فروشگاه». A 422 on `rule`, on `note` over 255 characters, or on `expected_rule` (no rule, or no longer theirs: the message says where they are now). */
+  | { method: 'PUT'; path: `/users/${number}/payment-methods/${number}`; body: UserPaymentMethodRequest; answer: UserPaymentMethodsResponse }
   /** Send a customer a message from support («ارسال پیام»). The shop's bot sends it to their Telegram chat (an agent's customer hears from the agent's bot), under its text «پیام پشتیبانی به مشتری» (📩 پیام از طرف پشتیبانی) unless the bot settings' `support_header` is off; a customer with no Telegram, or who blocked the bot, gets it by email when they have one and the shop's email works. It is kept on their website either way. Plain text, at most 3,500 characters as Telegram counts them, an emoji two (422 on `text`, as for an empty one). On the website's admin API, an admin's account (their own included) or an agent's is written to only from a panel (403). Answers what came of it; logged with who wrote it. */
   | { method: 'POST'; path: `/users/${number}/message`; body: UserMessageRequest; answer: UserMessageResponse }
   /** Turn off a customer's two-factor sign-in on the website. For a customer who lost the phone it was on: afterwards the password alone signs them in. The customer is notified and the log records who did it. A 422 when it is not on. */
@@ -8939,7 +9491,7 @@ export type PanelWrite =
   | { method: 'POST'; path: `/payments/${number}/check`; body: undefined; answer: PaymentCheckResponse }
   /** Retry the delivery of what a paid payment bought. */
   | { method: 'POST'; path: `/payments/${number}/retry`; body: undefined; answer: PaymentResponse }
-  /** Refund a paid payment. For a purchase, a renewal or an agent's traffic, the amount goes to the customer's wallet; a wallet top-up is taken back out of the wallet, and the commission it earned the customer's referrer out of theirs (any other refund's commission stands: its money stays in the shop). What the order gave a service is taken back first: a purchase's service removed (its client off its panel, the service off the shop), a renewal's or an extra's term and traffic taken off the service and its device limit put back (an extra's devices while their period lasts), once; in an agent's shop the traffic it drew goes back to the agent. A 422 on `note` over 190 characters (it becomes the wallet line's description) or on `status`, and also when what the order added is gone or cannot be taken back (a top-up already spent, or its commission by the referrer, an agent's traffic already sold, a service whose panel fails, a purchase's service another paid or open order holds, a service handed to another customer since): then nothing is refunded. A service switched off stays off. The service's own refusals (busy, too many panel operations) come as they are. */
+  /** Refund a paid payment. For a purchase, a renewal or an agent's traffic, the amount goes to the customer's wallet; a wallet top-up is taken back out of the wallet, and the commission it earned the customer's referrer out of theirs (any other refund's commission stands: its money stays in the shop). What the order gave a service is taken back first: a purchase's service removed (its client off its panel, the service off the shop), a renewal's or an extra's term and traffic taken off the service and its device limit put back (an extra's devices while their period lasts), once; in an agent's shop the traffic it drew goes back to the agent. A 422 on `note` over 190 characters (it becomes the wallet line's description) or on `status`, and also when what the order added is gone or cannot be taken back (a top-up already spent, or its commission by the referrer, an agent's traffic already sold, a service whose panel fails, a purchase's service another paid or open order holds, a service handed to another customer since): then nothing is refunded. Refused (422 on `status`) for an order of a service support deleted giving money back (`SubscriptionDeleteRequest.refund_amount`): part of it went back then («بخشی از این سفارش با حذف سرویسش برگردانده شده است.»), or — an order that delete did not count — it was closed with the service («این سفارش با حذف سرویسش بسته شده است؛ بازپرداخت کامل آن ممکن نیست.»). A service switched off stays off. The service's own refusals (busy, too many panel operations) come as they are. */
   | { method: 'POST'; path: `/payments/${number}/refund`; body: RefundRequest; answer: PaymentResponse }
   /** Refresh a service's usage and term from its panel. */
   | { method: 'POST'; path: `/subscriptions/${number}/sync`; body: undefined; answer: SubscriptionResponse }
@@ -8951,7 +9503,7 @@ export type PanelWrite =
   | { method: 'POST'; path: `/subscriptions/${number}/enable`; body: undefined; answer: SubscriptionResponse }
   /** Move a service to another server. It keeps its remaining days and traffic. */
   | { method: 'POST'; path: `/subscriptions/${number}/move`; body: SubscriptionMoveRequest; answer: SubscriptionResponse }
-  /** Delete a service from its panel and from the shop. A 422 on `status` while an order of the service is not finished with — unpaid, being delivered, or failed and waiting for a retry (`pending`, `paid`, `processing`, `failed`) —, which it names: «سفارش #142 این سرویس هنوز تمام نشده است …»; deliver, cancel or refund that order first. A 403 for a shop admin's own service. */
+  /** Delete a service from its panel and from the shop. With `refund_amount` above 0, that much of what was paid for its current period goes to the customer's wallet in the same commit as the delete takes the service off the shop — a wallet line naming the service and what was paid, «بازگشت وجه سرویس amir_1 (از ۳۰۰٬۰۰۰ تومان پرداختی دوره فعلی)» — and the delete notice says so; each counted order keeps its share (`orders.refunded_amount`), in an agent's shop the traffic left of what the counted orders delivered goes back to the agent's pool — unless the client stays on its panel (`leave_panel`): it goes on using that traffic —, and a full refund of their payments, and of the service's other standing orders, is refused after. What was paid is worked out again at the delete, as `GET /subscriptions/{id}/refund-quote` does: a 422 on `refund_amount` for one that is no whole Toman, above what was paid («… بیشتر است»), above 0 for a service with nothing paid or one that ended, or when the quote is no longer the one `refund_fingerprint` names — the quote's `fingerprint` the amount was chosen from: a renewal delivered or a payment refunded since, another order counted in place of one of the same price, the same orders counting otherwise, or the shop's rule or fee changed (`PUT /bot/settings/refunds`); the message names what was paid now and the amount worked out now, and the amount is to be chosen again (found as the service is removed, after its panel took the delete, the service stays in the shop, marked deleted when its client is gone). A 422 on `refund_fingerprint` for a `refund_amount` above 0 sent without one. On the website's admin API a `refund_amount` above 0 asks the `refunds` grant too (403 without). A 422 on `status` while an order of the service is not finished with — unpaid, being delivered, or failed and waiting for a retry (`pending`, `paid`, `processing`, `failed`) —, which it names: «سفارش #142 این سرویس هنوز تمام نشده است …»; deliver, cancel or refund that order first. A 403 for a shop admin's own service. */
   | { method: 'POST'; path: `/subscriptions/${number}/delete`; body: SubscriptionDeleteRequest; answer: void }
   /** Hand a service to another customer of the shop («انتقال سرویس»), found by their numeric Telegram id — support may whatever `transfer_enabled` says. The service keeps its link, term and traffic; its «تمدید خودکار» goes off; both customers are told in the bot — the new one, where its panel can change the link, that the previous one keeps it until they do; a renewal or an extra of it the previous customer left unpaid is cancelled, noted «سرویس این سفارش به حساب دیگری منتقل شد» (one whose receipt waits for review stays, and fails at its delivery), and the previous customer's message names them; the report group's «خریدها» topic hears of it; and its client on the panel takes the new customer's Telegram id and comment, its name unchanged (a panel that fails that is logged, and the transfer stands). A 422 on `status` for a free test account, a service gone from its panel, or one being changed on its panel right then (a delivery under way: try again in a moment); on `telegram_id` for an id that is no number, that names no customer of this shop (they must have started the bot once), the service's own customer, a banned account, or the admin themselves. A 403 for a shop admin's own service. */
   | { method: 'POST'; path: `/subscriptions/${number}/transfer`; body: SubscriptionTransferRequest; answer: SubscriptionResponse }
@@ -8967,7 +9519,7 @@ export type PanelWrite =
   | { method: 'POST'; path: `/reviews/${number}/reject`; body: undefined; answer: ReviewResponse }
   /** Delete a review, whatever its status. A 403 for an admin's own review. */
   | { method: 'DELETE'; path: `/reviews/${number}`; body: undefined; answer: void }
-  /** Listen to the bank SMS, or stop. Listening, every new card-to-card payment asks a sum no other open one asks (1 to 999 Toman above its order), and a deposit of that sum approves it; the key is made the first time. */
+  /** Listen to the bank SMS, or stop. Listening, a new card-to-card payment asks a sum no other payment a late SMS may still name asks (a few Toman above its order, within the method's most), and a deposit of that sum approves it; once no such sum is left it asks the order's own amount, shared with another, and its SMS approves nothing by itself (the receipt does). The key is made the first time. */
   | { method: 'PUT'; path: '/deposits/settings'; body: DepositSettingsRequest; answer: DepositSettingsResponse }
   /** A new key for the webhook: the old one stops working at once, and the phone app must be given the new one. */
   | { method: 'POST'; path: '/deposits/settings/key'; body: undefined; answer: DepositSettingsResponse }
@@ -8989,6 +9541,12 @@ export type PanelWrite =
   | { method: 'DELETE'; path: `/payment-methods/${number}`; body: undefined; answer: void }
   /** Register the shop's webhook address with the method's gateway: where it has none; where it has another (one account for another site too, maybe), only with `replace`; where it has the shop's, nothing. Rialit tells the account's owner of each change on Telegram and by email, and takes 20 security changes an hour. A 422 on `driver` as `GET`; what Rialit would not do is no error, but the state and why (`message`). */
   | { method: 'POST'; path: `/payment-methods/${number}/webhook`; body: PaymentMethodWebhookRequest; answer: PaymentMethodWebhookResponse }
+  /** Put a customer of the shop on the method's allow list or block list (MethodRule), with why (`note`); one on the other list already moves to this one, the note replaced; one on this list already keeps their note and who set it unless a `note` is sent (nothing changes then, `updated_at` neither). A block makes their receipts for the method already in review support's to approve by hand, the block lifted later or not. With `expected_rule` (what the screen showed for them), nothing changes when they are on another list, or none, now. Logged with who did it (`created_by`). A 403 for the admin's own account (nobody allows or blocks themselves), and for an account linked as the owner by anyone but the owner. A 422 on `user_id` for no customer of the shop, on `rule`, on `note` over 255 characters, on `expected_rule` (no rule, or no longer theirs: the message says where they are now). A 404 for the wallet and «خارج از فروشگاه». */
+  | { method: 'POST'; path: `/payment-methods/${number}/users`; body: PaymentMethodUserCreateRequest; answer: PaymentMethodUserResponse }
+  /** Move a customer on one of the method's lists to the other, or change why (`note`; left out, the same list keeps the note and who set it). With `expected_rule` (the list the screen showed them on), nothing changes when they are on the other list now. Logged with who did it. A 403 for the admin's own account, and for an account linked as the owner by anyone but the owner. A 404 for a customer on neither list (`POST /payment-methods/{id}/users` puts one there), the wallet and «خارج از فروشگاه». A 422 on `rule`, on `note` over 255 characters, or on `expected_rule` (no rule, or no longer theirs: the message says where they are now). */
+  | { method: 'PUT'; path: `/payment-methods/${number}/users/${number}`; body: PaymentMethodUserRequest; answer: PaymentMethodUserResponse }
+  /** Take a customer off the method's lists: its own rules hold for them again (its switch, its account age). With `rule` (the list the screen showed them on), only off that list: on the other one now — another admin moved them meanwhile — nothing is taken off (a block is never lifted unseen) and it is a 422 on `rule` saying where they are now («این مشتری در این فاصله جابه‌جا شده و الان در «لیست سیاه» این روش است؛ …»): show the row again as it is. Logged with who did it. A 403 for the admin's own account, and for an account linked as the owner by anyone but the owner. A 404 for a customer on neither list (taken off meanwhile too). A 422 on `rule` that is no list. */
+  | { method: 'DELETE'; path: `/payment-methods/${number}/users/${number}`; body: undefined; answer: void }
   /** Save one group of the bot's settings, whole. Answers every setting as saved. */
   | { method: 'PUT'; path: `/bot/settings/${BotSettingsGroup}`; body: BotSettingsRequest; answer: BotSettingsSaved }
   /** Upload a custom QR background. */
@@ -9063,6 +9621,36 @@ export type PanelWrite =
   | { method: 'PUT'; path: `/bot/texts/${string}`; body: BotTextRequest; answer: BotTextResponse }
   /** Reset a text to its default wording. */
   | { method: 'POST'; path: `/bot/texts/${string}/reset`; body: undefined; answer: BotTextResponse }
+  /** «بازگرداندن پیش‌فرض‌ها»: add the default platforms the shop lacks (by name) and the default guides its platforms lack (by title), switched on, after the shop's own. Nothing the shop has is changed, moved or deleted, and what would pass the limits is left out. Returns how many of each it added (none: the shop has them all). */
+  | { method: 'POST'; path: '/tutorials/defaults'; body: undefined; answer: TutorialDefaultsResponse }
+  /** Add a platform, after the others. A 422 on `name` (1 to 64 characters, unique in the shop), on `emoji_id` (digits; the name must then start with an emoji), on `kind` (not a TutorialPlatformKind) or on `note` (Telegram HTML as the bot texts take it, at most 1024 characters as shown), or on `status` once the shop has 20 platforms. */
+  | { method: 'POST'; path: '/tutorials/platforms'; body: TutorialPlatformRequest; answer: TutorialPlatformResponse }
+  /** Reorder the platforms. */
+  | { method: 'POST'; path: '/tutorials/platforms/reorder'; body: ReorderRequest; answer: TutorialsResponse }
+  /** Update a platform: the same form, and the same refusals, as adding one. */
+  | { method: 'PUT'; path: `/tutorials/platforms/${number}`; body: TutorialPlatformRequest; answer: TutorialPlatformResponse }
+  /** Switch a platform on or off. Customers see one switched on that has a guide switched on. */
+  | { method: 'PATCH'; path: `/tutorials/platforms/${number}`; body: ActivationRequest; answer: TutorialPlatformResponse }
+  /** Delete a platform with its guides and their media; the media's files go once the deletion is saved. */
+  | { method: 'DELETE'; path: `/tutorials/platforms/${number}`; body: undefined; answer: void }
+  /** Reorder a platform's guides, by the ids of its own guides (any other id is passed over). */
+  | { method: 'POST'; path: `/tutorials/platforms/${number}/guides/reorder`; body: ReorderRequest; answer: TutorialPlatformResponse }
+  /** Add a guide to a platform, after its others. A 422 on `platform_id` (no platform of the shop), on `title` (1 to 64 characters, unique on its platform), on `emoji_id`, on `body` (Telegram HTML as the bot texts take it, at most 4096 characters as shown), on `links` (at most 6, each a `label` of 1 to 32 characters and an http or https `url` as TutorialLink says) or on `import_url` (TutorialGuideRequest says what it takes), or on `status` once the platform has 30 guides. */
+  | { method: 'POST'; path: '/tutorials/guides'; body: TutorialGuideRequest; answer: TutorialGuideResponse }
+  /** Update a guide: the same form, and the same refusals, as adding one. Another `platform_id` moves it to that platform, after its guides. */
+  | { method: 'PUT'; path: `/tutorials/guides/${number}`; body: TutorialGuideRequest; answer: TutorialGuideResponse }
+  /** Switch a guide on or off, or mark it ⭐ «پیشنهادی» or not: either, or both. */
+  | { method: 'PATCH'; path: `/tutorials/guides/${number}`; body: TutorialGuidePatchRequest; answer: TutorialGuideResponse }
+  /** Delete a guide with its media; their files go once the deletion is saved. */
+  | { method: 'DELETE'; path: `/tutorials/guides/${number}`; body: undefined; answer: void }
+  /** Add a media item to a guide, after its others: a file as a form (`file`, with an optional `caption`), kept in the shop's own folder, or a link as JSON (`kind` link, its `url`, its button's `label`, a `caption`). A file's kind is told by its content: a JPEG, PNG or WebP picture is a `photo` (at most 10 MB), an MP4 a `video` and a GIF an `animation` (at most 50 MB each), any other file a `document` (at most 50 MB; an installer — apk, ipa, exe, msi, dmg, deb, AppImage —, an archive, a PDF; never a script or a page: php, phtml, phar, html, htm, xhtml, shtml, svg, js, mjs, cgi, pl, py, sh, bat or cmd). A picture is kept written again without its metadata (camera, location; its `size` what is kept); a video, a GIF and a document keep their bytes. A 422 on `file` for a form with no file, a file it refuses, one past its kind's most, one past what PHP takes on this host (`limits.upload_bytes`: «فایل بزرگ‌تر از حد مجاز سرور است.») or one that would take an agent's shop past its quota (`usage.quota`); on `kind` for a JSON body whose `kind` is not `link` (a file goes as a form); on `url` (an http or https address as TutorialMediaLinkRequest says), on `label` (at most 64 characters) or on `caption` (Telegram HTML as the bot texts take it, at most 1024 characters as shown); on `status` once the guide has 10 items. A 503 with no field while the file would leave the host's disk less than 200 MB free («فضای ذخیره سرور پر شده و فعلا فایلی پذیرفته نمی‌شود؛ کمی بعد دوباره امتحان کنید.»), as an uploaded receipt's picture is refused then. A form larger than PHP accepts is a 413; a form field that is not UTF-8 is a 422 on that field. */
+  | { method: 'POST'; path: `/tutorials/guides/${number}/media`; body: TutorialMediaLinkRequest | TutorialMediaUploadRequest; answer: TutorialMediaResponse }
+  /** Reorder a guide's media, by the ids of its own items (any other id is passed over). */
+  | { method: 'POST'; path: `/tutorials/guides/${number}/media/reorder`; body: ReorderRequest; answer: TutorialGuideResponse }
+  /** Change a media item's caption, and a link's address and label. A 422 on `caption`, `url` or `label` as when adding it, and on `url` or `label` for a file, which has neither. */
+  | { method: 'PUT'; path: `/tutorials/media/${number}`; body: TutorialMediaRequest; answer: TutorialMediaResponse }
+  /** Delete a media item; its file goes once the deletion is saved. */
+  | { method: 'DELETE'; path: `/tutorials/media/${number}`; body: undefined; answer: void }
   /** Update the website's settings. Only the fields sent change. The result is validated as a whole, and every refusal is returned at once under its field. */
   | { method: 'PATCH'; path: '/website'; body: WebsiteRequest; answer: WebsiteResponse }
   /** Make a new store key. The old base address stops working at once. */
@@ -9255,9 +9843,9 @@ export type StoreWrite =
   | { method: 'POST'; path: `/subscriptions/${number}/extra-time`; body: StoreExtraTimeRequest; answer: StoreCheckoutResponse }
   /** Buy extra devices for a service («کاربر اضافه»): `devices` more on its IP limit, paid with `method_id`, through the same checkout as every purchase. Priced for 30 days and charged for the days left of the period in use (whole days, at least 1: to its end date, or to the start of a renewal bought before then; its whole term while it waits for its first connection; 30 for one that never ends), rounded up to whole Toman — as `GET …/extras` shows. The devices last until that period ends: a renewal brings its own device limit (`StoreRenewal`), and they are bought again for the new period. The wallet adds them at once; a card waits for its receipt; an online gateway answers its page. A 422 on `status` while the service cannot take them (switched off by support, gone from its panel, a free test account, an unlimited device limit, its time or traffic ran out, or a server whose panel does not enforce the limit); on `devices` for an amount not on offer, or when none is sold (see `GET …/extras`); on `method_id` and `idempotency_key` as for `POST /orders`. The 422s for five unpaid orders and a receipt still in review, and the 409s (`expected_amount` among them), 429 and 503, as for `POST /orders`. Repeated with the same `Idempotency-Key`, it returns the order that key made, as it is now. */
   | { method: 'POST'; path: `/subscriptions/${number}/extra-devices`; body: StoreExtraDevicesRequest; answer: StoreCheckoutResponse }
-  /** Buy a plan on one of its locations, paid with `method_id`. The same checkout as the bot's purchases, at the customer's price: the lowest of the price, the first-purchase price (`first_purchase_price`, until they have bought a service) and the agent price (`agent_price`, for an agent or a member of a group with agent prices). For a customer the perks do not reach (`GET /me` `perks` false), their agent price where the plan has one and the price elsewhere, with no sale, tier or code — a `discount_code` is a 422. The order is created only with the payment method. The service is named on its panel by the shop's pattern, or — while the shop offers it (`shop.name_modes` of `GET /`) — by a random name or the one the customer typed (`name_mode`, `client_name`). The wallet pays at once (the service is delivered, or the order fails and waits for support); a card waits for its receipt (`POST /payments/{id}/receipt`); an online gateway answers its page to pay on (`link`) and tells the shop once paid (`POST /payments/{id}/check` asks it sooner). A 422 on `plan_id` for a plan not on sale now (switched off, on no location that can deliver it now, or in an agent's shop more traffic than the agent has left to sell); on `server_id` for a server it is not sold on now while another location is; on `name_mode` for a way of naming the shop does not offer; on `client_name` for a typed name that is refused; on `method_id` for a method that cannot pay it, a wallet short of the price (the message says how much is missing), or an online gateway that would not open the payment (the order stays open); on `idempotency_key` for a key used for a different order or first sent with another `method_id`. A 422 (no field) while the customer has 5 unpaid orders; paid or expired orders free the room. A 422 on `status` for a card method while the shop takes one receipt at a time and the customer's last receipt is still in review (the message names its order; nothing is ordered, and the wallet still pays). A 422 on `status`, with any method, for an order whose online payment is held for support (the message names the order: nothing is paid — tell the customer not to pay again but to write to support). A 409 on `expected_amount` when the request names the amount the website showed and the order costs another now (nothing ordered; the message says the price now). A 409 when the order was paid or closed at the same moment elsewhere, or, for a repeated request, when the order was cancelled since (with its own message). A 429 with `Retry-After` past 30 ordering requests in 10 minutes (purchases, renewals and top-ups together, repeats included). A 503 while the shop takes no orders because its bot is switched off or — an agent's shop — the main shop suspended its selling (`shop.taking_orders` of `GET /`), repeats included. Repeated with the same `Idempotency-Key`, it returns the order that key made, as it is now: never a second order or a second charge. */
+  /** Buy a plan on one of its locations, paid with `method_id`. The same checkout as the bot's purchases, at the customer's price: the lowest of the price, the first-purchase price (`first_purchase_price`, until they have bought a service) and the agent price (`agent_price`, for an agent or a member of a group with agent prices). For a customer the perks do not reach (`GET /me` `perks` false), their agent price where the plan has one and the price elsewhere, with no sale, tier or code — a `discount_code` is a 422. The order is created only with the payment method. The service is named on its panel by the shop's pattern, or — while the shop offers it (`shop.name_modes` of `GET /`) — by a random name or the one the customer typed (`name_mode`, `client_name`). The wallet pays at once (the service is delivered, or the order fails and waits for support); a card waits for its receipt (`POST /payments/{id}/receipt`); an online gateway answers its page to pay on (`link`) and tells the shop once paid (`POST /payments/{id}/check` asks it sooner). A 422 on `plan_id` for a plan not on sale now (switched off, on no location that can deliver it now, or in an agent's shop more traffic than the agent has left to sell); on `server_id` for a server it is not sold on now while another location is; on `name_mode` for a way of naming the shop does not offer; on `client_name` for a typed name that is refused; on `method_id` for a method that cannot pay it, one not open to this customer — in its own words naming it: support blocked them, e.g. `«کارت به کارت (ملت)» برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام دهید.`, it is switched off, or it asks an older account (a free order is taken whatever their rules) —, a wallet short of the price (the message says how much is missing), or an online gateway that would not open the payment (the order stays open); on `idempotency_key` for a key used for a different order or first sent with another `method_id`. A 422 (no field) while the customer has 5 unpaid orders; paid or expired orders free the room. A 422 on `status` for a card method while the shop takes one receipt at a time and the customer's last receipt is still in review (the message names its order; nothing is ordered, and the wallet still pays). A 422 on `status`, with any method, for an order whose online payment is held for support (the message names the order: nothing is paid — tell the customer not to pay again but to write to support). A 409 on `expected_amount` when the request names the amount the website showed and the order costs another now (nothing ordered; the message says the price now). A 409 when the order was paid or closed at the same moment elsewhere, or, for a repeated request, when the order was cancelled since (with its own message). A 429 with `Retry-After` past 30 ordering requests in 10 minutes (purchases, renewals and top-ups together, repeats included). A 503 while the shop takes no orders because its bot is switched off or — an agent's shop — the main shop suspended its selling (`shop.taking_orders` of `GET /`), repeats included. Repeated with the same `Idempotency-Key`, it returns the order that key made, as it is now: never a second order or a second charge. */
   | { method: 'POST'; path: '/orders'; body: StoreOrderRequest; answer: StoreCheckoutResponse }
-  /** Upload the receipt of a card transfer. For the payment the checkout returned (`transfer.payment_id`): a picture, with an optional note from the customer. Support always reviews it (in the panel or the report group): a card method's automatic approval window applies only to receipts sent in the bot, never to uploads. Returns the order, with the payment awaiting review. A 404 for another customer's payment; a 422 on `status` while the payment awaits no receipt (one was already sent, or it was rejected, paid, cancelled, or is not a card transfer), or while the shop takes one receipt at a time and another receipt of the customer's is still in review (the message names its order), on `file` when it is not a JPEG, PNG or WebP of at most 10 MB, or on `note` when it is too long. A 429 with `Retry-After` past 10 pictures in an hour (receipts and ticket pictures share this budget). A 503 while the host has less than 200 MB of free disk, once the shop's uploads for the day reach 1024 MB, or while the shop takes no orders (its bot is switched off). A form larger than PHP accepts is a 413; a form field that is not UTF-8 is a 422 on that field. */
+  /** Upload the receipt of a card transfer. For the payment the checkout returned (`transfer.payment_id`): a picture, with an optional note from the customer. Support reviews it (in the panel or the report group); a card method's automatic approval window («تایید خودکار») takes an upload by itself only when the customer's account is a Telegram account (signed in with Telegram, as every mini app customer is) — never one only an email or a mobile number vouches for, nor a customer on the method's block list. Returns the order, with the payment awaiting review. A 404 for another customer's payment; a 422 on `status` while the payment awaits no receipt (one was already sent, or it was rejected, paid, cancelled, or is not a card transfer) — its order dropped unpaid once its time ran out: «مهلت پرداخت این فاکتور تمام شده بود؛ اگر واریز کرده‌اید، رسید را در «پشتیبانی» بفرستید تا بررسی شود.» —, for a payment whose method support blocked for the customer (send them to support), or while the shop takes one receipt at a time and another receipt of the customer's is still in review (the message names its order), on `file` when it is not a JPEG, PNG or WebP of at most 10 MB, or on `note` when it is too long. A 429 with `Retry-After` past 10 pictures in an hour (receipts and ticket pictures share this budget). A 503 while the host has less than 200 MB of free disk, once the shop's uploads for the day reach 1024 MB, or while the shop takes no orders (its bot is switched off). A form larger than PHP accepts is a 413; a form field that is not UTF-8 is a 422 on that field. */
   | { method: 'POST'; path: `/payments/${number}/receipt`; body: StoreReceiptRequest; answer: StoreOrderResponse }
   /** Ask an online payment's gateway what came of it now — when the customer comes back from the gateway's page, or presses a «I paid» button. The gateway tells the shop by itself as well, and the shop asks it every few minutes until its page has been closed a while (by default; «زمان‌بندی کارها»): this only makes it sooner. A payment the gateway says was paid is settled at once — its order paid and delivered (or, its order closed meanwhile, the money put in the wallet) — and the customer gets the notice of it; one whose page closed unpaid fails, its order left open to pay again. Answers what the gateway said, the order as it stands now and, once delivered, its service. A 404 for another customer's payment; a 422 on `status` for a payment that is not an online one (a card transfer, the wallet), and for one held for support and still waiting, before or by this very ask — the gateway's answer did not fit it (another order or amount), it kept money on it unsettled for two days by default, or it closed it after saying money had come in on it —, the message naming its order: tell the customer not to pay again but to write to support. A 503 while the gateway cannot be asked, saying so (nothing changed: if they paid, ask again a little later). At most 10 a minute per customer, then a 429 with `Retry-After`. */
   | { method: 'POST'; path: `/payments/${number}/check`; body: undefined; answer: StorePaymentCheckResponse }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Services;
 
+use App\Core\Database\Ledger;
 use App\Core\Exceptions\DomainRuleException;
 use App\Core\Exceptions\ValidationException;
 use App\Modules\Auth\Actor;
@@ -12,6 +13,7 @@ use App\Modules\Notifications\Enums\Delivery;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Exceptions\OrderNotPayableException;
+use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderActions;
 use App\Modules\Payments\Contracts\RefundedOrders;
 use App\Modules\Payments\Deposits\Services\DepositSettings;
@@ -24,6 +26,8 @@ use App\Modules\Payments\Exceptions\RefundRefusedException;
 use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Referrals\Services\ReferralService;
+use App\Support\Money;
+use Illuminate\Database\ConnectionInterface;
 
 /**
  * Support's decisions about a payment, wherever they are made (the panels, the website's admins, the report group's
@@ -36,6 +40,18 @@ final class PaymentActions
 {
     /** The rule allowed it when it was read, but it was decided otherwise before this took effect. */
     public const DECIDED_MEANWHILE = 'این پرداخت همین حالا به شکل دیگری تعیین تکلیف شد.';
+
+    /**
+     * Why a payment is not refunded whose order a prorated refund counted (`orders.refunded_amount`: part of it went back
+     * to the wallet when support deleted its service, Subscriptions\Services\RefundQuotes): it would be paid back twice.
+     */
+    public const PRORATED = 'بخشی از این سفارش با حذف سرویسش برگردانده شده است.';
+
+    /**
+     * Why a payment is not refunded whose order a delete with a prorated refund closed at a share of nothing
+     * (`orders.refunded_amount` 0: its service was settled, what was left of it counted towards other orders or nothing).
+     */
+    public const CLOSED_WITH_SERVICE = 'این سفارش با حذف سرویسش بسته شده است؛ بازپرداخت کامل آن ممکن نیست.';
 
     /** What a payment closed for good came to, when that is why an operation is refused. */
     private const CLOSED = [
@@ -52,13 +68,16 @@ final class PaymentActions
         private readonly OnlinePayments $online,
         private readonly ReferralService $referrals,
         private readonly DepositSettings $deposits,
+        private readonly PayDeadline $deadline,
+        private readonly ConnectionInterface $db,
     ) {}
 
     /**
      * What may be done with the payment now:
      * - approve: an unpaid card payment (even a refused one — support may see the transfer after all) of an open order;
      * - reject: a receipt waiting for review;
-     * - cancel: anything unpaid;
+     * - cancel: anything unpaid — and an online payment held after its order closed, nobody's word on it yet
+     *   (OnlinePayments::awaitsDecision()): support's word that they settled it (PaymentService::cancel());
      * - remind: a card payment the customer never finished, of an open order;
      * - retry: the payment that paid an order whose delivery stalled (OrderActions::stalled());
      * - refund: a paid payment whose order's delivery is not under way;
@@ -83,10 +102,10 @@ final class PaymentActions
         return [
             'approve' => $approve,
             'reject' => $payment->status === PaymentStatus::AwaitingReview,
-            'cancel' => $unpaid,
+            'cancel' => $unpaid || ($payment->status === PaymentStatus::Cancelled && OnlinePayments::awaitsDecision($payment)),
             'remind' => $card && in_array($payment->status, [PaymentStatus::Pending, PaymentStatus::Failed], true) && $orderOpen,
             'retry' => $paid && OrderActions::stalled($order),
-            'refund' => $paid && in_array($order->status, [OrderStatus::Paid, OrderStatus::Failed, OrderStatus::Fulfilled], true),
+            'refund' => $paid && in_array($order->status, [OrderStatus::Paid, OrderStatus::Failed, OrderStatus::Fulfilled], true) && $order->refunded_amount === null,
             'check' => $this->isOnline($payment) && $payment->link !== null && !OnlinePayments::isHeld($payment)
                 && in_array($payment->status, [PaymentStatus::Pending, PaymentStatus::Failed, PaymentStatus::Cancelled], true),
             'rikhtam' => $approve && $this->deposits->rikhtamConnected(),
@@ -177,6 +196,9 @@ final class PaymentActions
      * refused, never refunded with what it gave. A top-up's refund takes back the commission it earned the customer's
      * referrer, and the referrer is told (ReferralService::refundTakesBack(); one they spent refuses the refund, nothing
      * taken); any other refund's money stays in the shop, and its commission stands. An admin never refunds their own.
+     * An order part of which a prorated refund gave back when support deleted its service is refused (PRORATED), and so is
+     * every other order of a service deleted with one (CLOSED_WITH_SERVICE: settled at a share of nothing); one whose
+     * service support deleted without one is refunded in full, as before.
      *
      * @throws ActorRefusedException 403 their own payment
      * @throws ValidationException 422 on `status`
@@ -196,7 +218,17 @@ final class PaymentActions
         $commission = ReferralService::refundTakesBack($order) ? $this->referrals->commissionOf($payment) : null;
         $state = $order->status;
         $removed = $state === OrderStatus::Fulfilled ? $this->refunded->takeBack($order, $actor) : null;
-        if (!$this->payments->refund($payment, $actor->name(), $note, $state)) {
+        // Under the order's lock, which a service's delete marks the orders it counted under (RefundQuotes::held()): a
+        // prorated refund that landed first refuses this one; one after it no longer counts the order.
+        $done = $this->db->transaction(function () use ($payment, $order, $actor, $note, $state): bool {
+            $settled = Order::query()->whereKey($order->id)->lockForUpdate()->value('refunded_amount');
+            if ($settled !== null) {
+                throw ValidationException::on('status', self::settled((string) $settled));
+            }
+
+            return $this->payments->refund($payment, $actor->name(), $note, $state);
+        }, Ledger::ATTEMPTS);
+        if (!$done) {
             throw ValidationException::on('status', self::DECIDED_MEANWHILE);
         }
         $this->notifier->paymentRefunded($payment, $removed);
@@ -208,15 +240,19 @@ final class PaymentActions
     }
 
     /**
-     * Reminds the customer of a card payment they never finished; returns whether the message reached them.
+     * Reminds the customer of a card payment they never finished; returns whether the message reached them. A reminder is
+     * news of it: the payment and its order are touched, so the idle checkout's expiry counts from now, and the message
+     * says until when the order may be paid while that is within a day (PayDeadline::soon()).
      *
      * @throws ValidationException 422 on `status`
      */
     public function remind(Payment $payment): Delivery
     {
         $this->allow($payment, 'remind');
+        $payment->touch();
+        $payment->order->touch();
 
-        return $this->notifier->paymentReminder($payment);
+        return $this->notifier->paymentReminder($payment, $this->deadline->soon($payment->order));
     }
 
     /**
@@ -284,6 +320,7 @@ final class PaymentActions
                 $action === 'cancel' => 'این پرداخت انجام شده است و لغو نمی‌شود؛ برای برگرداندن مبلغ، بازپرداختش کنید.',
                 in_array($action, ['remind', 'check'], true) => 'این پرداخت انجام شده است.',
                 in_array($action, ['retry', 'refund'], true) && $payment->wentToWallet() => 'این پرداخت بعد از بسته شدن سفارشش رسید و مبلغش به کیف پول مشتری رفت؛ نه تحویلی دارد نه بازپرداختی.',
+                $action === 'refund' && $order->refunded_amount !== null => self::settled($order->refunded_amount),
                 $action === 'retry' => $order->status === OrderStatus::Fulfilled
                     ? 'سفارش این پرداخت تحویل شده است.'
                     : 'تحویل سفارش این پرداخت در جریان است؛ اگر تا چند دقیقه دیگر تمام نشد، دوباره امتحان کنید.',
@@ -315,6 +352,15 @@ final class PaymentActions
                 default => 'سفارش این پرداخت با پرداخت دیگری پرداخت شده است.',
             },
         };
+    }
+
+    /**
+     * Why an order a service's delete with a prorated refund settled (`$refunded`, its `refunded_amount`) is not refunded
+     * in full: part of it went back (PRORATED), or nothing of it did and it was closed with the service (CLOSED_WITH_SERVICE).
+     */
+    private static function settled(string $refunded): string
+    {
+        return Money::isPositive($refunded) ? self::PRORATED : self::CLOSED_WITH_SERVICE;
     }
 
     /** A payment that failed: its receipt refused, or — none sent — its gateway said no. */

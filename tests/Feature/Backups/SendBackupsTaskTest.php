@@ -11,6 +11,11 @@ use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Telegram\Reports\Topic;
+use App\Modules\Tutorials\Models\TutorialGuide;
+use App\Modules\Tutorials\Services\GuideMedia;
+use App\Modules\Tutorials\Services\TutorialFiles;
+use Slim\Psr7\Factory\StreamFactory;
+use Slim\Psr7\UploadedFile;
 use Tests\DatabaseTestCase;
 use Tests\Support\FakeTelegram;
 
@@ -47,6 +52,29 @@ final class SendBackupsTaskTest extends DatabaseTestCase
         self::assertNotNull($auto['last_sent_at']);
         self::assertNull($auto['last_problem']);
         self::assertSame([], glob(sys_get_temp_dir() . '/amobot-tests-' . getmypid() . '-*/backups/made/*') ?: [], 'the made file is gone');
+    }
+
+    /**
+     * The main shop's run sets every shop's guides' files straight first — the main shop's own among them, whose files only
+     * a state of the whole installation names — and goes on to send the backup.
+     */
+    public function testTheMainShopsRunTidiesItsGuidesFilesAndStillSendsTheBackup(): void
+    {
+        $threads = $this->reportGroup();
+        $guide = TutorialGuide::query()->where('title', 'Happ')->orderBy('id')->firstOrFail();
+        $item = $this->service(GuideMedia::class)->upload($guide, new UploadedFile((new StreamFactory())->createStream("\xFF\xD8\xFF\xE0\x00\x10JFIF\x00a"), 'a.jpg', null, 13), []);
+        $folder = dirname((string) $this->service(TutorialFiles::class)->pathOf($item));
+        file_put_contents($orphan = $folder . '/' . str_repeat('1', 32) . '.jpg', 'no row names it');
+        touch($orphan, time() - 7200);
+        $logs = $this->logs();
+
+        $this->service(SendBackupsTask::class)->run();
+
+        self::assertFileExists((string) $this->service(TutorialFiles::class)->pathOf($item));
+        self::assertFileExists($folder . '/.swept/' . basename($orphan), 'the main shop\'s orphan put aside');
+        self::assertSame(['sendDocument'], $this->telegram()->calls(), 'and the backup sent');
+        self::assertSame((string) $threads[Topic::Backups->value], $this->telegram()->params(0)['message_thread_id']);
+        self::assertFalse($logs->hasWarningThatContains('were not tidied'));
     }
 
     public function testAnAgentsGroupGetsTheirShopsAloneFromTheirBot(): void

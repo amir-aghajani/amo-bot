@@ -110,7 +110,9 @@ final class LoyaltyTiers
         }
 
         $counts = [];
-        $spent = Order::spending()->toBase()->selectRaw('SUM(amount) AS spent')->groupBy('user_id')->pluck('spent');
+        $orders = Order::spending()->toBase();
+        // Each order at what it kept (Order::keptAmount()), as Loyalty::spent() counts it.
+        $spent = $orders->selectRaw('SUM(' . Order::keptAmount($orders->getGrammar()) . ') AS spent')->groupBy('user_id')->pluck('spent');
         foreach ($spent as $sum) {
             $tier = Loyalty::tierFor(Money::normalize(is_numeric($sum) ? (string) $sum : '0'), $tiers);
             if ($tier !== null) {

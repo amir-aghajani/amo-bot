@@ -16,6 +16,9 @@ enum NoticeType: string
     /** An online payment came in after its order had closed: its money went to the wallet. */
     case PaymentCredited = 'payment_credited';
 
+    /** An online payment reached the shop after its order had closed, with an answer support must look at: held for support. */
+    case PaymentHeld = 'payment_held';
+
     /** Support refused the receipt, with their reason. */
     case PaymentRejected = 'payment_rejected';
 
@@ -169,6 +172,7 @@ enum NoticeType: string
         return match ($this) {
             self::PaymentSettled => 'پرداخت شما تایید شد',
             self::PaymentCredited => 'پرداخت شما به کیف پولتان افزوده شد',
+            self::PaymentHeld => 'پرداخت شما به بررسی پشتیبانی رسید',
             self::PaymentRejected => 'رسید پرداخت شما تایید نشد',
             self::OrderCancelled => 'سفارش شما لغو شد',
             self::PaymentRefunded => 'مبلغ پرداخت شما به کیف پول برگشت داده شد',

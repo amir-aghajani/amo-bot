@@ -15,8 +15,9 @@ use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words as Vocabulary;
 
 /**
- * An import that ended — done, failed or cancelled —: how it ended (a failure's words), what it did of each kind and why
- * some things did not come, each listed a page at a time (ImportProblemsScreen). «➕ انتقال تازه» starts another; its
+ * An import that ended — done, failed or cancelled —: how it ended (a failure's words), what it did of each kind with
+ * the notes on what came (customers with no join day in the source), and why some things did not come, each listed a
+ * page at a time (ImportProblemsScreen). «➕ انتقال تازه» starts another; its
  * record can be deleted, asked first (what it brought stays, and a later import still knows it).
  *
  * Actions: `del` (id: asks), `gone` (id: deletes).
@@ -68,6 +69,10 @@ final class ImportReportScreen extends BaseScreen
                 $lines[] = '• ' . Fmt::e((string) $label) . ': ' . Fmt::number((int) ($count['created'] ?? 0)) . ' تازه · ' . Fmt::number((int) ($count['linked'] ?? 0)) . ' از قبل بود · ' . Fmt::number((int) ($count['skipped'] ?? 0)) . ' نیامد';
             }
             $view->lines(...($lines === [] ? ['چیزی منتقل نشد.'] : $lines));
+        }
+        // Notes on what came — never among the problems: «ℹ️ ۱۲ مشتری بدون تاریخ عضویت در منبع؛ …».
+        foreach (array_filter(Json::part(Json::part($import, 'problems'), 'notes'), is_array(...)) as $note) {
+            $view->line('ℹ️ ' . Fmt::number((int) ($note['count'] ?? 0)) . ' ' . Fmt::e((string) ($note['label'] ?? '')));
         }
 
         $problems = Json::part($import, 'problems');

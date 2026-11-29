@@ -122,6 +122,27 @@ final class BotTextsTest extends DatabaseTestCase
         self::assertTrue($variables['login']['required']);
     }
 
+    public function testTheUnpaidOrdersDeadlineHasASampleOfItsOwn(): void
+    {
+        $sample = static fn(array $text): string => (string) (array_column($text['variables'], null, 'name')['until']['sample'] ?? '');
+        $order = $this->texts->present(BotText::OrderDeadline);
+
+        self::assertSame('⏳ مهلت پرداخت: تا ساعت ۱۴:۳۰', str_replace('%until%', $sample($order), $order['default']), 'a time within a day, as the bot says it (PayDeadline::words())');
+        self::assertSame(TextCatalog::VARIABLES['until'][1], $sample($this->texts->present(BotText::PayOnlineDeadline)), 'a gateway page\'s end keeps its date');
+    }
+
+    public function testTheDescriptionsSayWhereEachTextIsMetAndWhereItsSettingIs(): void
+    {
+        foreach ([
+            [BotText::OrderDeadline, 'زیر «یادآوری پرداخت» که پشتیبانی می‌فرستد'],
+            [BotText::PayOnlineHeld, 'تا وقتی پشتیبانی «لغو پرداخت» را بزند'],
+            [BotText::ServiceDeletedRefund, '(تنظیمات ربات › کیف پول › بازگشت وجه)'],
+            [BotText::ServiceDeletedRefund, 'اگر متن «حذف سرویس» %note% نداشته باشد، در پاراگرافی جدا در پایان آن'],
+        ] as [$text, $words]) {
+            self::assertStringContainsString($words, $this->texts->present($text)['description'], $text->value);
+        }
+    }
+
     public function testAVariableTheBotFillsWithHtmlSaysSoAndItsSampleIsHtmlAsWell(): void
     {
         self::assertSame([], array_diff(TextCatalog::HTML_VARIABLES, array_keys(TextCatalog::VARIABLES)), 'every one a variable');

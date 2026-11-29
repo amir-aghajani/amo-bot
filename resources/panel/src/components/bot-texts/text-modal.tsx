@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Bold, Check, Code, EyeOff, Italic, Link2, Quote, RotateCcw, Sparkles, Strikethrough, TriangleAlert, Underline, type LucideIcon } from 'lucide-react'
-import { flushSync } from 'react-dom'
+import { Check, RotateCcw, Sparkles, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { iconPrefix, withButtonIcon, withoutButtonIcon } from '@/components/bot-texts/button-icon'
 import { emojiLookup, mapLabel, mapWording } from '@/components/bot-texts/emoji-map'
+import { FORMATS, wrapSelection } from '@/components/bot-texts/html-field'
 import { KIND_LABELS } from '@/components/bot-texts/kinds'
 import { PremiumEmojiPicker, premiumEmojiTag } from '@/components/bot-texts/premium-emoji-picker'
 import { PremiumIconField } from '@/components/bot-texts/premium-icon-field'
@@ -45,18 +45,6 @@ export function TextModal({ text, onClose, onSaved }: TextModalProps) {
     </Modal>
   )
 }
-
-/** Telegram's formatting, as the toolbar wraps a selection in it. */
-const FORMATS: { icon: LucideIcon; label: string; open: string; close: string }[] = [
-  { icon: Bold, label: 'پررنگ', open: '<b>', close: '</b>' },
-  { icon: Italic, label: 'کج', open: '<i>', close: '</i>' },
-  { icon: Underline, label: 'زیرخط', open: '<u>', close: '</u>' },
-  { icon: Strikethrough, label: 'خط‌خورده', open: '<s>', close: '</s>' },
-  { icon: Code, label: 'کد (با یک لمس کپی می‌شود)', open: '<code>', close: '</code>' },
-  { icon: EyeOff, label: 'مخفی (با لمس نمایان می‌شود)', open: '<tg-spoiler>', close: '</tg-spoiler>' },
-  { icon: Quote, label: 'نقل‌قول', open: '<blockquote>', close: '</blockquote>' },
-  { icon: Link2, label: 'لینک', open: '<a href="">', close: '</a>' },
-]
 
 function Tag({ children }: { children: ReactNode }) {
   return (
@@ -115,21 +103,8 @@ function TextForm({ text, onCancel, onSaved }: { text: BotTextRow; onCancel: () 
     return text.kind === 'button' ? mapLabel(wording, filled, map) : filled
   }, [values.value, text.kind, text.html, samples, map])
 
-  /**
-   * Write `open` and `close` around the selection — the selection, or the caret, stays between them —, or, with
-   * `replace`, write `open` in its place, the caret after it.
-   */
-  const replaceSelection = (open: string, close = '', replace = false) => {
-    const textarea = field.current
-    const value = typed
-    const start = textarea?.selectionStart ?? value.length
-    const end = textarea?.selectionEnd ?? value.length
-    const selected = replace ? '' : value.slice(start, end)
-    // Drawn at once, so the caret is set in the wording as it now is.
-    flushSync(() => write(value.slice(0, start) + open + selected + close + value.slice(end)))
-    textarea?.focus()
-    textarea?.setSelectionRange(start + open.length, start + open.length + selected.length)
-  }
+  /** Write `open` and `close` around the selection (or the caret), or with `replace` write `open` in its place. */
+  const replaceSelection = (open: string, close = '', replace = false) => wrapSelection(field.current, typed, write, open, close, replace)
   const insert = (token: string) => replaceSelection(token, '', true)
 
   async function onSubmit(event: FormEvent) {

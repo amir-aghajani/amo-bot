@@ -115,12 +115,11 @@ final class OnlinePaymentsTask implements Task
     /**
      * Asks about one payment. One still unpaid long after its page closed is closed, whatever the gateway says — unless
      * its gateway holds money on it unsettled: that one is held for support once the shop's review hours have passed
-     * (ScheduleSettings::reviewHours(), «زمان‌بندی کارها»).
+     * (ScheduleSettings::reviewHours(), «زمان‌بندی کارها»). Its page's end is read after the ask: a gateway may have moved
+     * it later (Rikhtam's coin picked late, Drivers\Rikhtam\RikhtamGateway).
      */
     private function ask(Payment $payment): void
     {
-        $closed = $payment->link_expires_at;
-        $over = $closed->copy()->addHours($this->schedule->lateHours())->isPast();
         try {
             $this->payments->check($payment);
         } catch (GatewayUnavailableException $e) {
@@ -128,7 +127,10 @@ final class OnlinePaymentsTask implements Task
         } catch (\Throwable $e) {
             $this->logger->error('Asking about online payment {id} failed: {message}', ['id' => $payment->id, 'message' => $e->getMessage(), 'exception' => $e]);
         }
-        if (!$over || OnlinePayments::isHeld($payment->refresh()) || !in_array($payment->status, [PaymentStatus::Pending, PaymentStatus::Failed, PaymentStatus::Cancelled], true)) {
+        $payment->refresh();
+        $closed = $payment->link_expires_at;
+        if ($closed === null || !$closed->copy()->addHours($this->schedule->lateHours())->isPast()
+            || OnlinePayments::isHeld($payment) || !in_array($payment->status, [PaymentStatus::Pending, PaymentStatus::Failed, PaymentStatus::Cancelled], true)) {
             return;
         }
         if (OnlinePayments::hasMoneyIn($payment)) {

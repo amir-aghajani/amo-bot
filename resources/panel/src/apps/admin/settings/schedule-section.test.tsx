@@ -31,7 +31,7 @@ function timing(name: string, label: string, unit: string, value: number, min: n
 
 /** The times the tasks decide by, beside their intervals — the server's (ScheduleSettings). */
 const TIMINGS: Record<string, ScheduleField[]> = {
-  expire_orders: [timing('expire_orders_hours', 'مهلت سفارش پرداخت‌نشده', 'ساعت', 48, 1, 720, 'سفارش پرداخت‌نشده‌ای که این مدت دست نخورده کنار گذاشته می‌شود.')],
+  expire_orders: [timing('expire_orders_after_minutes', 'مهلت سفارش پرداخت‌نشده', 'دقیقه', 2880, 10, 43200, 'سفارش پرداخت‌نشده‌ای که این مدت دست نخورده کنار گذاشته می‌شود.')],
   online_payments: [
     timing('online_payments_check_minutes', 'فاصله پرسیدن، صفحه پرداخت باز', 'دقیقه', 3, 1, 60, 'تا وقتی صفحه پرداخت درگاه باز است، هر این چند دقیقه یک بار از درگاه پرسیده می‌شود.'),
     timing('online_payments_late_hours', 'پرسیدن پس از بسته شدن صفحه', 'ساعت', 2, 0, 72, 'تا این مدت پس از بسته شدن صفحه پرداخت هنوز پرسیده می‌شود.'),
@@ -199,6 +199,14 @@ describe('the schedule', () => {
     expect(new Set(ids).size).toBe(53)
   })
 
+  it('asks how long an unpaid order waits in minutes — two days by default, as before 0.11.1’s hours', async () => {
+    await show()
+
+    const expiry = input('کنار گذاشتن سفارش‌های رهاشده', 'مهلت سفارش پرداخت‌نشده')
+    expect([expiry.id, expiry.value]).toEqual(['schedule_expire_orders_after_minutes', '2880'])
+    expect(within(taskOf('کنار گذاشتن سفارش‌های رهاشده')).getByText('پیش‌فرض: ۲٬۸۸۰ دقیقه')).toBeTruthy()
+  })
+
   it('warns while Cron never ran, pointing to where it is set up', async () => {
     await show({ ...SET, last_run_at: null })
 
@@ -209,12 +217,12 @@ describe('the schedule', () => {
 
 describe('saving the schedule', () => {
   it('sends every field whole — Persian digits as numbers —, says so and shows the server’s answer', async () => {
-    const saved = scheduleWith({}, { sync_subscriptions_minutes: 20, expire_orders_hours: 72 })
+    const saved = scheduleWith({}, { sync_subscriptions_minutes: 20, expire_orders_after_minutes: 30 })
     server().on('PUT', URL, json({ schedule: saved } satisfies ScheduleResponse))
     await show()
 
     type('همگام‌سازی سرویس‌ها', 'فاصله اجرا', '۲۰')
-    type('کنار گذاشتن سفارش‌های رهاشده', 'مهلت سفارش پرداخت‌نشده', ' ۷۲ ')
+    type('کنار گذاشتن سفارش‌های رهاشده', 'مهلت سفارش پرداخت‌نشده', ' ۳۰ ')
     expect(screen.getByText('تغییرات ذخیره نشده')).toBeTruthy()
     save()
 
@@ -222,7 +230,7 @@ describe('saving the schedule', () => {
     expect(server().sent('PUT', URL)[0]?.body).toEqual(requestOf(saved))
     expect(Object.keys(server().sent('PUT', URL)[0]?.body as object)).toHaveLength(53)
     await until(() => expect(input('همگام‌سازی سرویس‌ها').value).toBe('20'))
-    expect(input('کنار گذاشتن سفارش‌های رهاشده', 'مهلت سفارش پرداخت‌نشده').value).toBe('72')
+    expect(input('کنار گذاشتن سفارش‌های رهاشده', 'مهلت سفارش پرداخت‌نشده').value).toBe('30')
     expect(screen.queryByText('تغییرات ذخیره نشده')).toBeNull()
   })
 
@@ -289,14 +297,14 @@ describe('the defaults', () => {
 
   it('are put back all at once, then saved whole', async () => {
     server().on('PUT', URL, json({ schedule: DEFAULTS } satisfies ScheduleResponse))
-    await show(scheduleWith({}, { sync_subscriptions_minutes: 30, expire_orders_hours: 12, reports_wait_hours: 100 }))
+    await show(scheduleWith({}, { sync_subscriptions_minutes: 30, expire_orders_after_minutes: 720, reports_wait_hours: 100 }))
     expect(resetAll().getAttribute('aria-disabled')).toBeNull()
 
     resetAll().focus()
     fireEvent.click(resetAll())
 
     expect(input('همگام‌سازی سرویس‌ها').value).toBe('15')
-    expect(input('کنار گذاشتن سفارش‌های رهاشده', 'مهلت سفارش پرداخت‌نشده').value).toBe('48')
+    expect(input('کنار گذاشتن سفارش‌های رهاشده', 'مهلت سفارش پرداخت‌نشده').value).toBe('2880')
     expect(input('ارسال گزارش‌ها', 'مهلت ارسال گزارش').value).toBe('24')
     // Held, not gone: the focus stays on it.
     expect(resetAll().getAttribute('aria-disabled')).toBe('true')

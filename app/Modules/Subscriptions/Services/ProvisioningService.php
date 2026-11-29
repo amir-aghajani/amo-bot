@@ -6,6 +6,7 @@ namespace App\Modules\Subscriptions\Services;
 
 use App\Core\Database\ChangeFeed;
 use App\Core\Database\Lease;
+use App\Core\Database\Ledger;
 use App\Core\Database\Transitions;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Support\Sleeper;
@@ -106,6 +107,9 @@ final class ProvisioningService
     /** How far a panel's clock may be from the shop's when a term it set itself is read back (tookTerm()). */
     private const TERM_SLACK = 300;
 
+    /** What a write without the lease finds as its copy read it, or leaves alone (apply()): every change writes one. */
+    private const UNCHANGED = ['last_synced_at', 'expires_at', 'starts_at', 'period_ends_at'];
+
     /** Why rotateLink() refuses: the service does not run, or its panel cannot rotate. */
     public const ROTATE_INACTIVE = 'لینک فقط برای سرویس فعال عوض می‌شود.';
     public const ROTATE_UNSUPPORTED = 'سرور این سرویس تغییر لینک را پشتیبانی نمی‌کند.';
@@ -168,8 +172,9 @@ final class ProvisioningService
                 'duration_hours' => $package->hours,
                 // «تمدید خودکار» starts as the admin set it for new services, on a plan that can renew itself at all.
                 'auto_renew' => $plan !== null && $this->renewal->autoRenewByDefault() && $this->renewal->autoRenews($plan),
-            ], static function (Subscription $subscription) use ($order, $complete): void {
-                $order->forceFill(['subscription_id' => $subscription->id])->save();
+            ], static function (Subscription $subscription) use ($order, $package, $complete): void {
+                // What it delivered is kept: a prorated refund counts what is left of it, whatever its plan says later.
+                $order->forceFill(['subscription_id' => $subscription->id, 'delivered_bytes' => $package->bytes, 'delivered_hours' => $package->hours])->save();
                 // Whoever words the delivery reads the service off this order.
                 $order->setRelation('subscription', $subscription);
                 $complete($subscription);
@@ -363,8 +368,10 @@ final class ProvisioningService
      * Apply the renewal order's package — its plan's, or the one it was built with — to its service by the order's method
      * (ServiceTerms::renewal()), from what the panel says right now — the traffic left and the deadline are the panel's.
      * What it gives is kept on the order (ServiceTerms::given()) in the transaction that writes the row, with
-     * `$complete`. A service handed to another customer since the order was claimed for delivery gets nothing: a
-     * transfer holds the service as this does (ServiceTransfers::transfer()), so the owner read under the hold stands.
+     * `$complete` — and, for a prorated refund, what it delivered, what the traffic count it ended (a reset) had used, and
+     * on the row a service that had ended brought back (revived()). A service handed to another customer since the order
+     * was claimed for delivery gets nothing: a transfer holds the service as this does (ServiceTransfers::transfer()), so
+     * the owner read under the hold stands.
      *
      * @param \Closure(Subscription): void $complete
      * @throws NotFoundException when the panel no longer has the client: there is nothing to renew
@@ -378,13 +385,23 @@ final class ProvisioningService
         return $this->delivering($order, fn(): Subscription => $this->holding($subscription, function (Lease $lease) use ($order, $subscription, $complete): Subscription {
             self::stillTheirs($order, $subscription);
             $package = $order->package() ?? $subscription->plan?->package() ?? throw new \LogicException("Renewal order #{$order->id} has nothing to give.");
+            // Ended as the row knew it before the panel is read: a retry after a half-applied try reads counters reset.
+            $over = $subscription->hasEnded();
             $this->read($subscription, $lease);
 
             $terms = ServiceTerms::renewal($subscription, $package, $this->renewal->carriesTraffic(), $order->renewal_method ?? RenewalMethod::Extend, CustomerExtras::devicesBought($subscription));
             // What it gives — less than nothing for a reset that replaced more — is kept on the order with its completion,
-            // and what a package without a term or a quota replaced: its refund undoes exactly that.
-            $given = $terms->given($subscription) + ['gave_plan' => $subscription->plan_id === null && $order->plan_id !== null];
-            $own = ($order->plan_id !== null ? ['plan_id' => $order->plan_id] : []) + ['status' => SubscriptionStatus::Active, 'disabled_at' => null];
+            // and what a package without a term or a quota replaced: its refund undoes exactly that. What it delivered, too
+            // (its package as it is now): a prorated refund counts what is left of it; and what the traffic count it
+            // ends afresh had used, which its refund puts back.
+            $given = $terms->given($subscription) + [
+                'gave_plan' => $subscription->plan_id === null && $order->plan_id !== null,
+                'delivered_bytes' => $package->bytes,
+                'delivered_hours' => $package->hours,
+                'used_before_bytes' => $terms->restartsTraffic && $terms->resetCounters ? self::countUsed($subscription) : null,
+            ];
+            $own = ($order->plan_id !== null ? ['plan_id' => $order->plan_id] : []) + ['status' => SubscriptionStatus::Active, 'disabled_at' => null]
+                + self::priorUsed($subscription, $terms, $package->bytes) + self::revived($subscription, $terms, $over);
             // Renewed, it runs: its client switched on.
             $this->applyTerms($subscription, $terms, $lease, $own + $terms->columns(), enabled: true, complete: static function (Subscription $renewed) use ($order, $given, $complete): void {
                 $order->forceFill($given)->save();
@@ -486,7 +503,8 @@ final class ProvisioningService
         $term = $keepsTerm ? null : $later->first(static fn(Order $after): bool => $after->reset_term);
         $traffic = $keepsQuota ? null : $later->first(static fn(Order $after): bool => $after->reset_traffic);
         $term?->forceFill(['given_hours' => (int) $term->given_hours + $hours]);
-        $traffic?->forceFill(['given_bytes' => (int) $traffic->given_bytes + $bytes]);
+        // What the count it ended had used goes with its traffic: to the next reset, or back on the row with the count.
+        $traffic?->forceFill(['given_bytes' => (int) $traffic->given_bytes + $bytes] + ($order->used_before_bytes !== null ? ['used_before_bytes' => (int) $traffic->used_before_bytes + $order->used_before_bytes] : []));
 
         if ($next !== null) {
             $between = $keepsTerm || $keepsQuota ? self::extrasAfter($order, $subscription, until: $next) : [0, 0];
@@ -534,6 +552,10 @@ final class ProvisioningService
 
         // The renewal that gave the service its plan: refunded, it has none again.
         $own = $last && $order->gave_plan && $subscription->plan_id !== null && (int) $subscription->plan_id === (int) $order->plan_id ? ['plan_id' => null, 'auto_renew' => false] : [];
+        // A reset's count back: what it had used before the reset counts again (RefundQuotes reads the count's whole).
+        if ($order->reset_traffic && $order->used_before_bytes !== null && $traffic === null && !$keepsQuota) {
+            $own['prior_used_bytes'] = $subscription->prior_used_bytes + $order->used_before_bytes;
+        }
 
         return [$terms, $own];
     }
@@ -663,7 +685,7 @@ final class ProvisioningService
                 return;
             }
 
-            $this->applyTerms($subscription, $terms, $lease, $over, enabled: $client->enabled);
+            $this->applyTerms($subscription, $terms, $lease, $over + self::priorUsed($subscription, $terms), enabled: $client->enabled);
             $this->logger->info('Subscription {id} began its renewed period with {bytes} bytes and {devices} devices', ['id' => $subscription->id, 'bytes' => $terms->totalBytes, 'devices' => $terms->ipLimit]);
         });
     }
@@ -680,7 +702,7 @@ final class ProvisioningService
     {
         $this->holding($subscription, function (Lease $lease) use ($subscription, $days, $bytes): void {
             $terms = ServiceTerms::grant($subscription, $days, $bytes);
-            $this->applyTerms($subscription, $terms, $lease, $terms->columns(), enabled: $subscription->status !== SubscriptionStatus::Disabled);
+            $this->applyTerms($subscription, $terms, $lease, $terms->columns() + self::priorUsed($subscription, $terms) + self::revived($subscription, $terms), enabled: $subscription->status !== SubscriptionStatus::Disabled);
         });
     }
 
@@ -703,6 +725,7 @@ final class ProvisioningService
 
         return $this->delivering($order, fn(): Subscription => $this->holding($subscription, function (Lease $lease) use ($order, $subscription, $kind, $complete): Subscription {
             self::stillTheirs($order, $subscription);
+            $over = $subscription->hasEnded();
             $this->read($subscription, $lease);
             $problem = $this->extras->refusal($subscription, $kind);
             if ($problem !== null) {
@@ -711,9 +734,11 @@ final class ProvisioningService
 
             $terms = ServiceTerms::extra($subscription, (int) $order->days, (int) $order->traffic_bytes, (int) $order->devices);
             // Days that start a new term are kept on the order as a renewal's restart is: an earlier order's refund
-            // takes nothing of that term, and hands its hours on to this one's (undone()).
-            $given = $terms->restartsTerm ? ['given_hours' => $terms->givenHours, 'reset_term' => true] : [];
-            $this->applyTerms($subscription, $terms, $lease, $terms->columns(), enabled: true, complete: static function (Subscription $extended) use ($order, $given, $complete): void {
+            // takes nothing of that term, and hands its hours on to this one's (undone()). Devices keep the hours of the
+            // period they were charged for (CustomerExtras::deviceDays()): a prorated refund measures them over it.
+            $given = ($terms->restartsTerm ? ['given_hours' => $terms->givenHours, 'reset_term' => true] : [])
+                + ($kind === ExtraKind::Devices ? ['delivered_hours' => CustomerExtras::deviceDays($subscription) * ServiceTerms::HOURS_A_DAY] : []);
+            $this->applyTerms($subscription, $terms, $lease, $terms->columns() + self::priorUsed($subscription, $terms) + self::revived($subscription, $terms, $over), enabled: true, complete: static function (Subscription $extended) use ($order, $given, $complete): void {
                 if ($given !== []) {
                     $order->forceFill($given)->save();
                 }
@@ -860,14 +885,91 @@ final class ProvisioningService
     /**
      * The columns a service takes with a new owner, whichever way it changes hands — handed on (ServiceTransfers) or
      * added to their account by its link (adopt()): theirs, «تمدید خودکار» off (their wallet is theirs to commit), no name
-     * of the last owner's own (`label`), and nothing stamped as told (the reminders, the short wallet's notice: they have
-     * heard nothing yet). Written in the transaction that changes the owner, with its report; relabel() follows the commit.
+     * of the last owner's own (`label`), nothing stamped as told (the reminders, the short wallet's notice: they have
+     * heard nothing yet), and since when it is theirs (`owner_since`: a prorated refund counts only their orders made
+     * since — RefundQuotes). Written in the transaction that changes the owner, with its report; relabel() follows the
+     * commit.
      *
-     * @return array{user_id: int, auto_renew: false, label: null, renewal_notified_at: null, expiry_reminded_at: null, traffic_reminded_at: null}
+     * @return array{user_id: int, auto_renew: false, label: null, renewal_notified_at: null, expiry_reminded_at: null, traffic_reminded_at: null, owner_since: Carbon}
      */
     public static function newOwner(User $owner): array
     {
-        return ['user_id' => $owner->id, 'auto_renew' => false, 'label' => null, 'renewal_notified_at' => null, 'expiry_reminded_at' => null, 'traffic_reminded_at' => null];
+        return ['user_id' => $owner->id, 'auto_renew' => false, 'label' => null, 'renewal_notified_at' => null, 'expiry_reminded_at' => null, 'traffic_reminded_at' => null, 'owner_since' => Carbon::now()];
+    }
+
+    /**
+     * What `prior_used_bytes` becomes with these terms — RefundQuotes reads a traffic count's whole as the quota plus it:
+     * 0 for terms that start the count afresh (and `counted_used_bytes` with it); for terms that start the panel's
+     * counters afresh and carry the count on (an ended service renewed with its traffic carried, a renewed period begun),
+     * what the count used before them — usedBefore(), `$added` the traffic they bring —; for terms that leave the counters
+     * alone, what a queued period whose end has passed takes away as they begin it (capLost(): ServiceTerms::renewal()
+     * goes on from it), and else nothing to write.
+     *
+     * @return array{prior_used_bytes?: int, counted_used_bytes?: int}
+     */
+    private static function priorUsed(Subscription $row, ServiceTerms $terms, int $added = 0): array
+    {
+        $lost = self::capLost($row);
+
+        return match (true) {
+            $terms->restartsTraffic => ['prior_used_bytes' => 0, 'counted_used_bytes' => 0],
+            $terms->resetCounters => ['prior_used_bytes' => self::usedBefore($row, $terms->totalBytes, $added)],
+            $lost > 0 => ['prior_used_bytes' => $row->prior_used_bytes + $lost],
+            default => [],
+        };
+    }
+
+    /**
+     * The traffic a queued period whose end has passed — NextPeriodTask yet to begin it — takes away of what is left: what
+     * is left beyond the traffic queued (ServiceTerms::begun() caps it so); 0 for none.
+     */
+    private static function capLost(Subscription $row): int
+    {
+        $endsAt = $row->period_ends_at;
+        $cap = $row->next_period_bytes;
+
+        return $endsAt !== null && !$endsAt->isFuture() && $cap !== null ? max(0, ($row->remainingBytes() ?? 0) - $cap) : 0;
+    }
+
+    /**
+     * What the row's traffic count has used — what it used before the panel's counters last started afresh, and what is
+     * gone of its quota, a queued period's cap counting as used (capLost()) —: what a reset that ends the count keeps on its
+     * order, and what a service brought back from its end had used then; 0 for unlimited traffic.
+     */
+    private static function countUsed(Subscription $row): int
+    {
+        $limit = $row->traffic_limit_bytes;
+
+        return $limit > 0 ? $row->prior_used_bytes + max($limit, $row->usedBytes()) - ($row->remainingBytes() ?? 0) + self::capLost($row) : 0;
+    }
+
+    /**
+     * A service that had ended — its time passed or its traffic used up, by the panel's numbers just read, or `$over` as
+     * the row knew it before (a retry of a delivery half applied reads the counters it reset) — brought back by a change
+     * (a renewal, extra traffic or time, days or traffic given): from now on only orders delivered since count towards a
+     * prorated refund (`counted_from`), and what its traffic count had used is left out of their share
+     * (`counted_used_bytes`; none once the terms start the count afresh). Nothing for one that still ran.
+     *
+     * @return array{counted_from?: Carbon, counted_used_bytes?: int}
+     */
+    private static function revived(Subscription $row, ServiceTerms $terms, bool $over = false): array
+    {
+        if (!$over && !$row->hasEnded()) {
+            return [];
+        }
+
+        return ['counted_from' => Carbon::now(), 'counted_used_bytes' => $terms->restartsTraffic ? 0 : self::countUsed($row)];
+    }
+
+    /**
+     * What the row's traffic count used before the panel's counters start afresh with a quota of `$quota` (`$added` of it
+     * new): what it had used before (`prior_used_bytes`), its quota, and what is new, less the quota it goes on with — so
+     * the count's whole stays what it was, plus what is new, and what the new quota leaves out of what was left (a renewed
+     * period's cap) counts as used.
+     */
+    private static function usedBefore(Subscription $row, int $quota, int $added = 0): int
+    {
+        return max(0, $row->prior_used_bytes + $row->traffic_limit_bytes + $added - $quota);
     }
 
     /**
@@ -1012,6 +1114,8 @@ final class ProvisioningService
             if (!$movable || $subscription->isExpiredByTime() || $subscription->isExpiredByTraffic()) {
                 throw MoveException::service("سرویس {$subscription->remote_name} دیگر فعال نیست؛ چیزی برای انتقال نمانده.");
             }
+            // The new client counts afresh from what is left: what the count used so far is kept on the row.
+            $prior = self::usedBefore($subscription, $subscription->remainingBytes() ?? 0);
 
             // The new client on the target: by the name ClientNaming::nameOn() gives it — or, while the target's panel has
             // a client by that name made by hand, the customer's next (named()) —, made switched off for one support
@@ -1057,8 +1161,8 @@ final class ProvisioningService
             }
 
             try {
-                $this->db->transaction(function () use ($subscription, $client, $observed, $lease, $target, $leftBehind, $left, $source, $previous): void {
-                    $this->record($subscription, $client, $observed, $lease, ['server_id' => $target->id, 'remote_name' => $client->name]);
+                $this->db->transaction(function () use ($subscription, $client, $observed, $lease, $target, $leftBehind, $left, $source, $previous, $prior): void {
+                    $this->record($subscription, $client, $observed, $lease, ['server_id' => $target->id, 'remote_name' => $client->name, 'prior_used_bytes' => $prior]);
                     if ($leftBehind) {
                         $left($source, $previous);
                     }
@@ -1223,7 +1327,8 @@ final class ProvisioningService
      * The held service deleted (delete()); true when this call removed the row. Its row is locked first in the transaction
      * that removes it — as an order opened for it locks it (OrderService::holding()), so neither waits on the other's
      * locks the other way round, and one opened while the panel deleted the client is seen — and `$kept` asked then: true
-     * keeps the row, marked deleted when this call took its client off the panel.
+     * keeps the row, marked deleted when this call took its client off the panel. The transaction is database work alone
+     * — money may move in `$removed` (a prorated refund's wallet line) —, so a deadlock tries it again (Ledger::ATTEMPTS).
      *
      * @param (\Closure(Subscription): bool)|null $kept
      * @param (\Closure(Subscription): void)|null $removed Run in that transaction once the row is gone (delete())
@@ -1257,7 +1362,7 @@ final class ProvisioningService
             }
 
             return $gone;
-        });
+        }, Ledger::ATTEMPTS);
         if ($deleted === null) {
             if ($offPanel !== null) {
                 $this->apply($subscription, null, $offPanel, $lease);
@@ -1454,13 +1559,16 @@ final class ProvisioningService
 
     /**
      * Write the panel's answer onto the row (values()). Under a lease the write is the holder's. Otherwise it only lands
-     * over the row as it was read — same server, client and status, nobody holding it, its copy not fresher than this
-     * answer — so a sync that read the panel before a renewal cannot overwrite it. A client the panel no longer has
-     * (`$client` null) marks the row deleted. True when the row was written.
+     * over the row as it was read — same server, client and status, the same counters and `prior_used_bytes` (what
+     * countersDropped() weighs the answer against), the same term and queued period (what mirror() works the clock's
+     * start and the period's end out from) and the same last reading (UNCHANGED), nobody holding it, its copy not fresher
+     * than this answer — so a sync that read the row before a renewal cannot overwrite what the renewal wrote, nor take
+     * the counters it started afresh for a reset on the panel. A client the panel no longer has (`$client` null) marks the
+     * row deleted. True when the row was written.
      */
     private function apply(Subscription $subscription, ?ClientInfo $client, Carbon $observedAt, ?Lease $lease = null): bool
     {
-        $values = self::values($subscription, $client, $observedAt);
+        $values = self::values($subscription, $client, $observedAt) + self::countersDropped($subscription, $client);
         if ($lease !== null) {
             return $lease->write($values);
         }
@@ -1469,14 +1577,39 @@ final class ProvisioningService
             ->whereKey($subscription->id)
             ->where('server_id', $subscription->getRawOriginal('server_id'))
             ->where('remote_name', $subscription->getRawOriginal('remote_name'))
-            ->where('status', $subscription->getRawOriginal('status')))
+            ->where('status', $subscription->getRawOriginal('status'))
+            // A copy made without them read the columns' default.
+            ->where('upload_bytes', (int) $subscription->getRawOriginal('upload_bytes'))
+            ->where('download_bytes', (int) $subscription->getRawOriginal('download_bytes'))
+            ->where('prior_used_bytes', (int) $subscription->getRawOriginal('prior_used_bytes')))
             ->where(static fn(Builder $q) => $q->whereNull('last_synced_at')->orWhere('last_synced_at', '<=', $observedAt))
+            ->where(static function (Builder $q) use ($subscription): void {
+                foreach (self::UNCHANGED as $column) {
+                    $was = $subscription->getRawOriginal($column);
+                    $was === null ? $q->whereNull($column) : $q->where($column, $was);
+                }
+            })
             ->update($values) === 1;
         if ($written) {
             $subscription->forceFill($values)->syncOriginal();
         }
 
         return $written;
+    }
+
+    /**
+     * The panel's counters below the row's with nothing of the shop's that reset them (a reset on the panel by hand, or the
+     * panel's own): what they had counted is kept as used before (`prior_used_bytes`), so a prorated refund's count keeps
+     * its whole (RefundQuotes). The shop's own resets (a renewal, a renewed period, a move) write it with their change, and
+     * the row they leave counts from 0. Nothing for unlimited traffic, or a client gone.
+     *
+     * @return array{prior_used_bytes?: int}
+     */
+    private static function countersDropped(Subscription $row, ?ClientInfo $client): array
+    {
+        $dropped = $client === null || $row->traffic_limit_bytes <= 0 ? 0 : $row->usedBytes() - ($client->uploadBytes + $client->downloadBytes);
+
+        return $dropped > 0 ? ['prior_used_bytes' => $row->prior_used_bytes + $dropped] : [];
     }
 
     /**

@@ -4,18 +4,20 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Bot\Settings;
 
+use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\Settings\FieldDef;
+use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 
 /**
  * «کیف پول» (`wallet`): the top-up amounts — the least taken, the buttons offered before "any amount" (the presets, and
  * those drawn at random within a range: the panel's part «دکمه‌های مبلغ تصادفی») — and the small random sum added to a
  * card-to-card top-up so its receipt is told apart: an amount whose 0 is off, so it reads and is set as a switch with
- * its most — turned on by typing the most, off at a tap from its question.
+ * its most — turned on by typing the most, off at a tap from its question. «🔙 بازگشت وجه» is its own card (RefundsCard).
  */
 final class WalletCard extends BotCard
 {
@@ -91,6 +93,12 @@ final class WalletCard extends BotCard
         }
 
         return 'به هر شارژ کیف پول با کارت به کارت، مبلغی تصادفی بین ۱ تا ' . Fmt::plain(Fmt::money($most)) . ' اضافه می‌شود تا هر واریز مبلغی متفاوت داشته باشد و رسیدش راحت پیدا شود؛ مشتری همه مبلغ را واریز می‌کند و همه به کیف پولش می‌رود.';
+    }
+
+    /** «🔙 بازگشت وجه», the section's second card (the panel's): what support's delete of a service gives back. */
+    protected function extra(View $view, Admin $admin, array $values): void
+    {
+        $view->row(Button::to(RefundsCard::TITLE, RefundsCard::ID));
     }
 
     /** The random sum, off: a switch's button that turns it on by asking its most; on, the most edited. */

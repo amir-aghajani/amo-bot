@@ -41,7 +41,7 @@ routes/api.php دو خانواده مسیر را سوار می‌کند:
     $operations       the shop's daily work (lists, payments, orders, tickets, …)
     $configuration    the shop's settings (methods, bot settings, texts, the website, …)
 /api/store/v1/{store} ── StoreMiddleware (the key opens a website or a mini app; the request runs in its shop) · JsonBodies
-    public            GET /, the catalogue, the sales, the tutorial, the reviews
+    public            GET /, the catalogue, the sales, the tutorial and its files, the reviews
     website only      WebsiteOnlyMiddleware → the website's ways in (/auth/*, /auth/phone and /auth/phone/verify among
                       them), its captcha
     mini app only     MiniAppOnlyMiddleware → POST /auth/mini-app, GET /app/logo

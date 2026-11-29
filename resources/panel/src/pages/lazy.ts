@@ -90,6 +90,10 @@ export const TicketsPage = lazyPage(
   () => import('@/pages/tickets'),
   (module) => module.TicketsPage,
 )
+export const TutorialsPage = lazyPage(
+  () => import('@/pages/tutorials'),
+  (module) => module.TutorialsPage,
+)
 export const UsersPage = lazyPage(
   () => import('@/pages/users'),
   (module) => module.UsersPage,

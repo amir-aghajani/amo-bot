@@ -390,7 +390,7 @@ final class CustomerServicesTest extends BotTestCase
 
         $this->send($this->press("us:r:{$id}:{$s}"));
 
-        self::assertStringEndsWith("\n\n❓ <b>سرویس <code>ali_1</code> حذف شود؟</b> کلاینتش از پنل سرور هم پاک می‌شود و این کار برگشت ندارد. مشتری خبردار می‌شود.", $this->params(0)['text']);
+        self::assertStringEndsWith("\n\n❓ <b>سرویس <code>ali_1</code> حذف شود؟</b> کلاینتش از پنل سرور هم پاک می‌شود و این کار برگشت ندارد. مشتری خبردار می‌شود.\n💰 برای این سرویس پرداختی از مشتری فعلی‌اش ثبت نشده است؛ چیزی به کیف پول مشتری برنمی‌گردد.", $this->params(0)['text'], 'nothing paid for it: the plain delete, and why (the quote\'s reason)');
         self::assertSame(["us:v:{$id}:{$s}", "us:rs:{$id}:{$s}"], $this->callbacks(0));
         self::assertSame([], FakeProvider::$deleted, 'asked, not made');
 

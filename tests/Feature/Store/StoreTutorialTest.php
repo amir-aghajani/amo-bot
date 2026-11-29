@@ -10,14 +10,19 @@ use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use Tests\HttpTestCase;
 
-/** The shop's «آموزش»: the very text the bot shows under its button, in the shop's own wording; anyone may read it. */
+/**
+ * The shop's «آموزش»: the very text the bot shows under its button, in the shop's own wording; anyone may read it. Its
+ * devices and guides are Tutorials\StoreTutorialsTest's.
+ */
 final class StoreTutorialTest extends HttpTestCase
 {
     public function testTheTutorialIsTheBotsText(): void
     {
         $website = $this->website();
 
-        self::assertSame(['text' => self::text(BotText::Tutorial)], $this->decode($this->get($this->storeApi($website, '/tutorial'))), 'the default wording, no token needed');
+        $tutorial = $this->decode($this->get($this->storeApi($website, '/tutorial')));
+        self::assertSame(self::text(BotText::Tutorial), $tutorial['text'], 'the default wording, no token needed');
+        self::assertSame(['🤖 اندروید', '🍏 آیفون و آیپد', '💻 ویندوز', '🍎 مک'], array_column($tutorial['platforms'], 'name'), 'and the devices under it (Tutorials\StoreTutorialsTest)');
 
         $this->service(BotTexts::class)->save(BotText::Tutorial, "📚 <b>راهنمای اتصال</b>\nبرنامه v2rayNG را نصب کنید و <a href=\"https://shop.example/help\">این صفحه</a> را ببینید.");
         self::assertSame(

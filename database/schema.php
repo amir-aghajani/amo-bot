@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Payments\Drivers\Outside\OutsideGateway;
 use App\Modules\Payments\Drivers\Wallet\WalletGateway;
+use App\Modules\Tutorials\Support\Defaults;
 use Illuminate\Database\Schema\Blueprint;
 
 /*
@@ -609,6 +610,19 @@ return [
             // When the device limit last went back to a package's (a renewal's, at once or when its queued period
             // began): extra devices bought before then are no longer in it.
             $table->timestamp('ip_limit_reset_at')->nullable();
+            // The traffic of its current count used — or lost when a renewed period began — before the panel's counters
+            // last started afresh with what was left as the quota (a move to another server, a renewed period begun, an
+            // ended service renewed with its traffic carried): the count's whole is the quota plus this, which a prorated
+            // refund reads (Subscriptions\Services\RefundQuotes). 0 again once a renewal starts the count afresh.
+            $table->unsignedBigInteger('prior_used_bytes')->default(0);
+            // When it last changed hands (a transfer, or a client added by its link): only orders made since count
+            // towards a prorated refund. Null for one that never did.
+            $table->timestamp('owner_since')->nullable();
+            // When an order last brought it back after it ended (its time passed or its traffic used up), and what its
+            // traffic count had used by then: only orders delivered since count towards a prorated refund, which leaves
+            // what was used before out of their share. Null and 0 for one that never ended.
+            $table->timestamp('counted_from')->nullable();
+            $table->unsignedBigInteger('counted_used_bytes')->default(0);
             $table->string('lease_token', 32)->nullable();
             $table->timestamp('leased_until')->nullable();
             $table->timestamps();
@@ -774,11 +788,15 @@ return [
          * Money.
          *
          * `payment_methods` — one row per instance of a gateway driver: `config` is the driver's settings, `sort` the
-         * checkout order, `min_amount` and `max_amount` the amounts it is offered for (null: no bound). The wallet is a
-         * built-in row of every shop.
+         * checkout order, `min_amount` and `max_amount` the amounts it is offered for (null: no bound), `min_account_days`
+         * how old a customer's account must be to be offered it (null or 0: any). The wallet is a built-in row of every shop.
          *
          * `payment_cards` — the cards a card-to-card method shows, one picked at random per payment among the enabled ones
          * whose `daily_cap` (Toman a day on the shop's clock; null: none) leaves room; `bank` is the owner's word for it.
+         *
+         * `payment_method_users` — a customer on a method's allow list (`rule` allow: offered it even while it is switched
+         * off, whatever their account's age) or block list (block: never offered it, its open payments taking no receipt),
+         * once per method; `note` says why, `created_by` who put them there (as Auth\Services\Reviewers names them).
          *
          * `orders` — a purchase (`plan_id` and the chosen `server_id`), a renewal or an extra (`subscription_id`), a
          * wallet top-up, or an agent's traffic (`traffic_bytes`). `status` moves pending → paid → processing → fulfilled
@@ -811,6 +829,7 @@ return [
             $table->json('config');
             $table->decimal('min_amount', 14, 2)->nullable();
             $table->decimal('max_amount', 14, 2)->nullable();
+            $table->unsignedSmallInteger('min_account_days')->nullable();
             $table->boolean('enabled')->default(true);
             $table->integer('sort')->default(0);
             $table->timestamps();
@@ -832,6 +851,22 @@ return [
 
             // A method's cards in their order (its form, the pick).
             $table->index(['payment_method_id', 'sort']);
+        },
+
+        'payment_method_users' => static function (Blueprint $table): void {
+            $table->bigIncrements('id');
+            $table->foreignId('bot_id')->default(1)->constrained('bots')->restrictOnDelete();
+            $table->foreignId('payment_method_id')->constrained('payment_methods')->cascadeOnDelete();
+            $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
+            $table->string('rule', 8);
+            $table->string('note', 255)->nullable();
+            $table->string('created_by', 64)->nullable();
+            $table->timestamps();
+
+            // A customer once per method (its lists) — named short: Laravel's name passes MySQL's 64 after a long prefix —; a
+            // customer's rules in their shop (their page, the checkout).
+            $table->unique(['payment_method_id', 'user_id'], 'payment_method_users_method_user_unique');
+            $table->index(['bot_id', 'user_id']);
         },
 
         /*
@@ -994,6 +1029,17 @@ return [
             $table->timestamp('fulfilled_at')->nullable();
             // When a refund took back what a renewal or an extra gave its service: once.
             $table->timestamp('taken_back_at')->nullable();
+            // The share of it a prorated refund gave back when support deleted its service (Toman): null while none did. A
+            // payment's full refund is refused once it is set, and no prorated refund counts the order again.
+            $table->decimal('refunded_amount', 14, 2)->nullable();
+            // What a purchase or a renewal delivered — its package's traffic and term as they were then, whatever its plan
+            // says since —, which a prorated refund counts what is left of (extra devices: the hours of the period they
+            // were charged for); null for one delivered before they were kept and the 0.11.1 upgrade could not tell, and
+            // for every other order. A renewal that started the traffic count afresh keeps what the count it ended had
+            // used (`used_before_bytes`), which its refund puts back on the service's `prior_used_bytes`.
+            $table->unsignedBigInteger('delivered_bytes')->nullable();
+            $table->unsignedInteger('delivered_hours')->nullable();
+            $table->unsignedBigInteger('used_before_bytes')->nullable();
             $table->timestamps();
 
             // A customer's orders by status, counted from the index with the shop's `bot_id` filter (the users screen,
@@ -1333,6 +1379,77 @@ return [
         },
 
         /*
+         * «آموزش» (Tutorials): how to connect, each shop its own, under the bot's «📚 آموزش», in the mini app and on the
+         * website. `tutorial_platforms` — a device («🤖 اندروید»), its name unique in the shop: its `kind` (android, ios,
+         * windows, macos, linux, tv or other — the mini app shows the customer's own first) and a `note` above its guides.
+         *
+         * `tutorial_guides` — a platform's guides, usually one VPN app each, its title unique on its platform: the steps
+         * (`body`), install `links` (a list of label and address), the address that hands the app a subscription link
+         * (`import_url`, the mini app's «اتصال سریع») and whether it is ⭐ `featured`.
+         *
+         * `tutorial_media` — a guide's pictures, videos, GIFs, files and links (`kind`): a file in storage/uploads/tutorials
+         * (`path`, the shop's own sub-folder; never in a backup), a Telegram file id of the bot `telegram_bot` names (a
+         * file id is one bot's), or both; a link's `url` and button `label`.
+         *
+         * Every shop starts with the default devices and guides (Tutorials\Support\Defaults): the main shop's below.
+         */
+        'tutorial_platforms' => static function (Blueprint $table): void {
+            $table->bigIncrements('id');
+            $table->foreignId('bot_id')->default(1)->constrained('bots')->restrictOnDelete();
+            $table->string('name', 64);
+            // The premium emoji the bot draws for the name's leading emoji (Telegram\Texts\PremiumText); null for none.
+            $table->string('emoji_id', 20)->nullable();
+            $table->string('kind', 16)->default('other');
+            $table->text('note')->nullable();
+            $table->boolean('is_active')->default(true);
+            $table->integer('sort')->default(0);
+            $table->timestamps();
+
+            $table->unique(['bot_id', 'name']);
+            $table->index(['bot_id', 'is_active', 'sort']);
+        },
+
+        'tutorial_guides' => static function (Blueprint $table): void {
+            $table->bigIncrements('id');
+            $table->foreignId('bot_id')->default(1)->constrained('bots')->restrictOnDelete();
+            $table->foreignId('platform_id')->constrained('tutorial_platforms')->cascadeOnDelete();
+            $table->string('title', 64);
+            $table->string('emoji_id', 20)->nullable();
+            $table->text('body')->nullable();
+            $table->json('links')->nullable();
+            $table->string('import_url', 512)->nullable();
+            $table->boolean('featured')->default(false);
+            $table->boolean('is_active')->default(true);
+            $table->integer('sort')->default(0);
+            $table->timestamps();
+
+            $table->unique(['platform_id', 'title']);
+            // A shop's platform's guides in order (named: the default name would pass MySQL's 64 characters after the
+            // longest prefix).
+            $table->index(['bot_id', 'platform_id', 'is_active', 'sort'], 'tutorial_guides_list_index');
+        },
+
+        'tutorial_media' => static function (Blueprint $table): void {
+            $table->bigIncrements('id');
+            $table->foreignId('bot_id')->default(1)->constrained('bots')->restrictOnDelete();
+            $table->foreignId('guide_id')->constrained('tutorial_guides')->cascadeOnDelete();
+            $table->string('kind', 16);
+            $table->string('path', 255)->nullable();
+            $table->string('file_name', 128)->nullable();
+            $table->string('mime', 96)->nullable();
+            $table->unsignedBigInteger('size')->nullable();
+            $table->string('telegram_file_id', 255)->nullable();
+            $table->string('telegram_bot', 32)->nullable();
+            $table->string('url', 512)->nullable();
+            $table->string('label', 64)->nullable();
+            $table->text('caption')->nullable();
+            $table->integer('sort')->default(0);
+            $table->timestamps();
+
+            $table->index(['bot_id', 'guide_id', 'sort']);
+        },
+
+        /*
          * Each bot's own Telegram state.
          *
          * `telegram_updates` — every update a bot took, recorded before it is served so one Telegram sends again is served
@@ -1614,5 +1731,8 @@ return [
             ['driver' => WalletGateway::key(), 'label' => WalletGateway::label(), 'config' => '[]', 'enabled' => true, 'sort' => 1, 'created_at' => now(), 'updated_at' => now()],
             ['driver' => OutsideGateway::key(), 'label' => OutsideGateway::label(), 'config' => '[]', 'enabled' => true, 'sort' => 2, 'created_at' => now(), 'updated_at' => now()],
         ],
+        // The default «آموزش»: its devices, then their guides (an agent's shop gets its own as it opens).
+        'tutorial_platforms' => static fn(): array => Defaults::platformRows(now()),
+        'tutorial_guides' => static fn(): array => Defaults::guideRows(now()),
     ],
 ];

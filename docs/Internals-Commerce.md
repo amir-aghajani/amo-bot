@@ -152,8 +152,9 @@ ones (each may hold a receipt picture on the host).
 
 Statuses (`OrderStatus`): pending → paid → processing → fulfilled | failed, or cancelled unpaid, or refunded. The
 reading lists live on `Order`: `SOLD` (a sale), `KEPT` (paid and not given back — a sale or a failed delivery), and the
-scopes `bought()`, `spending()` (what loyalty and the draw count), `payable()`, `expirable()`, `stale()`, `stuck()`
-(support's queue).
+scopes `bought()`, `spending()` (what loyalty and the draw count — each order at `keptAmount()`, its amount less
+`refunded_amount`, as the daily report sums it too), `payable()`, `expirable()`, `stale()`, `stuck()` (support's
+queue).
 
 **Every move is a compare-and-swap** (`Core\Database\Transitions`): one payment pays an order; only the process that
 claims it (paid → processing) delivers it, so support's approval racing the auto-approve timer, or two retries, never
@@ -175,10 +176,26 @@ support:
   the order to the process that has it, and an agent's traffic it drew stays drawn — it is that delivery's
   (`OrderService::withTraffic()`; `TrafficPool::draw()` never draws twice for one order).
 
-Unpaid orders expire after the owner's hours (`ScheduleSettings::orderHours()`, «زمان‌بندی کارها»; the default of
-`ScheduleSettings::ORDER_HOURS`) (`Order::expirable()`), never while their money may be with
-support (`Payment::isWithSupport()`): a receipt in review, or a card transfer taken in support's private chat — shown no
-card, it stays support's to approve or cancel, whatever the setting says since.
+Unpaid orders expire after the owner's minutes untouched (`ScheduleSettings::orderMinutes()`, «زمان‌بندی کارها»; the
+default of `ScheduleSettings::ORDER_MINUTES`, and hours kept before 0.11.1 read as hours × 60 until the schedule is
+saved: `value()`), at `ExpireOrdersTask`'s next run, never while one of their payments may still settle. That is one
+rule, `Payment::keepsOrder($lateHours, $reviewHours)`, with its SQL twin `Payment::whereKeepsOrder()` (a test holds the
+two to the same cases), asked by `Order::expirable()` (the task's list), `PaymentService::expire()` (again, under the
+locks) and `PayDeadline` (no deadline then): its money may be with support (`Payment::isWithSupport()`: a receipt in
+review; a card transfer taken in support's private chat — shown no card, it stays support's to approve or cancel,
+whatever the setting says since; an online payment held and still waiting; a card payment a bank deposit was held for,
+its customer blocked: `Payment::DEPOSIT_HELD`, written by `Deposits::held()`); or, pending or failed, its gateway holds
+money of it not settled yet (`OnlinePayments::hasMoneyIn()`), or the shop still asks its gateway about its page
+(`OnlinePaymentsTask`) — open, or closed within `ScheduleSettings::lateHours()` («پرسیدن پس از بسته شدن صفحه»), or
+still pending: the task closes each at its first ask after the late hours, so one still pending has that last ask due —
+kept no longer than `reviewHours()` after its page closed. A renewal or an extra of a service that changed hands is
+asked with no late hours (`Order::serviceChangedHands()`; `ExpireOrdersTask` lists them with `Order::expirable(0, 0)`):
+only its open page keeps it, and money after that goes to the wallet. Rikhtam moves a
+crypto payment's `link_expires_at` later when the coin's address outlives the page (`RikhtamGateway::waiting()`), so the
+rule covers its own late window. `PaymentService::expire()` leaves a refused receipt's upload in place;
+`ExpireOrdersTask::pruneReceipts()` discards those of orders dropped unpaid once `Deposit::KEEP_DAYS` old. A reminder
+(`PaymentActions::remind()`) touches the payment and its order, so the idle time counts from it, and carries
+`PayDeadline::soon()`.
 
 A delivery that a panel or a rule refuses fails the order with two notes: `notes`, safe for anyone reading the shop (an
 agent, the website's admins), and `diagnosis`, the owner's detail of the panel (its address, its answer).
@@ -266,6 +283,32 @@ wallet only a price within its bounds, and `AutoRenewal::renews()` asks the same
 switch, and `ServiceReminders` reminds it of its end. `PaymentService::payBySupport()` asks no bounds: an order support
 makes by hand is deliberate.
 
+Who may use a method is `MethodAccess` alone (`payment_methods.min_account_days`, and `payment_method_users`: one
+`MethodRule` row, `allow` or `block`, per method and customer, written by `PaymentMethodRules`): `state()` reads a
+customer's rule beside the methods in the same query (`withRules()`) — blocked never, allowed whatever the switch and
+the account's age (`users.created_at`, an import's join date), else on and old enough; the wallet and the outside row
+are `builtin()`, their switch alone. `PaymentMethods::forOrder()` and `payable()` keep only what `state()` offers,
+`allow()` refuses the rest in the customer's words before the bounds (`MethodAccess::refusal()`), and
+`PaymentService::createForOrder()` asks again (a free order the wallet settles excepted), so every way in holds to it —
+the bot's and the website's checkouts, the top-up, the agency's traffic, all through `Checkout::pay()`; the bot's
+`CheckoutScreen::method()` says a block apart (`blocks()`: the popup). A free order skips the rules in the listing and
+the lookup too (`forOrder()`/`payable()` with an amount of 0, `CheckoutScreen::method(free:)`), as `refusal()` does:
+the wallet settles it. A block also stops what approves by itself: `allowReceipt()` and `submit()` throw
+`ReceiptBlockedException` (422 on `status`); a block set marks the customer's receipts in review for the method «by
+hand only» (`ReceiptsInReview::byHandFor()`, `Payment::BY_HAND`, left out by `Payment::whereSelfApproving()`), for
+good; `AutoApproveReceiptsTask` leaves blocked ones out (`whereBlocked(not: true)`) and asks again under each
+receipt's lock just before it approves (`ReceiptsInReview::stillSelfApproving()`, marking one blocked meanwhile); and
+`Deposits::held()` keeps a deposit unmatched, marking the payment `DEPOSIT_HELD` so its order waits for support. A
+deposit attached by hand still approves. `Deposits::sharing()` counts as sharing the deposit's sum any other card
+payment of it still open, or decided within `LISTENS_BACK_HOURS` and named by no deposit — marked `shared_sum` or not.
+Whose rules an actor sets is `PaymentMethodRules::mayRule()` (UserActions' rule for changing an account: never their
+own, from the website no admin's or agent's, from the report group no agent's, an account linked as the owner the
+owner alone); a change carrying what its screen showed (`rule` of a removal, `expected_rule` of the rest) changes
+nothing once that no longer holds (`RuleChangedException`, 422 on that field); `set()` keeps the note and `created_by`
+of an unchanged rule sent with no `note`. An import's customer joins on the other bot's day — a known customer's
+`created_at` moved back to it when earlier (`CustomerWriter::earlier()`); one with no day joins today, counted in the
+report (`ProblemReason::NoJoinDate`).
+
 A card method's cards are rows of their own (`Models\PaymentCard`, `payment_cards`), kept by the method's form as one
 list (`cards`: `PaymentCards::read()` checks it whole, `keep()` saves it in the method's transaction); the driver's
 form has only the note and the review window. `PaymentService::openPayment()` reuses the order's open payment of the
@@ -319,6 +362,37 @@ moves the orders with the services). A refusal, or a panel that fails, leaves th
 `PaymentActions::refund()` asks it before `PaymentService::refund()`, and hands that the order's state it judged by
 (`$seen`) — an order delivered in between is refused under the order's lock, to be refunded again (and taken back).
 
+A prorated refund is the services screen's delete giving part back (`SubscriptionActions::delete()`, `$giveBack` with
+`$paidSeen`): `Subscriptions\Services\RefundQuotes` works out what was paid for the current period from the service's
+standing orders — its term from the last `reset_term`, its traffic count from the last `reset_traffic`, the current
+customer's since it last changed hands (`subscriptions.owner_since`) and since an order last brought it back after it ended
+(`counted_from`, `counted_used_bytes`), not gifts, less the cashback each kept — and what
+each is worth: the time the term has run and the traffic the count used are walked (`walk()`) over every paid order of
+the period, counted or not (`known()`: a previous owner's too), in the order the service uses them (`running()`: as
+delivered, but a renewal queued behind the period in use, `ip_limit_queued`, after the extras delivered while it waited
+— their days go in ahead of it — until its queue began), and over what came free (days added on the panel by hand, a
+gift order, the whole less every paid part) last; a purchase's or renewal's traffic as delivered
+(`orders.delivered_bytes`), the count's whole its quota plus what it used before the panel's counters started afresh
+(`prior_used_bytes`); extra devices by what is left of their own period. Each order's share by
+`RefundSettings::basis()`, added up, less `feePercent()`, rounded down once; `RefundReason` says why it is nothing — an
+ended service (`Subscription::hasEnded()`) gives nothing, and a refund is refused; a count that holds less than its
+orders delivered, or — one of them read off its plan as it is now (`offPlan()`) — more, takes none of their traffic as
+left (`UnknownUsage`). The quote's `orders[]` carry each counted order's share left (`left`, a fraction) and its worth
+before the fee (`worth`, `RefundQuote::lines()`). The 0.11.1 upgrade fills `delivered_bytes`, `delivered_hours`,
+`prior_used_bytes` (where 0), `owner_since` and `counted_from` in where still unknown, on every run of it — a restore
+of an older backup runs it too ([Services](Services.md#money-back-with-a-delete) says what it cannot know). The delete
+takes `refund_fingerprint` (the quote's `fingerprint`: the orders counted, what each counts, `paid`, the rule and the
+fee — not the usage): one missing is refused (`QUOTE_UNSEEN`), one that differs before the panel (`QUOTE_STALE`) and
+again under the row lock with the orders locked (`held()`, the `kept` hook: `QUOTE_CHANGED`, the service kept); the
+`removed` hook, the transaction that removes the row, runs `RefundQuotes::give()`: the wallet line with the actor's
+reviewer, each counted order's share (`orders.refunded_amount`, `RefundQuote::shares()`: split by what each is worth
+now, adding up to the amount exactly), the service's other standing orders (`RefundQuote::$others`, collected under
+the lock) closed at `0.00`, and, in an agent's shop, the traffic left of each counted order back to the pool
+(`TrafficPool::giveBackLeft()`) — unless the client stays on its panel (`$leftOnPanel`). The delete's log line names
+the amount and the reviewer, and the customer's notice puts the amount after the message when the shop's wording has
+no `%note%`. An order with `refunded_amount` is never counted again, and `PaymentActions::refund()` refuses it
+(`PRORATED`, or `CLOSED_WITH_SERVICE` at 0).
+
 `PaymentActions` and `OrderActions` are support's decisions, wherever they are made (both panels, the website's admin
 API, the report group's buttons, the timer). Each checks its rule (`allowed()`), who decides (an `Auth\Actor`: nobody
 approves or refunds their own payment; the website's admins approve only a receipt in review), and tells the customer
@@ -334,8 +408,13 @@ default of `ScheduleSettings::REVIEW_HOURS`, 48), or closes it after saying mone
 come in on it — the last at once —, each with its note (`PaymentService::HELD_NOTES`). A held one is asked about no
 more — only `cancel()` is allowed —, and while it still waits (pending, or failed with its page) its order neither
 expires (`PaymentService::expire()` keeps it) nor is paid another way (`Checkout::pay()` throws
-`PaymentHeldException`); cancelled, it holds nothing. The payments screen lists the held ones under a tab of their own
-(`PaymentDirectory::HELD`, `Payment::whereHeld()`), and the dashboard counts them among the admin's queues.
+`PaymentHeldException`); cancelled, it holds nothing. A held answer may come on a payment already cancelled with its
+order — dropped unpaid, or paid another way, nobody's word on it (`OnlinePayments::awaitsDecision()`: held, cancelled,
+with its page, no reviewer): its customer is told unprompted (`CustomerNotifier::paymentHeld()`, `BotText::PaymentHeld`,
+`NoticeType::PaymentHeld`), and `cancel()` on it is support's word that they settled it (`PaymentService::cancel()`:
+their name and note on it, nothing else moved). The payments screen lists the held ones still undecided under a tab of
+their own (`PaymentDirectory::HELD`, `Payment::whereHeld()`, the closed ones too), and the dashboard counts them among
+the admin's queues.
 
 `ReceiptDismissals` rejects receipts in bulk by looping `PaymentActions::reject()`, then deletes each upload
 (`Receipts::discard()`) and reports one line a request (`ShopReports::receiptsDismissed()`). With `all` (the panel's

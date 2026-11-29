@@ -108,9 +108,9 @@ function Renewal({ service }: { service: StoreSubscription }) {
   const code = useDiscountCheck(check)
   const amount = renewal === undefined ? undefined : (code.applied?.quote.amount ?? renewal.price)
   const free = amount !== undefined && Number(amount) === 0
-  // A free renewal names a way to pay, whatever its bounds (no card transfer while another is): the shop settles it with
-  // nothing taken.
-  const payment = usePaymentChoice('renewal', free ? null : amount)
+  // A free renewal names a way to pay, asked at 0 — whatever its bounds and the customer's rules on it (no card transfer
+  // while another is) —: the shop settles it with nothing taken.
+  const payment = usePaymentChoice('renewal', amount)
   const way = free ? payment.free : payment.method
   const ordering = useOrdering(
     (body: StoreRenewalRequest, key) => store.post(`/subscriptions/${id}/renewal`, body, { idempotencyKey: key }),

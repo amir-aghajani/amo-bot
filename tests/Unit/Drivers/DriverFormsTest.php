@@ -44,8 +44,11 @@ final class DriverFormsTest extends TestCase
         'ServerTestRequest' => ['entry' => 'panel.drivers', 'names' => 'driver', 'beside' => ['id', ...self::SERVER], 'none' => []],
     ];
 
-    /** What a payment method's form has beside its driver's: the label the customer picks it by, its switch and its bounds. */
-    private const METHOD = ['label', 'enabled', 'min_amount', 'max_amount'];
+    /**
+     * What a payment method's form has beside its driver's: the label the customer picks it by, its switch, its bounds and
+     * the account age it asks (the wallet's asks none).
+     */
+    private const METHOD = ['label', 'enabled', 'min_amount', 'max_amount', 'min_account_days'];
 
     /** What a card method's form (GatewayKind::Manual) has beside those, and cannot leave out: its cards (PaymentCards). */
     private const CARDS = ['cards'];

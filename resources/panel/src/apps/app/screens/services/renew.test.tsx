@@ -134,7 +134,8 @@ describe('a renewal', () => {
 
     await until(() => expect(server().sent('POST', `${SERVICE}/renewal`)).toHaveLength(1))
     expect(server().sent('POST', `${SERVICE}/renewal`)[0]?.body).toEqual({ method_id: WALLET.id, method: 'extend', expected_amount: '0.00' })
-    expect(server().sent('GET', `${API}/payment-methods`).at(-1)?.query.toString()).toBe('for=renewal')
+    // Asked at 0: the shop lists every way switched on, whatever the customer's rules on it (the wallet settles it).
+    expect(server().sent('GET', `${API}/payment-methods`).at(-1)?.query.toString()).toBe('for=renewal&amount=0')
   })
 
   it('keeps the attempt’s key across a server failure, and takes a new one after the price changed', async () => {

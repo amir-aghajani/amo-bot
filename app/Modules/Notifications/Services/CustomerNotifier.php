@@ -16,6 +16,7 @@ use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Models\Payment;
+use App\Modules\Payments\Services\PayDeadline;
 use App\Modules\Referrals\Models\ReferralCommission;
 use App\Modules\Rewards\Models\Cashback;
 use App\Modules\Subscriptions\Models\Subscription;
@@ -136,6 +137,22 @@ final class CustomerNotifier
         ])));
     }
 
+    /**
+     * An online payment reached the shop after its order had closed, its gateway's answer held for support (Payments\
+     * Services\OnlinePayments): not to pay again, support is checking it — with the way to support's chat when there is one.
+     */
+    public function paymentHeld(Payment $payment): void
+    {
+        $this->tell($payment, NoticeType::PaymentHeld, function () use ($payment): array {
+            $chat = $this->buttons->supportChat();
+
+            return $this->message(
+                $this->texts->render(BotText::PaymentHeld, ['order' => $payment->order_id]),
+                $chat === [] ? [] : ['reply_markup' => InlineKeyboard::make()->row(...$chat)->build()],
+            );
+        });
+    }
+
     /** Support refused the receipt, with the reason (the payment's note); the order stays open. */
     public function paymentRejected(Payment $payment): void
     {
@@ -195,11 +212,12 @@ final class CustomerNotifier
      * Support nudges a customer whose payment never completed: one still waiting for its receipt gets "send receipt" and
      * "pay again" — one shown no card, taken in support's private chat (Payment::TO_SUPPORT), the way there instead of
      * "send receipt", as the payment's own message said, whatever the shop does now —, a rejected one only "pay again".
-     * Returns the delivery, which the panel reports.
+     * Under it, until when the order may be paid (`$until`, Payments\Services\PayDeadline::soon()), as the card invoice
+     * says it. Returns the delivery, which the panel reports.
      */
-    public function paymentReminder(Payment $payment): Delivery
+    public function paymentReminder(Payment $payment, ?\DateTimeInterface $until = null): Delivery
     {
-        return $this->tell($payment, NoticeType::PaymentReminder, function () use ($payment): array {
+        return $this->tell($payment, NoticeType::PaymentReminder, function () use ($payment, $until): array {
             $values = ['order' => $payment->order_id, 'amount' => Money::format($payment->amount)];
             $keyboard = InlineKeyboard::make();
             $text = BotText::PaymentReminderRejected;
@@ -214,8 +232,9 @@ final class CustomerNotifier
                 }
             }
             $keyboard->row(InlineKeyboard::callback($this->texts->get(BotText::PayAgain), PurchaseHandler::reopenCallback($payment->order_id)));
+            $deadline = $until === null ? '' : $this->texts->part(BotText::OrderDeadline, ['until' => PayDeadline::words($until)]);
 
-            return $this->message($this->texts->render($text, $values), ['reply_markup' => $keyboard->build()]);
+            return $this->message(BotTexts::paragraphs($this->texts->render($text, $values), $deadline), ['reply_markup' => $keyboard->build()]);
         });
     }
 
@@ -232,12 +251,26 @@ final class CustomerNotifier
     }
 
     /**
-     * Support deleted the service, with their note if they left one. The row is gone, so the notice is about their
-     * account, with nothing for their website to open.
+     * Support deleted the service, with their note if they left one, and — `$refund`, what went back to the wallet with
+     * it (Subscriptions\Services\RefundQuotes) — that amount after it, in the same slot; a wording the shop wrote without
+     * that slot (%note%) has it after the message, never lost. The row is gone, so the notice is about their account,
+     * with nothing for their website to open.
+     *
+     * @param numeric-string|null $refund
      */
-    public function serviceDeleted(Subscription $subscription, ?string $note): void
+    public function serviceDeleted(Subscription $subscription, ?string $note, ?string $refund = null): void
     {
-        $this->tell($subscription->user, NoticeType::ServiceDeleted, fn(): array => $this->serviceChanged($subscription, BotText::ServiceDeletedBySupport, ['note' => $this->adminNote($note)]));
+        $this->tell($subscription->user, NoticeType::ServiceDeleted, function () use ($subscription, $note, $refund): array {
+            $back = $refund !== null && Money::isPositive($refund) ? (string) $this->texts->part(BotText::ServiceDeletedRefund, ['amount' => Money::format($refund)]) : '';
+            $values = ['client' => $subscription->shownAs()];
+            $text = $this->texts->render(BotText::ServiceDeletedBySupport, $values + ['note' => Html::of($this->adminNote($note) . $back)]);
+            // The same without the amount: a wording with no %note% leaves both alike.
+            if ($back !== '' && $text === $this->texts->render(BotText::ServiceDeletedBySupport, $values + ['note' => Html::of((string) $this->adminNote($note))])) {
+                $text = BotTexts::paragraphs($text, $back);
+            }
+
+            return $this->message($text);
+        });
     }
 
     /** The service moved to another server: the new link, sent like a delivery (the QR card or the text). */

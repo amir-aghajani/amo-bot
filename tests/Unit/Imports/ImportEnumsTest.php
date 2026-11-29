@@ -7,6 +7,7 @@ namespace Tests\Unit\Imports;
 use App\Modules\Imports\Enums\ImportPhase;
 use App\Modules\Imports\Enums\ImportStage;
 use App\Modules\Imports\Enums\ProblemReason;
+use App\Modules\Telegram\Admin\Sections\Panel\Imports\Words;
 use PHPUnit\Framework\TestCase;
 use Tests\HttpTestCase;
 
@@ -23,5 +24,13 @@ final class ImportEnumsTest extends TestCase
 
             self::assertSame(array_map(static fn(\BackedEnum $case): string => (string) $case->value, $cases), $described, $schema);
         }
+    }
+
+    /** The bot's report lists rows for every reason but those only counted: its list of them is the code's. */
+    public function testTheBotsCountedReasonsAreTheCodes(): void
+    {
+        $counted = array_values(array_map(static fn(ProblemReason $reason): string => $reason->value, array_filter(ProblemReason::cases(), static fn(ProblemReason $reason): bool => $reason->counted())));
+
+        self::assertSame($counted, Words::COUNTED);
     }
 }

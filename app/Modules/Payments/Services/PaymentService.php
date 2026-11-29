@@ -13,9 +13,11 @@ use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Exceptions\OrderNotPayableException;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
+use App\Modules\Orders\Tasks\ExpireOrdersTask;
 use App\Modules\Payments\Contracts\GatewayDriver;
 use App\Modules\Payments\Contracts\GatewayInterface;
 use App\Modules\Payments\Contracts\OnlineGateway;
+use App\Modules\Payments\DTO\CardSum;
 use App\Modules\Payments\DTO\PaymentInitiation;
 use App\Modules\Payments\DTO\PaymentResult;
 use App\Modules\Payments\Enums\CancelOutcome;
@@ -25,6 +27,7 @@ use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Exceptions\MethodUnavailableException;
 use App\Modules\Payments\Exceptions\PaymentSettledException;
+use App\Modules\Payments\Exceptions\ReceiptBlockedException;
 use App\Modules\Payments\Exceptions\RefundRefusedException;
 use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Models\Payment;
@@ -32,6 +35,7 @@ use App\Modules\Payments\Models\PaymentCard;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Referrals\Services\ReferralService;
 use App\Modules\Rewards\Services\Cashback;
+use App\Modules\Settings\Services\ScheduleSettings;
 use App\Modules\Telegram\Reports\ShopReports;
 use App\Modules\Users\Exceptions\InsufficientBalanceException;
 use App\Modules\Users\Services\CustomerPictures;
@@ -94,6 +98,12 @@ final class PaymentService
     /** The longest refund note: it is written into the refund's wallet line, so a ledger line's limit. */
     public const REFUND_NOTE_MAX = Ledger::NOTE_MAX;
 
+    /**
+     * A receipt sent after its order was dropped unpaid (expiredUnpaid()), in the website's words — the bot's are the
+     * owner's («رسید پس از پایان مهلت پرداخت»).
+     */
+    public const RECEIPT_ORDER_EXPIRED = 'مهلت پرداخت این فاکتور تمام شده بود؛ اگر واریز کرده‌اید، رسید را در «پشتیبانی» بفرستید تا بررسی شود.';
+
     public function __construct(
         private readonly GatewayRegistry $gateways,
         private readonly PaymentCards $cards,
@@ -102,9 +112,11 @@ final class PaymentService
         private readonly TrafficPool $pool,
         private readonly ReferralService $referrals,
         private readonly ShopReports $reports,
-        private readonly Receipts $receipts,
         private readonly Cashback $cashback,
         private readonly OnlineInvoices $invoices,
+        private readonly MethodAccess $access,
+        private readonly ReceiptsInReview $inReview,
+        private readonly ScheduleSettings $schedule,
         private readonly ConnectionInterface $db,
         private readonly LoggerInterface $logger,
     ) {}
@@ -117,21 +129,30 @@ final class PaymentService
      * none while the shop takes card payments in support's private chat (openPayment()). An online gateway's payment is
      * opened on the gateway and waits for its word (payOnline()); one it would not open fails, the order left open.
      *
+     * Only with a method the order's customer may use (MethodAccess: switched on and their account old enough, or on its
+     * allow list — never on its block list) — but for a free order the wallet row settles, switched on or not.
+     *
      * @return array{payment: Payment, initiation: PaymentInitiation}
      * @throws OrderNotPayableException the order is not open any more, or is for a service handed to another customer
      *                                  since (Order::serviceChangedHands()); nothing was written
-     * @throws MethodUnavailableException 422 on `method_id`: the amount is outside the method's bounds, or no card of it
-     *                                    has room for it today; nothing was written
+     * @throws MethodUnavailableException 422 on `method_id`: the customer may not use the method (its block list, it off
+     *                                    or asking an older account), the amount is outside its bounds, or no card of
+     *                                    it has room for it today; nothing was written
      */
     public function createForOrder(Order $order, PaymentMethod $method): array
     {
         if ($order->serviceChangedHands()) {
             throw new OrderNotPayableException($order);
         }
+        if (!PaymentMethods::pays($method, $order->type)) {
+            throw new \InvalidArgumentException("Payment method #{$method->id} cannot pay order #{$order->id}.");
+        }
         // A free order is settled by the wallet row even when it is switched off: it takes nothing.
         $free = $method->isWallet() && !Money::isPositive($order->amount);
-        if ((!$method->enabled && !$free) || !PaymentMethods::pays($method, $order->type)) {
-            throw new \InvalidArgumentException("Payment method #{$method->id} cannot pay order #{$order->id}.");
+        // A built-in method asks nothing of the customer (its switch alone): their row is not read for it.
+        $refused = $free ? null : $this->access->refusal($method, MethodAccess::builtin($method) ? null : $order->user);
+        if ($refused !== null) {
+            throw $refused;
         }
         if (!PaymentMethods::within($method, $order->amount)) {
             throw MethodUnavailableException::outOfBounds($method);
@@ -254,7 +275,11 @@ final class PaymentService
     /**
      * Accepts a card payment — its receipt, or money support saw some other way — by `$reviewer`, or by the review window
      * (null reviewer). With `$receiptOnly` it moves only from awaiting review, so a receipt rejected or cancelled at the
-     * same moment is not approved after all. True when this call settled it; false when it was decided otherwise first.
+     * same moment is not approved after all. The review window's approval asks again, under a lock on the payment inside
+     * this transaction, that nothing made it support's meanwhile (ReceiptsInReview::stillSelfApproving(), the one guard:
+     * one blocked since is marked «by hand only» there) — support's own, a bank SMS's and Rikhtam's never do: a person or
+     * the bank saw the money. True when this call settled it; false when it was decided otherwise first, or left for
+     * support.
      *
      * @throws OrderNotPayableException the order was paid another way or cancelled in the same moment; nothing was written
      */
@@ -266,7 +291,14 @@ final class PaymentService
         }
 
         try {
-            $result = $this->db->transaction(fn(): PaymentResult => $this->settle($payment, $this->gateways->forPayment($payment), $reviewer, $from), Ledger::ATTEMPTS);
+            $result = $this->db->transaction(fn(): ?PaymentResult => $reviewer === null && !$this->inReview->stillSelfApproving($payment)
+                ? null
+                : $this->settle($payment, $this->gateways->forPayment($payment), $reviewer, $from), Ledger::ATTEMPTS);
+            if ($result === null) {
+                $this->logger->info('Payment {id} left for support: its customer was blocked on its method, or it was made support\'s, as the review window approved it', ['id' => $payment->id]);
+
+                return false;
+            }
         } catch (PaymentSettledException) {
             $this->logger->info('Payment {id} was decided by another process while being approved', ['id' => $payment->id]);
 
@@ -296,8 +328,35 @@ final class PaymentService
     }
 
     /**
+     * Refuse a receipt for `$payment` while its customer is on its method's block list (MethodAccess) — fake receipts are
+     * the usual reason: they are sent to support. Asked before the receipt is looked at (the bot, the website), and again
+     * as it is taken (submit()).
+     *
+     * @throws ReceiptBlockedException 422 on `status`
+     */
+    public function allowReceipt(Payment $payment): void
+    {
+        if ($this->access->blocksPayment($payment)) {
+            throw new ReceiptBlockedException($payment);
+        }
+    }
+
+    /**
+     * Whether the payment's order was dropped unpaid in time (ExpireOrdersTask: the shop's «مهلت سفارش پرداخت‌نشده», or a
+     * discount code's hold): a receipt sent for it now is a late one, which support checks by hand (RECEIPT_ORDER_EXPIRED).
+     */
+    public static function expiredUnpaid(Payment $payment): bool
+    {
+        $order = $payment->order;
+
+        return $order->status === OrderStatus::Cancelled && in_array($order->notes, [OrderService::NOTE_EXPIRED, ExpireOrdersTask::NOTE_CODE_HOLD], true);
+    }
+
+    /**
      * Takes a receipt sent in the bot: its Telegram file id, file name, caption, and the message every verdict replies to.
      * True when this call took it (submit()).
+     *
+     * @throws ReceiptBlockedException 422 on `status`: its customer is on its method's block list; nothing taken
      */
     public function submitReceipt(Payment $payment, string $fileId, ?string $note, ?string $name, ?int $messageId): bool
     {
@@ -307,6 +366,8 @@ final class PaymentService
     /**
      * Takes a receipt uploaded from the website (`$path`: Receipts::keep()'s name). True when this call took it; otherwise
      * the caller discards the picture.
+     *
+     * @throws ReceiptBlockedException 422 on `status`: its customer is on its method's block list; nothing taken
      */
     public function submitUpload(Payment $payment, string $path, ?string $note, ?string $name): bool
     {
@@ -333,9 +394,16 @@ final class PaymentService
      * The payments screen's cancel: drops an unpaid payment and, with it, its open order and the order's other open
      * payments — unless another payment of the order may be the money, a receipt in review or a card transfer taken in
      * support's private chat (Payment::isWithSupport()): then this payment goes alone and the rest is left for support.
+     * An online payment held after its order closed, nobody's word on it yet (OnlinePayments::awaitsDecision()), is
+     * support's word that they settled it with the customer: their name and note go on it, off the held queue — nothing
+     * else moves.
      */
     public function cancel(Payment $payment, string $reviewer, ?string $note): CancelOutcome
     {
+        if ($payment->status === PaymentStatus::Cancelled && OnlinePayments::awaitsDecision($payment)) {
+            return $this->settledHeld($payment, $reviewer, $note) ? CancelOutcome::Alone : CancelOutcome::Lost;
+        }
+
         return $this->dropping($payment, $reviewer, $note, sparingReceipts: true);
     }
 
@@ -350,28 +418,27 @@ final class PaymentService
 
     /**
      * Cancels, quietly, an order the customer walked away from — it and its payments untouched since `$idleSince` — with
-     * its unpaid payments (ExpireOrdersTask; a service's previous owner at once, ServiceTransfers); never while money of it
-     * may be with support (Payment::isWithSupport(): a receipt in review, a card transfer taken in support's private chat,
-     * an online payment held for support and still waiting), nor while an online gateway's page of it still takes money
-     * (Payment::hasOpenPage()) or holds money, not settled yet, on one still pending or failed with its page (a late
-     * receipt: OnlinePayments::hasMoneyIn()): settled, it pays this order; still unsettled past the shop's review hours, it
-     * is held for support (OnlinePaymentsTask).
+     * its unpaid payments (ExpireOrdersTask; a service's previous owner at once, ServiceTransfers); never while one of its
+     * payments may still settle (Payment::keepsOrder(): its money with support, money in at its gateway, an online page
+     * the shop still asks its gateway about — open, closed within the owner's late hours, or still pending with its last
+     * ask due): settled, it pays this order. An order for a service that changed hands can never be paid (Order::
+     * serviceChangedHands()): only its open page keeps it, as before — money that comes once the page closed goes to the
+     * wallet (settleOnline()) rather than to an order that cannot be delivered.
      * Under locks on the order and its payments, so a receipt arriving at the same moment either comes first or finds it
-     * cancelled. Uploaded receipts of those payments are deleted after the commit. `$note` says why (an expired code hold,
-     * unpaid in time, the service handed on). True when this call cancelled it.
+     * cancelled. A refused receipt's uploaded picture stays — what support refused, and maybe why they blocked its
+     * customer — until ExpireOrdersTask prunes it. `$note` says why (an expired code hold, unpaid in time, the service
+     * handed on). True when this call cancelled it.
      */
     public function expire(Order $order, \DateTimeInterface $idleSince, string $note = OrderService::NOTE_EXPIRED): bool
     {
-        $uploads = [];
-        $expired = $this->db->transaction(function () use ($order, $idleSince, $note, &$uploads): bool {
+        return $this->db->transaction(function () use ($order, $idleSince, $note): bool {
             $row = Order::query()->whereKey($order->id)->lockForUpdate()->first();
             if ($row === null || $row->status !== OrderStatus::Pending || $row->updated_at > $idleSince) {
                 return false;
             }
+            [$late, $review] = $row->serviceChangedHands() ? [0, 0] : [$this->schedule->lateHours(), $this->schedule->reviewHours()];
             $payments = $row->payments()->with('method')->lockForUpdate()->get();
-            $kept = $payments->contains(static fn(Payment $payment): bool => $payment->isWithSupport()
-                || $payment->hasOpenPage()
-                || (in_array($payment->status, [PaymentStatus::Pending, PaymentStatus::Failed], true) && OnlinePayments::hasMoneyIn($payment))
+            $kept = $payments->contains(static fn(Payment $payment): bool => $payment->keepsOrder($late, $review)
                 || ($payment->status->isOpen() && $payment->updated_at > $idleSince));
             if ($kept) {
                 return false;
@@ -379,18 +446,11 @@ final class PaymentService
 
             foreach ($payments as $payment) {
                 // A refused receipt keeps its reason — the word its customer was told —; any other gets why it went.
-                if (Transitions::move($payment, 'status', [PaymentStatus::Pending, PaymentStatus::Failed], PaymentStatus::Cancelled, ['note' => $payment->note ?? $note]) && $payment->receipt_path !== null) {
-                    $uploads[] = $payment->receipt_path;
-                }
+                Transitions::move($payment, 'status', [PaymentStatus::Pending, PaymentStatus::Failed], PaymentStatus::Cancelled, ['note' => $payment->note ?? $note]);
             }
 
             return Transitions::move($order, 'status', [OrderStatus::Pending], OrderStatus::Cancelled, ['notes' => $note]);
         });
-        if ($expired) {
-            $this->receipts->discard(...$uploads);
-        }
-
-        return $expired;
     }
 
     /**
@@ -510,13 +570,31 @@ final class PaymentService
             }
             $card = $this->cards->pick($method, $order->type, $order->amount) ?? throw MethodUnavailableException::noCard($method);
             if ($open !== null) {
-                $open->forceFill(['card_id' => $card->id, 'amount' => $this->cards->amountFor($method, $card, $order->type, $order->amount, keeping: $open)])->save();
+                $sum = $this->cards->amountFor($method, $card, $order->type, $order->amount, keeping: $open);
+                $open->forceFill(['card_id' => $card->id] + self::asking($open, $sum))->save();
 
                 return $open;
             }
 
             return $this->newPayment($order, $method, $card, $this->cards->amountFor($method, $card, $order->type, $order->amount));
         });
+    }
+
+    /**
+     * A card payment's columns for asking `$sum`: its amount, and its invoice marked as sharing that sum (Payment::
+     * sharesSum()) — or the mark taken off, the rest of its invoice kept.
+     *
+     * @return array{amount: string, invoice: array<string, mixed>|null}
+     */
+    private static function asking(?Payment $payment, CardSum $sum): array
+    {
+        $invoice = $payment->invoice ?? [];
+        unset($invoice[Payment::SHARED_SUM]);
+        if ($sum->shared) {
+            $invoice[Payment::SHARED_SUM] = true;
+        }
+
+        return ['amount' => $sum->amount, 'invoice' => $invoice === [] ? null : $invoice];
     }
 
     /**
@@ -599,11 +677,15 @@ final class PaymentService
     /**
      * Takes a receipt (pending → awaiting review) with where its picture is, its cleaned file name and the customer's
      * words. One compare-and-swap: a cancel or another receipt that came first wins. Reported in the same transaction.
+     * Never one of a customer support put on the payment's method's block list (MethodAccess): the payment stays for
+     * support to decide.
      *
      * @param array<string, mixed> $receipt
+     * @throws ReceiptBlockedException 422 on `status`: nothing taken
      */
     private function submit(Payment $payment, array $receipt, ?string $note, ?string $name): bool
     {
+        $this->allowReceipt($payment);
         $note = trim((string) $note);
 
         return $this->db->transaction(function () use ($payment, $receipt, $note, $name): bool {
@@ -647,6 +729,24 @@ final class PaymentService
         });
     }
 
+    /**
+     * Support's word on an online payment held after its order closed (cancel()): their name, and their note — the hold's
+     * own kept when they leave none —, written while nobody's word is on it yet. True when this call wrote it.
+     */
+    private function settledHeld(Payment $payment, string $reviewer, ?string $note): bool
+    {
+        $values = ['reviewer' => $reviewer, 'note' => $note ?? $payment->note, 'updated_at' => $payment->freshTimestamp()];
+        $written = Payment::query()->whereKey($payment->id)
+            ->where('status', PaymentStatus::Cancelled->value)
+            ->whereNull('reviewer')
+            ->whereNotNull('invoice->held')
+            ->toBase()
+            ->update($values) === 1;
+        $payment->refresh();
+
+        return $written;
+    }
+
     /** Drops an open payment with support's note (reported when it had a receipt). True when this call dropped it. */
     private function drop(Payment $payment, string $reviewer, ?string $note): bool
     {
@@ -658,16 +758,15 @@ final class PaymentService
         return $dropped;
     }
 
-    /** A pending payment of the order: shown `$card` (a card transfer's), asking `$amount` — the order's own by default. */
-    private function newPayment(Order $order, PaymentMethod $method, ?PaymentCard $card = null, ?string $amount = null): Payment
+    /** A pending payment of the order: shown `$card` (a card transfer's), asking `$sum` — the order's own amount by default. */
+    private function newPayment(Order $order, PaymentMethod $method, ?PaymentCard $card = null, ?CardSum $sum = null): Payment
     {
         return Payment::query()->create([
             'order_id' => $order->id,
             'payment_method_id' => $method->id,
             'card_id' => $card?->id,
             'status' => PaymentStatus::Pending,
-            'amount' => $amount ?? $order->amount,
-        ]);
+        ] + self::asking(null, $sum ?? new CardSum($order->amount)));
     }
 
     /**

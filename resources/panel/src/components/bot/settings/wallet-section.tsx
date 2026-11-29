@@ -4,17 +4,29 @@ import { Field, FormPart } from '@/components/field'
 import { MoneyField } from '@/components/money-field'
 import { SectionCard } from '@/components/section-card'
 import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api } from '@/lib/api'
-import type { BotSettingsData, BotWalletSettingsRequest } from '@/lib/api-types'
-import { formatMoney, wholeNumberOf, wholesOf } from '@/lib/format'
+import type { BotRefundsSettingsRequest, BotSettingsData, BotWalletSettingsRequest, RefundBasis } from '@/lib/api-types'
+import { formatMoney, formatPercent, wholeNumberOf, wholesOf } from '@/lib/format'
 import { WALLET_SETTINGS } from '@/lib/limits'
+import { REFUND_BASIS } from '@/lib/statuses'
 import { asNumbers, asSet } from '@/lib/use-form'
+
+/** «کیف پول»: the top-ups, then «بازگشت وجه» — two groups, a card each. */
+export function WalletSection({ settings }: { settings: BotSettingsData }) {
+  return (
+    <>
+      <TopUpsCard settings={settings} />
+      <RefundsCard settings={settings} />
+    </>
+  )
+}
 
 /**
  * The top-up amounts: the smallest the bot accepts, the buttons it offers before "any amount" — the presets and those
  * drawn at random within a range —, and the small random sum added to a card-to-card top-up so its receipt is told apart.
  */
-export function WalletSection({ settings }: { settings: BotSettingsData }) {
+function TopUpsCard({ settings }: { settings: BotSettingsData }) {
   const group = useBotSettingsGroup(
     {
       topup_min: String(settings.topup_min),
@@ -109,6 +121,80 @@ export function WalletSection({ settings }: { settings: BotSettingsData }) {
         hint={`0 یعنی خاموش. روشن که باشد، به هر شارژ کیف پول با کارت به کارت مبلغی تصادفی (تا ${WALLET_SETTINGS.UNIQUE_MAX} تومان) اضافه می‌شود تا هر واریز مبلغی متفاوت داشته باشد و رسیدش راحت پیدا شود.`}
         inputClassName="sm:max-w-xs"
       />
+    </SectionCard>
+  )
+}
+
+/** Each rule of what is left of a deleted service, in the order offered, with what it means. */
+const BASES: { basis: RefundBasis; about: string }[] = [
+  { basis: 'both', about: 'از حجم و زمان باقی‌مانده هر کدام کمتر است حساب می‌شود: مشتری‌ای که بیشتر حجمش را مصرف کرده، به اندازه حجم باقی‌مانده‌اش پول پس می‌گیرد.' },
+  { basis: 'time', about: 'فقط روزهای باقی‌مانده حساب می‌شود، هر چقدر هم از حجم مصرف شده باشد.' },
+  { basis: 'traffic', about: 'فقط حجم مصرف‌نشده حساب می‌شود، هر چقدر هم از مدت سرویس گذشته باشد.' },
+]
+
+/**
+ * The example the card works out by the rule and fee typed: a 200٬000 Toman service with 60٪ of its traffic and 40٪ of
+ * its time left — in whole numbers, one division rounded down, as the server works out the amount (no float's 15٬999).
+ */
+export function refundExample(basis: RefundBasis, fee: number | null): string {
+  const share = basis === 'traffic' ? 60 : 40
+  const percent = fee === null || fee > 100 ? 0 : fee
+  const back = Math.floor((200_000 * share * (100 - percent)) / 10_000)
+  return `مثال: سرویس ${formatMoney(200_000)} با ${formatPercent(60)} حجم و ${formatPercent(40)} زمان باقی‌مانده؛ ${formatPercent(share)} از مبلغ${percent > 0 ? `، منهای ${formatPercent(percent)} کارمزد` : ''}: ${formatMoney(back)} به کیف پول مشتری برمی‌گردد.`
+}
+
+/**
+ * «بازگشت وجه»: when support deletes a service (in the panel or the bot), what of what was paid for its current period
+ * the delete offers to give back to the customer's wallet — by what is left of its traffic and time, less a fee. Support
+ * sees the amount with its breakdown and may change it, or give nothing back.
+ */
+function RefundsCard({ settings }: { settings: BotSettingsData }) {
+  const group = useBotSettingsGroup(
+    { refund_basis: settings.refund_basis, refund_fee_percent: String(settings.refund_fee_percent) } satisfies BotRefundsSettingsRequest,
+    (values) => api.put('/bot/settings/refunds', values),
+    { reads: asNumbers },
+  )
+  const { values, set, error } = group
+  const about = BASES.find((item) => item.basis === values.refund_basis)?.about
+
+  return (
+    <SectionCard
+      form={group}
+      title="بازگشت وجه"
+      description="وقتی پشتیبانی سرویسی را حذف می‌کند (در پنل یا ربات)، می‌تواند بخشی از آنچه مشتری برای دوره فعلی آن پرداخته به کیف پولش برگرداند. مبلغ پیشنهادی با این قاعده حساب می‌شود و پشتیبانی پیش از حذف آن را با جزئیاتش می‌بیند و می‌تواند تغییرش دهد یا چیزی برنگرداند."
+    >
+      <Field
+        id="refund_basis"
+        label="مبنای محاسبه"
+        error={error('refund_basis')}
+        hint="سهمی از مبلغ پرداخت‌شده که برمی‌گردد. با «کمتر حجم و زمان باقی‌مانده»، سرویس با حجم نامحدود یا بدون پایان فقط با آن دیگری حساب می‌شود؛ با «فقط زمان» یا «فقط حجم»، سرویسی که آن را ندارد (بدون پایان، یا با حجم نامحدود) چیزی پس نمی‌گیرد."
+      >
+        {(control) => (
+          <Select
+            value={values.refund_basis}
+            onValueChange={(picked) => {
+              const basis = BASES.find((item) => item.basis === picked)?.basis
+              if (basis) set('refund_basis', basis)
+            }}
+          >
+            <SelectTrigger {...control} className="w-full sm:max-w-72">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {BASES.map(({ basis }) => (
+                <SelectItem key={basis} value={basis}>
+                  {REFUND_BASIS[basis]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </Field>
+      {about && <p className="-mt-2 text-footnote text-muted-foreground">{about}</p>}
+      <Field id="refund_fee_percent" label="کسر کارمزد (٪)" error={error('refund_fee_percent')} hint="این درصد از مبلغ محاسبه‌شده کم می‌شود؛ 0 یعنی بدون کارمزد، حداکثر 100.">
+        <Input dir="ltr" inputMode="numeric" value={values.refund_fee_percent} onChange={(e) => set('refund_fee_percent', e.target.value)} className="sm:max-w-40" />
+      </Field>
+      <p className="rounded-lg bg-fill px-3 py-2.5 text-footnote text-muted-foreground">{refundExample(values.refund_basis, wholeNumberOf(values.refund_fee_percent))}</p>
     </SectionCard>
   )
 }

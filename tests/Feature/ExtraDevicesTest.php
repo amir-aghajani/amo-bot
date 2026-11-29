@@ -405,7 +405,7 @@ final class ExtraDevicesTest extends DatabaseTestCase
         // The queued period's end passed; NextPeriodTask has not run yet.
         Carbon::setTestNow('2026-10-20 12:03:00');
         $this->paidExtra($service, ExtraKind::Devices, 2, $this->extras->quote($service, ExtraKind::Devices, 2));
-        self::assertSame([3, 3], [$service->ip_limit, $service->next_period_ip_limit], 'bought for the period that began: on its limit too');
+        self::assertSame([3, null, null], [$service->ip_limit, $service->next_period_ip_limit, $service->period_ends_at], 'bought for the period that began — begun first, as NextPeriodTask would —: on its limit, nothing queued any more');
 
         $renewal = $this->renew($service);
         self::assertSame([3, 1, '2026-11-19 12:00:00', '2026-10-20 12:00:00'], [$service->ip_limit, $service->next_period_ip_limit, $service->period_ends_at?->format('Y-m-d H:i:s'), $service->ip_limit_reset_at?->format('Y-m-d H:i:s')], 'the period that began goes on with its three to the deadline; the renewal waits behind it');

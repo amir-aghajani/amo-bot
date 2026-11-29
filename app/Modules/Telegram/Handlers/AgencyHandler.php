@@ -17,7 +17,6 @@ use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Models\PaymentMethod;
-use App\Modules\Payments\Services\PaymentMethods;
 use App\Modules\Telegram\Api\BotApi;
 use App\Modules\Telegram\Context;
 use App\Modules\Telegram\Handler;
@@ -75,7 +74,6 @@ final class AgencyHandler implements Handler
         private readonly AgencyTermLines $terms,
         private readonly AgencyLevels $levels,
         private readonly OrderService $orders,
-        private readonly PaymentMethods $methods,
         private readonly CheckoutScreen $screen,
         private readonly TypedAmounts $amounts,
         private readonly MainMenu $menu,
@@ -296,7 +294,7 @@ final class AgencyHandler implements Handler
         if ($agent === null) {
             return;
         }
-        $method = $this->methods->payable($methodId, OrderType::Traffic, null, $agent);
+        $method = $this->screen->method($ctx, $methodId, OrderType::Traffic, $agent);
         if ($method === null || !$this->orders->trafficAllowed($gb)) {
             // Switched off since the checkout was shown, or the bounds moved: the checkout as it stands now — as when the
             // way no longer takes the price (CheckoutScreen::buy()).

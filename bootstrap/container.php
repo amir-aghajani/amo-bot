@@ -104,6 +104,7 @@ use App\Modules\Subscriptions\Services\ClientNameSettings;
 use App\Modules\Subscriptions\Services\ExpiredServicesSettings;
 use App\Modules\Subscriptions\Services\ExtrasSettings;
 use App\Modules\Subscriptions\Services\RefundedDeliveries;
+use App\Modules\Subscriptions\Services\RefundSettings;
 use App\Modules\Subscriptions\Services\ReminderSettings;
 use App\Modules\Subscriptions\Services\RenewalSettings;
 use App\Modules\Subscriptions\Services\ServiceClaimSettings;
@@ -119,6 +120,7 @@ use App\Modules\Telegram\Polling\Poller;
 use App\Modules\Telegram\Qr\QrBackground;
 use App\Modules\Telegram\Reports\ReportSettings;
 use App\Modules\Telegram\Update\Dispatcher;
+use App\Modules\Tutorials\Services\TutorialFiles;
 use App\Modules\Updates\AppFolders;
 use App\Modules\Updates\Maintenance;
 use App\Modules\Updates\ReleaseKey;
@@ -342,11 +344,15 @@ return [
         PictureFolder::Receipts->value => $c->get('receipts.path'),
         PictureFolder::Tickets->value => $c->get('tickets.path'),
     ], $logger, CustomerPictures::ROOM, $limiter, $fetched)),
+    // «آموزش»'s files — the pictures, videos and files of the shops' guides —, each shop in a sub-folder of its own.
+    'tutorials.path' => factory(fn(Application $app) => $app->storagePath('uploads/tutorials')),
+    TutorialFiles::class => autowire()->constructorParameter('folder', get('tutorials.path')),
 
     // The bot settings screen's groups, each module's own declaration: register another module's here.
     BotSettingsScreen::class => factory(fn(Settings $settings, ContainerInterface $c) => new BotSettingsScreen($settings, [
         $c->get(BotSettings::class),
         $c->get(WalletSettings::class),
+        $c->get(RefundSettings::class),
         $c->get(WalletTransferSettings::class),
         $c->get(PaymentSettings::class),
         $c->get(RenewalSettings::class),

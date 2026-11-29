@@ -8,6 +8,7 @@ use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Security\RateLimiter;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Payments\Exceptions\ReceiptBlockedException;
 use App\Modules\Payments\Exceptions\ReceiptInReviewException;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Services\PaymentActions;
@@ -28,7 +29,9 @@ use Psr\Http\Message\UploadedFileInterface;
  * and report (PaymentService::submitUpload()). It auto-approves as the bot's does only for a customer whose account is a
  * Telegram account — the mini app's, a website sign-in with Telegram (Payment::selfApproving()) —; any other waits for
  * support. Uploads share the customer's one picture budget with their tickets (CustomerPictures::budget()). While
- * the shop takes one receipt at a time, none is taken while another of theirs is in review (ReceiptsInReview).
+ * the shop takes one receipt at a time, none is taken while another of theirs is in review (ReceiptsInReview). None is
+ * taken from a customer support put on the payment's method's block list (they are sent to support), and one for an
+ * order dropped unpaid in time is told the deadline passed (PaymentService::RECEIPT_ORDER_EXPIRED).
  */
 final class CustomerReceipts
 {
@@ -49,7 +52,9 @@ final class CustomerReceipts
      *
      * @param array<string, mixed> $input The form's other fields
      * @throws ModelNotFoundException 404: no payment of theirs
-     * @throws ValidationException 422 on `status` (it awaits no receipt), `note` or `file`
+     * @throws ValidationException 422 on `status` (it awaits no receipt — its order dropped unpaid in time said so), `note`
+     *                             or `file`
+     * @throws ReceiptBlockedException 422 on `status`: the customer is on the payment's method's block list
      * @throws ReceiptInReviewException 422 on `status`: one receipt at a time, and another of theirs is in review
      * @throws TooManyAttemptsException 429: the customer's picture budget is spent
      * @throws StorageFullException 503: the host's disk has no room for it
@@ -60,8 +65,9 @@ final class CustomerReceipts
         $this->checkout->takingOrders();
         $payment = Payment::query()->whereRelation('order', 'user_id', $customer->id)->findOrFail($paymentId);
         if (!$this->payments->awaitsReceipt($payment)) {
-            throw ValidationException::on('status', $this->actions->refusal($payment, 'receipt'));
+            throw ValidationException::on('status', PaymentService::expiredUnpaid($payment) ? PaymentService::RECEIPT_ORDER_EXPIRED : $this->actions->refusal($payment, 'receipt'));
         }
+        $this->payments->allowReceipt($payment);
         $this->inReview->allowReceipt($customer, $payment);
 
         // The note and the picture are refused together, before anything is kept.
@@ -93,10 +99,12 @@ final class CustomerReceipts
             throw $e;
         }
         if (!$submitted) {
-            // Another receipt (an album's other picture) or a decision came first.
+            // Another receipt (an album's other picture) or a decision came first — or its order was dropped unpaid in that
+            // same moment, said as for a late receipt.
             $this->receipts->discard($path);
+            $payment->refresh();
 
-            throw ValidationException::on('status', $this->actions->refusal($payment->refresh(), 'receipt'));
+            throw ValidationException::on('status', PaymentService::expiredUnpaid($payment) ? PaymentService::RECEIPT_ORDER_EXPIRED : $this->actions->refusal($payment, 'receipt'));
         }
 
         return $this->orders->find($customer, $payment->order_id);

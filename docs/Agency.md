@@ -67,7 +67,7 @@ minimum, and why their bot sells nothing when it does not — with:
 - **«🔄 درخواست تمدید نمایندگی»** — while their agency has an end ([below](#renewing-an-agency)).
 
 Their panel ([Panels](Panels.md#an-agents-account)) is their shop: plans, payment methods, orders, customers, texts,
-settings, website — and their account, with the traffic's history and their terms of selling («شرایط فروش»). They cannot
+tutorials, settings, website — and their account, with the traffic's history and their terms of selling («شرایط فروش»). They cannot
 buy traffic there: it is the main bot's. Their shop's backups are theirs too («تنظیمات پنل › پشتیبان‌گیری», and their
 report group's «پشتیبان‌گیری» topic): their own shop's rows alone, restored only in their shop, and never your part of
 it — their traffic, terms and suspension, your servers, what you keep from their shop
@@ -84,7 +84,9 @@ bot's admins — the customers they give the role — manage it there with the a
 
 Every purchase and renewal their bot delivers draws its traffic from their pool, once per order. A failed delivery gives
 it back, and so does a purchase, a renewal or extra traffic refunded (the refund takes what it gave back off the
-service). **A pool too short fails the order**: it waits for a retry («نیازمند رسیدگی» in their shop), and the agent is
+service), and a service deleted with money back gives back the traffic left of the orders it counted — unless its
+client stays on its panel, still using it ([Services](Services.md#money-back-with-a-delete)). **A pool too short fails
+the order**: it waits for a retry («نیازمند رسیدگی» in their shop), and the agent is
 told in the main bot, with «💾 خرید حجم».
 
 - The GB their shop gives a service by hand («افزایش زمان و حجم») come out of the pool too.
@@ -224,7 +226,8 @@ its level, credit and terms, traffic, hidden servers and plans, suspension and e
 
 No «نمایندگی» of its own — no menu button, texts or report topic —, no «نماینده‌ها» broadcast audience, no servers (they
 sell on yours; their «خطاها» topic hears of their own failed deliveries, not of servers), and none of the installation's
-settings (their «تنظیمات پنل» has the look and their shop's backups alone).
+settings (their «تنظیمات پنل» has the look and their shop's backups alone). Nor your tutorials: their shop has its own,
+from the defaults as it opens, its files 300 MB in all ([Tutorials](Tutorials.md#agents-shops)).
 
 ## Watch out for
 

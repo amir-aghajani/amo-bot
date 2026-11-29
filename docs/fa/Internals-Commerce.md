@@ -174,7 +174,8 @@ deliver() ── claim (paid → processing) → ProvisioningService → fulfill
 وضعیت‌ها (`OrderStatus`): pending، بعد paid، بعد processing، بعد fulfilled یا failed؛ یا cancelled بدون پرداخت، یا
 refunded. فهرست‌های خواندن روی `Order` هستند: `SOLD` (یک فروش)، `KEPT` (پرداخت‌شده و پس داده نشده — یک فروش یا یک تحویل
 ناموفق)، و scopeهای <code dir="ltr">bought()</code>، <code dir="ltr">spending()</code> (آنچه وفاداری و قرعه‌کشی
-می‌شمارند)، <code dir="ltr">payable()</code>، <code dir="ltr">expirable()</code>، <code dir="ltr">stale()</code>،
+می‌شمارند — هر سفارش به <code dir="ltr">keptAmount()</code>، یعنی مبلغش منهای `refunded_amount`، همان‌طور که گزارش روزانه
+هم جمع می‌زند)، <code dir="ltr">payable()</code>، <code dir="ltr">expirable()</code>، <code dir="ltr">stale()</code>،
 <code dir="ltr">stuck()</code> (صف پشتیبانی).
 
 **هر جابه‌جایی یک compare-and-swap است** (`Core\Database\Transitions`): یک پرداخت یک سفارش را پرداخت می‌کند؛ فقط
@@ -187,7 +188,7 @@ refunded. فهرست‌های خواندن روی `Order` هستند: `SOLD` (ی
 همان‌طور به پایان می‌رساند که یک تلاش دوباره — هرگز تحویل ناموفق را، که منتظر پشتیبانی می‌ماند:
 
 - سفارش پرداخت‌شده‌ای که به مدت `STALE_PAID_MINUTES` (۱۰ دقیقه) کسی تصاحبش نکرده: پروسه‌اش پیش از شروع مرده است؛
-- تصاحب processing که به مدت `STALE_PROCESSING_MINUTES` (۱۸ دقیقه) دست نخورده: پروسه‌اش وسط راه مرده است. تحویلی که در
+- تصاحب processing که به مدت `STALE_PROCESSING_MINUTES` (۱۸ دقیقه) دست‌نخورده: پروسه‌اش وسط راه مرده است. تحویلی که در
   حال کار است با **ضربانش** (heartbeat) نشان می‌دهد زنده است: پیش از هر فراخوانی پنل، وقتی سفارش ۶۰ ثانیه دست‌نخورده
   مانده، <code dir="ltr">ProvisioningService::beat()</code> آن را لمس می‌کند — بی‌صدا
   (<code dir="ltr">ChangeFeed::quietly()</code>)، و فقط تا وقتی هنوز processing است و با لحظه‌ای که همین تحویل آخرین بار
@@ -199,11 +200,30 @@ refunded. فهرست‌های خواندن روی `Order` هستند: `SOLD` (ی
   برداشته می‌ماند — مال همان تحویل است (<code dir="ltr">OrderService::withTraffic()</code>؛
   <code dir="ltr">TrafficPool::draw()</code> هرگز برای یک سفارش دو بار برنمی‌دارد).
 
-سفارش‌های پرداخت‌نشده بعد از ساعت‌هایی که مالک تعیین کرده منقضی می‌شوند (<code dir="ltr">ScheduleSettings::orderHours()</code>،
-«زمان‌بندی کارها»؛ پیش‌فرضش `ScheduleSettings::ORDER_HOURS`) (<code dir="ltr">Order::expirable()</code>)،
-هرگز تا وقتی ممکن است پولشان دست پشتیبانی باشد (<code dir="ltr">Payment::isWithSupport()</code>): رسیدی در حال بررسی، یا
-انتقال کارتی که در پیوی پشتیبانی انجام می‌شود — که هیچ کارتی به آن نشان داده نشده و تایید یا لغوش با پشتیبانی می‌ماند،
-هر چه تنظیم از آن به بعد بگوید.
+سفارش‌های پرداخت‌نشده بعد از دقیقه‌هایی که مالک تعیین کرده و دست‌نخورده مانده‌اند منقضی می‌شوند
+(<code dir="ltr">ScheduleSettings::orderMinutes()</code>، «زمان‌بندی کارها»؛ پیش‌فرضش `ScheduleSettings::ORDER_MINUTES`، و
+ساعت‌هایی که پیش از 0.11.1 نگه داشته شده تا ذخیره بعدی زمان‌بندی ساعت × ۶۰ خوانده می‌شوند: <code dir="ltr">value()</code>)، در
+اجرای بعدی `ExpireOrdersTask`، و هرگز تا وقتی یکی از پرداخت‌هایشان ممکن است هنوز تسویه شود. این یک قاعده است،
+<code dir="ltr">Payment::keepsOrder($lateHours, $reviewHours)</code>، با همتای SQL آن
+<code dir="ltr">Payment::whereKeepsOrder()</code> (یک تست هر دو را روی همان حالت‌ها یکی نگه می‌دارد)، که
+<code dir="ltr">Order::expirable()</code> (فهرست کار)، <code dir="ltr">PaymentService::expire()</code> (دوباره، زیر
+قفل‌ها) و `PayDeadline` (آن‌وقت مهلتی نیست) می‌پرسند: ممکن است پولش دست پشتیبانی باشد
+(<code dir="ltr">Payment::isWithSupport()</code>: رسیدی در حال بررسی؛ انتقال کارتی که در پیوی پشتیبانی انجام می‌شود — که
+هیچ کارتی به آن نشان داده نشده و تایید یا لغوش با پشتیبانی می‌ماند، هر چه تنظیم از آن به بعد بگوید؛ پرداخت آنلاینی که نگه
+داشته شده و هنوز منتظر است؛ پرداخت کارتی که واریز بانکی برایش نگه داشته شده چون کاربرش مسدود است:
+`Payment::DEPOSIT_HELD`، که <code dir="ltr">Deposits::held()</code> می‌نویسد)؛ یا، در انتظار پرداخت یا ناموفق، درگاهش
+پولی از آن دارد که هنوز تسویه نشده (<code dir="ltr">OnlinePayments::hasMoneyIn()</code>)، یا فروشگاه هنوز درباره صفحه‌اش از
+درگاه می‌پرسد (`OnlinePaymentsTask`) — باز، یا بسته‌شده در <code dir="ltr">ScheduleSettings::lateHours()</code> گذشته
+(«پرسیدن پس از بسته شدن صفحه»)، یا هنوز در انتظار پرداخت: کار هر کدام را در اولین پرسیدن بعد از ساعت‌های دیرتر می‌بندد، پس
+آنچه هنوز در انتظار است آخرین پرسیدنش در راه است — و بیش از <code dir="ltr">reviewHours()</code> پس از بسته شدن صفحه نگه داشته
+نمی‌شود. تمدید یا خرید اضافه سرویسی که دست به دست شده بدون ساعت‌های دیرتر پرسیده می‌شود
+(<code dir="ltr">Order::serviceChangedHands()</code>؛ `ExpireOrdersTask` آن‌ها را با <code dir="ltr">Order::expirable(0, 0)</code>
+فهرست می‌کند): فقط صفحه بازش نگهش می‌دارد، و پول بعد از آن به کیف پول می‌رود. ریختم وقتی آدرس ارز از صفحه بیشتر می‌ماند، `link_expires_at` پرداخت رمزارزی را دیرتر می‌کند
+(<code dir="ltr">RikhtamGateway::waiting()</code>)، پس قاعده بازه دیرتر خودش را هم می‌پوشاند.
+<code dir="ltr">PaymentService::expire()</code> فایل آپلودشده رسید ردشده را سر جایش می‌گذارد؛
+<code dir="ltr">ExpireOrdersTask::pruneReceipts()</code> فایل سفارش‌هایی را که پرداخت‌نشده کنار گذاشته شده‌اند وقتی به
+اندازه `Deposit::KEEP_DAYS` قدیمی شدند دور می‌ریزد. یادآوری (<code dir="ltr">PaymentActions::remind()</code>) پرداخت و سفارشش را
+لمس می‌کند، پس زمان دست‌نخورده ماندن از آن شمرده می‌شود، و <code dir="ltr">PayDeadline::soon()</code> را همراه دارد.
 
 تحویلی که یک پنل یا یک قاعده ردش کند سفارش را با دو یادداشت ناموفق می‌کند: `notes`، که برای هر کسی که فروشگاه را
 می‌خواند بی‌خطر است (یک نماینده، مدیران سایت)، و `diagnosis`، جزئیات پنل برای مالک فروشگاه (آدرسش، پاسخش).
@@ -303,6 +323,37 @@ database/schema.php، <code dir="ltr">createBuiltins()</code>، ارتقای 0.5
 کلید تمدید خودکار پیشنهاد نمی‌شود، و `ServiceReminders` پایانش را یادآوری می‌کند.
 <code dir="ltr">PaymentService::payBySupport()</code> هیچ حدی نمی‌پرسد: سفارشی که پشتیبانی با دست ثبت می‌کند عمدی است.
 
+اینکه چه کسی می‌تواند از یک روش استفاده کند فقط کار `MethodAccess` است (`payment_methods.min_account_days`، و
+`payment_method_users`: یک ردیف `MethodRule`، `allow` یا `block`، برای هر روش و کاربر، که `PaymentMethodRules` می‌نویسد):
+<code dir="ltr">state()</code> قاعده کاربر را در همان کوئری کنار روش‌ها می‌خواند (<code dir="ltr">withRules()</code>) —
+مسدود هرگز، مجاز هر کلید و عمر حسابی که باشد (`users.created_at`، که برای کاربر منتقل‌شده روز عضویتش است)، وگرنه روشن و به
+اندازه کافی قدیمی؛ کیف پول و ردیف خارج از فروشگاه <code dir="ltr">builtin()</code> هستند و فقط کلیدشان مهم است.
+<code dir="ltr">PaymentMethods::forOrder()</code> و <code dir="ltr">payable()</code> فقط آنچه
+<code dir="ltr">state()</code> پیشنهاد می‌کند را نگه می‌دارند، <code dir="ltr">allow()</code> بقیه را پیش از حدها با جمله
+کاربر رد می‌کند (<code dir="ltr">MethodAccess::refusal()</code>)، و <code dir="ltr">PaymentService::createForOrder()</code>
+دوباره می‌پرسد (جز سفارش رایگانی که کیف پول تسویه می‌کند)، پس هر راه ورودی به آن پایبند است — پیش‌فاکتور ربات و وب‌سایت،
+شارژ، حجم نمایندگی، همه از راه <code dir="ltr">Checkout::pay()</code>؛ <code dir="ltr">CheckoutScreen::method()</code> ربات
+مسدودی را جدا می‌گوید (<code dir="ltr">blocks()</code>: اعلان). سفارش رایگان در فهرست کردن و پیدا کردن روش هم از قاعده‌ها
+می‌گذرد (<code dir="ltr">forOrder()</code>/<code dir="ltr">payable()</code> با مبلغ ۰،
+<code dir="ltr">CheckoutScreen::method(free:)</code>)، همان‌طور که <code dir="ltr">refusal()</code>: کیف پول تسویه‌اش می‌کند.
+مسدودی جلوی تایید خودکار را هم می‌گیرد: <code dir="ltr">allowReceipt()</code> و <code dir="ltr">submit()</code> خطای
+`ReceiptBlockedException` (۴۲۲ روی `status`) می‌دهند؛ گذاشتن مسدودی رسیدهای در حال بررسی کاربر برای آن روش را برای همیشه
+«فقط دستی» علامت می‌زند (<code dir="ltr">ReceiptsInReview::byHandFor()</code>، `Payment::BY_HAND`، که
+<code dir="ltr">Payment::whereSelfApproving()</code> کنارش می‌گذارد)؛ `AutoApproveReceiptsTask` مسدودها را کنار می‌گذارد
+(<code dir="ltr">whereBlocked(not: true)</code>) و درست پیش از تایید، زیر قفل هر رسید، دوباره می‌پرسد
+(<code dir="ltr">ReceiptsInReview::stillSelfApproving()</code>، که رسید کسی را که در این فاصله مسدود شده علامت می‌زند)؛ و
+<code dir="ltr">Deposits::held()</code> واریز را بدون پرداخت نگه می‌دارد و پرداخت را `DEPOSIT_HELD` علامت می‌زند تا سفارشش
+منتظر پشتیبانی بماند. واریزی که دستی پیوست شود همچنان تایید می‌کند. <code dir="ltr">Deposits::sharing()</code> هر پرداخت
+کارتی دیگری با مبلغ واریز را که هنوز باز است، یا در `LISTENS_BACK_HOURS` گذشته تعیین تکلیف شده و هیچ واریزی نامش را نبرده،
+شریک آن مبلغ حساب می‌کند — `shared_sum` علامت خورده باشد یا نه. اینکه هر کس برای چه کسی قاعده می‌گذارد
+<code dir="ltr">PaymentMethodRules::mayRule()</code> است (قاعده UserActions برای تغییر یک حساب: هرگز حساب خودش، از وب‌سایت
+نه حساب مدیر یا نماینده، از گروه گزارش‌ها نه حساب نماینده، و حسابی که به‌عنوان مالک وصل شده فقط با خود مالک)؛ تغییری که
+آنچه صفحه‌اش نشان می‌داد را همراه دارد (`rule` برداشتن، `expected_rule` بقیه) وقتی آن دیگر درست نیست چیزی را عوض نمی‌کند
+(`RuleChangedException`، ۴۲۲ روی همان فیلد)؛ <code dir="ltr">set()</code> یادداشت و `created_by` قاعده تغییرنکرده‌ای را که
+بدون `note` فرستاده شود نگه می‌دارد. کاربر یک انتقال با روز عضویتش در ربات دیگر می‌پیوندد — `created_at` کاربر شناخته‌شده
+وقتی آن روز زودتر باشد به آن برمی‌گردد (<code dir="ltr">CustomerWriter::earlier()</code>)؛ کاربری که روزی ندارد امروز
+می‌پیوندد و گزارش آن را می‌شمارد (`ProblemReason::NoJoinDate`).
+
 کارت‌های یک روش کارتی ردیف‌های جداگانه خودشان هستند (`Models\PaymentCard`، `payment_cards`)، که فرم روش آن‌ها را به شکل
 یک فهرست نگه می‌دارد (`cards`: <code dir="ltr">PaymentCards::read()</code> آن را یکجا بررسی می‌کند،
 <code dir="ltr">keep()</code> آن را در تراکنش روش ذخیره می‌کند)؛ فرم درایور فقط یادداشت و مهلت بررسی را دارد.
@@ -368,6 +419,38 @@ database/schema.php، <code dir="ltr">createBuiltins()</code>، ارتقای 0.5
 (<code dir="ltr">$seen</code>) — سفارشی که در این فاصله تحویل شده زیر قفل سفارش رد می‌شود، تا دوباره بازپرداخت شود (و
 پس گرفته شود).
 
+بازگشت وجه به نسبت باقی‌مانده، برگرداندن بخشی از پول در حذف صفحه سرویس‌هاست
+(<code dir="ltr">SubscriptionActions::delete()</code>، <code dir="ltr">$giveBack</code> با <code dir="ltr">$paidSeen</code>):
+`Subscriptions\Services\RefundQuotes` پرداخت دوره فعلی را از سفارش‌های پابرجای سرویس حساب می‌کند — مدتش از آخرین
+`reset_term`، شمارش حجمش از آخرین `reset_traffic`، مال صاحب فعلی از آخرین باری که دست به دست شده (`subscriptions.owner_since`) و از آخرین باری که سفارشی آن را بعد از تمام شدن
+دوباره راه انداخته (`counted_from`، `counted_used_bytes`)،
+نه هدیه‌ها، هر کدام منهای کش‌بکی که نگه داشته — و اینکه هر کدام چقدر می‌ارزد: زمانی که مدت گذرانده و حجمی که شمارش مصرف
+کرده روی هر سفارش پرداخت‌شده آن دوره پیموده می‌شود (<code dir="ltr">walk()</code>)، حساب‌شده یا نه
+(<code dir="ltr">known()</code>: مال صاحب قبلی هم)، به ترتیبی که سرویس مصرفشان می‌کند (<code dir="ltr">running()</code>: به
+ترتیب تحویل، ولی تمدیدی که پشت دوره فعلی در صف مانده، `ip_limit_queued`، بعد از اضافه‌هایی که در انتظارش تحویل شده‌اند —
+روزهایشان پیش از آن می‌آید — تا وقتی صفش شروع شود)، و آخر روی آنچه رایگان آمده (روزهایی که دستی روی پنل اضافه شده، سفارش
+هدیه، کل منهای همه بخش‌های پرداخت‌شده)؛ حجم خرید یا تمدید همان‌طور که تحویل شده (`orders.delivered_bytes`)، کل شمارش سقفش
+به‌علاوه آنچه پیش از شروع دوباره شمارنده‌های پنل مصرف شده (`prior_used_bytes`)؛ کاربر اضافه با آنچه از دوره خودش مانده.
+سهم هر سفارش با <code dir="ltr">RefundSettings::basis()</code>، جمع‌شده، منهای <code dir="ltr">feePercent()</code>، یک بار
+به پایین گرد می‌شود؛ `RefundReason` می‌گوید چرا هیچ است — سرویس تمام‌شده (<code dir="ltr">Subscription::hasEnded()</code>)
+چیزی برنمی‌گرداند و بازگشت وجهش رد می‌شود؛ شمارشی که کمتر از آنچه سفارش‌هایش تحویل داده‌اند در خود دارد، یا — وقتی حجم یکی
+از آن‌ها از پلن فعلی‌اش خوانده شده (<code dir="ltr">offPlan()</code>) — بیشتر، هیچ چیز از حجم آن‌ها را باقی‌مانده حساب
+نمی‌کند (`UnknownUsage`). <code dir="ltr">orders[]</code> محاسبه برای هر سفارش حساب‌شده سهم باقی‌مانده‌اش (`left`، یک کسر) و ارزشش پیش از
+کارمزد (`worth`، <code dir="ltr">RefundQuote::lines()</code>) را دارد. به‌روزرسانی 0.11.1 مقدار `delivered_bytes`،
+`delivered_hours`، `prior_used_bytes` (جایی که ۰ است)، `owner_since` و `counted_from` را هر جا هنوز معلوم نیست پر می‌کند، در
+هر بار اجرایش — بازگردانی پشتیبان قدیمی‌تر هم آن را اجرا می‌کند ([سرویس‌ها](Services.md#بازگشت-وجه-هنگام-حذف) می‌گوید چه
+چیزی را نمی‌تواند بداند). حذف `refund_fingerprint` را می‌گیرد (`fingerprint` محاسبه: سفارش‌های حساب‌شده، سهم هر کدام،
+`paid`، قاعده و کارمزد — نه مصرف): نبودنش رد می‌شود (`QUOTE_UNSEEN`)، و تفاوتش پیش از پنل (`QUOTE_STALE`) و دوباره زیر قفل
+ردیف با سفارش‌های قفل‌شده (<code dir="ltr">held()</code>، هوک `kept`: `QUOTE_CHANGED`، سرویس می‌ماند)؛ هوک `removed`، همان
+تراکنشی که ردیف را برمی‌دارد، <code dir="ltr">RefundQuotes::give()</code> را اجرا می‌کند: خط کیف پول با reviewer کسی که
+حذف کرده، سهم هر سفارش حساب‌شده (`orders.refunded_amount`، <code dir="ltr">RefundQuote::shares()</code>: تقسیم‌شده به
+اندازه ارزش فعلی هر کدام، که دقیقا با مبلغ جمع می‌شود)، سفارش‌های پابرجای دیگر سرویس (`RefundQuote::$others`، که زیر قفل
+جمع شده‌اند) با `0.00` بسته می‌شوند، و، در فروشگاه نماینده، حجم باقی‌مانده هر سفارش حساب‌شده به موجودی برمی‌گردد
+(<code dir="ltr">TrafficPool::giveBackLeft()</code>) — مگر کلاینت روی پنلش بماند (<code dir="ltr">$leftOnPanel</code>). خط لاگ حذف مبلغ و
+reviewer را نام می‌برد، و خبر کاربر وقتی متن فروشگاه `%note%` ندارد مبلغ را بعد از پیام می‌آورد. سفارشی که
+`refunded_amount` دارد هرگز دوباره حساب نمی‌شود، و <code dir="ltr">PaymentActions::refund()</code> آن را رد می‌کند
+(`PRORATED`، یا `CLOSED_WITH_SERVICE` با ۰).
+
 کلاس‌های `PaymentActions` و `OrderActions` تصمیم‌های پشتیبانی‌اند، هر جا گرفته شوند (هر دو پنل، API مدیران وب‌سایت،
 دکمه‌های گروه گزارش‌ها، تایمر). هر کدام قاعده‌اش را بررسی می‌کند (<code dir="ltr">allowed()</code>) و اینکه چه کسی تصمیم
 می‌گیرد (یک `Auth\Actor`: هیچ‌کس پرداخت خودش را تایید یا بازپرداخت نمی‌کند؛ مدیران سایت فقط رسیدی را که در حال بررسی است
@@ -386,8 +469,14 @@ database/schema.php، <code dir="ltr">createBuiltins()</code>، ارتقای 0.5
 <code dir="ltr">cancel()</code> مجاز است —، و تا وقتی هنوز منتظر است (در انتظار، یا ناموفق با صفحه‌اش) سفارشش نه منقضی
 می‌شود (<code dir="ltr">PaymentService::expire()</code> نگهش می‌دارد) و نه از راه دیگری پرداخت می‌شود
 (<code dir="ltr">Checkout::pay()</code> استثنای `PaymentHeldException` پرتاب می‌کند)؛ وقتی لغو شود جلوی چیزی را نمی‌گیرد.
-صفحه پرداخت‌ها پرداخت‌های نگه‌داشته‌شده را در تب جداگانه خودشان فهرست می‌کند (`PaymentDirectory::HELD`،
-<code dir="ltr">Payment::whereHeld()</code>)، و داشبورد آن‌ها را میان صف‌های ادمین می‌شمارد.
+پاسخ نگه‌دارنده ممکن است روی پرداختی برسد که همراه سفارشش لغو شده — پرداخت‌نشده کنار گذاشته شده، یا با روش دیگری پرداخت
+شده، بی‌آنکه کسی درباره‌اش نظری داده باشد (<code dir="ltr">OnlinePayments::awaitsDecision()</code>: نگه داشته شده، لغوشده،
+با صفحه‌اش، بدون reviewer): به کاربرش بی‌آنکه بپرسد خبر داده می‌شود (<code dir="ltr">CustomerNotifier::paymentHeld()</code>،
+`BotText::PaymentHeld`، `NoticeType::PaymentHeld`)، و <code dir="ltr">cancel()</code> روی آن حرف پشتیبانی است که تسویه‌اش
+کرده (<code dir="ltr">PaymentService::cancel()</code>: نام و توضیحش روی آن، و هیچ چیز دیگری جابه‌جا نمی‌شود). صفحه پرداخت‌ها
+پرداخت‌های نگه‌داشته‌شده‌ای را که هنوز تصمیمی درباره‌شان گرفته نشده در تب جداگانه خودشان فهرست می‌کند
+(`PaymentDirectory::HELD`، <code dir="ltr">Payment::whereHeld()</code>، بسته‌شده‌ها هم)، و داشبورد آن‌ها را میان صف‌های ادمین
+می‌شمارد.
 
 کلاس `ReceiptDismissals` رسیدها را گروهی رد می‌کند، با چرخیدن روی <code dir="ltr">PaymentActions::reject()</code>، بعد
 هر آپلود را حذف می‌کند (<code dir="ltr">Receipts::discard()</code>) و برای هر درخواست یک خط گزارش می‌دهد

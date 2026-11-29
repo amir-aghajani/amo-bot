@@ -1,10 +1,20 @@
 import { storeBase } from '@/apps/app/test/config'
-import type { StoreCheckout, StoreOrder, StorePayment, StorePaymentMethod, StoreSubscription, StoreWalletResponse } from '@/lib/api-types'
+import type {
+  StoreCheckout,
+  StoreOrder,
+  StorePayment,
+  StorePaymentMethod,
+  StoreSubscription,
+  StoreTutorialGuide,
+  StoreTutorialPlatform,
+  StoreTutorialResponse,
+  StoreWalletResponse,
+} from '@/lib/api-types'
 
 /*
  * What more than one screen folder's tests are answered with, each as the Store API writes it (docs/Store-API-Buying.md's
  * examples), a test changing what it is about: the Store API's address, a customer's service, the wallet and the ways to
- * pay, and order 52 in each way a checkout answers. A folder's own rows stay in its test-rows.ts.
+ * pay, order 52 in each way a checkout answers, and the shop's «آموزش». A folder's own rows stay in its test-rows.ts.
  */
 
 /** The Store API under the test's store key (apps/app/test/config). */
@@ -142,6 +152,7 @@ export function storeOrder(overrides: Partial<StoreOrder> = {}): StoreOrder {
     traffic_bytes: null,
     days: null,
     devices: null,
+    pay_until: null,
     payments: [storePayment()],
     ...overrides,
   }
@@ -168,4 +179,55 @@ export function storeTransfer(overrides: Partial<NonNullable<StoreCheckout['tran
 /** What a checkout of order 52 answered: a card to pay, unless told otherwise. */
 export function storeCheckout(overrides: Partial<StoreCheckout> = {}): StoreCheckout {
   return { outcome: 'transfer', order: storeOrder(), transfer: TRANSFER, link: null, subscription: null, ...overrides }
+}
+
+/** A guide of the shop's «آموزش»: its steps in two lines, no install link, no media, not suggested, unless told otherwise. */
+export function tutorialGuide(id: number, title: string, importUrl: string | null, overrides: Partial<StoreTutorialGuide> = {}): StoreTutorialGuide {
+  return { id, title, body: `۱. برنامه ${title} را نصب کنید.\n۲. لینک اشتراک را در <b>${title}</b> اضافه کنید.`, links: [], import_url: importUrl, featured: false, media: [], ...overrides }
+}
+
+/** A device of the shop's «آموزش», with no note. */
+function tutorialPlatform(id: number, name: string, kind: StoreTutorialPlatform['kind'], guides: StoreTutorialGuide[]): StoreTutorialPlatform {
+  return { id, name, emoji_id: null, kind, note: null, guides }
+}
+
+/**
+ * The shop's «آموزش» as every shop starts with it (Tutorials\Support\Defaults): its text, and Android (v2rayNG ⭐ with its
+ * install links, Happ, Hiddify), iPhone (Streisand ⭐, Happ, Hiddify), Windows (v2rayN ⭐, which takes no import address,
+ * Happ, Hiddify) and Mac (Streisand ⭐, Happ, Hiddify) — the guides numbered on from 1 in that order.
+ */
+export function tutorialRow(overrides: Partial<StoreTutorialResponse> = {}): StoreTutorialResponse {
+  const happ = 'happ://add/{link}'
+  const hiddify = 'hiddify://import/{link}#{name}'
+  const streisand = 'streisand://import/{link}#{name}'
+
+  return {
+    text: '📚 <b>آموزش اتصال</b>\n\nدستگاه خود را انتخاب کنید.',
+    platforms: [
+      tutorialPlatform(1, '🤖 اندروید', 'android', [
+        tutorialGuide(1, 'v2rayNG', 'v2rayng://install-sub?url={link_encoded}#{name}', {
+          featured: true,
+          body: '۱. برنامه v2rayNG را نصب کنید.\n۲. از منوی سه‌نقطه «به‌روزرسانی اشتراک» (Update subscription) را بزنید.',
+          links: [
+            { label: 'Google Play', url: 'https://play.google.com/store/apps/details?id=com.v2ray.ang' },
+            { label: 'GitHub', url: 'https://github.com/2dust/v2rayNG/releases' },
+          ],
+        }),
+        tutorialGuide(2, 'Happ', happ),
+        tutorialGuide(3, 'Hiddify', hiddify),
+      ]),
+      tutorialPlatform(2, '🍏 آیفون و آیپد', 'ios', [
+        tutorialGuide(4, 'Streisand', streisand, { featured: true }),
+        tutorialGuide(5, 'Happ', happ, { body: 'Happ را از App Store نصب کنید.' }),
+        tutorialGuide(6, 'Hiddify', hiddify),
+      ]),
+      tutorialPlatform(3, '💻 ویندوز', 'windows', [
+        tutorialGuide(7, 'v2rayN', null, { featured: true, links: [{ label: 'GitHub', url: 'https://github.com/2dust/v2rayN/releases' }] }),
+        tutorialGuide(8, 'Happ', happ),
+        tutorialGuide(9, 'Hiddify', hiddify),
+      ]),
+      tutorialPlatform(4, '🍎 مک', 'macos', [tutorialGuide(10, 'Streisand', streisand, { featured: true }), tutorialGuide(11, 'Happ', happ), tutorialGuide(12, 'Hiddify', hiddify)]),
+    ],
+    ...overrides,
+  }
 }

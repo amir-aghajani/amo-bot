@@ -58,6 +58,14 @@ use Illuminate\Support\Carbon;
  * @property int|null $next_period_ip_limit the device limit from period_ends_at on: the renewal's package's; null = as now
  * @property Carbon|null $ip_limit_reset_at when the device limit last went back to a package's: extra devices bought before
  *                                          then are no longer in it
+ * @property int $prior_used_bytes the traffic of its current count used (or lost when a renewed period began) before the
+ *                                 panel's counters last started afresh: the count's whole is the quota plus this
+ * @property Carbon|null $owner_since when it last changed hands (Services\ServiceTransfers, a client added by its link); null
+ *                                    for one that never did
+ * @property Carbon|null $counted_from when an order last brought it back after it ended (its time passed or its traffic used
+ *                                     up): only orders delivered since count towards a prorated refund; null for one that
+ *                                     never ended
+ * @property int $counted_used_bytes what its traffic count had used by `counted_from`, left out of the counted orders' share
  * @property string|null $lease_token
  * @property Carbon|null $leased_until
  * @property Carbon|null $created_at
@@ -106,6 +114,7 @@ class Subscription extends Model
         'next_period_bytes',
         'next_period_ip_limit',
         'ip_limit_reset_at',
+        'owner_since',
     ];
 
     /** @var array<string, string> */
@@ -131,6 +140,10 @@ class Subscription extends Model
         'next_period_bytes' => 'integer',
         'next_period_ip_limit' => 'integer',
         'ip_limit_reset_at' => 'datetime',
+        'prior_used_bytes' => 'integer',
+        'owner_since' => 'datetime',
+        'counted_from' => 'datetime',
+        'counted_used_bytes' => 'integer',
         'leased_until' => 'datetime',
     ];
 
@@ -195,6 +208,12 @@ class Subscription extends Model
     public function isExpiredByTraffic(): bool
     {
         return $this->traffic_limit_bytes > 0 && $this->usedBytes() >= $this->traffic_limit_bytes;
+    }
+
+    /** Whether it ended by the row's numbers: its status says so, its time passed, or its traffic is used up. */
+    public function hasEnded(): bool
+    {
+        return $this->status === SubscriptionStatus::Expired || $this->isExpiredByTime() || $this->isExpiredByTraffic();
     }
 
     /** Whether it is among expiringWithin($days): active, no free test, its deadline in the window. */

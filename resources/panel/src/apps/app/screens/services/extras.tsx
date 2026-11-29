@@ -144,9 +144,9 @@ function Extras({ service, offer, fresh, refresh }: ExtrasProps) {
   const quote = code.applied?.quote ?? null
   const total = price === null ? undefined : (quote?.amount ?? price.amount)
   const free = total !== undefined && Number(total) === 0
-  // A free extra names a way to pay, whatever its bounds (no card transfer while another is): the shop settles it with
-  // nothing taken.
-  const payment = usePaymentChoice(words?.order ?? 'extra_traffic', free ? null : total)
+  // A free extra names a way to pay, asked at 0 — whatever its bounds and the customer's rules on it (no card transfer
+  // while another is) —: the shop settles it with nothing taken.
+  const payment = usePaymentChoice(words?.order ?? 'extra_traffic', total)
   const method = free ? payment.free : payment.method
   const ordering = useOrdering(
     (request: ExtraRequest, key) => send(service.id, request, key),

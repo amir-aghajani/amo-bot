@@ -2,8 +2,8 @@ import { useEffect, useId, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { CircleAlert, Eye, Moon, RefreshCw, Sun, TimerOff, UserSearch } from 'lucide-react'
 import { Callout } from '@/components/callout'
+import { CustomerPicker } from '@/components/customer-picker'
 import { FormError } from '@/components/form-footer'
-import { CustomerPicker } from '@/components/mini-app/preview/customer-picker'
 import { DEVICES, TELEGRAM_THEMES, WEB_APP_PLATFORM, WEB_APP_VERSION, type Device, type TelegramTheme } from '@/components/mini-app/preview/telegram'
 import { PhoneAction, PhoneMessage, TelegramPhone } from '@/components/mini-app/preview/telegram-phone'
 import { PageTabs, type PageTab } from '@/components/page-tabs'
@@ -143,7 +143,7 @@ export function PreviewSection({ miniApp, saves }: PreviewSectionProps) {
             </CardHeading>
           </CardHeader>
           <CardContent className="grid gap-5 pb-5">
-            <CustomerPicker id={pickerId} picked={customer} onPick={pick} error={refusal} />
+            <CustomerPicker id={pickerId} picked={customer} onPick={pick} status="active" error={refusal} />
             <div className="grid gap-1.5">
               <span className="text-body font-medium">تم تلگرام</span>
               <PageTabs as="choice" value={theme} onChange={setTheme} tabs={THEMES} aria-label="تم تلگرام" size="sm" className="w-fit" />

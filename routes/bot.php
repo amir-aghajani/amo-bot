@@ -34,6 +34,7 @@ use App\Modules\Telegram\Handlers\TestAccountHandler;
 use App\Modules\Telegram\Handlers\TicketHandler;
 use App\Modules\Telegram\Handlers\TicketMessageHandler;
 use App\Modules\Telegram\Handlers\TopUpHandler;
+use App\Modules\Telegram\Handlers\TutorialHandler;
 use App\Modules\Telegram\Handlers\WalletTransferHandler;
 use App\Modules\Telegram\Handlers\WheelHandler;
 use App\Modules\Telegram\Keyboard\MainMenu;
@@ -43,6 +44,7 @@ use App\Modules\Telegram\Reports\Customers\CustomerDiscount;
 use App\Modules\Telegram\Reports\Customers\CustomerHistory;
 use App\Modules\Telegram\Reports\Customers\CustomerMessage;
 use App\Modules\Telegram\Reports\Customers\CustomerOrder;
+use App\Modules\Telegram\Reports\Customers\CustomerPaymentMethods;
 use App\Modules\Telegram\Reports\Customers\CustomerServices;
 use App\Modules\Telegram\Reports\Customers\CustomerWallet;
 use App\Modules\Telegram\Reports\DeliveryRetry;
@@ -74,6 +76,8 @@ return static function (Dispatcher $bot): void {
     $bot->text(static fn(MainMenu $menu): array => $menu->labels(), MenuHandler::class);
     $bot->callback(MainMenu::PREFIX, MenuHandler::class, navigation: true);
     $bot->callback(MenuHandler::CATEGORY, MenuHandler::class);
+    // «📚 آموزش»: a device's guides, and a guide sent (navigation, as the menu's screens).
+    $bot->callback(TutorialHandler::PREFIX, TutorialHandler::class, navigation: true);
     // «🛠 ساخت سرویس دلخواه» under the plans: its steps and checkout, and an amount typed.
     $bot->callback(CustomServiceHandler::PREFIX, CustomServiceHandler::class);
     $bot->state(CustomServiceHandler::STATE, CustomServiceHandler::class);
@@ -162,5 +166,6 @@ return static function (Dispatcher $bot): void {
     $bot->groupCallback(CustomerAccount::PREFIX, CustomerAccount::class);
     $bot->groupCallback(CustomerOrder::PREFIX, CustomerOrder::class);
     $bot->groupCallback(CustomerMessage::PREFIX, CustomerMessage::class);
+    $bot->groupCallback(CustomerPaymentMethods::PREFIX, CustomerPaymentMethods::class);
     $bot->group(ReportGroupUpdates::class);
 };

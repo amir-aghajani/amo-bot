@@ -60,7 +60,11 @@ const DERIVED: Record<Area, QueryKey[]> = {
     queryKeys.discountCodes, // the plans and categories a code is limited to: its reach once one is renamed or removed
     queryKeys.sales, // the same, for a timed sale
   ],
-  payment_methods: [queryKeys.paymentMethods],
+  payment_methods: [
+    queryKeys.paymentMethods,
+    queryKeys.everyPaymentMethodUsers, // a method's allow and block lists, in its dialog
+    queryKeys.everyUserPaymentMethods, // a customer's rule on each method, on their page
+  ],
   orders: [
     queryKeys.orders,
     queryKeys.everyOrder,
@@ -157,6 +161,9 @@ const DERIVED: Record<Area, QueryKey[]> = {
   discounts: [
     queryKeys.discountCodes, // the discount codes screen: each code's terms and whether it is on
     queryKeys.sales, // the timed sales
+  ],
+  tutorials: [
+    queryKeys.tutorials, // «آموزش‌ها»: the devices, their guides and media, the files' space
   ],
 }
 

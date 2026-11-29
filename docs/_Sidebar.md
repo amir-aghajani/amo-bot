@@ -33,6 +33,7 @@
   - [Bot settings](Bot-Settings.md)
   - [Bot texts and keyboards](Bot-Texts-And-Keyboards.md)
   - [Bot texts reference](Bot-Texts-Reference.md)
+  - [Tutorials](Tutorials.md)
   - [Website](Website.md)
   - [Mini app](Mini-App.md)
   - [Panel settings](Panel-Settings.md)

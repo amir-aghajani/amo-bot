@@ -29,14 +29,17 @@ final class LayersTest extends TestCase
         // owner's «زمان‌بندی کارها» says (Settings).
         'Accounts' => ['Auth', 'Bots', 'Notifications', 'Settings', 'Subscriptions', 'Telegram', 'Users'],
         'Admin' => ['Accounts', 'Agency', 'Auth', 'Backups', 'Bots', 'Catalog', 'Discounts', 'Imports', 'Orders', 'Payments', 'Providers', 'Referrals', 'Reviews', 'Rewards', 'Settings', 'Store', 'Subscriptions', 'Support', 'Telegram', 'Users'],
-        // An agent's shop opens with a wallet of its own (Payments' built-in method); an order's traffic, drawn from the agent's pool (Orders).
-        'Agency' => ['Auth', 'Bots', 'Notifications', 'Orders', 'Payments', 'Settings', 'Subscriptions', 'Telegram', 'Users'],
+        // An agent's shop opens with a wallet of its own (Payments' built-in method) and the default «آموزش» (Tutorials); an
+        // order's traffic, drawn from the agent's pool (Orders).
+        'Agency' => ['Auth', 'Bots', 'Notifications', 'Orders', 'Payments', 'Settings', 'Subscriptions', 'Telegram', 'Tutorials', 'Users'],
         // An actor may be a customer — one of the shop's admins —, named by who reads the decision (Users). A new panel login
         // lets go of every Telegram account linked as the owner, as it ends every other session (Telegram's OwnerLinks).
         'Auth' => ['Bots', 'Telegram', 'Users'],
         // A backup is of a shop (Bots) or of the whole installation, as the panel's principal works in it (Auth); it goes to
-        // the shop's report group (Telegram), when it went kept with the shop's settings (Settings).
-        'Backups' => ['Auth', 'Bots', 'Settings', 'Telegram'],
+        // the shop's report group (Telegram), when it went kept with the shop's settings (Settings). The guides' files are
+        // in none: a restore puts aside the ones no restored row names, and the daily backup run deletes them once no kept
+        // state can name them (Tutorials).
+        'Backups' => ['Auth', 'Bots', 'Settings', 'Telegram', 'Tutorials'],
         // A bot's agent, its traffic — and whether it pays for a sale, in Agency's TrafficShortException's words and the bot's
         // for traffic (Bot::trafficRefusal(), Telegram's Messages) — and what it sold (Bot::stats()); a token's bot id
         // (Telegram's BotToken).
@@ -63,7 +66,7 @@ final class LayersTest extends TestCase
         'Notifications' => ['Bots', 'Discounts', 'Orders', 'Payments', 'Referrals', 'Rewards', 'Subscriptions', 'Support', 'Telegram', 'Users'],
         // What a customer pays is their price less the discounts (Discounts), an order made with a code taking one of its uses;
         // a delivered order earns its customer their cashback and the loyalty tier it reached, after its commit (Rewards); an
-        // unpaid one is dropped after the owner's hours («زمان‌بندی کارها», Settings).
+        // unpaid one is dropped after the owner's minutes («زمان‌بندی کارها», Settings).
         'Orders' => ['Agency', 'Auth', 'Bots', 'Catalog', 'Discounts', 'Notifications', 'Payments', 'Providers', 'Rewards', 'Settings', 'Subscriptions', 'Telegram', 'Users'],
         // A refund takes an agent's traffic back (Agency), and the cashback the order earned out of what it gives (Rewards);
         // money that came in earns a referrer (Referrals). A checkout may meet a code whose last use went to someone else in
@@ -87,15 +90,20 @@ final class LayersTest extends TestCase
         // Each bot's own rows (Bots' CurrentBot); the owner's «تنظیمات پنل» checks the main bot's token (Telegram's BotToken),
         // and asks the owner's password (Auth's AdminAccount) before every bot's token goes to another Bot API address.
         'Settings' => ['Auth', 'Bots', 'Telegram'],
-        'Store' => ['Accounts', 'Auth', 'Bots', 'Catalog', 'Discounts', 'Notifications', 'Orders', 'Payments', 'Providers', 'Referrals', 'Reviews', 'Rewards', 'Subscriptions', 'Support', 'Telegram', 'Users'],
+        'Store' => ['Accounts', 'Auth', 'Bots', 'Catalog', 'Discounts', 'Notifications', 'Orders', 'Payments', 'Providers', 'Referrals', 'Reviews', 'Rewards', 'Subscriptions', 'Support', 'Telegram', 'Tutorials', 'Users'],
         // Traffic given in an agent's shop is the agent's (Agency); «تمدید خودکار» pays from the wallet, and a refund
         // takes back what its order gave a service through Payments' RefundedOrders, which RefundedDeliveries
-        // implements (Payments).
-        'Subscriptions' => ['Agency', 'Auth', 'Bots', 'Catalog', 'Notifications', 'Orders', 'Payments', 'Providers', 'Settings', 'Telegram', 'Users'],
+        // implements (Payments). A prorated refund on a delete counts what each order paid less the cashback it earned
+        // and kept (Rewards' Cashback rows).
+        'Subscriptions' => ['Agency', 'Auth', 'Bots', 'Catalog', 'Notifications', 'Orders', 'Payments', 'Providers', 'Rewards', 'Settings', 'Telegram', 'Users'],
         // A closed ticket's pictures are kept as long as the owner's «زمان‌بندی کارها» says (Settings).
         'Support' => ['Auth', 'Bots', 'Notifications', 'Settings', 'Subscriptions', 'Telegram', 'Users'],
-        // A customer's card in the report group shows their website sign-in and its devices (Accounts).
-        'Telegram' => ['Accounts', 'Agency', 'Auth', 'Bots', 'Catalog', 'Discounts', 'Notifications', 'Orders', 'Payments', 'Providers', 'Referrals', 'Reviews', 'Rewards', 'Settings', 'Subscriptions', 'Support', 'Users'],
+        // A customer's card in the report group shows their website sign-in and its devices (Accounts). «📚 آموزش» shows the
+        // shop's devices and sends its guides (Tutorials).
+        'Telegram' => ['Accounts', 'Agency', 'Auth', 'Bots', 'Catalog', 'Discounts', 'Notifications', 'Orders', 'Payments', 'Providers', 'Referrals', 'Reviews', 'Rewards', 'Settings', 'Subscriptions', 'Support', 'Tutorials', 'Users'],
+        // «آموزش»: each shop's own devices, guides and their media (Bots' BelongsToBot); their words are Telegram HTML as the
+        // bot texts take it, and a guide is sent in the bot, its files kept by their Telegram file ids (Telegram).
+        'Tutorials' => ['Bots', 'Telegram'],
         // The newest release read last is the installation's runtime state: the main bot's settings rows (Bots, Settings);
         // rolling an update back is the owner's alone (Auth).
         'Updates' => ['Auth', 'Bots', 'Settings'],

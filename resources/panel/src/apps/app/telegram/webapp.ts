@@ -97,6 +97,8 @@ export interface TelegramWebApp {
   offEvent: (event: string, callback: (...args: never[]) => void) => void
   openLink: (url: string, options?: { try_instant_view?: boolean }) => void
   openTelegramLink: (url: string) => void
+  /** Bot API 8.0: Telegram's own prompt to save a file from an https address. */
+  downloadFile?: (params: { url: string; file_name: string }, callback?: (accepted: boolean) => void) => void
   showConfirm: (message: string, callback?: (confirmed: boolean) => void) => void
   showAlert: (message: string, callback?: Callback) => void
   requestContact?: (callback?: (shared: boolean) => void) => void
@@ -225,6 +227,25 @@ export function openTelegramLink(url: string): void {
     return
   }
   openLink(url)
+}
+
+/**
+ * Save a file the shop serves (a guide's document): Telegram's own prompt to save it (Bot API 8.0, an https address
+ * with a name) — else, or when Telegram refuses the address, the address in a browser beside the app, which saves what is
+ * served as an attachment. Any other refusal opens nothing more: a second tap while Telegram's prompt is still open
+ * (its script throws for it) must not open the browser too.
+ */
+export function downloadFile(url: string, fileName: string): void {
+  const app = telegram()
+  if (app?.downloadFile === undefined || !app.isVersionAtLeast('8.0') || !/^https:\/\//i.test(url) || fileName === '') {
+    openLink(url)
+    return
+  }
+  try {
+    app.downloadFile({ url, file_name: fileName })
+  } catch (error) {
+    if (error instanceof Error && /WebAppMethodUnsupported|WebAppDownloadFileParamInvalid/.test(error.message)) openLink(url)
+  }
 }
 
 /** Telegram's share sheet for `url` with `text` beside it: the customer picks a chat to send it to. */

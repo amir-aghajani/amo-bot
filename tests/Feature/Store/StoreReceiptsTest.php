@@ -11,6 +11,7 @@ use App\Modules\Catalog\Models\Plan;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Tasks\ExpireOrdersTask;
 use App\Modules\Payments\Enums\PaymentStatus;
+use App\Modules\Payments\Models\Deposit;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\PaymentActions;
@@ -38,7 +39,7 @@ use Tests\Support\FakeTelegram;
 /**
  * Receipts uploaded from the website: taken as the bot takes one (own payment, a real picture, the size limit), the same
  * compare-and-swap and report, auto-approved by the method's review window only for a Telegram account (the mini app's,
- * a website sign-in with Telegram), ten an hour, gone with an expired order.
+ * a website sign-in with Telegram), ten an hour; a refused one outlives its expired order as long as the bank SMS are kept.
  */
 final class StoreReceiptsTest extends HttpTestCase
 {
@@ -318,7 +319,7 @@ final class StoreReceiptsTest extends HttpTestCase
         self::assertSame(1, ReportMessage::query()->count(), 'one receipt for the group');
     }
 
-    public function testAnExpiredOrdersRefusedReceiptGoesWithIt(): void
+    public function testAnExpiredOrdersRefusedReceiptStaysAsLongAsTheBankSmsAreKept(): void
     {
         $payment = $this->transfer();
         $this->sendReceipt($payment, 'receipt.png');
@@ -326,11 +327,14 @@ final class StoreReceiptsTest extends HttpTestCase
         $path = $this->receipts() . '/' . $payment->receipt_path;
         self::assertFileExists($path, 'a refused receipt stays: the customer may pay again');
 
-        Carbon::setTestNow(now()->addHours(ScheduleSettings::ORDER_HOURS)->addMinute());
+        Carbon::setTestNow(now()->addMinutes(ScheduleSettings::ORDER_MINUTES)->addMinute());
         $this->service(ExpireOrdersTask::class)->run();
 
         self::assertSame([PaymentStatus::Cancelled, 'ناخوانا'], [$payment->refresh()->status, $payment->note], 'its refusal\'s reason kept');
-        self::assertFileDoesNotExist($path, 'nobody reviews a walked-away order\'s receipt again');
+        self::assertFileExists($path, 'what support refused stays — maybe why they blocked its customer');
+        Carbon::setTestNow(now()->addDays(Deposit::KEEP_DAYS)->addMinutes(10));
+        $this->service(ExpireOrdersTask::class)->run();
+        self::assertFileDoesNotExist($path, 'gone once as old as the bank SMS kept');
         $this->loginAsAdmin();
         $response = $this->get("/api/admin/payments/{$payment->id}/receipt");
         self::assertSame([404, 'فایل این رسید دیگر روی سرور نیست.'], [$response->getStatusCode(), $this->decode($response)['message']], 'the payment still says one was sent');

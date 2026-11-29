@@ -100,12 +100,13 @@ final class Run
     }
 
     /**
-     * Why something did not come as it was: counted, or a row naming it (`$key`, and what finds it in `$detail`) — kept
-     * with the import's cursor (problems()), so a step cut short never names a thing twice.
+     * Why something did not come as it was — or a note on what came (ProblemReason::noted()) —: counted, or a row naming
+     * it (`$key`, and what finds it in `$detail`) — kept with the import's cursor (problems()), so a step cut short never
+     * names a thing twice.
      */
     public function problem(string $kind, string $key, ProblemReason $reason, ?string $detail = null): void
     {
-        if ($reason->counted()) {
+        if ($reason->counted() || $reason->noted()) {
             $this->counts[self::REASONS][$reason->value] = ($this->counts[self::REASONS][$reason->value] ?? 0) + 1;
 
             return;

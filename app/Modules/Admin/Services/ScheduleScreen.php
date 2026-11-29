@@ -53,7 +53,8 @@ final class ScheduleScreen
     }
 
     /**
-     * Check every field and keep them all, or nothing; one equal to its default is forgotten.
+     * Check every field and keep them all, or nothing; one equal to its default is forgotten, and so are the hours
+     * «مهلت سفارش پرداخت‌نشده» was kept in before 0.11.1 (ScheduleSettings::ORDER_HOURS_KEY): its minutes are saved now.
      *
      * @param array<string, mixed> $input
      * @throws ValidationException
@@ -67,6 +68,7 @@ final class ScheduleScreen
                 $this->settings->forget($field->key, Bot::MAIN);
             }
         }
+        $this->schedule->forgetOrderHours();
     }
 
     /**
@@ -126,7 +128,7 @@ final class ScheduleScreen
             'label' => $spec->label,
             'hint' => $spec->hint,
             'unit' => $field->unit,
-            'value' => $this->settings->read($field, Bot::MAIN),
+            'value' => $this->schedule->value($field),
             'default' => $field->default,
             'min' => $field->min,
             'max' => $field->max,

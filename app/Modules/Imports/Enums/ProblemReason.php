@@ -6,7 +6,8 @@ namespace App\Modules\Imports\Enums;
 
 /**
  * Why an import did not bring something, for its report. A reason that is the owner's own choice, or nothing to act
- * on, is only counted (counted()); every other is a row of `import_problems` naming the thing, to look into.
+ * on, is only counted (counted()); every other is a row of `import_problems` naming the thing, to look into. A note on
+ * what did come (noted()) is counted too, but said apart from the problems and never among them.
  */
 enum ProblemReason: string
 {
@@ -19,6 +20,13 @@ enum ProblemReason: string
     case Ended = 'ended';
     /** Brought by an earlier import and deleted from the shop since: the owner's to remove, never brought back. */
     case Removed = 'removed';
+
+    // A note on what came: counted, never a problem (noted()).
+    /**
+     * A customer made new whose join day the source does not know: joined on the day of the import — what a payment
+     * method's account age («حداقل عمر حساب») counts from. Brought all the same.
+     */
+    case NoJoinDate = 'no_join_date';
 
     // Each one a row.
     case Unreadable = 'unreadable';
@@ -49,6 +57,12 @@ enum ProblemReason: string
         return in_array($this, [self::Reseller, self::PanelSkipped, self::NotChosen, self::UsedUp, self::Expired, self::Ended, self::Removed], true);
     }
 
+    /** A note on what came, not a problem: only counted, said apart in the report (`problems.notes`), never in its total. */
+    public function noted(): bool
+    {
+        return $this === self::NoJoinDate;
+    }
+
     /** In the owner's words, as the report shows it. */
     public function label(): string
     {
@@ -60,6 +74,7 @@ enum ProblemReason: string
             self::Expired => 'مهلتش گذشته بود',
             self::Ended => 'تمام شده بود',
             self::Removed => 'بعد از انتقال قبلی از فروشگاه حذف شده بود؛ دوباره آورده نشد',
+            self::NoJoinDate => 'مشتری بدون تاریخ عضویت در منبع؛ عمر حسابشان (برای «حداقل عمر حساب» روش‌های پرداخت) از روز انتقال شمرده می‌شود',
             self::Unreadable => 'خوانده نشد',
             self::NotATelegramAccount => 'شناسه تلگرام معتبر ندارد',
             self::NoCustomer => 'مشتری‌اش منتقل نشده بود',

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { confirmBox, fitText, inPreview, inTelegram, onPhone, openAddress, openLink, previewToken, supports } from '@/apps/app/telegram/webapp'
+import { confirmBox, downloadFile, fitText, inPreview, inTelegram, onPhone, openAddress, openLink, previewToken, supports } from '@/apps/app/telegram/webapp'
 import * as app from '@/apps/app/test/app'
 
 vi.mock('@/apps/app/config', () => import('@/apps/app/test/config'))
@@ -9,7 +9,8 @@ vi.mock('@/apps/app/config', () => import('@/apps/app/test/config'))
  * when Telegram refuses to show it, and its words cut to fit; an address the shop gave opened its own way — a t.me one
  * inside Telegram, a web one in its browser, a phone number or a tg:// link by the device, a script's never —, and
  * Telegram's browser given nothing but a web address. A panel's preview — its token in the address, no launch data —
- * counts as inside Telegram; beside launch data, the token is no preview.
+ * counts as inside Telegram; beside launch data, the token is no preview. A file the shop serves is saved by Telegram's own
+ * prompt where it has one, else in its browser — never both, a second tap while the prompt is open included.
  */
 
 describe('words for Telegram', () => {
@@ -79,6 +80,51 @@ describe('Telegram’s browser', () => {
     expect(telegram.openLink).not.toHaveBeenCalled()
     expect(openLink('https://example.com/help')).toBe(true)
     expect(telegram.openLink).toHaveBeenCalledWith('https://example.com/help')
+  })
+})
+
+describe('a file to save', () => {
+  const FILE = 'https://shop.example.com/api/store/v1/0123456789abcdef01234567/tutorial/media/6'
+
+  it('goes by Telegram’s own prompt where the client has one', () => {
+    const { app: telegram } = app.telegram({ downloadFile: vi.fn() })
+
+    downloadFile(FILE, 'v2rayNG.apk')
+
+    expect(telegram.downloadFile).toHaveBeenCalledWith({ url: FILE, file_name: 'v2rayNG.apk' })
+    expect(telegram.openLink).not.toHaveBeenCalled()
+  })
+
+  it('opens in Telegram’s browser on a client without the prompt, or for an address the prompt takes not', () => {
+    const older = app.telegram({ downloadFile: vi.fn(), isVersionAtLeast: (version: string) => version < '8.0' }).app
+    downloadFile(FILE, 'v2rayNG.apk')
+    expect(older.downloadFile).not.toHaveBeenCalled()
+    expect(older.openLink).toHaveBeenCalledWith(FILE)
+
+    const http = app.telegram({ downloadFile: vi.fn() }).app
+    downloadFile('http://shop.example.com/file', 'v2rayNG.apk')
+    expect(http.downloadFile).not.toHaveBeenCalled()
+    expect(http.openLink).toHaveBeenCalledWith('http://shop.example.com/file')
+
+    const refusing = app.telegram({
+      downloadFile: () => {
+        throw new Error('WebAppDownloadFileParamInvalid')
+      },
+    }).app
+    downloadFile(FILE, 'v2rayNG.apk')
+    expect(refusing.openLink).toHaveBeenCalledWith(FILE)
+  })
+
+  it('opens nothing more on a second tap while Telegram’s prompt is open', () => {
+    const { app: telegram } = app.telegram({
+      downloadFile: () => {
+        throw new Error('WebAppDownloadFilePopupOpened')
+      },
+    })
+
+    downloadFile(FILE, 'v2rayNG.apk')
+
+    expect(telegram.openLink).not.toHaveBeenCalled()
   })
 })
 

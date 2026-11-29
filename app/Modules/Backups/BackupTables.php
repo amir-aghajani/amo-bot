@@ -31,9 +31,13 @@ final class BackupTables
     public const SHOP = [
         'settings', 'users', 'wallet_transactions', 'wallet_transfers', 'customer_groups', 'websites', 'mini_apps',
         'account_merges', 'notifications', 'plan_categories', 'plans', 'subscriptions', 'test_accounts', 'payment_methods',
-        'payment_cards', 'discount_codes', 'sales', 'loyalty_tiers', 'cashback_rules', 'wheel_prizes', 'orders', 'gift_codes',
+        'payment_cards', 'payment_method_users', 'discount_codes', 'sales', 'loyalty_tiers', 'cashback_rules', 'wheel_prizes', 'orders', 'gift_codes',
         'wheel_spins', 'cashbacks', 'lottery_draws', 'payments', 'deposits', 'referral_commissions', 'referral_bonuses', 'referral_rewards',
-        'referral_alerts', 'tickets', 'reviews', 'bot_channels', 'broadcasts', 'report_chats', 'report_topics', 'custom_emojis',
+        'referral_alerts', 'tickets', 'reviews',
+        // «آموزش»: its rows alone — a media item's file (storage/uploads/tutorials) is not in a backup, as receipts and
+        // ticket pictures are not; restored without it, the item is skipped where it is shown until it is sent again.
+        'tutorial_platforms', 'tutorial_guides', 'tutorial_media',
+        'bot_channels', 'broadcasts', 'report_chats', 'report_topics', 'custom_emojis',
         // What the shop's imports of another bot brought (Imports\Links): a later import knows it again, so it goes with the
         // rows it names.
         'import_links',

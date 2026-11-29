@@ -545,6 +545,15 @@ describe('the shop’s admins’ card', () => {
     }
   })
 
+  it('names the payments grant by all it gives — the receipts dismissed at once and a customer’s rules on the payment methods', async () => {
+    await show('/website-settings/staff')
+
+    const payments = grant('رسیدها و روش‌های پرداخت مشتری')
+    expect(payments.getAttribute('aria-checked')).toBe('false')
+    expect(section('مدیران سایت').getByText(/مجاز یا مسدود کردن او برای هر روش پرداخت/)).toBeTruthy()
+    expect(screen.queryByRole('switch', { name: 'رد یکجای رسیدها' })).toBeNull()
+  })
+
   it('sends its own fields whole — the grants in their own order, whichever was switched first', async () => {
     saves(websiteRow({ staff: { enabled: true, strong_sign_in: true, grants: ['wallet', 'refunds'] } }))
     await show('/website-settings/staff')

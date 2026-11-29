@@ -43,11 +43,12 @@ final class DepositSettings
 
     /**
      * Whether the card payment's own bank SMS approves it, as the customer is told: the shop listens, and the payment asks
-     * a sum above its order's — of its own (Payments\Services\PaymentCards; none when the method's most leaves no room).
+     * a sum above its order's — of its own (Payments\Services\PaymentCards; none when the method's most leaves no room, nor
+     * when none was left: Payment::sharesSum()).
      */
     public function approvesItself(Payment $payment): bool
     {
-        return $this->enabled() && Money::compare($payment->amount, $payment->order->amount) > 0;
+        return $this->enabled() && !$payment->sharesSum() && Money::compare($payment->amount, $payment->order->amount) > 0;
     }
 
     public function enable(bool $on): void

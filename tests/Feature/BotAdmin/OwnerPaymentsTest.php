@@ -45,8 +45,8 @@ final class OwnerPaymentsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('pmv', 'on', $card->id, 0), chat: self::OWNER));
         self::assertFalse($card->refresh()->enabled, 'switched off through PATCH');
-        self::assertSame('⏸ غیرفعال شد', $this->popup());
-        self::assertStringContainsString('وضعیت: <b>⏸ غیرفعال</b>', $this->said()[0]);
+        self::assertSame('⏸ خاموش شد', $this->popup());
+        self::assertStringContainsString('وضعیت: <b>⏸ خاموش</b>', $this->said()[0]);
         self::assertStringContainsString('مدیریت › فروشگاه › روش‌های پرداخت', $this->said()[0]);
 
         $this->send($this->tap(Nav::to('pmv', 'up', $spare->id), chat: self::OWNER));

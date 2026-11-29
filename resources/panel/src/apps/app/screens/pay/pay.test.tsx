@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { Route, Routes, useLocation } from 'react-router'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { rememberCheckout } from '@/apps/app/lib/checkout'
 import PayScreen from '@/apps/app/screens/pay/pay'
 import * as app from '@/apps/app/test/app'
 import { API, GATEWAY, storeCheckout, storeOrder, storePayment, storeSubscription, storeTransfer, WALLET } from '@/apps/app/test/rows'
 import type { StoreOrder, StorePayLink } from '@/lib/api-types'
+import { setShopTimeZone } from '@/lib/format'
 import { until } from '@/test/render'
 import { json, refusal, server, withHeaders } from '@/test/server'
 
@@ -180,6 +181,31 @@ describe('paying by card', () => {
     expect(screen.getByText('۱۲۰٬۰۰۰').parentElement?.textContent).toBe('۱۲۰٬۰۰۰تومان')
     fireEvent.click(screen.getByRole('button', { name: 'نمایش دوباره کارت' }))
     await until(() => expect(where()).toBe('/buy/plans/3'))
+  })
+})
+
+describe('an unpaid order’s deadline', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    setShopTimeZone(undefined)
+  })
+
+  it('is said above its card while it is within a day, on the shop’s clock', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-10-07T10:30:00Z'))
+    setShopTimeZone('Asia/Tehran')
+    rememberCheckout(storeCheckout())
+    open(storeOrder({ pay_until: '2026-10-07T11:00:00Z' }))
+
+    await screen.findByText('6037 9977 0000 1119')
+    expect(screen.getByText('مهلت پرداخت: تا ساعت ۱۴:۳۰').getAttribute('role')).toBe('status')
+  })
+
+  it('is not said once a receipt waits for support — nothing drops the order then', async () => {
+    open(storeOrder({ pay_until: null, payments: [storePayment({ status: 'awaiting_review', receipt: { sent_at: '2026-10-07T12:16:41+00:00' } })] }))
+
+    await screen.findByRole('heading', { name: 'در انتظار بررسی' })
+    expect(screen.queryByText(/مهلت پرداخت/)).toBeNull()
   })
 })
 

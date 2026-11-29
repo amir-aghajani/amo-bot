@@ -204,9 +204,9 @@ final class BotWalletTest extends BotTestCase
         $this->service(ExpireOrdersTask::class)->run();
         self::assertSame([OrderStatus::Cancelled, OrderService::NOTE_EXPIRED], [$order->refresh()->status, $order->notes]);
 
-        // A receipt sent now, the chat still waiting for one, finds the payment gone.
+        // A receipt sent now, the chat still waiting for one, finds the payment gone: the deadline passed, said so.
         $this->send($this->message(null, ['photo' => [['file_id' => 'late']]]));
-        self::assertContains(self::text(BotText::OrderNotPending), $this->said());
+        self::assertContains(self::text(BotText::ReceiptOrderExpired, ['order' => $order->id]), $this->said());
         self::assertSame([PaymentStatus::Cancelled, null], [$payment->refresh()->status, $payment->receipt_file_id]);
     }
 

@@ -27,11 +27,11 @@ use Psr\Log\LoggerInterface;
 /**
  * The nightly draw («قرعه‌کشی شبانه») of the current shop, once per day of the shop's clock, after the configured hour.
  * The day's row is inserted first (unique per shop and day), so two runs never draw twice. Entries are orders bought for
- * themselves at a price and paid since the draw before it (window()): one draw's window ends where the next one's begins,
- * so a late run, or the hour moved earlier or later, enters no order twice and skips none. Bot admins, banned customers
- * and (optionally) agents never enter — nor, while they go without the customers' perks (Perks), any who pays agent
- * prices. Winners are drawn by weight, each customer once; one who cannot be given the prize is passed over, and a plan
- * no server can deliver ends the draw.
+ * themselves at a price — not all given back by a prorated refund — and paid since the draw before it (window()): one
+ * draw's window ends where the next one's begins, so a late run, or the hour moved earlier or later, enters no order
+ * twice and skips none. Bot admins, banned customers and (optionally) agents never enter — nor, while they go without
+ * the customers' perks (Perks), any who pays agent prices. Winners are drawn by weight, each customer once; one who
+ * cannot be given the prize is passed over, and a plan no server can deliver ends the draw.
  */
 final class Lottery
 {
@@ -96,12 +96,14 @@ final class Lottery
             // Perks::withheld() for many at once: nobody in a «همکار» group either.
             ->when($withheld, static fn(Builder $query) => $query->whereDoesntHave('groups', static fn(Builder $group) => $group->where('agent_pricing', true)));
 
-        $orders = Order::spending()
+        $spending = Order::spending()
             ->when($only !== null, static fn(Builder $query) => $query->where('user_id', $only?->id))
-            ->toBase()
+            ->toBase();
+        $orders = $spending
             ->selectRaw('user_id, COUNT(*) AS entries')
             ->whereIn('id', $paid)
-            ->where('amount', '>', 0)
+            // What it kept (Order::keptAmount()): one a prorated refund gave all back is no entry.
+            ->whereRaw(Order::keptAmount($spending->getGrammar()) . ' > 0')
             ->whereIn('user_id', $users)
             ->groupBy('user_id')
             ->orderBy('user_id')

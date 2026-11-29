@@ -19,6 +19,10 @@ enum BotText: string
     case Banned = 'banned';
     case BotOff = 'bot_off';
     case Tutorial = 'tutorial';
+    // «📚 آموزش»: a device's apps, a button tapped since its device or app went, and an app's guide on its way
+    case TutorialPlatform = 'tutorial_platform';
+    case TutorialGone = 'tutorial_gone';
+    case TutorialSending = 'tutorial_sending';
     case Cancel = 'cancel';
     case Back = 'back';
     // «📱 اپلیکیشن فروشگاه» from a reply keyboard: the button that opens the shop's mini app
@@ -83,6 +87,8 @@ enum BotText: string
     case TopupCheckout = 'topup_checkout';
     case CheckoutNoGateway = 'checkout_no_gateway';
     case CheckoutNoMethodForAmount = 'checkout_no_method_for_amount';
+    // A payment method support blocked for this customer (its block list), picked from a checkout drawn before
+    case CheckoutMethodBlocked = 'checkout_method_blocked';
     case CheckoutFree = 'checkout_free';
     case CheckoutPlanNote = 'checkout_plan_note';
     case CheckoutDiscount = 'checkout_discount';
@@ -112,6 +118,8 @@ enum BotText: string
     case CardToSupportButton = 'card_to_support_button';
     case PayInstructionsSuffix = 'pay_instructions_suffix';
     case PayInstructionsAuto = 'pay_instructions_auto';
+    // When an unpaid order is dropped, shown while that is within a day
+    case OrderDeadline = 'order_deadline';
     case PayOnline = 'pay_online';
     case PayOnlineDeadline = 'pay_online_deadline';
     case PayOnlineFee = 'pay_online_fee';
@@ -128,6 +136,9 @@ enum BotText: string
     case PayOnlineHeld = 'pay_online_held';
     case PayOnlineUnreachable = 'pay_online_unreachable';
     case ReceiptInReview = 'receipt_in_review';
+    // A receipt refused: its method is blocked for the customer, or its order expired meanwhile
+    case ReceiptBlocked = 'receipt_blocked';
+    case ReceiptOrderExpired = 'receipt_order_expired';
     case ReceiptWaiting = 'receipt_waiting';
     case ReceiptWaitingAuto = 'receipt_waiting_auto';
     case ReceiptNotImage = 'receipt_not_image';
@@ -148,6 +159,7 @@ enum BotText: string
     case PayServiceChangedHands = 'pay_service_changed_hands';
     case ReceiptRejected = 'receipt_rejected';
     case PaymentCredited = 'payment_credited';
+    case PaymentHeld = 'payment_held';
     case OrderCancelledByAdmin = 'order_cancelled_by_admin';
     case PaymentRefunded = 'payment_refunded';
     case PaymentRefundedService = 'payment_refunded_service';
@@ -235,6 +247,8 @@ enum BotText: string
     case ServiceEnabledBySupport = 'service_enabled_by_support';
     case ServiceMoved = 'service_moved';
     case ServiceDeletedBySupport = 'service_deleted_by_support';
+    // What a prorated refund gave back with the delete, in the delete notice
+    case ServiceDeletedRefund = 'service_deleted_refund';
     case ServiceTransferredBySupport = 'service_transferred_by_support';
     case ServiceTransferredOrders = 'service_transferred_orders';
     case ServiceGranted = 'service_granted';

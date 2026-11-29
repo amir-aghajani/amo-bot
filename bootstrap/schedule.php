@@ -41,8 +41,9 @@ return static function (Scheduler $schedule): void {
     $schedule->everyMinutes(1, OnlinePaymentsTask::class, eachBot: true);
     // Paid orders a process that died left undelivered (never a failed delivery: that one waits for support).
     $schedule->everyMinutes(1, ResumeDeliveriesTask::class, eachBot: true);
-    // Checkouts the customer walked away from, dropped once nothing happened to them for two days — one made with a
-    // discount code once the code's hold is over, its use given back.
+    // Checkouts the customer walked away from, dropped once nothing happened to them for the owner's «مهلت سفارش
+    // پرداخت‌نشده» (two days by default) and none of their payments may still settle — one made with a discount code once
+    // the code's hold is over, its use given back.
     $schedule->everyMinutes(ExpireOrdersTask::INTERVAL_MINUTES, ExpireOrdersTask::class, eachBot: true);
     // Broadcasts (/broadcast) the bot started, a batch per minute until everyone has it.
     $schedule->everyMinutes(1, SendBroadcastsTask::class, eachBot: true);

@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { ArrowLeftRight, Copy, Forward, Gift, Power, PowerOff, RefreshCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { DetailFooter, DetailModal, useSubjectGone } from '@/components/detail-modal'
@@ -6,6 +7,7 @@ import { Fact, FactList } from '@/components/fact-list'
 import { OperationsSection, useOperations, type OperationAlternative, type OperationSpec } from '@/components/operations'
 import { StatusBadge } from '@/components/status-badge'
 import { ExtendForm } from '@/components/subscriptions/extend-form'
+import { LeaveRefund, refundAmount, refundDefaults, RefundPart, type RefundDraft } from '@/components/subscriptions/refund-part'
 import { BUILT, PLAN_AT_RENEWAL } from '@/components/subscriptions/service-plan'
 import { ServiceExpiry, ServiceRemoval, UsageMeter } from '@/components/subscriptions/service-usage'
 import { SkipServerPrompt } from '@/components/subscriptions/skip-server-prompt'
@@ -14,11 +16,12 @@ import { TextLink } from '@/components/text-link'
 import { Button } from '@/components/ui/button'
 import { CustomerFacts, userLabel } from '@/components/user-identity'
 import { api, ApiError } from '@/lib/api'
-import type { SubscriptionRow } from '@/lib/api-types'
+import type { SubscriptionRefundQuoteResponse, SubscriptionRow } from '@/lib/api-types'
 import { useMainShop } from '@/lib/auth'
 import { copyText } from '@/lib/clipboard'
 import { idLabel } from '@/lib/direction'
-import { formatBytes, formatDate, formatDevices, formatDuration, timeAgo } from '@/lib/format'
+import { messageOf } from '@/lib/failure'
+import { formatBytes, formatDate, formatDevices, formatDuration, formatMoney, timeAgo } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { SUBSCRIPTION_STATUS } from '@/lib/statuses'
 import { cn } from '@/lib/utils'
@@ -56,26 +59,32 @@ const OPERATIONS: Record<Action, OperationSpec> = {
     icon: Trash2,
     tone: 'danger',
     done: 'حذف شد',
-    confirm: 'کلاینت از پنل و سرویس از فروشگاه کامل حذف می‌شود و لینکش دیگر کار نمی‌کند؛ این کار برگشت ندارد. اگر سرویس فعال باشد، مشتری در تلگرام یا با ایمیل خبردار می‌شود.',
-    note: { label: 'توضیح برای مشتری', placeholder: 'اختیاری؛ فقط برای سرویسی که هنوز فعال است فرستاده می‌شود' },
+    confirm:
+      'کلاینت از پنل و سرویس از فروشگاه کامل حذف می‌شود و لینکش دیگر کار نمی‌کند؛ این کار برگشت ندارد. اگر سرویس فعال باشد یا مبلغی به کیف پول مشتری برگردد، مشتری در تلگرام یا با ایمیل خبردار می‌شود.',
+    note: { label: 'توضیح برای مشتری', placeholder: 'اختیاری؛ با خبر حذف فرستاده می‌شود: برای سرویس هنوز فعال، یا وقتی مبلغی برمی‌گردد' },
   },
 }
 
 /**
  * The delete of a service gone from its panel («حذف‌شده», where it is all the server offers): no client left to remove
- * and no customer told — the service leaves the shop, said as it is, with no note to write.
+ * and no customer told — the service leaves the shop, said as it is —, unless money goes back to their wallet: then the
+ * customer hears it, with the note (`withNote`, once its quote says money may go back).
  */
 const DELETE_GONE: OperationSpec = {
   label: 'حذف سرویس',
   icon: Trash2,
   tone: 'danger',
   done: 'حذف شد',
-  confirm: 'کلاینت این سرویس دیگر روی پنل نیست؛ سرویس از فروشگاه کامل حذف می‌شود و این کار برگشت ندارد. به مشتری چیزی گفته نمی‌شود.',
+  confirm: 'کلاینت این سرویس دیگر روی پنل نیست؛ سرویس از فروشگاه کامل حذف می‌شود و این کار برگشت ندارد. به مشتری چیزی گفته نمی‌شود، مگر مبلغی به کیف پولش برگردد.',
 }
 
-/** The operations of a service, worded for its state. */
-function operationsOf(subscription: SubscriptionRow): Record<Action, OperationSpec> {
-  return subscription.status === 'deleted' ? { ...OPERATIONS, delete: DELETE_GONE } : OPERATIONS
+/** A gone service's delete that may give money back: the customer is told when it does, so the note is theirs to read. */
+const GONE_NOTE = { label: 'توضیح برای مشتری', placeholder: 'اختیاری؛ فقط وقتی مبلغی به کیف پول مشتری برگردد، با خبرش فرستاده می‌شود' }
+
+/** The operations of a service, worded for its state — a gone one's delete with a note when it may give money back. */
+function operationsOf(subscription: SubscriptionRow, withNote: boolean): Record<Action, OperationSpec> {
+  if (subscription.status !== 'deleted') return OPERATIONS
+  return { ...OPERATIONS, delete: withNote ? { ...DELETE_GONE, note: GONE_NOTE } : DELETE_GONE }
 }
 
 /**
@@ -135,6 +144,9 @@ const CHANGES = [queryKeys.serverChoices, queryKeys.dashboards, queryKeys.everyU
 /** An extension, besides: in an agent's shop its GB come out of the bot's traffic, which the agent's panel shows (the account). */
 const EXTENDED = [...CHANGES, queryKeys.account]
 
+/** What a delete's toast adds of an amount given back: «؛ ۱۲۰٬۰۰۰ تومان به کیف پول مشتری برگشت». */
+const credited = (amount: number | null) => (amount === null ? '' : `؛ ${formatMoney(amount)} به کیف پول مشتری برگشت`)
+
 function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale, onMove, serverPage, traffic }: SubscriptionBodyProps) {
   const gone = useSubjectGone()
   // A client left on its panel is the owner's to remove: in an agent's shop, support's — the agent reaches no panel.
@@ -143,27 +155,48 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
   const [panelDown, setPanelDown] = useState<string | null>(null)
   // A claimed service may leave the shop alone, its client kept for the customer it belongs to (KEEP_CLIENT).
   const keeps = subscription.claimed_at !== null && !agentShop
-  const specs = operationsOf(subscription)
+  // A gone service's delete takes a note once its quote says money may go back (set from the quote below, during render),
+  // kept till the strip closes: its field, focused as it comes, comes once — never as the amount is typed or read again.
+  const [goneNote, setGoneNote] = useState(false)
+  const specs = operationsOf(subscription, goneNote)
+  // «بازگشت وجه» on the delete: the admin's draft — null until they change something, the quote's suggestion standing
+  // till then (a quote read again never takes an amount typed) —, the delete's refusal of it, and what the last delete
+  // sent (its toast says it). A delete that leaves the client on the panel — the client kept (KEEP_CLIENT), the delete
+  // without the panel — gives it back only once the admin turns that on (`leaveRefund`, off each time it is asked): the
+  // client keeps working there, so the customer would have the money and the service both.
+  const [refund, setRefund] = useState<RefundDraft | null>(null)
+  const [refundRefused, setRefundRefused] = useState<string | null>(null)
+  const [leaveRefund, setLeaveRefund] = useState(false)
+  const sentRefund = useRef<number | null>(null)
 
   const ops = useOperations({
     specs,
     allowed: subscription.actions,
     // The fresh row — or null after a delete, which leaves no row behind (204); `force` deletes without the panel.
-    perform: async ({ action, note, force }) =>
-      action === 'delete'
-        ? api.post(`/subscriptions/${subscription.id}/delete`, { note, leave_panel: force }).then(() => null)
-        : (await api.post(`/subscriptions/${subscription.id}/${action}`, note === undefined ? undefined : { note })).subscription,
+    perform: async ({ action, note, force }) => {
+      if (action !== 'delete') return (await api.post(`/subscriptions/${subscription.id}/${action}`, note === undefined ? undefined : { note })).subscription
+      const given = force && !leaveRefund ? null : refundToSend()
+      sentRefund.current = given?.amount ?? null
+      // The fingerprint of the quote the amount came from: a quote that counts other orders meanwhile is refused (422).
+      await api.post(`/subscriptions/${subscription.id}/delete`, {
+        note,
+        leave_panel: force,
+        ...(given === null ? {} : { refund_amount: String(given.amount), refund_fingerprint: given.fingerprint }),
+      })
+      return null
+    },
     invalidates: CHANGES,
     onDone: (fresh, { action, force }) => {
       setPanelDown(null)
       ops.close()
       if (fresh === null) {
         onDeleted(subscription)
+        const back = credited(sentRefund.current)
         // Forced with no failed delete before it: the admin chose to keep a claimed service's client (KEEP_CLIENT).
-        if (force && panelDown === null) toast.success(`سرویس ${subscription.name} فقط از فروشگاه حذف شد؛ کلاینتش روی سرور «${subscription.server.name}» ماند تا صاحبش با لینکش اضافه‌اش کند`)
+        if (force && panelDown === null) toast.success(`سرویس ${subscription.name} فقط از فروشگاه حذف شد؛ کلاینتش روی سرور «${subscription.server.name}» ماند تا صاحبش با لینکش اضافه‌اش کند${back}`)
         else if (force)
-          toast.warning(`سرویس ${subscription.name} حذف شد؛ کلاینتش روی سرور «${subscription.server.name}» ماند و ${agentShop ? 'حذفش از سرور با پشتیبانی است' : 'باید خودتان حذفش کنید'}`)
-        else toast.success(`سرویس ${subscription.name} ${OPERATIONS.delete.done}`)
+          toast.warning(`سرویس ${subscription.name} حذف شد؛ کلاینتش روی سرور «${subscription.server.name}» ماند و ${agentShop ? 'حذفش از سرور با پشتیبانی است' : 'باید خودتان حذفش کنید'}${back}`)
+        else toast.success(`سرویس ${subscription.name} ${OPERATIONS.delete.done}${back}`)
         onClose()
         return
       }
@@ -176,6 +209,16 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
     // refused (an agent's shop while that panel answers) or failed goes back to the delete's strip, which says why.
     onFailure: (error, { action, force }) => {
       if (action !== 'delete') return false
+      // The amount refused (what was paid moved since the quote): said at once, the quote read again, back on the strip —
+      // and said above the amount while what it holds may still not go (cleared once the quote read again makes it sendable).
+      if (error instanceof ApiError && error.field('refund_amount') !== undefined) {
+        const why = messageOf(error, 'refund_amount')
+        setPanelDown(null)
+        setRefundRefused(why)
+        toast.warning(why)
+        void quote.refetch()
+        return true
+      }
       if (force) {
         setPanelDown(null)
         return false
@@ -183,6 +226,7 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
       const panel = error instanceof ApiError ? error.field('panel') : undefined
       if (panel === undefined) return false
       setPanelDown(panel)
+      setLeaveRefund(false)
       return true
     },
     // A move picks its server in its own dialog.
@@ -195,6 +239,41 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
     holding: panelDown !== null,
   })
 
+  // The quote is read as the delete opens — each opening anew, its draft forgotten —, and kept while its question waits.
+  const deleting = ops.pending === 'delete'
+  const quote = useQuery({
+    queryKey: queryKeys.refundQuote(subscription.id),
+    queryFn: () => api.get<SubscriptionRefundQuoteResponse>(`/subscriptions/${subscription.id}/refund-quote`),
+    enabled: deleting,
+    staleTime: 0,
+  })
+  const [wasDeleting, setWasDeleting] = useState(deleting)
+  if (wasDeleting !== deleting) {
+    setWasDeleting(deleting)
+    if (deleting) {
+      setRefund(null)
+      setRefundRefused(null)
+      setLeaveRefund(false)
+    }
+  }
+  // Only a quote read just now counts — never one kept from before while it is read again, nor one whose next read failed —:
+  // what the strip shows is what the delete sends.
+  const reading = quote.isFetching || (quote.isPending && !quote.isError)
+  const quoted = quote.isSuccess && !reading ? quote.data.quote : undefined
+  const draft = refund ?? (quoted === undefined ? null : refundDefaults(quoted))
+  const amount = refundAmount(quoted, draft)
+  const refundable = quoted !== undefined && Number(quoted.paid) > 0 && quoted.reason !== 'ended'
+  if (subscription.status === 'deleted' && deleting && refundable && !goneNote) setGoneNote(true)
+  if (!deleting && goneNote) setGoneNote(false)
+  /**
+   * What the delete gives back now, with the same quote's fingerprint (`refund_fingerprint`): nothing while the quote is
+   * unread, could not be read, or the amount is none.
+   */
+  function refundToSend(): { amount: number; fingerprint: string } | null {
+    return amount === false || amount === null || quoted === undefined ? null : { amount, fingerprint: quoted.fingerprint }
+  }
+  const giving = refundToSend()?.amount ?? null
+
   return (
     <div className="grid gap-5">
       <LinkBox link={subscription.link} dead={gone || subscription.status === 'deleted'} />
@@ -203,7 +282,26 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
         ops={ops}
         specs={specs}
         subject="این سرویس"
-        alternative={(action) => (action === 'delete' && keeps ? KEEP_CLIENT : null)}
+        // Keeping the client sends the amount only once its own switch is on: an amount it may not send holds it then alone.
+        alternative={(action) => (action === 'delete' && keeps ? { ...KEEP_CLIENT, held: reading || (leaveRefund && amount === false) } : null)}
+        extra={(action) =>
+          action === 'delete' && (
+            <RefundPart
+              service={subscription}
+              quote={quote}
+              quoted={quoted}
+              draft={draft}
+              refused={amount === false ? refundRefused : null}
+              onChange={(next) => {
+                setRefund(next)
+                setRefundRefused(null)
+              }}
+              kept={keeps ? { on: leaveRefund, onChange: setLeaveRefund } : undefined}
+            />
+          )
+        }
+        // The delete waits for its quote — never a refund sent unseen, nor one left out unseen —, and for an amount it may send.
+        held={(action) => action === 'delete' && (reading || amount === false)}
         form={(action) =>
           action === 'transfer' ? (
             <TransferForm
@@ -246,7 +344,9 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
                 setPanelDown(null)
                 ops.close()
               }}
-            />
+            >
+              {giving !== null && <LeaveRefund amount={giving} on={leaveRefund} onChange={setLeaveRefund} />}
+            </SkipServerPrompt>
           )
         }
       />

@@ -5,7 +5,7 @@
 «فروشگاه › روش‌های پرداخت», in both panels: the ways a customer pays. Each row is a method: a kind of payment, with a
 label the checkout's button shows («کارت به کارت (ملت)»), the amounts it is offered for, and its settings. The checkout
 offers every method that is switched on and takes the amount to pay, in the list's order — in the bot and on the shop's
-website alike.
+website alike —, to every customer it may serve ([who may use a method](#who-may-use-a-method)).
 
 ## The least and most amount
 
@@ -44,6 +44,74 @@ offered (and stops renewing), and in the main shop agents cannot pay for traffic
 «خارج از فروشگاه» is part of every shop too, but support's alone: it records money a customer paid you outside the shop
 (cash, another card) for an order you make for them by hand ([Orders and payments](Orders-And-Payments.md#orders-support-makes)).
 It is never offered at checkout and not listed here; what it took counts in the shop's revenue, as a card's does.
+
+## Who may use a method
+
+Every method but the wallet and «خارج از فروشگاه» has a second tab in its dialog, «دسترسی»: who may pay with it, beyond
+its switch. Card to card is the usual case — a card kept for the customers you know —, but any gateway takes the same
+rules:
+
+- **«حداقل عمر حساب (روز)»** — 0 to 3650, blank or 0 for none: a customer whose account is younger than this many days
+  is not offered the method. An account's age counts from when the customer first came — their first /start in the
+  bot, or their sign-up on the website —; a customer brought from another bot ([Importing](Importing.md)) keeps the day
+  they joined it; one whose join date is unknown counts as old enough, and no age is shown for them. Saved with
+  «ذخیره تغییرات», as the rest of the form.
+- **«لیست سفید»** — customers who see the method even while it is switched off, or while their account is younger than
+  its rule: card to card switched off for everyone but a few trusted customers, say. Its bounds and its cards' daily
+  room still hold for them.
+- **«لیست سیاه»** — customers who never see it: after a fake receipt, say.
+
+Each list adds a customer with «افزودن مشتری» — the customer picker, which finds banned customers too and marks those
+already on this list («الان در همین لیست است»), and an optional «چرا» note («رسید جعلی») — and shows
+each with who added them — named as the payments screen names an admin — and when; «برداشتن» takes one off, and the
+method's own rules hold for them again. The lists are saved the moment they change, not with «ذخیره تغییرات». A customer is on one list of a method at most: added to the
+other, they move, the note replaced. One picked who is on this list already is not added again: their note is in the
+field to change («ذخیره یادداشت»), and it and who added them stay as they are otherwise.
+
+**Who sets a rule on whom**: nobody on their own account; the shop's admins on its website, not on an admin's or an
+agent's account (the panels' to change); the report group's admins, not on an agent's; and a Telegram account linked as
+the owner, the owner alone. **A change drawn from a screen that showed another state** — another admin moved the
+customer meanwhile — changes nothing, and says where they are now («این مشتری در این فاصله جابه‌جا شده و الان در «لیست
+سیاه» این روش است؛ …»); the screen shows them as they are. So «برداشتن» takes a customer off only the list it was pressed
+on: a block set meanwhile is never lifted unseen.
+
+| The customer is | The method is |
+|---|---|
+| on its block list | never offered |
+| on its allow list | offered, switched on or off, whatever their account's age |
+| on neither | offered while it is switched on and their account is old enough |
+
+The bot, the mini app and the website alike — every checkout, and every payment made, asks these rules of its
+customer. Something free («🎁 دریافت رایگان») is taken whatever the lists and the account's age say: its checkout
+lists every way switched on or allowed, and the wallet settles it. Each shop keeps its own rules — an
+agent's for the methods of its shop —, and every change is logged with who made it.
+
+**A blocked customer** finds the method gone from their checkout. One who taps it anyway — a button of a checkout drawn
+before — gets a popup, «⛔️ این روش پرداخت برای شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام دهید.» (a bot
+text, «روش پرداخت برای مشتری بسته است»), and the checkout again without it; the website is refused under `method_id`.
+A receipt for a payment of it they still have open is not taken: «⛔️ رسید سفارش #… پذیرفته نمی‌شود. لطفا برای پیگیری به
+پشتیبانی پیام دهید.» (the bot text «رسید از مشتری مسدود»), the payment left for you to decide. And a customer on a
+payment method's block list is never approved automatically. Their receipt never passes the review window — a block
+makes their receipts for the method already in review yours to approve by hand, for good: lifting the block later
+does not let the window approve them unseen. A bank SMS or Rikhtam deposit matching their payment is left unmatched and
+reported to the report group, and that payment's order is kept open for you — it never expires unpaid meanwhile.
+Support can still approve the payment by hand or attach the deposit to it from the panel, the bot or Rikhtam, since a
+person who checked the money decides.
+
+The same rules are set from elsewhere too:
+
+- **The list** shows them under a method's name: «فقط برای حساب‌های بالای ۳۰ روز · ۲ در لیست سفید · ۱ در لیست سیاه». A
+  method switched off whose allow list has customers says «خاموش · برای ۳ مشتری لیست سفید روشن» — wherever its switch
+  shows, the bot's too.
+- **A customer's page** has «روش‌های پرداخت»: how old their account is, and each method with whether it is offered to
+  them now and why — «روشن», «خاموش», «حساب جوان‌تر از ۳۰ روز», «مسدود», «مجاز» — and their rule on it, set there:
+  «پیش‌فرض», «مجاز», or «مسدود», which asks why ([Customers](Customers.md#a-customers-page)).
+- **The bot**: «💳 روش‌های پرداخت» on the report group's customer card, where support spots a fake receipt — lifting a
+  block asks first there too («✔️ بله») — ([Report group](Telegram-Group.md#a-customers-card)), and «⚙️ مدیریت»'s
+  payment method screen, with «⏳ حداقل عمر حساب», «✅ لیست سفید» and «🚫 لیست سیاه»
+  ([Managing the shop from the bot](Bot-Management.md#the-shop)).
+- **The shop's admins on its website** set a customer's rules with the «رسیدها و روش‌های پرداخت مشتری» grant
+  (`payments`); the methods' own lists stay the panels' ([Website](Website.md#the-shops-admins)).
 
 ## Card to card
 
@@ -104,6 +172,13 @@ website shows the same. They send the receipt in the bot — a photo, or a pictu
 website. It waits under «فروش › پرداخت‌ها» › «در انتظار بررسی», and in the report group's «رسیدها» with «✅ تایید» and
 «❌ رد» ([Orders and payments](Orders-And-Payments.md#payments)).
 
+While the order would be dropped unpaid within a day («مهلت سفارش پرداخت‌نشده»,
+[the task schedule](Running-In-Production.md#the-task-schedule)), the bot's card ends with until when it may be paid —
+«⏳ مهلت پرداخت: تا ساعت ۱۴:۳۰», or «فردا ساعت …» (the shop's next calendar day), on the shop's clock (a bot text,
+«مهلت پرداخت سفارش») —, and so do the mini app's pay screen and support's reminder («یادآوری به مشتری», which counts
+the order's idle time afresh from then); a later deadline is not shown. A card payment in support's private chat shows
+none: nothing drops it.
+
 ## Approving receipts by themselves
 
 With a review window of, say, 30 minutes, a receipt **sent in the bot** — or uploaded in the mini app — that nobody
@@ -122,6 +197,9 @@ that it is automatic.
 - The window read is the method's as it is when the scheduler looks: raising it delays receipts already waiting, and
   setting it to `0` stops approvals even for customers already told a wait.
 - It applies to a method switched off too, for the receipts it already has.
+- It never approves a customer on the method's block list: their receipt waits for you, and stays yours when the block
+  is lifted later — so does one whose customer was blocked while the window ran
+  ([who may use a method](#who-may-use-a-method)).
 
 A window trades checking for speed: a fake receipt is approved too. Keep it for a card whose statements you watch.
 
@@ -140,8 +218,8 @@ shows the steps: download ForApp («دانلود فوراپ») on the phone that
 webhook destination; paste the shop's **webhook address** and **API key** from the card (each with «کپی»); send the
 app's test message. The card says when ForApp's last test and last SMS came — «هنوز پیامی نرسیده است.» until then;
 Rikhtam's deposits do not count there. While ForApp's first message is awaited, the card reads it again every few
-seconds, so the test shows without a reload. Each shop has its own address and key (an agent's too); «ساخت کلید تازه» makes a new key, and the old one stops
-working at once — give the app the new one.
+seconds, so the test shows without a reload. Each shop has its own address and key (an agent's too); «ساخت کلید تازه»
+makes a new key, and the old one stops working at once — give the app the new one.
 
 **How a payment is matched** — while it is on, every card-to-card payment (a purchase, a renewal, an extra, a top-up,
 in the bot, on the website and in the mini app) asks the price plus 1 to 999 Toman at random, a sum no other card
@@ -149,7 +227,10 @@ payment of the shop may still be paid at asks: an open one, one whose receipt yo
 one refused, dropped or approved by hand in the last three days (its customer may still transfer the sum shown). The
 customer is told to pay exactly that sum, to the last digit, and that it is confirmed by itself, usually within a
 minute. A method whose «بیشترین مبلغ (تومان)» leaves no room above the price asks the price itself, and its customer is
-asked for the receipt as usual. When a deposit — an SMS ForApp recognised as a bank's deposit, or one Rikhtam reports —
+asked for the receipt as usual. So does a payment when every sum of its own is taken — about a thousand checkouts at
+one price within three days, the abandoned ones counted —; and when another payment asks that price too, it shares the
+sum: its customer is asked for the receipt, no SMS approves it, and an SMS of that sum is held unmatched for you while a
+payment that shares it may still be paid. When a deposit — an SMS ForApp recognised as a bank's deposit, or one Rikhtam reports —
 has the sum of exactly one open payment — waiting for the transfer, for its receipt to be reviewed, or refused while its
 order is open — made before the SMS came, the payment is approved as support would: the service is delivered and the
 customer told. The payments list
@@ -160,13 +241,21 @@ customer paid: a top-up credits them, and a refund gives back the whole payment.
 
 - **no open payment asks the sum** (a customer who rounded it, a transfer from someone else, an SMS from before the
   payment was made), or **ForApp did not recognise the SMS as a bank's deposit**: «💰 واریز بدون پرداخت» in the report
-  group's «رسیدها», with the SMS and why — match it to the customer's receipt by hand;
+  group's «رسیدها», with the SMS and why — match it to the customer's receipt by hand. When an order of that sum was
+  dropped unpaid in the last three days, its note names it: a transfer that came late;
 - **more than one does** (payments made before you switched it on ask the price itself): «⚠️ واریز با چند پرداخت
   هم‌مبلغ», naming them — none is approved, you pick the right one;
+- **the one that does is a blocked customer's** ([who may use a method](#who-may-use-a-method)) — its order then waits
+  for you and never expires unpaid —, or **shares its sum**: marked so (above), or another card payment of that sum is
+  still open or was decided in the last three days with no SMS naming it — two payments of one plain price from before
+  you switched it on, say, one of them refused or approved by hand: «💰 واریز بدون پرداخت», its note saying which —
+  approve it by hand, or attach the deposit;
 - **the SMS is a withdrawal**, has no sum ForApp could read in Rial, or is more than three days old: kept, and nothing
   else.
 
-A payment you or the review window approved before its SMS came is only confirmed by it: nobody is told twice. Every SMS
+A payment you or the review window approved before its SMS came is only confirmed by it: nobody is told twice — unless
+another payment shared that sum in the last three days: then the SMS may be the other's, and it stays «💰 واریز بدون
+پرداخت» for you. Every SMS
 that came — and what came of it — is listed in «پرداخت‌ها» › «واریزهای پیامکی», with its tabs («بدون پرداخت», «چند
 پرداخت», «تایید شده», «نادیده», «آزمایشی») and its text; it is kept 90 days. The same SMS sent twice counts once.
 
@@ -298,8 +387,14 @@ answer — once, however many times it is sent. A webhook no method signs is ref
 پرداخت», the customer's return, support's «استعلام از درگاه» and the scheduler read what the webhook said.
 
 **A page that closed unpaid** fails its payment («مهلت پرداخت در درگاه تمام شد»), and the customer starts again. Two
-hours after its page closed (by default), the shop stops asking about it. An order whose page still takes money never expires,
-whatever a discount code's hold says.
+hours after its page closed (by default, «پرسیدن پس از بسته شدن صفحه»), the shop stops asking about it. **Until then its
+order is kept**: an order whose page still takes money, or whose page the shop still asks its gateway about once it
+closed — within those hours, and a payment still waiting after that until the shop's last ask closes it —, never
+expires, not by «مهلت سفارش پرداخت‌نشده»
+nor by a discount code's hold — keeping what it holds meanwhile, a code's use among them —, so money the gateway
+confirms late still delivers it instead of going to the wallet. An
+online order may so outlive a short «مهلت سفارش پرداخت‌نشده» by its page's time and those hours; a card-to-card order
+follows the setting alone.
 
 **Money in, not settled yet.** A gateway may say money came in on a payment it has not settled yet: AtlasPay with a
 receipt in review, or an underpayment whose rest the customer said they would pay; AbanGateway with an invoice split
@@ -310,8 +405,9 @@ as soon as the gateway does. Meanwhile its order never expires — not by a disc
 Should the gateway close it unsettled before — AtlasPay rejecting the receipt, AbanGateway's invoice paid in part
 expiring —, it is held for you at once: money may have left the customer's account.
 
-**No money is lost.** Money a gateway takes for an order that is no longer waiting — paid another way, cancelled,
-expired, or a page paid late — goes to the customer's wallet («پرداخت آنلاین #… پس از بسته شدن سفارش #…»). The customer
+**No money is lost.** Money a gateway takes for an order that is no longer waiting — paid another way, cancelled, or
+expired, its page asked about no more — goes to the customer's wallet («پرداخت آنلاین #… پس از بسته شدن سفارش #…»); a
+page paid late while its order is still kept pays the order. The customer
 and the report group's «شارژ کیف پول» are told
 ([Orders and payments](Orders-And-Payments.md#money-that-came-after-its-order-closed)). A refund works as a card's does:
 a service's money goes to the customer's wallet, a top-up comes back out of it.
@@ -360,6 +456,20 @@ said money had come in on it (above).
   ([Orders and payments](Orders-And-Payments.md#a-payment-held-for-support)): check it at the gateway and settle it with
   the customer yourself — only «لغو پرداخت» is offered for it. Cancelled, it holds nothing more: the customer's check
   answers as for any closed page.
+
+**Held after its order closed.** A gateway's answer may hold a payment whose order had closed already — dropped unpaid
+in time, or paid another way — and was cancelled with it: an underpayment AtlasPay accepts late, say. Nothing else would
+tell anyone the money arrived, so:
+
+- it is listed with the held payments — the tab «نگه داشته شده», the dashboard's count — until you decide it, and the
+  report group's note says its order had closed;
+- the customer is told at once that their payment reached the shop and support is checking it: «🎧 پرداخت شما برای سفارش
+  #… پس از بسته شدن آن سفارش به فروشگاه رسید و پشتیبانی در حال بررسی آن است؛ دوباره پرداخت نکنید و برای پیگیری به
+  پشتیبانی پیام بدهید.» (a bot text, «پرداخت در بررسی پشتیبانی پس از بسته شدن سفارش»), with the way to support's chat,
+  and on the website as a notice;
+- check it at the gateway and give the customer what is theirs by hand — their wallet, or an order you make for them —,
+  then press «لغو پرداخت»: on such a payment it cancels and moves nothing and tells nobody — your name and note go on
+  it («پرداخت #… تسویه‌شده ثبت شود؟», «ثبت تسویه», «تسویه‌شده ثبت شد») and it leaves the held list.
 
 ## CubePay
 
@@ -841,7 +951,9 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
   [what came of it](#every-online-gateway); otherwise they return to the bot or the website themselves.
 - Rikhtam's word that an invoice was paid, to the shop's Rikhtam address, only makes the shop ask Rikhtam about it.
   Paid, the order is delivered, once; not paid yet waits while the page takes money and closes the payment after;
-  expired or cancelled closes it. An answer naming another order or invoice is [held for you](#a-payment-held-for-you).
+  expired or cancelled closes it. A coin picked late may keep its address open past the page's own end: the end Rikhtam
+  gives it becomes the page's («مهلت پرداخت در درگاه»), so the shop asks on — and keeps the order — as long as Rikhtam
+  takes money on it. An answer naming another order or invoice is [held for you](#a-payment-held-for-you).
 - **Less than asked, or too late, is never confirmed by itself**: Rikhtam reports such a transfer in its panel, and you
   settle it with the customer there.
 - Rikhtam's fee for crypto payments is apart from its card-to-card fee; its panel shows it in the same part.
@@ -860,8 +972,10 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
   نیست» for a method of a kind this installation no longer has. No checkout offers that one, switched on or not («به
   مشتری پیشنهاد نمی‌شود؛ درایورش نصب نیست.»), and it can only be switched off or deleted.
 - **«پرداخت‌ها»** — how many payments were made with it, of any state.
-- **«فعال»** — the switch, at once. Switched off, a method leaves the next checkout; a customer who already has its card
-  may still send the receipt.
+- **«فعال»** — the switch, at once. Switched off, a method leaves the next checkout — but its allow list's, which the
+  row says («خاموش · برای ۳ مشتری لیست سفید روشن») —; a customer who already has its card may still send the receipt.
+- Under a method's name, its [rules](#who-may-use-a-method) on one line: «فقط برای حساب‌های بالای ۳۰ روز · ۲ در لیست
+  سفید · ۱ در لیست سیاه».
 
 ## Editing and deleting
 

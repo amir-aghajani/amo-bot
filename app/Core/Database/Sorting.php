@@ -6,6 +6,7 @@ namespace App\Core\Database;
 
 use App\Core\Exceptions\ValidationException;
 use App\Support\Persian;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 /** The admin's own order for rows that carry a `sort` column (plans, categories, payment methods). */
@@ -16,22 +17,29 @@ final class Sorting
 
     /**
      * Renumber the rows: the given ids first, in that order, then the rest in their current order. Duplicates and
-     * unknown ids are ignored; one transaction.
+     * unknown ids are ignored; one transaction. With `$within`, only the rows it keeps are one list (a platform's guides,
+     * numbered on their own): an id outside it is unknown.
      *
      * @param class-string<Model> $model
      * @param list<int> $ids
+     * @param (\Closure(Builder<Model>): Builder<Model>)|null $within
      * @throws ValidationException 422 on `ids`: more than MAX_IDS — before anything is read
      */
-    public static function reorder(string $model, array $ids): void
+    public static function reorder(string $model, array $ids, ?\Closure $within = null): void
     {
         self::refuseTooMany($ids);
 
+        $rows = static fn(): Builder => $within === null ? $model::query() : $within($model::query());
         $ids = array_values(array_unique(array_map(intval(...), $ids)));
-        $rest = $model::query()->whereNotIn('id', $ids)->oldest('sort')->oldest('id')->pluck('id')->all();
+        if ($within !== null) {
+            $known = array_map(intval(...), $rows()->whereIn('id', $ids)->pluck('id')->all());
+            $ids = array_values(array_intersect($ids, $known));
+        }
+        $rest = $rows()->whereNotIn('id', $ids)->oldest('sort')->oldest('id')->pluck('id')->all();
 
-        $model::query()->getConnection()->transaction(static function () use ($model, $ids, $rest): void {
+        $model::query()->getConnection()->transaction(static function () use ($rows, $ids, $rest): void {
             foreach (array_merge($ids, $rest) as $position => $id) {
-                $model::query()->whereKey($id)->update(['sort' => $position + 1]);
+                $rows()->whereKey($id)->update(['sort' => $position + 1]);
             }
         });
     }

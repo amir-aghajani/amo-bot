@@ -67,9 +67,28 @@ characters), the Store API's base beside the folder (`…/api/store/v1/{key}`), 
 the key). An address with no key opens no shop.
 
 **The VPN app bridge** (`app/open.html`): Telegram's `openLink` opens web addresses alone, so «اتصال سریع» on a service
-(`screens/services/parts/connect`) opens this page in Telegram's browser with the app's address after the `#` —
-`v2rayng://`, `happ://`, `hiddify://` or `streisand://`, any other scheme refused —, and the page hands it to the
-device (a tap on its button does too). The address after the `#` never reaches the server or its log.
+(`screens/services/parts/connect`) opens this page in Telegram's browser with, after the `#`, the app's address — the
+import address of a guide of the shop's «آموزش», filled in for the service (`parts/tutorial`'s `importAddress()`) —,
+the app's name (up to 64 characters) and the store key. Anyone can link to the page, so it opens only an address one of
+the shop's own guides makes: it reads the shop's public «آموزش» (`GET /tutorial` of the Store API beside the app's
+folder, under the key) and takes its active guides' import addresses — or `BUILT_IN`, the four every shop starts with
+(v2rayNG, Happ, Hiddify, Streisand), when there is no key, the read fails (the mini app switched off, say) or takes over
+8 seconds, or no guide has an address —, and `to` must be one of those templates (of its scheme, `TEMPLATES_MOST` at
+most) filled in as `lib/import-address`'s `fillImport()` fills it (`fits()`): the template's own words as they are, one
+web link where it holds `{link}` — or its `encodeURIComponent` form where it holds `{link_encoded}` — and a name where it
+holds `{name}`, its `#{name}` end there or left off after a link with a `#` of its own. The link is one web address:
+`http` or `https`, two slashes, a host with no name or password before it and no `%` in it, no backslash, no second
+address in it. A scheme no VPN app has is refused whatever the shop says — `lib/import-address`'s `REFUSED_SCHEMES` and
+`REFUSED_PREFIXES` (`ms-`, `x-apple`), the list the server (`Tutorials\Support\ImportUrl`) and the panel's editor refuse
+to save, a proxy's config (`vless`, `vmess`, `trojan`…) among them, which `ImportUrlTest` and `open-page.test` hold the
+page's copy and the server's to —, and so is a web address (`http`, `https`: the mini app opens those itself). A
+template whose own words hold another address (`://`, as written or decoded up to three times: `holdsAddress()`, the
+server's rule too) is left out — a guide saved before that rule. Every web link the address holds, as written and decoded once as an
+app decodes a parameter, must be written with two slashes and lead to that one host, which the page shows (so a link
+holding another, encoded, is refused); an address with none, or a link with a space or a control character, is refused.
+The key names any shop of the installation, an agent's too, so the guides read may be any of theirs. Some apps add a
+subscription without asking, so the page opens nothing by itself: the app opens only from a tap on its button. The
+address after the `#` never reaches the server or its log ([Tutorials](Tutorials.md#quick-connect-addresses)).
 
 ## Starting up
 
@@ -168,7 +187,8 @@ What every screen keeps to:
   `Idempotency-Key` per attempt; the wheel turns to the slice `POST /wheel/spin` drew (`landed`), the motion
   (`screens/club/parts/spin`) only drawing it.
 - **The shop's programs** show while `GET /`'s `shop.programs` says so.
-- **No raw HTML.** The shop's tutorial, in Telegram's HTML, is parsed into an inert document and only Telegram's own
+- **No raw HTML.** The shop's tutorial — its text, a device's note, a guide's steps, a media item's caption —, in
+  Telegram's HTML, is parsed into an inert document and only Telegram's own
   tags are built again as React elements (`screens/support/parts/telegram-html`); nothing is put into the page as HTML.
 - **A phone number** the shop's bot asks for (`shop.phone_required`) is shared with Telegram's `requestContact` (Bot
   API 6.9), which sends the customer's contact card to the bot ([the bot's side](Internals-Telegram-Bot.md#the-mini-app));

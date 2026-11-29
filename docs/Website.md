@@ -120,8 +120,12 @@ here: they change from the panel, or the bot's management.
   password, or a SIM swapped, would otherwise open the shop.
 - **«کارهای بیشتر»** — what they may do beyond the daily work, a switch each, all off: «پلن‌ها و دسته‌بندی‌ها» (the plans
   and their categories, and the customer groups: adding, changing, reordering and deleting them, and putting a customer
-  into a «همکار» group, whose members pay the agents' prices), «کیف پول مشتری», «بازپرداخت», «رد یکجای رسیدها» (receipts waiting for review rejected in bulk —
-  [Orders and payments](Orders-And-Payments.md#receipts)), «افزایش زمان و حجم سرویس», «افزودن سفارش برای مشتری» (a
+  into a «همکار» group, whose members pay the agents' prices), «کیف پول مشتری», «بازپرداخت» (a payment given back, and
+  money given back to the wallet with a service's delete — [Services](Services.md#money-back-with-a-delete)), «رسیدها و
+  روش‌های پرداخت مشتری» (receipts waiting for review rejected in bulk — [Orders and payments](Orders-And-Payments.md#receipts)
+  —, and a customer's rules on the payment methods — [Payment methods](Payment-Methods.md#who-may-use-a-method); called
+  «رد یکجای رسیدها» before 0.11.1, when it covered the bulk rejection alone), «افزایش زمان
+  و حجم سرویس», «افزودن سفارش برای مشتری» (a
   service made for a customer by hand and delivered at once —
   [Orders and payments](Orders-And-Payments.md#orders-support-makes)), «حذف یا انتقال سرویس» (to another customer, as
   from a service's dialog), «امنیت حساب مشتری» (two-factor sign-in turned off, every device signed out). Each asks the

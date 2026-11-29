@@ -99,6 +99,24 @@ function approveOf(payment: PaymentRow): OperationSpec {
   return { ...ACTIONS.approve, label: `${payment.status === 'awaiting_review' ? 'تایید' : 'تایید دستی'} و ${does}`, done: `تایید شد و ${done}` }
 }
 
+/**
+ * The cancel of an online payment held after its order closed (cancelled already, held, nobody's word on it yet): support's
+ * word that they settled it — nothing cancelled or moved, nobody told, their name and note kept on it, off the held queue
+ * (PaymentService::cancel(); the bot's same words, PaymentScreen::SETTLING_HELD).
+ */
+function cancelOf(payment: PaymentRow): OperationSpec {
+  if (payment.status !== 'cancelled' || !payment.held) return ACTIONS.cancel
+  return {
+    ...ACTIONS.cancel,
+    title: `پرداخت ${idLabel(payment.id)} تسویه‌شده ثبت شود؟`,
+    confirmLabel: 'ثبت تسویه',
+    done: 'تسویه‌شده ثبت شد',
+    confirm:
+      'سفارش این پرداخت پیش‌تر بسته شده است؛ با این کار چیزی لغو یا جابه‌جا نمی‌شود و پیامی برای مشتری نمی‌رود: فقط نام شما و توضیحتان روی پرداخت ثبت می‌شود و از فهرست «نگه داشته شده» بیرون می‌رود. پیش از آن، پرداخت را در پنل درگاه بررسی کنید و حق مشتری را دستی بدهید (کیف پول یا سفارش دستی).',
+    note: { label: 'توضیح', placeholder: 'اختیاری؛ روی پرداخت ثبت می‌شود و مشتری آن را کنار پرداخت در حسابش می‌بیند؛ پیامی برایش فرستاده نمی‌شود' },
+  }
+}
+
 /** A refund's words where it takes back what the order gave a service — refused while its panel fails or it is disabled. */
 const takesBack = (what: string) => `مبلغ به کیف پول مشتری برمی‌گردد و ${what} پس گرفته می‌شود. اگر پنل جواب ندهد یا سرویس غیرفعال باشد، بازپرداخت انجام نمی‌شود.`
 
@@ -204,7 +222,7 @@ const CHANGES = [queryKeys.orders, queryKeys.subscriptions, queryKeys.dashboards
 const ATTACH_CHANGES = [...CHANGES, queryKeys.deposits, queryKeys.depositSettings]
 
 function ReviewBody({ payment, onClose, onReviewed, onDecided, onStale, next, focusNext }: ReviewBodyProps) {
-  const specs = { ...ACTIONS, approve: approveOf(payment), refund: refundOf(payment) }
+  const specs = { ...ACTIONS, approve: approveOf(payment), cancel: cancelOf(payment), refund: refundOf(payment) }
   const ops = useOperations({
     specs,
     allowed: payment.actions,

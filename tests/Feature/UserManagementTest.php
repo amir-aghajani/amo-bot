@@ -88,6 +88,7 @@ final class UserManagementTest extends BotTestCase
             "ud:o:{$sara->id}", "uo:o:{$sara->id}",
             "uh:o:{$sara->id}", "um:g:{$sara->id}",
             "ua:o:{$sara->id}", "um:r:{$sara->id}",
+            "up:o:{$sara->id}",
             "ux:a:{$sara->id}", "um:ps:{$sara->id}:1",
             "um:o:{$sara->id}", "um:b:{$sara->id}",
         ], $this->callbacks(0), 'the sections, the groups and the role, a message and the phone rule\'s excuse, then refresh and the ban — each row\'s first on the right');
@@ -224,7 +225,7 @@ final class UserManagementTest extends BotTestCase
         $this->send($this->press("um:bs:{$this->ali->id}:banned"));
         self::assertSame(UserStatus::Banned, $this->ali->refresh()->status);
         self::assertStringContainsString("\n🚦 وضعیت: ⛔️ مسدود\n", $this->params(0)['text']);
-        self::assertSame('✅ رفع مسدودی', $this->inlineKeyboard(0)[6][1]['text'], 'the last row, beside «🔄 تازه‌سازی»');
+        self::assertSame('✅ رفع مسدودی', $this->inlineKeyboard(0)[7][1]['text'], 'the last row, beside «🔄 تازه‌سازی»');
         self::assertSame('⛔️ مسدود شد.', $this->popup());
 
         $this->send($this->press("um:bs:{$this->ali->id}:active"));
@@ -336,7 +337,7 @@ final class UserManagementTest extends BotTestCase
         $boss = User::query()->where('telegram_id', self::GROUP_ADMIN)->sole();
         $this->send($this->groupText('/manage @boss'));
         self::assertStringEndsWith("\n\n🔒 حساب خودتان است؛ با مدیر دیگری یا از پنل تغییر می‌کند.", $this->params(0)['text']);
-        self::assertSame(["uw:o:{$boss->id}", "us:o:{$boss->id}", "ua:o:{$boss->id}", "uh:o:{$boss->id}", "um:o:{$boss->id}"], $this->callbacks(0), 'only what reads, and «تازه‌سازی»');
+        self::assertSame(["uw:o:{$boss->id}", "us:o:{$boss->id}", "ua:o:{$boss->id}", "uh:o:{$boss->id}", "up:o:{$boss->id}", "um:o:{$boss->id}"], $this->callbacks(0), 'only what reads, and «تازه‌سازی»');
 
         $this->send($this->press("um:rs:{$boss->id}:customer"));
         self::assertSame(ActorRefusedException::OWN_ACCOUNT, $this->popup());

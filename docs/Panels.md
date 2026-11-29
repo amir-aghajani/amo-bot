@@ -73,7 +73,7 @@ The sidebar, top to bottom:
 | «فروشگاه» | «پلن‌ها», «اکانت تست», the main shop's «سرویس دلخواه», «دسته‌بندی‌ها», «روش‌های پرداخت» ([Plans](Plans.md), [Test accounts](Test-Accounts.md), [Custom services](Custom-Services.md), [Payment methods](Payment-Methods.md)) |
 | «فروش» | «کاربران», «سفارش‌ها» (stuck orders counted), «پرداخت‌ها» (receipts to review counted), «اشتراک‌ها», «زیرمجموعه‌گیری» — and the owner's «نمایندگان» ([Customers](Customers.md), [Orders and payments](Orders-And-Payments.md), [Services](Services.md), [Referrals](Referrals.md), [Agency](Agency.md)) |
 | «تخفیف و جوایز» | «کدهای تخفیف», «فروش ویژه», «سطوح وفاداری», «کش‌بک», «کدهای هدیه», «گردونه شانس», «قرعه‌کشی» ([Discounts](Discounts.md), [Loyalty, cashback and draws](Loyalty-Cashback-And-Draws.md), [Gift codes and the lucky wheel](Gift-Codes-And-Lucky-Wheel.md)) |
-| «ربات» | «کیبوردها», «متن‌های ربات», «ارسال همگانی» ([Bot texts and keyboards](Bot-Texts-And-Keyboards.md), [Broadcasts](Broadcasts.md)) |
+| «ربات» | «کیبوردها», «متن‌های ربات», «آموزش‌ها», «ارسال همگانی» ([Bot texts and keyboards](Bot-Texts-And-Keyboards.md), [Tutorials](Tutorials.md), [Broadcasts](Broadcasts.md)) |
 | «تنظیمات» (at the foot) | «تنظیمات ربات», «تنظیمات وب‌سایت», «مینی‌اپ تلگرام» and «تنظیمات پنل» ([Bot settings](Bot-Settings.md), [Website](Website.md), [Mini app](Mini-App.md), [Panel settings](Panel-Settings.md)) |
 
 The counts beside «پشتیبانی», «نظرات», «سفارش‌ها» and «پرداخت‌ها» are read again whenever those lists move, and every minute; a
@@ -111,7 +111,7 @@ with the keyboard in Persian too.
 
 - **What it finds**: every page of the menu, every section, and each setting in the settings' sections — a field, a
   switch, a card — by its label, its hint, where it sits, and the words owners use for it: «بک آپ» finds «پشتیبان‌گیری»,
-  «کرون» «زمان‌بندی کارها», `smtp` «ایمیل». ی and ي, ک and ك, a half-space or a space, Persian or Latin digits are the
+  «کرون» «زمان‌بندی کارها», `smtp` «ایمیل», «مهلت سفارش» or «انقضای فاکتور» «مهلت سفارش پرداخت‌نشده». ی and ي, ک and ك, a half-space or a space, Persian or Latin digits are the
   same to it; a word typed with the keyboard in the other language is found (`;dt` is «کیف»), and so is one with a
   letter wrong. A panel finds only what it has: an agent's never the owner's settings, an agent's shop never the main
   shop's own sections.

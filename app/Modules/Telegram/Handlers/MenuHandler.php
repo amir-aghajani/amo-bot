@@ -37,8 +37,8 @@ use Illuminate\Database\Eloquent\Collection;
 
 /**
  * The main menu's screens, reached from a reply-keyboard label or a `menu:*` callback: the plan list (by category when
- * the shop has any), «سرویس‌های من» and the renewals list (paged), the wallet, the referral screen, «آموزش» and the way
- * into the shop's mini app. The agency, support, gift-code, wheel and free-test screens are their own handlers' home().
+ * the shop has any), «سرویس‌های من» and the renewals list (paged), the wallet, the referral screen and the way into the
+ * shop's mini app. The agency, support, gift-code, wheel, free-test and «آموزش» screens are their own handlers' home().
  * With an inline menu every screen carries «بازگشت» to it (MainMenu::screen()).
  */
 final class MenuHandler implements Handler
@@ -64,6 +64,7 @@ final class MenuHandler implements Handler
         private readonly GiftCodeHandler $giftScreens,
         private readonly WheelHandler $wheelScreens,
         private readonly TestAccountHandler $testScreens,
+        private readonly TutorialHandler $tutorialScreens,
         private readonly CustomServiceHandler $customScreens,
         private readonly WalletTransferHandler $walletSends,
         private readonly Loyalty $loyalty,
@@ -113,6 +114,7 @@ final class MenuHandler implements Handler
         $renewals = CallbackData::args($screen, MainMenu::RENEW);
         $plans = CallbackData::args($screen, MainMenu::PLANS);
         $tests = CallbackData::args($screen, MainMenu::TEST);
+        $tutorial = CallbackData::args($screen, MainMenu::TUTORIAL);
         match (true) {
             $category !== null => $this->category($ctx, (int) ($category[0] ?? 0), (int) ($category[1] ?? 1)),
             $page !== null => $this->subscriptions($ctx, (int) ($page[0] ?? 1)),
@@ -125,7 +127,7 @@ final class MenuHandler implements Handler
             $screen === MainMenu::GIFT => $this->giftScreens->home($ctx),
             $screen === MainMenu::WHEEL => $this->wheelScreens->home($ctx),
             $tests !== null => $this->testScreens->home($ctx, page: (int) ($tests[0] ?? 1)),
-            $screen === MainMenu::TUTORIAL => $this->menu->screen($ctx, $this->texts->get(BotText::Tutorial)),
+            $tutorial !== null => $this->tutorialScreens->home($ctx, (int) ($tutorial[0] ?? 1)),
             $screen === MainMenu::APP => $this->app($ctx),
             default => $this->home($ctx),
         };

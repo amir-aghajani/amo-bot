@@ -69,6 +69,17 @@ final class OnlinePayments
     }
 
     /**
+     * Whether the payment is held and support has not decided it yet (Payment::whereHeld(), the held queue): still waiting
+     * (awaitsSupport()), or held after its order closed with nobody's word on it — dropped unpaid in time, or paid another
+     * way —, the money perhaps the customer's. One support cancelled («لغو پرداخت») is decided.
+     */
+    public static function awaitsDecision(Payment $payment): bool
+    {
+        return self::awaitsSupport($payment)
+            || (self::isHeld($payment) && $payment->status === PaymentStatus::Cancelled && $payment->link !== null && $payment->reviewer === null);
+    }
+
+    /**
      * Whether its gateway said money came in on it that it has not settled yet — a part of the sum, a receipt in the
      * gateway's own review (OnlineVerdict::$moneyIn): asked on long after its page closed (Tasks\OnlinePaymentsTask), its
      * order kept from expiring meanwhile (PaymentService::expire()), and held for support should the gateway close it.
@@ -201,18 +212,19 @@ final class OnlinePayments
 
     /**
      * ask(), its turn taken and the payment read afresh: paid or refunded is paid without asking; never opened on its
-     * gateway, or held and since cancelled by support, is closed; held and still waiting is support's. One the gateway
-     * closes after saying money came in on it is closed, then held (hold()).
+     * gateway, or held and since cancelled by support, is closed; held and not decided by support (awaitsDecision()) is
+     * support's — the customer who asks is told so. One the gateway closes after saying money came in on it is closed,
+     * then held (hold()).
      *
      * @return array{OnlineState, OnlineSettlement|null}
-     * @throws GatewayUnavailableException `held` when this answer held it
+     * @throws GatewayUnavailableException `held` when this answer held it, or it is held and support has not decided it
      */
     private function askNow(Payment $payment, ?string $by): array
     {
         if ($payment->status->isSettled()) {
             return [OnlineState::Paid, OnlineSettlement::Decided];
         }
-        if ($payment->link === null || (self::isHeld($payment) && !self::awaitsSupport($payment))) {
+        if ($payment->link === null || (self::isHeld($payment) && !self::awaitsDecision($payment))) {
             return [OnlineState::Closed, null];
         }
         if (self::isHeld($payment)) {
@@ -260,7 +272,9 @@ final class OnlinePayments
      * underpayment its customer accepted), kept money on it unsettled too long, or closed it after saying money had come
      * in on it: never settled by the shop's own asking from then on — the gateway would only say "verified before" —, its
      * note (`$note`) saying so on the payments screen, the log what the gateway said, and the report group told once
-     * (ShopReports::heldPayment()), in one transaction.
+     * (ShopReports::heldPayment()), in one transaction. One whose order had closed already (dropped unpaid, or paid
+     * another way: awaitsDecision() but not awaitsSupport()) has its customer told unprompted that it reached the shop
+     * and support is checking it — nothing else would tell them their money arrived.
      */
     private function hold(Payment $payment, string $detail, ?string $by, string $note = PaymentService::NOTE_HELD): void
     {
@@ -274,6 +288,9 @@ final class OnlinePayments
         });
         if ($held) {
             $this->logger->error('Online payment {id} is held for support: {detail}', ['id' => $payment->id, 'detail' => $detail]);
+            if (self::awaitsDecision($payment) && !self::awaitsSupport($payment)) {
+                $this->notifier->paymentHeld($payment);
+            }
         }
     }
 

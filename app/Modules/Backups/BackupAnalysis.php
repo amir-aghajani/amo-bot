@@ -7,8 +7,10 @@ namespace App\Modules\Backups;
 use App\Support\Persian;
 
 /**
- * What restoring a shop's backup changes for what is gone since it was made (Restorer::analyse()): the ids each of its
- * references (BackupTables::SHOP_REFERENCES, by index) names that are gone, and the rows that leaves out or clears.
+ * What restoring a backup changes or leaves as it is (Restorer::analyse()): for a shop's, the ids each of its references
+ * (BackupTables::SHOP_REFERENCES, by index) names that are gone, and the rows that leaves out or clears; for either, what
+ * a file made before 0.11.1 does not hold and so stays as it is now — «آموزش» (`$keepsTutorials`), the payment methods'
+ * allow and block lists and their least account age (`$keepsRules`).
  */
 final readonly class BackupAnalysis
 {
@@ -19,6 +21,8 @@ final readonly class BackupAnalysis
     public function __construct(
         public array $missing,
         public array $counts,
+        public bool $keepsTutorials = false,
+        public bool $keepsRules = false,
     ) {}
 
     /**
@@ -40,6 +44,12 @@ final readonly class BackupAnalysis
             foreach ($this->counts[$rule] ?? [] as $table => $rows) {
                 $warnings[] = sprintf($sentence, Persian::number($rows), $words[$table] ?? $table);
             }
+        }
+        if ($this->keepsTutorials) {
+            $warnings[] = '«آموزش» در این پشتیبان نیست (پیش از نسخه 0.11.1 ساخته شده): دستگاه‌ها، آموزش‌ها و فایل‌هایشان همان‌طور که الان هست می‌ماند.';
+        }
+        if ($this->keepsRules) {
+            $warnings[] = 'لیست سفید و سیاه روش‌های پرداخت و حداقل عمر حساب در این پشتیبان نیست (پیش از نسخه 0.11.1 ساخته شده): آنچه الان برای مشتری‌ها و روش‌هایی که پشتیبان برمی‌گرداند تنظیم شده، می‌ماند.';
         }
 
         return $warnings;

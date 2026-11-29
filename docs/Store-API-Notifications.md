@@ -61,6 +61,7 @@ screens, a wallet purchase's or renewal's own confirmation (the website's checko
 |---|---|---|
 | `payment_settled` | a payment approved — a receipt by support, an online payment by its gateway: the service delivered, the wallet charged — or the order not delivered: a failed delivery support finishes, or one never delivered (its `failure` `first_purchase_used` or `service_changed_hands`: [why an order failed](Store-API-Buying.md#why-an-order-failed)) whose payment support settles with them | order |
 | `payment_credited` | an online payment that came in once its order had closed (paid another way, cancelled or expired): its money put in the wallet | order |
+| `payment_held` | an online payment whose gateway reported money once its order had closed (dropped unpaid, or paid another way), held for support: not to pay again, support is checking it | order |
 | `payment_rejected` | a receipt refused, with the reason | order |
 | `order_cancelled` | an order cancelled by support | order |
 | `payment_refunded` | a payment back in the wallet | order |
@@ -68,7 +69,7 @@ screens, a wallet purchase's or renewal's own confirmation (the website's checko
 | `wallet_sent`, `wallet_received` | money they sent another customer from their wallet, or money another customer sent them («انتقال موجودی», [sending money](Store-API-After-Buying.md#sending-money-to-another-customer)) | `null` |
 | `payment_reminder` | a reminder of a card payment never finished | order |
 | `service_disabled`, `service_enabled` | a service switched off by support, or back on | subscription |
-| `service_deleted` | a running service deleted by support | `null` |
+| `service_deleted` | a service deleted by support — a running one, or any whose delete gave money back to the wallet, the amount in its words | `null` |
 | `service_moved` | a service moved to another server — its new link | subscription |
 | `service_transferred` | a service of theirs support handed to another customer ([handing a service on](Store-API-After-Buying.md#handing-a-service-to-another-customer)) | `null` |
 | `service_received` | a service handed to them, by its previous owner or by support — who keeps its link until they change it | subscription |

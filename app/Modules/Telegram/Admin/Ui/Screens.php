@@ -207,6 +207,7 @@ final class Screens
                 ['br', Icons::BROADCAST . ' ارسال همگانی'],
                 ['mg', Icons::MASS_GIFT . ' هدیه همگانی'],
                 ['tx', Icons::TEXTS . ' متن‌های ربات'],
+                ['tu', Icons::TUTORIALS . ' آموزش‌ها'],
                 ['kb', Icons::KEYBOARDS . ' کیبوردها'],
                 ['ch', Icons::CHANNELS . ' کانال‌های اجباری'],
                 ['rg', Icons::REPORT_GROUP . ' گروه گزارش‌ها'],

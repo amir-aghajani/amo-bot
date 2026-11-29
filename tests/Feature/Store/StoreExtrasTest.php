@@ -372,7 +372,7 @@ final class StoreExtrasTest extends HttpTestCase
 
         $off = $this->cardMethod('کارت خاموش', overrides: ['enabled' => false]);
         $response = $this->buying($this->subscription, ExtraKind::Traffic, 10, $off, 'switched-off');
-        self::assertSame([422, ['این روش پرداخت برای این سفارش در دسترس نیست.']], [$response->getStatusCode(), $this->decode($response)['errors']['method_id'] ?? null], 'a way to pay that may not pay it');
+        self::assertSame([422, ['«کارت خاموش» فعلا در دسترس نیست؛ روش دیگری انتخاب کنید.']], [$response->getStatusCode(), $this->decode($response)['errors']['method_id'] ?? null], 'a way to pay that may not pay it, in its own words');
         self::assertSame([0, '500000.00'], [Order::query()->count(), $this->ali->balance()]);
     }
 

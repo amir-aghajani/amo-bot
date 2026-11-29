@@ -25,9 +25,10 @@ use Illuminate\Database\Eloquent\Collection;
 /**
  * An agent's prepaid traffic: the one writer of `traffic_transactions` (through Core\Database\Ledger), whose last line
  * is what their bot may still sell. Bought from the main bot (add(), taken back by a refund); drawn by every delivery
- * of their bot, once per order, and given back if it fails or is refunded (draw(), giveBack()); drawn for an extension a
- * shop gives one of their services (extending()) and for a free test account their bot makes (drawTest()); set right by
- * the owner (adjust()). The balance never goes below zero: what it cannot cover fails with TrafficShortException.
+ * of their bot, once per order, and given back if it fails or is refunded (draw(), giveBack()) — what is left of it when
+ * its service is deleted with part of its price given back (giveBackLeft()); drawn for an extension a shop gives one of
+ * their services (extending()) and for a free test account their bot makes (drawTest()); set right by the owner
+ * (adjust()). The balance never goes below zero: what it cannot cover fails with TrafficShortException.
  */
 final class TrafficPool
 {
@@ -37,6 +38,8 @@ final class TrafficPool
     public const LINE_EXTRA = 'حجم اضافه · سفارش #%d';
     public const LINE_GIVEN_BACK = 'بازگشت حجم سفارش ناموفق #%d';
     public const LINE_REFUNDED = 'بازگشت حجم سفارش بازپرداخت‌شده #%d';
+    /** The traffic left of an order whose service support deleted, with part of its price given back (giveBackLeft()). */
+    public const LINE_LEFT_BACK = 'بازگشت حجم مصرف‌نشده سرویس حذف‌شده · سفارش #%d';
     public const LINE_TAKEN_BACK = 'برگشت خرید حجم · سفارش #%d';
     /** The service's panel name; the panels put the line's kind («افزایش حجم», «بازگشت حجم») before it. */
     public const LINE_EXTENSION = 'سرویس %s';
@@ -138,6 +141,21 @@ final class TrafficPool
             $net = self::netFor($order);
 
             return $net < 0 ? [TrafficTransactionType::Refund, -$net, $order, sprintf($refunded ? self::LINE_REFUNDED : self::LINE_GIVEN_BACK, $order->id)] : null;
+        });
+    }
+
+    /**
+     * Gives back `$bytes` of what a delivered order drew — the traffic left of it when support deleted its service with
+     * part of its price given back (Subscriptions\Services\RefundQuotes::give(), in that transaction; never while its
+     * client stays on its panel, using it) —, at most what it still has out of the pool: nothing for one that drew
+     * nothing, or whose traffic came back already.
+     */
+    public function giveBackLeft(Order $order, Bot $bot, int $bytes): void
+    {
+        $this->write($bot, static function () use ($order, $bytes): ?array {
+            $back = min($bytes, -self::netFor($order));
+
+            return $back > 0 ? [TrafficTransactionType::Refund, $back, $order, sprintf(self::LINE_LEFT_BACK, $order->id)] : null;
         });
     }
 

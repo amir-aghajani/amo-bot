@@ -147,7 +147,7 @@ is off, customers get the off message; whoever manages the shop still passes.
 | «🛍 فروش» | «💳 پرداخت‌ها», «🛒 سفارش‌ها», «👥 کاربران», «📡 اشتراک‌ها», «🔗 زیرمجموعه‌گیری», «📩 واریزهای پیامکی» | Everyone |
 | «📦 فروشگاه» | «📦 پلن‌ها», «🗂 دسته‌بندی‌ها», «👫 گروه‌های کاربران», «🧪 اکانت تست», «🛠 سرویس دلخواه», «🏦 روش‌های پرداخت» | Everyone («🛠 سرویس دلخواه» is the main shop's) |
 | «🎉 تخفیف و جوایز» | «🏷 کدهای تخفیف», «🔥 فروش ویژه», «🏅 سطوح وفاداری», «💸 کش‌بک», «🎟 کدهای هدیه», «🎡 گردونه شانس», «🎲 قرعه‌کشی» | Everyone |
-| «🤖 ربات» | «📣 ارسال همگانی», «🎁 هدیه همگانی», «📝 متن‌های ربات», «⌨️ کیبوردها», «📢 کانال‌های اجباری», «📋 گروه گزارش‌ها» | Everyone («🎁 هدیه همگانی» is the owner's) |
+| «🤖 ربات» | «📣 ارسال همگانی», «🎁 هدیه همگانی», «📝 متن‌های ربات», «📚 آموزش‌ها», «⌨️ کیبوردها», «📢 کانال‌های اجباری», «📋 گروه گزارش‌ها» | Everyone («🎁 هدیه همگانی» is the owner's) |
 | «🖥 سرورها», «🤝 نمایندگان» | Servers; the agency | The owner |
 | «⚙️ تنظیمات» | «🔎 جستجوی تنظیمات», «⚡️ کلیدهای اصلی», «🤖 تنظیمات ربات», «🛡 مدیران ربات», «🌐 تنظیمات وب‌سایت», «📱 مینی‌اپ تلگرام», «🧰 تنظیمات پنل», «👑 حساب تلگرام مالک» | Everyone (each seat its part) |
 
@@ -175,7 +175,7 @@ mode, a setting found by its words.
 **«🔎 جستجوی تنظیمات»** (the owner's and an agent's, first on «⚙️ تنظیمات») takes a word or two from a setting's name,
 in Persian or English, however it is typed — Arabic letters and digits, half-spaces and Latin digits are all read alike
 — and finds every setting of the panel's whose name, hint or place holds every word typed, and the words owners use
-for it («بکاپ», «backup», «کرون»). It is the panel's own index («جستجوی تنظیمات» there), so whatever the panel can set
+for it («بکاپ», «backup», «کرون»; «مهلت سفارش» leads to «مهلت سفارش پرداخت‌نشده» first). It is the panel's own index («جستجوی تنظیمات» there), so whatever the panel can set
 is found. The best first, twenty at most, ten a page, counted («۵ تنظیم · «کیف پول»»); each a button with its place
 («کیف پول مشتری · مدیریت فروشگاه از ربات»):
 
@@ -201,7 +201,7 @@ Every screen is laid out the same way, top to bottom:
 - **Sections**, each under its own heading («💳 کارت‌ها», «🖥 سرورها», «📋 شرایط فروش»).
 - **Help folded away**: «❔ …» under the rest, closed until tapped; a short hint stays one line in italics.
 - **States as chips**, said the same way everywhere: «🟢 فعال» / «⏸ غیرفعال» for a row, «🟢 روشن» / «⏸ خاموش» for a
-  setting, «🟡 در انتظار», «🔴 خطا» or «🔴 ردشده», «✅ انجام‌شده».
+  setting — and for a payment method's switch, as the panel says it —, «🟡 در انتظار», «🔴 خطا» or «🔴 ردشده», «✅ انجام‌شده».
 - **A fact is said once**: in the card or on a button, not both. A list's rows are its buttons; a card says the values,
   and its buttons only what they do («✏️ حداقل مبلغ شارژ»).
 
@@ -400,6 +400,16 @@ the account as it stands. The warning said first, for an end passed or near, poi
   for the customer and whether they are told, as one card within the server's limits, «✔️ بله، اضافه شود»), «🔀 انتقال
   به سرور دیگر», «📥 به‌روزرسانی از پنل», «📤 انتقال به مشتری دیگر», «▶️ فعال کردن» (green), and in red «⏸ غیرفعال
   کردن» and «🗑 حذف سرویس» (asked). «🔀 انتقال چند سرویس به سرور دیگر» moves several at once ([Services](Services.md)).
+  A delete with money paid for the service's current period first shows what would go back to the customer's wallet —
+  what was paid, «حجم پرداختی باقی‌مانده» and «زمان پرداختی باقی‌مانده», «سهم برگشتی» with the shop's rule, each counted
+  order's line (its share left of its amount, and what that is worth), the fee, the amount (with why, when it is 0) and
+  «آخرین خواندن مصرف» — and asks: «🗑 حذف و بازگشت ۵۰٬۰۰۰ تومان به کیف پول», «🗑 حذف بدون بازگشت وجه» or
+  «✏️ مبلغ دیگر» (whole Toman up to what was paid, «۵۰ هزار تومان» too); then the delete's own question, which says the
+  amount. For a service added by its link, «🗑 فقط از فروشگاه حذف شود (کلاینت روی پنل می‌ماند)» gives nothing back, and
+  «🗑 فقط از فروشگاه و بازگشت وجه» is a button of its own, under a warning that the client stays on the panel and keeps
+  working; so is the delete without the panel when it does not answer. An amount chosen from a breakdown that changed since is
+  refused and the refund shown afresh. With nothing paid, or a service that ended, the delete is asked at once, a line
+  saying why nothing goes back ([Services](Services.md#money-back-with-a-delete)).
 - **«🔗 زیرمجموعه‌گیری»** — a card of the commission and the figures; «🧲 معرف‌ها», «🙋 زیرمجموعه‌ها» and «💰 پورسانت‌ها»,
   each with its sort and its direction as chips («بیشترین اول» or «کمترین اول», «تازه‌ترین اول» or «قدیمی‌ترین اول»),
   and «⚠️ هشدارها», an alert cleared after a question; «🔗 قوانین زیرمجموعه‌گیری», the program's rules card. While the program is off, a warning says so, the rules'
@@ -431,9 +441,18 @@ the account as it stands. The warning said first, for an end passed or near, poi
 - **«🏦 روش‌های پرداخت»** — «۳ روش · ۳ فعال», a row a method with how it settles («تسویه آنی», a card method's cards, a
   gateway's driver), and «⚡️ تایید خودکار واریز» with its state on its button. A method: its card, «✏️ ویرایش» (its
   driver's own form — a choice whose options are long, as Rikhtam's coins are, shows one option to a row, so none is cut),
-  «⏸ غیرفعال کردن» / «▶️ فعال کردن», «🔼 بالاتر» / «🔽 پایین‌تر», «🗑 حذف روش پرداخت». «➕ افزودن روش پرداخت» lists the
+  «⏸ خاموش کردن» / «▶️ روشن کردن» — its state «🟢 روشن» or «⏸ خاموش» —, «🔼 بالاتر» / «🔽 پایین‌تر», «🗑 حذف روش پرداخت». «➕ افزودن روش پرداخت» lists the
   drivers by how they settle — «🏧 تایید دستی», «💳 درگاه آنلاین» — each with a line of what it does. A card method's
-  «💳 کارت‌ها»: each card's page with «📋 کپی شماره کارت», a card added, edited, switched, reordered.
+  «💳 کارت‌ها»: each card's page with «📋 کپی شماره کارت», a card added, edited, switched, reordered. Every method but
+  the wallet has who may use it ([Payment methods](Payment-Methods.md#who-may-use-a-method)): «⏳ حداقل عمر حساب»
+  (days, typed, or «🗑 خالی کردن»), and «✅ لیست سفید (۳)» and «🚫 لیست سیاه (۱)» — each a paged list with a search, a
+  row's page saying why and who put them there and when, with «🗑 برداشتن از لیست» (asked first; it takes them off only
+  the list it was drawn from — moved meanwhile, the row is shown again as it is now —, and never shows on your own
+  row); «➕ افزودن مشتری» takes a #number, a
+  Telegram id, a username or a message of theirs forwarded, then an optional note («⏭ رد شدن»), and says so when the
+  customer moves from the other list; one on this list already opens their row. They are put on it only while they are
+  where the question showed them: moved meanwhile by another admin, nothing changes and their row shows as it is now. A method switched off while its allow list has customers reads «⏸ خاموش · برای ۳
+  مشتری لیست سفید روشن», on its screen and in the methods' list.
 - **«⚡️ تایید خودکار واریز»** — its state first, as a card (the approval, ForApp, Rikhtam), and the switch. Its sections,
   their steps folded away: **«📲 اتصال فوراپ»** — the webhook address and the key, «📋 کپی آدرس وب‌هوک», «📋 کپی کلید»,
   «🔑 ساخت کلید تازه», «📲 دانلود فوراپ» —, and **«🔗 اتصال ریختم»**: «🔌 اتصال ریختم» (the gateway's «کلید امنیتی» asked,
@@ -511,6 +530,33 @@ A start or an end is typed as a Jalali day, an hour after it if you like, in the
     its own, or send another. What is not one emoji is refused with the panel's words, the question kept; one that has a
     premium emoji already opens its page, to change it there. While the bot knows none, it says how to show it some with `/emoji` («✨ افزودن ایموجی
     تازه» in the shop's own bot).
+- **«📚 آموزش‌ها»** — what customers get under «📚 آموزش» ([Tutorials](Tutorials.md)): the devices in their order, each a
+  button with its state (⚠️ for one switched on that customers do not see: none of its guides is on) and how many guides
+  it has; what an agent's shop's files take of its 300 MB; **«➕ افزودن دستگاه»** in three steps — its name, its kind,
+  then a note or none; refused at once while the shop has 20 —; and **«↩️ بازگرداندن پیش‌فرض‌ها»**, asked first: the default devices and apps the shop lacks by
+  name, added, nothing it has changed. A device's page: «✏️ نام دستگاه» (a premium emoji at its start kept), its switch,
+  «✏️ نوع دستگاه», «✏️ یادداشت» (sent as a formatted message, or as HTML), «✏️ ایموجی پرمیوم», «🔼 بالاتر» and «🔽
+  پایین‌تر», «🗑 حذف دستگاه» (asked, saying how many guides and media go with it) and **«➕ افزودن آموزش»**, its title
+  asked. A guide's page — its state, ⭐, its device, how long its steps are, its install links, «اتصال سریع», its media,
+  each a button to its own page — with «📄 متن آموزش» (shown a page at a time, edited as a bot text is: «✏️ ویرایش» or
+  «🧾 ویرایش با کد HTML»), «👁 پیش‌نمایش», «✏️ عنوان», «⭐ پیشنهادی شود» or «☆ پیشنهادی نباشد», «🔗 لینک‌های نصب» (six at
+  most: a label, then an `http`/`https` address of a real domain; one taken off asked first), «⚡️ اتصال سریع» (v2rayNG, Happ, Hiddify or Streisand at a
+  tap, «🚫 بدون اتصال سریع», or «✏️ نوشتن آدرس»), «🔀 انتقال به دستگاه دیگر», its switch, «✏️ ایموجی پرمیوم», a place up
+  or down, and «🗑 حذف آموزش» (asked):
+  - **«➕ افزودن رسانه»** waits for photos, videos, GIFs or files — each added as it comes, an album's pictures each one;
+    a photo or a video sent the usual way, not «as a file» (customers would get a file to download); a script or a web
+    page refused, as in the panel —, or an `http`/`https` address, then its button's label («⏭ همین بماند» keeps
+    «🎬 دیدن ویدیو»; a file sent meanwhile is added, the link keeping that label), again and again until «✔️ تمام». A
+    file Telegram hands the shop (20 MB at most) is kept on the host too; else it stays «🤖 فقط در ربات» — the bot sends
+    it, the mini app and the website do not show it —, and the notice says why: over 20 MB, the shop's quota or the
+    host's disk full, its content not the kind it was sent as, or a download that did not go. A media item's page:
+    «✏️ توضیح» (as a formatted message, or «🧾 ویرایش با کد HTML»), a link's «✏️ آدرس لینک» and «✏️ نام دکمه», a place
+    up or down, «🗑 حذف رسانه» (asked).
+  - **«👁 پیش‌نمایش»** sends you the guide as customers get it — saying how many media did not go, when one did not —,
+    its «⬅️ بازگشت» this page again.
+  - **Working another shop** from the main bot — the owner on an agent's shop —, files and the preview are refused: a
+    Telegram file belongs to the bot that received it. Links and every other change work; the agent sends the files from
+    their own bot, or they are uploaded in the panel. «🔎 جستجوی تنظیمات» finds it as «آموزش».
 - **«⌨️ کیبوردها»** — the keyboards, the start menu one tap in. A keyboard: a card of its type, layout and size, its
   buttons drawn as customers see them, each a tap to its own card (its action, words, icon, colour and place): «✏️ متن
   دکمه», «🎨 رنگ دکمه» (each colour shown as itself), «✨ آیکون دکمه», «🔁 کار دیگر», moved («➡️ به راست», «⬅️ به چپ»,
@@ -643,7 +689,9 @@ you pick another —, and the screens keep nothing of the shop before (a page, a
 installation's own sections — the servers, the agency, the panel's settings — are the same in any.
 
 A broadcast goes out from its shop's own bot: with another shop on screen, «📣 ارسال همگانی» follows and controls its
-runs, and a new one is composed in that shop's bot.
+runs, and a new one is composed in that shop's bot. So are a tutorial's files: «📚 آموزش‌ها» there takes links and every
+other change, but a file to add and «👁 پیش‌نمایش» go through that shop's own bot (or its files are uploaded in the
+panel) — a Telegram file belongs to the bot that received it.
 
 ## What an admin may not do
 

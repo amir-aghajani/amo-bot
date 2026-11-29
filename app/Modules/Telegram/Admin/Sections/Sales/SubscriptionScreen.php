@@ -25,14 +25,13 @@ use App\Modules\Telegram\Messages;
  * tapped or «📋 کپی لینک», copied —, and every operation its state allows (`actions`): «📥 به‌روزرسانی از پنل»,
  * «🎁 افزایش زمان و حجم» (ExtendScreen), switch it off (asked first, a note for the customer or none) or on, move it to
  * another server (a server picked, asked first; a previous server that does not answer asks whether to move without
- * it), hand it to another customer (their Telegram id, whom it names shown before anything is sent) and delete it
- * (asked first — a claimed one may leave the shop alone, its client kept; a panel that does not answer asks whether to
- * delete without it). On the seat's own service (Customer::own()) only «📥 به‌روزرسانی از پنل» and the link are offered:
- * the rest is another admin's.
+ * it), hand it to another customer (their Telegram id, whom it names shown before anything is sent) and delete it —
+ * asked first, with what would go back to the customer's wallet (SubscriptionRefund). On the seat's own service
+ * (Customer::own()) only «📥 به‌روزرسانی از پنل» and the link are offered: the rest is another admin's.
  *
  * Actions (each with the service's id): `sy`, `en`, `di` (asks) → `dig` | `din`; `mv` (servers) → `mvs` (server: asks)
- * → `mvg` (server) → `mvl` (server: without the previous one); `tr` (asks the id) → `trg` (Telegram id); `de` (asks)
- * → `deg` | `den` | `dek` (the client kept) → `dex` (without its panel).
+ * → `mvg` (server) → `mvl` (server: without the previous one); `tr` (asks the id) → `trg` (Telegram id); the delete's,
+ * SubscriptionRefund::ACTIONS.
  */
 final class SubscriptionScreen extends BaseScreen
 {
@@ -116,20 +115,9 @@ final class SubscriptionScreen extends BaseScreen
                 $admin->notice(Sales::HAND_OVER . ' سرویس ' . self::name($service) . ' به ' . Sales::customer(Json::part($service, 'user')) . ' منتقل شد');
 
                 return $this->view($admin, $service);
-            case 'de':
-                return $this->deleting($admin, self::service($admin, $id));
-            case 'deg':
-                return $this->deleted($admin, $id, null, false);
-            case 'den':
-                return $admin->ask((new Prompt('توضیح برای مشتری', self::ID, 'den', [$id], 'فقط برای سرویسی که هنوز فعال است فرستاده می‌شود.'))
-                    ->example('درخواست خود مشتری')
-                    ->limits(Sales::NOTE_LIMIT));
-            case 'dek':
-                return $this->deleted($admin, $id, null, true);
-            case 'dex':
-                $note = $admin->state(self::ID)['note'] ?? null;
-
-                return $this->deleted($admin, $id, is_string($note) ? $note : null, true, panelDown: true);
+        }
+        if (in_array($action, SubscriptionRefund::ACTIONS, true)) {
+            return SubscriptionRefund::act($admin, $action, $id, $args);
         }
 
         return $this->show($admin, $args);
@@ -138,19 +126,23 @@ final class SubscriptionScreen extends BaseScreen
     public function input(Admin $admin, string $action, array $args, Answer $answer): View
     {
         $id = self::id($args);
+        if (in_array($action, SubscriptionRefund::ANSWERS, true)) {
+            return SubscriptionRefund::input($admin, $action, $id, $args, $answer);
+        }
 
         return match ($action) {
             'din' => $this->disabled($admin, $id, $answer->text()),
-            'den' => $this->deleted($admin, $id, $answer->text(), false),
             'tr' => $this->recipient($admin, $id, preg_replace('/\s+/u', '', $answer->latin()) ?? ''),
             default => $this->show($admin, $args),
         };
     }
 
     /**
+     * The service `$id` as GET /subscriptions/{id} answers it.
+     *
      * @return array<string, mixed>
      */
-    private static function service(Admin $admin, int $id): array
+    public static function service(Admin $admin, int $id): array
     {
         return self::row($admin->api->get("/subscriptions/{$id}"));
     }
@@ -171,7 +163,7 @@ final class SubscriptionScreen extends BaseScreen
      *
      * @param array<string, mixed> $service
      */
-    private static function name(array $service): string
+    public static function name(array $service): string
     {
         return "\u{2068}" . (string) ($service['name'] ?? '') . "\u{2069}";
     }
@@ -258,73 +250,6 @@ final class SubscriptionScreen extends BaseScreen
         );
     }
 
-    /**
-     * «🗑 حذف سرویس», asked first in the panel's words — a service gone from its panel leaves the shop alone, nobody told;
-     * a claimed one, in the main shop, may leave the shop alone with its client kept on its panel.
-     *
-     * @param array<string, mixed> $service
-     */
-    private function deleting(Admin $admin, array $service): View
-    {
-        $id = (int) ($service['id'] ?? 0);
-        $gone = ($service['status'] ?? '') === 'deleted';
-        $keeps = Json::text($service, 'claimed_at') !== null && $admin->seat->isOwner() && $admin->seat->shop()->isMain();
-        $detail = $gone
-            ? 'کلاینت این سرویس دیگر روی پنل نیست؛ سرویس از فروشگاه کامل حذف می‌شود و این کار برگشت ندارد. به مشتری چیزی گفته نمی‌شود.'
-            : 'کلاینت از پنل و سرویس از فروشگاه کامل حذف می‌شود و لینکش دیگر کار نمی‌کند؛ این کار برگشت ندارد. اگر سرویس فعال باشد، مشتری در تلگرام یا با ایمیل خبردار می‌شود.';
-        if ($keeps) {
-            $detail .= "\n\n" . 'اگر این سرویس به دست مشتری اشتباهی رسیده، فقط از فروشگاه حذفش کنید: کلاینت روی پنل می‌ماند و صاحبش می‌تواند با فرستادن لینک دوباره اضافه‌اش کند.';
-        }
-
-        return Sales::choose(
-            $admin,
-            'سرویس ' . self::name($service) . ' حذف شود؟',
-            Fmt::e($detail),
-            true,
-            $gone ? null : Button::to(Sales::WITH_NOTE, self::ID, 'den', $id),
-            Button::to($gone ? Words::yes('حذف شود') : Sales::WITHOUT_NOTE, self::ID, 'deg', $id),
-            $keeps ? Button::to('🗑 فقط از فروشگاه حذف شود (کلاینت روی پنل می‌ماند)', self::ID, 'dek', $id) : null,
-            Button::to(Words::CANCEL, self::ID, 'show', $id),
-        );
-    }
-
-    /**
-     * Delete the service — without its panel when `$leave` —, then its list; a panel that does not answer asks whether
-     * to delete it from the shop alone (the note kept for that).
-     */
-    private function deleted(Admin $admin, int $id, ?string $note, bool $leave, bool $panelDown = false): View
-    {
-        $service = self::service($admin, $id);
-        $server = (string) (Json::part($service, 'server')['name'] ?? '');
-        $agentShop = !$admin->seat->shop()->isMain();
-        try {
-            $admin->api->post("/subscriptions/{$id}/delete", ['note' => $note ?? '', 'leave_panel' => $leave]);
-        } catch (ApiRefusal $refusal) {
-            $panel = $refusal->field('panel');
-            if ($panel === null || $leave) {
-                throw $refusal;
-            }
-            $admin->remember(self::ID, ['note' => $note]);
-
-            return Sales::choose(
-                $admin,
-                'پنل جواب نداد',
-                '⚠️ ' . Fmt::e($panel) . "\n" . Fmt::e('سرویس بدون حذف از سرور، فقط در فروشگاه حذف شود؟ کلاینتش روی «' . $server . '» می‌ماند و اگر سرور دوباره در دسترس باشد، تا ' . ($agentShop ? 'پشتیبانی حذفش نکند' : 'خودتان حذفش نکنید') . ' کار می‌کند.'),
-                true,
-                Button::to(Words::yes('فقط از فروشگاه حذف شود'), self::ID, 'dex', $id),
-                Button::to(Words::CANCEL, self::ID, 'show', $id),
-            );
-        }
-        $list = CustomerRowsScreen::back($admin, self::ID, $id, SubscriptionsScreen::ID);
-        $admin->forget(self::ID);
-        $admin->notice(match (true) {
-            $leave && !$panelDown => '🗑 سرویس ' . self::name($service) . ' فقط از فروشگاه حذف شد؛ کلاینتش روی سرور «' . $server . '» ماند تا صاحبش با لینکش اضافه‌اش کند',
-            $leave => '🗑 سرویس ' . self::name($service) . ' حذف شد؛ کلاینتش روی سرور «' . $server . '» ماند و ' . ($agentShop ? 'حذفش از سرور با پشتیبانی است' : 'باید خودتان حذفش کنید'),
-            default => '🗑 سرویس ' . self::name($service) . ' حذف شد',
-        });
-
-        return $admin->open($list);
-    }
 
     /**
      * The service's time (HTML lines): when it ends, as the bot words it — its date and what is left, a bar of the term

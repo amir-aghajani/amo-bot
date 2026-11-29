@@ -61,11 +61,26 @@
   <body>
     <!--
       The mini app's bridge to a VPN app (screens/services/parts/connect): Telegram opens only web addresses from a mini app,
-      so a service's "add to this app" address — v2rayng://, happ://, hiddify://, streisand:// — is handed to this page, in
-      Telegram's browser. The address comes after the # and never reaches the server's logs; any other scheme is refused,
-      and so is one that carries no web (http or https) subscription link. Anyone can link here, and some VPN apps add a
-      subscription without asking: so the page opens nothing by itself — it shows whose server the link is on (the
-      subscription link's host) and the app opens only from a tap on its button.
+      so a service's "add to this app" address — v2rayng://, happ://, or another app a shop's «آموزش» names — is handed to
+      this page, in Telegram's browser, with the shop's store key. The address comes after the # and never reaches the
+      server's logs. Anyone can link here, so the page opens only an address one of the shop's own guides makes: it reads
+      the shop's «آموزش» (the Store API beside the app's folder, under the key) and takes their import addresses — the
+      four every shop starts with (v2rayNG, Happ, Hiddify, Streisand) when there is no key, or the read fails or names
+      none —, and the address must be one of them filled in as the mini app fills it (lib/import-address's fillImport()):
+      the template's own words as they are, one web link where it holds the link — as it is or encoded as the mini app
+      encodes it — and a name where it holds the name, its #{name} at the end there or left off; a template whose own
+      words hold another address (a proxy's config beside the link, saved before the server refused it) is never read.
+      The key names a shop of this installation, so the guides of any of them (an agent's too) may be the ones read. A
+      scheme that runs a script, reads the device's files, starts or installs any app, is the system's own handler or a
+      proxy's config is refused whatever the shop
+      says (lib/import-address's list, which open-page.test holds this page's copy and the server's to), and so is a web
+      address (the mini app opens those itself). The link is one web address: http or https, two slashes, its host with no
+      name or password before it and no % in it, no backslash, no second address in it. Every web link the address holds —
+      as written, and decoded once as an app decodes a parameter; any http: or https:, however many slashes follow — must
+      be written with two slashes and read to that one host too (of two, which would the app add?); one that holds a space
+      or a control character once decoded is refused. Some VPN apps add a subscription without asking: so the page opens
+      nothing by itself — it shows whose server the link is on (the subscription link's host) and the app opens only from a
+      tap on its button.
     -->
     <main>
       <strong id="title">باز کردن برنامه</strong>
@@ -79,13 +94,123 @@
     </main>
     <script>
       ;(function () {
-        // The host of the subscription link the app is handed — v2rayNG's in its url parameter, the others' after their
-        // command (happ://add/https://…) —; '' for no http or https address, or one whose host could be read two ways (a
-        // name and password before it, a backslash).
-        function hostOf(address) {
+        // Schemes that are no VPN app's, refused whatever the shop's guides say: lib/import-address's REFUSED_SCHEMES and
+        // REFUSED_PREFIXES (open-page.test holds this copy and the server's to them) — and a web address, which the mini app
+        // opens itself.
+        var REFUSED = [
+          'javascript',
+          'data',
+          'vbscript',
+          'file',
+          'blob',
+          'about',
+          'view-source',
+          'chrome',
+          'chrome-extension',
+          'edge',
+          'microsoft-edge',
+          'moz-extension',
+          'resource',
+          'res',
+          'jar',
+          'mhtml',
+          'mk',
+          'its',
+          'content',
+          'intent',
+          'android-app',
+          'itms',
+          'itms-apps',
+          'itms-services',
+          'shortcuts',
+          'workflow',
+          'jnlp',
+          'shell',
+          'search',
+          'search-ms',
+          'help',
+          'x-man-page',
+          'app-settings',
+          'prefs',
+          'smb',
+          'afp',
+          'nfs',
+          'ftp',
+          'ftps',
+          'sftp',
+          'ssh',
+          'telnet',
+          'vnc',
+          'rdp',
+          'mailto',
+          'sms',
+          'tel',
+          'callto',
+          'facetime',
+          'facetime-audio',
+          'sip',
+          'webcal',
+          'tg',
+          'market',
+          'vless',
+          'vmess',
+          'ss',
+          'ssr',
+          'trojan',
+          'tuic',
+          'hysteria',
+          'hysteria2',
+          'hy2',
+          'wireguard',
+          'wg',
+          'socks',
+          'socks4',
+          'socks5',
+          'juicity',
+          'naive',
+          'naive+https',
+          'naive+quic',
+          'anytls',
+          'shadowtls',
+          'brook',
+          'mieru',
+        ]
+        var REFUSED_PREFIXES = ['ms-', 'x-apple']
+        var WEB = ['http', 'https']
+        // The import addresses of the apps every shop starts with (lib/import-address's BUILT_IN_IMPORTS): what opens when
+        // the shop's own guides cannot be read.
+        var BUILT_IN = ['v2rayng://install-sub?url={link_encoded}#{name}', 'happ://add/{link}', 'hiddify://import/{link}#{name}', 'streisand://import/{link}#{name}']
+        // A space or a control character: an address holds none, nor does a link in it once decoded.
+        var BLANK = /[\s\u0000-\u001f\u007f-\u009f]/
+        // How long the shop's «آموزش» is waited for before the four apps every shop starts with are taken instead.
+        var READ_MS = 8000
+        // The longest address read: an app's address with a subscription link and a name comes nowhere near it, and an
+        // address this long is read against a template in a moment, however the template is written.
+        var LONGEST = 4096
+        // How many of the shop's addresses for one app an address is read against (a shop has one or two).
+        var TEMPLATES_MOST = 8
+        // The end of a template the mini app leaves off after a link with a # of its own (lib/import-address's fillImport()).
+        var NAME_END = '#{name}'
+        // A character encodeURIComponent writes as it is (a %XX among them): the encoded link and the name hold no other.
+        var ENCODED = /[A-Za-z0-9_.!~*'()%-]/
+
+        // Whether a scheme (in lower case) is never opened here.
+        function refused(scheme) {
+          for (var i = 0; i < REFUSED_PREFIXES.length; i++) if (scheme.indexOf(REFUSED_PREFIXES[i]) === 0) return true
+          return REFUSED.indexOf(scheme) >= 0 || WEB.indexOf(scheme) >= 0
+        }
+
+        // An address's scheme in lower case; '' for one that starts with none.
+        function schemeOf(address) {
+          var scheme = /^([a-z][a-z0-9+.-]{1,31}):/i.exec(address)
+          return scheme === null ? '' : scheme[1].toLowerCase()
+        }
+
+        // The host of a web link, read as an app reads it; '' for one that is not http or https, or whose host could be
+        // read two ways (a name and password before it, a backslash).
+        function hostIn(link) {
+          if (/\\/.test(link) || /^[a-z]+:\/\/[^/?#]*@/i.test(link)) return ''
           try {
-            var link = /^v2rayng:/i.test(address) ? new URL(address).searchParams.get('url') || '' : address.replace(/^[a-z0-9]+:\/\/[^/]*\//i, '')
-            if (/\\/.test(link) || /^[a-z]+:\/\/[^/?#]*@/i.test(link)) return ''
             var url = new URL(link)
             return url.protocol === 'https:' || url.protocol === 'http:' ? url.host : ''
           } catch (error) {
@@ -93,24 +218,279 @@
           }
         }
 
-        var params = new URLSearchParams(location.hash.slice(1))
-        var to = params.get('to') || ''
-        var name = (params.get('name') || '').slice(0, 32)
-        var host = /^(v2rayng|happ|hiddify|streisand):\/\/\S+$/i.test(to) ? hostOf(to) : ''
-        if (host === '') {
+        // A run of %XX decoded; when its bytes make no character, only the ones of plain ASCII are.
+        function decodeRun(run) {
+          try {
+            return decodeURIComponent(run)
+          } catch (error) {
+            return run.replace(/%[0-7][0-9a-f]/gi, function (escape) {
+              return String.fromCharCode(parseInt(escape.slice(1), 16))
+            })
+          }
+        }
+
+        // The address decoded once, as an app decodes a parameter — a % that starts no %XX stays as it is —, with where
+        // its own # and & fell: a link written encoded ends at the next of them.
+        function decodeOnce(address) {
+          var text = ''
+          var stops = []
+          var at = 0
+          var piece = /(?:%[0-9a-f]{2})+|[#&]/gi
+          for (var found = piece.exec(address); found !== null; found = piece.exec(address)) {
+            text += address.slice(at, found.index)
+            if (found[0].charAt(0) === '%') {
+              text += decodeRun(found[0])
+            } else {
+              stops.push(text.length)
+              text += found[0]
+            }
+            at = piece.lastIndex
+          }
+          return { text: text + address.slice(at), stops: stops }
+        }
+
+        // Where each web link in `text` starts: every http: or https: that starts a word — however many slashes follow it,
+        // since an app's URL parser takes https:/host and https:host for https://host too.
+        function linksIn(text) {
+          var starts = []
+          var link = /(^|[^a-z0-9+.-])https?:/gi
+          for (var found = link.exec(text); found !== null; found = link.exec(text)) starts.push(found.index + found[1].length)
+          return starts
+        }
+
+        // The host of a link found in an address: '' unless two slashes, and no third, follow its scheme — the one way
+        // every reader takes alike.
+        function hostAt(link) {
+          return /^https?:\/\/(?![\/\\])/i.test(link) ? hostIn(link) : ''
+        }
+
+        // The host of the subscription link the app is handed — as it is (happ://add/https://…) or encoded (v2rayNG's url
+        // parameter) —: every web link the address holds, as written and decoded once, read to that one host; '' for
+        // none, for two hosts, or for a link that holds a space or a control character once decoded.
+        function hostOf(address) {
+          var hosts = []
+          var once = decodeOnce(address)
+          linksIn(address).forEach(function (at) {
+            hosts.push(hostAt(address.slice(at)))
+          })
+          linksIn(once.text).forEach(function (at) {
+            var end = once.text.length
+            for (var i = once.stops.length - 1; i >= 0 && once.stops[i] > at; i--) end = once.stops[i]
+            var text = once.text.slice(at, end)
+            hosts.push(BLANK.test(text) ? '' : hostAt(text))
+          })
+          for (var j = 0; j < hosts.length; j++) if (hosts[j] === '' || hosts[j] !== hosts[0]) return ''
+          return hosts.length === 0 ? '' : hosts[0]
+        }
+
+        // The text `value` is encodeURIComponent's writing of, as the mini app encodes a link or a name; null for any other.
+        function decoded(value) {
+          try {
+            var text = decodeURIComponent(value)
+            return encodeURIComponent(text) === value ? text : null
+          } catch (error) {
+            return null
+          }
+        }
+
+        // A template filled in as it is — {link} the link, {link_encoded} the link encoded, {name} the name encoded —, with
+        // no word on a #{name} at its end; null for a link or a name encodeURIComponent cannot write.
+        function put(template, link, name) {
+          try {
+            var values = { link: link, link_encoded: encodeURIComponent(link), name: encodeURIComponent(name) }
+            return template.replace(/\{(link_encoded|link|name)\}/g, function (placeholder, key) {
+              return values[key]
+            })
+          } catch (error) {
+            return null
+          }
+        }
+
+        // A template in pieces, in turn: its words as they are ('' where there are none) and its placeholders' names
+        // between them — words first and last.
+        function piecesOf(template) {
+          var pieces = []
+          var at = 0
+          var placeholder = /\{(link_encoded|link|name)\}/g
+          for (var found = placeholder.exec(template); found !== null; found = placeholder.exec(template)) {
+            pieces.push(template.slice(at, found.index), found[1])
+            at = placeholder.lastIndex
+          }
+          pieces.push(template.slice(at))
+          return pieces
+        }
+
+        // Where in an address of `pieces` the first placeholder named in `kinds` starts, each one before it as long as
+        // `sizes` says.
+        function startOf(pieces, sizes, kinds) {
+          var at = 0
+          for (var i = 0; i < pieces.length; i++) {
+            if (i % 2 === 0) at += pieces[i].length
+            else if (kinds.indexOf(pieces[i]) >= 0) return at
+            else at += sizes[pieces[i]]
+          }
+          return -1
+        }
+
+        // Each way `to` splits into the words of the template whose pieces these are (piecesOf()) and the link and the
+        // name its placeholders hold, `found` called with them until it takes one; whether it did. Where the template's
+        // first placeholder ends is tried in turn — only where the words after it follow —, and the rest is reckoned from
+        // the length the address leaves: an address is read in a moment, however the template is written.
+        function readsAs(to, pieces, found) {
+          var first = pieces[1]
+          var next = pieces[2]
+          var last = pieces[pieces.length - 1]
+          var start = pieces[0].length
+          if (to.slice(0, start) !== pieces[0] || to.length < start + last.length || to.slice(to.length - last.length) !== last) return false
+          var words = 0
+          var count = { link: 0, link_encoded: 0, name: 0 }
+          for (var i = 0; i < pieces.length; i++) {
+            if (i % 2 === 0) words += pieces[i].length
+            else count[pieces[i]]++
+          }
+          if (count.link + count.link_encoded === 0 || (first === 'link' && !/^https?:\/\//.test(to.slice(start, start + 8)))) return false
+          // With no name, and the link in one way only, what it takes is known at once.
+          var fixed = null
+          if (count.name === 0 && count.link * count.link_encoded === 0) {
+            fixed = (to.length - words) / (count.link + count.link_encoded)
+            if (fixed < 0 || fixed % 1 !== 0) return false
+          }
+          for (var end = fixed === null ? start : start + fixed; end <= to.length - last.length; end++) {
+            if (fixed === null && first !== 'link' && end > start && !ENCODED.test(to.charAt(end - 1))) break
+            if (fixed === null && to.slice(end, end + next.length) !== next) continue
+            var value = to.slice(start, end)
+            var link = first === 'link' ? value : first === 'link_encoded' ? decoded(value) : null
+            var name = null
+            if (first === 'name') {
+              // The name known, the link is what is left: one of its two ways at most.
+              var kind = count.link > 0 ? 'link' : 'link_encoded'
+              var size = (to.length - words - count.name * value.length) / count[kind]
+              name = decoded(value)
+              if (name === null || count.link * count.link_encoded > 0 || size < 0 || size % 1 !== 0) continue
+              var held = to.substr(startOf(pieces, { name: value.length }, ['link', 'link_encoded']), size)
+              link = kind === 'link' ? held : decoded(held)
+            } else if (link !== null) {
+              var encoded = put('{link_encoded}', link, '')
+              var rest = encoded === null ? -1 : to.length - words - count.link * link.length - count.link_encoded * encoded.length
+              if (count.name === 0) name = rest === 0 ? '' : null
+              else if (rest >= 0 && rest % count.name === 0) name = decoded(to.substr(startOf(pieces, { link: link.length, link_encoded: encoded.length }, ['name']), rest / count.name))
+            }
+            if (link !== null && name !== null && found(link, name)) return true
+            if (fixed !== null) break
+          }
+          return false
+        }
+
+        // The host of the link a template's placeholder holds: '' unless it is one web address — http or https, two slashes,
+        // a host with no name or password before it and no % in it; no backslash, no space, no second address (://) in it.
+        function linkHost(link) {
+          var one = /^https?:\/\/[^\/\\?#@%]+(?:[\/?#]|$)/.test(link) && link.indexOf('\\') < 0 && link.indexOf('://', link.indexOf('://') + 3) < 0
+          return one && !BLANK.test(link) ? hostIn(link) : ''
+        }
+
+        // Whether `to` is `template` filled in as the mini app fills it (lib/import-address's fillImport()) for a link on
+        // `host` and a name: its #{name} end there — not after a link or words with a # of their own — or left off.
+        function fits(to, template, host) {
+          var named = template.slice(-NAME_END.length) === NAME_END
+          var body = named ? template.slice(0, -NAME_END.length) : template
+          var plain = readsAs(to, piecesOf(body), function (link, name) {
+            return put(body, link, name) === to && linkHost(link) === host
+          })
+          return (
+            plain ||
+            (named &&
+              readsAs(to, piecesOf(template), function (link, name) {
+                var filled = put(body, link, name)
+                return filled !== null && filled.indexOf('#') < 0 && put(template, link, name) === to && linkHost(link) === host
+              }))
+          )
+        }
+
+        // Whether a template's own words — its placeholders and the scheme it starts with apart — hold another address
+        // (://: a proxy's config, another link), as written or decoded up to three times (lib/import-address's
+        // holdsAddress(), the server's rule too: a guide saved before it is left out here).
+        function holdsAddress(template) {
+          var words = template.replace(/^[a-z][a-z0-9+.-]*:(\/\/)?/i, '').replace(/\{(link_encoded|link|name)\}/g, ' ')
+          for (var round = 0; round < 3; round++) {
+            if (words.indexOf('://') >= 0) return true
+            words = words.replace(/%([0-7][0-9a-f])/gi, function (escape, hex) {
+              return String.fromCharCode(parseInt(hex, 16))
+            })
+          }
+          return words.indexOf('://') >= 0
+        }
+
+        // The import addresses of the shop's guides (its «آموزش» as the Store API answers it), each once: the ones whose
+        // scheme is never opened here, that hold a space, hand over no link or hold another address, left out.
+        function templatesOf(tutorial) {
+          var templates = []
+          var platforms = tutorial !== null && typeof tutorial === 'object' && Array.isArray(tutorial.platforms) ? tutorial.platforms : []
+          platforms.forEach(function (platform) {
+            var guides = platform !== null && typeof platform === 'object' && Array.isArray(platform.guides) ? platform.guides : []
+            guides.forEach(function (guide) {
+              var template = guide !== null && typeof guide === 'object' && typeof guide.import_url === 'string' ? guide.import_url : ''
+              var scheme = template.length > 512 || BLANK.test(template) ? '' : schemeOf(template)
+              if (scheme !== '' && !refused(scheme) && /\{link(_encoded)?\}/.test(template) && !holdsAddress(template) && templates.indexOf(template) < 0) templates.push(template)
+            })
+          })
+          return templates
+        }
+
+        // Calls `then` with the import addresses the page opens: the shop's own guides' — read from the Store API beside
+        // the app's folder (as config.ts reads the address: one leading slash), under the store key the mini app sent —, or
+        // the four every shop starts with when there is no key, or the read fails, names none or has no answer in READ_MS.
+        function openable(store, then) {
+          if (!/^[0-9a-f]{24}$/.test(store)) return then(BUILT_IN)
+          var folder = location.pathname.replace(/^\/+/, '/').replace(/\/[^/]*$/, '')
+          var reading = new AbortController()
+          var timer = setTimeout(function () {
+            reading.abort()
+          }, READ_MS)
+          fetch(folder.replace(/\/app$/, '') + '/api/store/v1/' + store + '/tutorial', { credentials: 'omit', headers: { Accept: 'application/json' }, signal: reading.signal })
+            .then(function (answer) {
+              return answer.ok ? answer.json() : null
+            })
+            .then(templatesOf, function () {
+              return []
+            })
+            .then(function (templates) {
+              clearTimeout(timer)
+              then(templates.length > 0 ? templates : BUILT_IN)
+            })
+        }
+
+        function refuse() {
           document.getElementById('title').textContent = 'این لینک برنامه‌ای را باز نمی‌کند.'
           document.getElementById('note').hidden = true
-          return
         }
-        var button = document.getElementById('open')
-        if (name !== '') {
-          document.getElementById('title').textContent = 'افزودن سرویس به ' + name
-          button.textContent = 'باز کردن ' + name
+
+        function offer(host) {
+          var button = document.getElementById('open')
+          if (name !== '') {
+            document.getElementById('title').textContent = 'افزودن سرویس به ' + name
+            button.textContent = 'باز کردن ' + name
+          }
+          document.getElementById('host').textContent = host
+          document.getElementById('from').hidden = false
+          button.href = to
+          button.hidden = false
         }
-        document.getElementById('host').textContent = host
-        document.getElementById('from').hidden = false
-        button.href = to
-        button.hidden = false
+
+        var params = new URLSearchParams(location.hash.slice(1))
+        var to = params.get('to') || ''
+        var name = (params.get('name') || '').slice(0, 64)
+        var scheme = to.length > LONGEST || BLANK.test(to) ? '' : schemeOf(to)
+        var host = scheme === '' || refused(scheme) ? '' : hostOf(to)
+        if (host === '') return refuse()
+        openable(params.get('store') || '', function (templates) {
+          var own = templates
+            .filter(function (template) {
+              return schemeOf(template) === scheme
+            })
+            .slice(0, TEMPLATES_MOST)
+          for (var i = 0; i < own.length; i++) if (fits(to, own[i], host)) return offer(host)
+          refuse()
+        })
       })()
     </script>
   </body>

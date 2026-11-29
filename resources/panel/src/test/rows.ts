@@ -24,6 +24,7 @@ import type {
   ManualMethodRow,
   OrderRow,
   PaymentCardRow,
+  PaymentMethodUserRow,
   PaymentRow,
   PlanCategoryRow,
   PlanRow,
@@ -182,6 +183,8 @@ export function botSettingsRow(overrides: Partial<BotSettingsData> = {}): BotSet
     lottery_exclude_agents: true,
     hold_minutes: 60,
     agents_without_perks: false,
+    refund_basis: 'both',
+    refund_fee_percent: 0,
     ...overrides,
   }
 }
@@ -748,14 +751,28 @@ export function cardMethodRow(overrides: Partial<ManualMethodRow> = {}): ManualM
     config: { instructions: '', auto_approve_after: 0 },
     min_amount: null,
     max_amount: null,
+    min_account_days: null,
     enabled: true,
     sort: 2,
-    counts: { payments: 0 },
+    counts: { payments: 0, allowed: 0, blocked: 0 },
     created_at: '2026-09-01T10:00:00Z',
     updated_at: '2026-10-06T09:00:00Z',
     cards: [paymentCardRow()],
     to_support: false,
     registers_webhook: false,
+    ...overrides,
+  }
+}
+
+/** Customer 10 (امیر) on a method's block list for a fake receipt, put there by the owner. */
+export function paymentMethodUserRow(overrides: Partial<PaymentMethodUserRow> = {}): PaymentMethodUserRow {
+  return {
+    user: { id: 10, name: 'امیر', username: 'amir', telegram_id: 123456789, email: null },
+    rule: 'block',
+    note: 'رسید جعلی',
+    created_by: 'admin',
+    created_at: '2026-10-06T09:00:00Z',
+    updated_at: '2026-10-06T09:00:00Z',
     ...overrides,
   }
 }
@@ -773,9 +790,10 @@ export function cubePayMethodRow(overrides: Partial<CubePayMethodRow> = {}): Cub
     config: { token: { set: true, hint: '••••••1234' }, fee_percent: '', fee_fixed: 0 },
     min_amount: null,
     max_amount: null,
+    min_account_days: null,
     enabled: true,
     sort: 3,
-    counts: { payments: 0 },
+    counts: { payments: 0, allowed: 0, blocked: 0 },
     created_at: '2026-10-15T10:00:00Z',
     updated_at: '2026-10-15T10:00:00Z',
     registers_webhook: false,
@@ -799,9 +817,10 @@ export function rialitMethodRow(overrides: Partial<RialitMethodRow> = {}): Riali
     config: { api_key: { set: true, hint: '••••••5678' } },
     min_amount: null,
     max_amount: null,
+    min_account_days: null,
     enabled: true,
     sort: 4,
-    counts: { payments: 0 },
+    counts: { payments: 0, allowed: 0, blocked: 0 },
     created_at: '2026-11-15T10:00:00Z',
     updated_at: '2026-11-15T10:00:00Z',
     registers_webhook: true,
@@ -1198,7 +1217,7 @@ export function importState(overrides: Partial<ImportState> = {}): ImportState {
     choices: null,
     proposed: null,
     counts: null,
-    problems: { total: 0, by_reason: [] },
+    problems: { total: 0, by_reason: [], notes: [] },
     error: null,
     reviewer: 'root',
     started_at: null,

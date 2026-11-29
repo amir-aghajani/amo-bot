@@ -20,6 +20,7 @@ use App\Modules\Telegram\Reports\Customers\CustomerDiscount;
 use App\Modules\Telegram\Reports\Customers\CustomerHistory;
 use App\Modules\Telegram\Reports\Customers\CustomerMessage;
 use App\Modules\Telegram\Reports\Customers\CustomerOrder;
+use App\Modules\Telegram\Reports\Customers\CustomerPaymentMethods;
 use App\Modules\Telegram\Reports\Customers\CustomerServices;
 use App\Modules\Telegram\Reports\Customers\CustomerWallet;
 use App\Modules\Telegram\Texts\TelegramHtml;
@@ -44,12 +45,12 @@ use App\Support\Persian;
  * their own discount, role, standing, groups and referrer. Its buttons open the card's sections, each rewriting the
  * card in place with «⬅️ بازگشت» back here — «🛍 سرویس‌ها» (CustomerServices), «👛 کیف پول» (CustomerWallet), «➕ سرویس
  * دستی» (CustomerOrder), «🏷 تخفیف» (CustomerDiscount), «🧾 سوابق» (CustomerHistory), «🔐 ورود به سایت»
- * (CustomerAccount) —, «✉️ ارسال پیام» asks for a message support sends them (CustomerMessage; on every card but the
- * admin's own), «💬 باز کردن پیوی» opens their private chat in the admin's Telegram (privateChat()), and the rest is done
- * here: «👥 گروه‌ها» (a switch per group, naming the state it asks for: pressed
- * twice, or by two admins at once, it stands), «📱 معاف از شماره» / «📱 لغو معافیت شماره» (the phone rule's excuse,
- * naming the state it asks for too; no admin's card has it), «🎖 مدیر ربات شود» / «🎖 برداشتن نقش مدیر» and «⛔️ مسدود
- * شود» / «✅ رفع مسدودی» (each asked again first), «🔄 تازه‌سازی».
+ * (CustomerAccount), «💳 روش‌های پرداخت» (CustomerPaymentMethods; for those holding the payments grant) —, «✉️ ارسال
+ * پیام» asks for a message support sends them (CustomerMessage; on every card but the admin's own), «💬 باز کردن پیوی»
+ * opens their private chat in the admin's Telegram (privateChat()), and the rest is done here: «👥 گروه‌ها» (a switch
+ * per group, naming the state it asks for: pressed twice, or by two admins at once, it stands), «📱 معاف از شماره» /
+ * «📱 لغو معافیت شماره» (the phone rule's excuse, naming the state it asks for too; no admin's card has it), «🎖 مدیر
+ * ربات شود» / «🎖 برداشتن نقش مدیر» and «⛔️ مسدود شود» / «✅ رفع مسدودی» (each asked again first), «🔄 تازه‌سازی».
  *
  * What every section shares — the checks, the look, the questions — is CustomerCards'. Decisions go through UserActions
  * under the presser's name (Actor::groupAdmin()), by its rules for the report group: never the admin's own account nor
@@ -226,9 +227,11 @@ final class UserManagement implements GroupHandler
         // «✉️ ارسال پیام» on every card but the admin's own: a message changes nothing of the account (CustomerMessage).
         $message = $user->id === $admin->id ? [] : [CustomerMessage::button($id)];
         $chat = self::privateChat($user, $admin);
+        // «💳 روش‌های پرداخت» for those holding the payments grant; on a locked card it reads, as the other sections there.
+        $payments = CustomerPaymentMethods::opens($admin) ? [$open('💳 روش‌های پرداخت', CustomerPaymentMethods::PREFIX)] : [];
         if (CustomerCards::lockOf($user, $admin) !== null) {
             return InlineKeyboard::make()
-                ->grid([$open('🛍 سرویس‌ها', CustomerServices::PREFIX), $open('👛 کیف پول', CustomerWallet::PREFIX), $open('🧾 سوابق', CustomerHistory::PREFIX), $open('🔐 ورود به سایت', CustomerAccount::PREFIX)], 2)
+                ->grid([$open('🛍 سرویس‌ها', CustomerServices::PREFIX), $open('👛 کیف پول', CustomerWallet::PREFIX), $open('🧾 سوابق', CustomerHistory::PREFIX), $open('🔐 ورود به سایت', CustomerAccount::PREFIX), ...$payments], 2)
                 ->row(...$chat, ...$message)
                 ->row($refresh)
                 ->build()['inline_keyboard'];
@@ -259,6 +262,7 @@ final class UserManagement implements GroupHandler
                 $open('🧾 سوابق', CustomerHistory::PREFIX),
                 $role,
                 $open('🔐 ورود به سایت', CustomerAccount::PREFIX),
+                ...$payments,
             ], 2)
             ->row(...$chat, ...$message)
             ->row(...$phone)

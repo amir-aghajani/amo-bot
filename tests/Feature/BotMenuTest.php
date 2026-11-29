@@ -11,6 +11,7 @@ use App\Modules\Telegram\Keyboard\MainMenu;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
+use App\Modules\Tutorials\Models\TutorialPlatform;
 use App\Support\Money;
 use App\Support\Persian;
 use Tests\BotTestCase;
@@ -220,6 +221,8 @@ final class BotMenuTest extends BotTestCase
         self::assertSame([self::text(BotText::Tutorial)], $this->said(), 'a fresh shop\'s pointing at support');
         self::assertStringContainsString('«پشتیبانی»', self::text(BotText::Tutorial));
 
+        // A shop that keeps its guides elsewhere: its devices switched off, its words alone (BotTutorialTest has the devices).
+        TutorialPlatform::query()->update(['is_active' => false]);
         $this->service(BotTexts::class)->save(BotText::Tutorial, '📚 برای آموزش اتصال به <a href="https://t.me/amo_help">کانال آموزش</a> سر بزنید.');
         $this->inlineStartMenu([[['action' => 'tutorial', 'label' => 'آموزش']]]);
         $this->send($this->tap(MainMenu::TUTORIAL));

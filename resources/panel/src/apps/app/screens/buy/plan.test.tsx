@@ -96,6 +96,23 @@ describe('a plan’s checkout', () => {
     expect(screen.queryByText('واریز کارت به کارت و ارسال رسید')).toBeNull()
   })
 
+  it('keeps a way’s refusal said — one support closed to the customer —, once no way is left to pay with', async () => {
+    const blocked = 'پرداخت با این روش برای حساب شما بسته است؛ برای پرداخت با پشتیبانی تماس بگیرید.'
+    server()
+      .on('GET', `${API}/plans/3`, json({ plan: storePlan() }))
+      .on('POST', `${API}/orders`, refusal(422, blocked, { method_id: [blocked] }))
+    open()
+    server().on('GET', `${API}/payment-methods`, json({ methods: [CARD] }))
+
+    fireEvent.click(await payButton('پرداخت ۱۲۰٬۰۰۰ تومان'))
+    // Read again, the card is offered no more.
+    server().on('GET', `${API}/payment-methods`, json({ methods: [] }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe(blocked)
+    await until(() => expect(screen.getByText(/الان روش پرداختی برای این سفارش نیست/)).toBeTruthy())
+    expect(screen.getByRole('alert').textContent).toBe(blocked)
+  })
+
   it('takes a free plan with one button, naming no card transfer while another way is offered', async () => {
     server()
       .on('GET', `${API}/plans/3`, json({ plan: storePlan({ price: '0.00', offer_price: '0.00' }) }))
@@ -108,6 +125,8 @@ describe('a plan’s checkout', () => {
 
     await until(() => expect(orders()).toHaveLength(1))
     expect(orders()[0]?.body).toEqual({ plan_id: 3, server_id: 1, method_id: GATEWAY.id, expected_amount: '0.00' } satisfies StoreOrderRequest)
+    // Asked at 0: the shop lists every way switched on, whatever the customer's rules on it (the wallet settles it).
+    expect(server().sent('GET', `${API}/payment-methods`).at(-1)?.query.toString()).toBe('for=purchase&amount=0')
   })
 
   it('asks the customer to confirm a price changed since, and sends it with a new key', async () => {

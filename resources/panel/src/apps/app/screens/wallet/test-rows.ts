@@ -48,6 +48,7 @@ export function orderRow(overrides: Partial<StoreOrder> = {}): StoreOrder {
     traffic_bytes: null,
     days: null,
     devices: null,
+    pay_until: null,
     payments: [paymentRow()],
     ...overrides,
   }

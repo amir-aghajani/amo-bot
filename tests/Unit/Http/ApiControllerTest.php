@@ -95,8 +95,9 @@ final class ApiControllerTest extends TestCase
         }
 
         $named = self::answer('%PDF', 'application/pdf', 'no-cache', "receipt\r\nSet-Cookie: x.pdf");
-        self::assertSame("attachment; filename=\"receipt__Set-Cookie__x.pdf\"; filename*=UTF-8''receipt%0D%0ASet-Cookie%3A%20x.pdf", $named->getHeaderLine('Content-Disposition'), 'a name the sender chose cannot break the header');
-        self::assertSame(120, mb_strlen(urldecode(explode("''", self::answer('x', 'image/png', 'no-cache', str_repeat('ب', 300) . '.png')->getHeaderLine('Content-Disposition'))[1])), 'nor run on');
+        self::assertSame("attachment; filename=\"receiptSet-Cookie__x.pdf\"; filename*=UTF-8''receiptSet-Cookie%3A%20x.pdf", $named->getHeaderLine('Content-Disposition'), 'a name the sender chose cannot break the header (FileResponder::disposition())');
+        $long = urldecode(explode("''", self::answer('x', 'image/png', 'no-cache', str_repeat('ب', 300) . '.png')->getHeaderLine('Content-Disposition'))[1]);
+        self::assertSame([120, '.png'], [mb_strlen($long), mb_substr($long, -4)], 'nor run on, its extension kept');
     }
 
     private static function answer(string $body, string $mime, string $cache, ?string $filename = null): Response

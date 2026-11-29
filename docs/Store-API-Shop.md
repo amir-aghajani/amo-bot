@@ -304,10 +304,76 @@ automatic discount alone.
 
 ## The tutorial
 
-`GET /tutorial` → `200` `{ "text": "…" }` — the shop's «آموزش»: the very text the bot shows under its «آموزش» button,
-in the shop's wording, in Telegram's HTML. Render only Telegram's tags — `<b>`, `<i>`, `<u>`, `<s>`, `<a href>`,
-`<code>`, `<pre>`, `<blockquote>`, `<tg-spoiler>`, `<tg-emoji>` (its plain emoji) — and show everything else as text:
-never put the text into a page as HTML as it is.
+`GET /tutorial` — the shop's «آموزش» ([Tutorials](Tutorials.md)): `text`, the very intro the bot shows under its
+«آموزش» button, in the shop's wording; and `platforms`, the devices offered under it — each switched on and with a
+guide switched on, in the shop's order —, each with its guides switched on and their media, in order.
+
+`GET /tutorial` → `200`
+```json
+{
+  "text": "📚 <b>آموزش اتصال</b>\n\nدستگاه خود را انتخاب کنید تا برنامه‌های مناسب آن و آموزش قدم به قدم هر کدام را ببینید. …",
+  "platforms": [
+    {
+      "id": 1, "name": "🤖 اندروید", "emoji_id": null, "kind": "android", "note": null,
+      "guides": [
+        {
+          "id": 1, "title": "v2rayNG",
+          "body": "۱. برنامه v2rayNG را از Google Play یا صفحه GitHub آن نصب کنید.\n۲. در «سرویس‌های من» سرویس خود را باز کنید و لینک اشتراک آن را کپی کنید.\n…",
+          "links": [{ "label": "Google Play", "url": "https://play.google.com/store/apps/details?id=com.v2ray.ang" }],
+          "import_url": "v2rayng://install-sub?url={link_encoded}#{name}",
+          "featured": true,
+          "media": [
+            { "id": 7, "kind": "video", "url": "https://panel.example.com/api/store/v1/c4859b5b660377ef517299cf/tutorial/media/7", "label": null, "caption": "نصب و اتصال در یک دقیقه", "file_name": "v2rayng.mp4", "mime": "video/mp4", "size": 8388608, "in_bot_only": false },
+            { "id": 8, "kind": "video", "url": null, "label": null, "caption": null, "file_name": "full-guide.mp4", "mime": "video/mp4", "size": 73400320, "in_bot_only": true },
+            { "id": 9, "kind": "link", "url": "https://www.aparat.com/v/abc123", "label": "🎬 دیدن ویدیو", "caption": null, "file_name": null, "mime": null, "size": null, "in_bot_only": false }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+- **Words** — `text`, a device's `note`, a guide's `body` and a media item's `caption` are Telegram's HTML: render only
+  Telegram's tags — `<b>`, `<i>`, `<u>`, `<s>`, `<a href>`, `<code>`, `<pre>`, `<blockquote>`, `<tg-spoiler>`,
+  `<tg-emoji>` (its plain emoji) — and show everything else as text: never put them into a page as HTML as they are.
+  `emoji_id` is the premium emoji the bot draws for a name's leading emoji; a page shows the plain one in the name.
+- **Devices** — `kind` (`android`, `ios`, `windows`, `macos`, `linux`, `tv`, `other`) is for putting the visitor's own
+  device first and drawing its icon; it is never shown as text. `platforms` empty: show the text alone, as the bot does.
+- **A guide** — `featured` is the one the shop suggests (⭐ «پیشنهادی»); `links` are where the app is installed from,
+  each to open as a link.
+- **Media** — `kind` is `photo`, `video`, `animation` (a GIF, or a silent MP4 Telegram keeps as one: play it muted, on
+  a loop), `document` or `link`. A file's `url` is its address under this API (below): a picture for `<img>`, a video
+  for `<video controls playsinline preload="metadata">`, a document to download; a link's `url` is its own address,
+  with its button's `label`. `in_bot_only` — the file is the shop's bot's alone, `url` null: say to see it in the bot.
+  An item neither the host nor the bot holds is left out.
+- **«اتصال سریع»** — `import_url` hands the app a service's subscription link, a template: fill `{link}` with the
+  service's `link` as it is, `{link_encoded}` with it URL-encoded (`encodeURIComponent`), `{name}` with the service's
+  name URL-encoded; a template that ends in `#{name}` drops that end when the link has a `#` of its own. It starts with
+  the app's own scheme in lower case (`v2rayng:`, `happ:`), never one no VPN app has — a script's, a browser's or the
+  system's own pages, what starts or installs another app, the system's searches, help and settings, network shares and
+  remote logins, mail, texts and calls, a proxy's own config (`vless`, `vmess`, `trojan`…; the full list:
+  [Tutorials](Tutorials.md#quick-connect-addresses)), or any that starts with `ms-` or `x-apple` —, or is a web address;
+  its own words hold no other address (`://`) than the link it is filled with. Check it again on your side, and open it only at the visitor's tap: a browser hands an app's scheme to the
+  device itself. `null`: the app takes no such address, and the link is added in it by hand.
+
+`GET /tutorial/media/{id}` — a media item's file, public under the store key, so `<img>` and `<video>` take it without
+a header. A picture, a video or a GIF comes inline as its own type; any other file as `application/octet-stream` with
+`Content-Disposition: attachment` (its name in `filename*`), never rendered. Every answer carries
+`X-Content-Type-Options: nosniff`, `Cache-Control: public, max-age=3600` and an `ETag` (a `416` alone: `no-store`);
+streamed from disk, it is never read whole. A picture comes without its metadata (no EXIF, no location); a video, a GIF
+or another file byte for byte, as it was uploaded.
+
+- **Byte ranges**, which iOS needs to play a video at all: `Accept-Ranges: bytes`, and one range in `Range` —
+  `bytes=0-1023`, `bytes=1024-` (to the end) or `bytes=-500` (the last 500 bytes) — is a `206` with `Content-Range`
+  and that part's `Content-Length`; a last byte past the end is the end. A range open at its end (`bytes=1024-`) of a
+  picture, a video or a GIF is answered with 2 MB at most, a `206` whose `Content-Range` says the file's true size: a
+  player asks the next part when it needs it. A file to download gets the whole rest. One that starts past the end, the
+  last 0 bytes (`bytes=-0`) or any range of an empty file is a `416` with `Content-Range: bytes */<size>`, no body and
+  `Cache-Control: no-store`; several ranges, another unit or a malformed one get the whole file, a `200`.
+- **`If-None-Match`** naming its ETag is a `304` without a body.
+- **A `404`** for an item `GET /tutorial` does not show (its guide or its device switched off, or the item gone), a
+  link, or a file not on the host (`in_bot_only` included).
 
 ## How its servers stand
 

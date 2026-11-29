@@ -73,6 +73,46 @@ A premium emoji's still picture, as Telegram has it: inline for a picture type; 
 
 - Body: the bytes, as `image/jpeg`, `image/png`, `image/webp`, `image/gif`, `application/octet-stream`.
 
+### Response: TutorialFile
+
+A tutorial media item's file, whole, streamed from the host: a picture, a video or a GIF inline, any other file a download
+
+- Header `Accept-Ranges` (always): `bytes`: a range of it may be asked (`Range`).
+- Header `Content-Length` (always): The bytes sent.
+- Header `ETag` (always): The file's version: sent back in `If-None-Match`, it is answered with a 304 while it holds.
+- Header `Cache-Control` (always): `public` with a max-age on the Store API; `private` on the panels.
+- Header `X-Content-Type-Options` (always): `nosniff`.
+- Header `Content-Disposition`: A document's: `attachment` with its name (`filename*=UTF-8''…`). A picture, a video or a GIF has none, or `inline`.
+- Body: the bytes, as `image/jpeg`, `image/png`, `image/webp`, `image/gif`, `video/mp4`, `application/octet-stream`.
+
+### Response: TutorialFilePart
+
+The range of a tutorial media item's file that `Range` asked, with the headers of the whole file's answer
+
+- Header `Content-Range` (always): `bytes <first>-<last>/<size>`: the bytes sent, and the whole file's size.
+- Header `Accept-Ranges` (always): `bytes`.
+- Header `Content-Length` (always): The bytes sent: the range's.
+- Header `ETag` (always): The file's version.
+- Header `Cache-Control` (always): `public` with a max-age on the Store API; `private` on the panels.
+- Header `X-Content-Type-Options` (always): `nosniff`.
+- Header `Content-Disposition`: A document's: `attachment` with its name.
+- Body: the bytes, as `image/jpeg`, `image/png`, `image/webp`, `image/gif`, `video/mp4`, `application/octet-stream`.
+
+### Response: NotModified
+
+The client's copy is the file still (`If-None-Match` named its ETag); no body
+
+- Header `ETag` (always): The file's version.
+- Body: none.
+
+### Response: RangeNotSatisfiable
+
+The range cannot be served — it starts past the file's end, asks the last 0 bytes (`bytes=-0`), or is of an empty file —; no body, and never kept for the address: the next ask may be another range
+
+- Header `Content-Range` (always): `bytes */<size>`: the whole file's size.
+- Header `Cache-Control` (always): `no-store`, on the Store API too.
+- Body: none.
+
 ## Schemas
 
 ### AgencyLevelRef
@@ -246,6 +286,7 @@ Each area's version number from the change feed. The owner's panel counts every 
 | `versions.reviews` | integer | no | The customers' reviews of the shop. |
 | `versions.rewards` | integer | no | Gift codes, the lucky wheel's slices and spins, loyalty tiers, cashback rules, and the nightly draws with their winners. |
 | `versions.discounts` | integer | no | Discount codes and timed sales. A code's use count changes with orders. |
+| `versions.tutorials` | integer | no | «آموزش»: the devices, their guides and the guides' media. The bot moves it too when it keeps the Telegram file id of a file it sent the first time. |
 
 ### CountKpi
 
@@ -347,7 +388,7 @@ A customer's referral details: who referred them, how many customers they referr
 | `attention.stuck_orders` | integer | yes | Paid orders not delivered because the delivery failed or stalled (the orders list's `stuck` tab). |
 | `attention.open_tickets` | integer | yes | Support tickets waiting for an answer (the tickets list's `open` tab). |
 | `attention.pending_reviews` | integer | yes | Reviews waiting for approval (the reviews list's `pending` tab). |
-| `attention.held_payments` | integer | yes | Online payments held for support and still waiting (the payments list's `held` tab). |
+| `attention.held_payments` | integer | yes | Online payments held for support that support has not settled yet — still waiting, or held after their order closed (the payments list's `held` tab). |
 | `attention.servers_with_errors` | integer | yes | Servers whose panel failed its last check. Always 0 in an agent's shop. |
 | `attention.pending_orders` | integer | yes | Orders waiting for the customer to pay. |
 | `attention.expiring_soon` | integer | yes | Active services ending within `expiring_days`, free test accounts aside. |
@@ -565,6 +606,12 @@ A customer's loyalty standing: their tier, what they spent, and the next tier.
 How an order support makes by hand is paid: `free` (a gift: no price, no purchase of the customer's), `wallet` (support's amount charged to the customer's wallet) or `outside` (support's amount taken outside the shop, cash or another card: the shop's takings).
 
 String: `free`, `wallet`, `outside`.
+
+### MethodRule
+
+A customer's rule on one payment method, above its switch and its account age. `allow` («لیست سفید»): offered it even while it is switched off, whatever their account's age — still within its amounts, a card method's room for the day, and a Telegram account where its gateway asks one. `block` («لیست سیاه»): never offered it — a checkout with it refused, a receipt for an open payment of it refused (the customer is sent to support), and none of their receipts or bank SMS approving itself (support decides). The wallet and «خارج از فروشگاه» take no rules.
+
+String: `allow`, `block`.
 
 ### NamedRef
 
@@ -798,7 +845,7 @@ A payment, as a row of the payments screen.
 | `link_expires_at` | string (date-time) or null | yes | An online payment's page on its gateway: until when it takes money — the gateway's own end, or the time the shop keeps its page when the gateway gives none. Null for any other payment, and for one its gateway would not open. |
 | `checked_at` | string (date-time) or null | yes | An online payment: when the shop last asked its gateway what came of it — its callback, the customer's question, «استعلام از درگاه» (`POST …/check`), or the scheduler every few minutes by default while it is open. Null until asked. |
 | `to_wallet` | boolean | yes | Paid after its order had closed (paid another way, cancelled or expired): the online gateway took the money when the order no longer waited for it, so it went to the customer's wallet («پرداخت آنلاین #12 پس از بسته شدن سفارش #7») and `description` says so. It paid nothing of the order: it is neither retried nor refunded here. |
-| `held` | boolean | yes | An online payment held for support: its gateway took money on it that does not fit — for another order or amount, or less than asked that the customer accepted (AtlasPay) —, kept money on it unsettled for two days (by default) after its page closed, or closed it after saying money had come in on it (held at once). `description` says why. It is never asked about again, and only «لغو پرداخت» is offered here, once support has settled it with the customer at the gateway; while it is still waiting (pending, or failed with its page), its order never expires and nothing of it is paid any other way — cancelled, it holds nothing. |
+| `held` | boolean | yes | An online payment held for support: its gateway took money on it that does not fit — for another order or amount, or less than asked that the customer accepted (AtlasPay) —, kept money on it unsettled for two days (by default) after its page closed, or closed it after saying money had come in on it (held at once). `description` says why. It is never asked about again, and only «لغو پرداخت» is offered here, once support has settled it with the customer at the gateway; while it is still waiting (pending, or failed with its page), its order never expires and nothing of it is paid any other way — cancelled, it holds nothing. One held after its order had closed (dropped unpaid, or paid another way: `status` already `cancelled`, no `reviewer`) is listed in the `held` tab and counted on the dashboard until support presses «لغو پرداخت» (`actions.cancel`): that writes support's name on it, and nothing else moves. |
 | `created_at` | string (date-time) or null | yes |  |
 | `actions` | object | yes | Which operations its current state allows (the server decides). |
 | `actions.approve` | boolean | yes |  |
@@ -833,7 +880,7 @@ String: `pending`, `awaiting_review`, `paid`, `failed`, `cancelled`, `refunded`.
 | `meta.sort` | [PaymentSort](#paymentsort) | yes |  |
 | `meta.dir` | [SortDirection](#sortdirection) | yes |  |
 | `meta.awaiting_review` | integer | yes | Receipts waiting for review, regardless of the filters. |
-| `meta.held` | integer | yes | Online payments held for support and still waiting (the `held` tab), regardless of the filters. |
+| `meta.held` | integer | yes | Online payments held for support that support has not settled yet — still waiting, or held after their order closed (the `held` tab) —, regardless of the filters. |
 | `meta.paid` | integer | yes | How many of the listed payments (tab, search and dates) are paid. |
 | `meta.paid_amount` | string | yes | Their total, in Toman. |
 
@@ -1189,6 +1236,18 @@ String: `referrals`, `earned`, `last_referral`.
 | `meta.sort` | [ReferrerSort](#referrersort) | yes |  |
 | `meta.dir` | [SortDirection](#sortdirection) | yes |  |
 
+### RefundBasis
+
+What of a deleted service is left to give back («بازگشت وجه»): `both` the less of the traffic and the time left — the customer used more of one, and that one counts —, `time` the time left alone, `traffic` the traffic left alone.
+
+String: `both`, `time`, `traffic`.
+
+### RefundReason
+
+Why a prorated refund comes to nothing (`SubscriptionRefundQuote.reason`): `nothing_paid` no order counts (added by its link or brought from another bot, given free, or bought by whoever had it before); `ended` its time passed or its traffic is used up — a `refund_amount` above 0 is refused; `not_counted` the shop's rule counts a share none of the orders counted has (the time of a service that never ends, unlimited traffic, or orders without it: extra traffic by the time alone, extra time by the traffic alone); `used_up` all that was paid for is used, and what is left came free; `unknown_usage` its traffic count holds less than its orders delivered — something took traffic away that nothing kept (its quota lowered on the panel by hand, an order read off its plan) —, or more while an order is read off its plan (delivered before what it delivered was kept), so how much came free is not known and none of the traffic paid for is taken as left.
+
+String: `nothing_paid`, `ended`, `not_counted`, `used_up`, `unknown_usage`.
+
 ### ReminderResponse
 
 | Field | Type | Required | What it is |
@@ -1282,7 +1341,7 @@ String: `asc`, `desc`.
 
 ### StaffGrant
 
-What each grant lets the website's admins do beyond the daily work: `catalog` (plans and categories, and the customer groups: a customer put in a «همکار» group too), `wallet` (credit or debit a customer's wallet), `refunds` (refund a payment), `payments` (reject receipts waiting for review in bulk), `extend` (add days and traffic to a service), `manual_orders` (make an order for a customer by hand, free, from their wallet or paid outside the shop, delivered at once), `delete` (delete a service permanently, or hand it to another customer), `account_security` (turn off a customer's two-factor sign-in, sign them out of every device).
+What each grant lets the website's admins do beyond the daily work: `catalog` (plans and categories, and the customer groups: a customer put in a «همکار» group too), `wallet` (credit or debit a customer's wallet), `refunds` (refund a payment, or give money back to the customer's wallet with a service's delete: `refund_amount`), `payments` (reject receipts waiting for review in bulk, and set a customer's rules on the payment methods: `/users/{id}/payment-methods`), `extend` (add days and traffic to a service), `manual_orders` (make an order for a customer by hand, free, from their wallet or paid outside the shop, delivered at once), `delete` (delete a service permanently, or hand it to another customer), `account_security` (turn off a customer's two-factor sign-in, sign them out of every device).
 
 String: `catalog`, `wallet`, `refunds`, `payments`, `extend`, `manual_orders`, `delete`, `account_security`.
 
@@ -1291,6 +1350,35 @@ String: `catalog`, `wallet`, `refunds`, `payments`, `extend`, `manual_orders`, `
 The services list's `kind` filter: the free test accounts (`test`), the services customers added by their link (`claimed`, «افزودن سرویس با لینک»: `SubscriptionRow.claimed_at` set), or every other service — sold, renewed or given (`regular`: neither a test nor a claimed one).
 
 String: `test`, `regular`, `claimed`.
+
+### SubscriptionRefundQuote
+
+What deleting a service would give back now (`GET /subscriptions/{id}/refund-quote`).
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `paid` | string | yes | What was paid for its current period, in Toman: its counted orders' amounts, each less the cashback it earned — the orders since the period of the share `basis` counts began (of either share, for `both`). 0 for a service with none: nothing to give back, a `refund_amount` above 0 refused. |
+| `traffic_left` | number or null | yes | The share of the traffic paid for that is left, 0 to 1: of the traffic the counted orders delivered to its current traffic count, what is left once what the count used is taken from it first and from what came free last — or, with no counted order that delivered traffic, of the count's whole (its quota and what it used before a move or a renewed period begun started the panel's counters afresh). Null for unlimited traffic, which is not counted. |
+| `time_left` | number or null | yes | The share of the time paid for that is left, 0 to 1: of the days the counted orders delivered to its current term, what is left once the time the term has run is taken from them first and from what came free (support's days, a grant, a prize) last — or, with no counted order that delivered days, of the term. Null for a service that never ends, which is not counted. One waiting for its first connection has all of it left. |
+| `fraction` | number | yes | The share of `paid` that is left by `basis`, 0 to 1, before the fee: each counted order is worth what is left of what it delivered itself — the time (its days left ÷ its days; extra devices, what is left of the period they last), the traffic (its traffic left ÷ its traffic), or for `both` the less of those it has (a purchase or renewal both, extra traffic the traffic alone, extra time and devices the time alone); an order without the measure the rule names, or delivered before that measure's period began, is worth nothing. 0 when `reason` says why nothing goes back. |
+| `fee_percent` | integer | yes | The shop's fee (`BotSettingsData.refund_fee_percent`), 0 to 100, taken off the share. |
+| `amount` | string | yes | What would go back, in Toman: what the counted orders are worth (`paid` × `fraction`, worked out exactly; `fraction` is shown to four places), less `fee_percent` of it, rounded down to whole Toman once. What the delete confirmation offers; support may give back less (0 to `paid`). 0 for a service that ended. |
+| `basis` | [RefundBasis](#refundbasis) | yes |  |
+| `reason` | [RefundReason](#refundreason) or null | yes | Why `amount` is 0; null when it is not — or when the fee or rounding down alone brings it there. |
+| `synced_at` | string (date-time) or null | yes | When the service's usage was last read from its panel — the numbers the quote is worked out from; null when never. |
+| `fingerprint` | string matching `^[0-9a-z]{10}$` | yes | Names the orders counted, what each counts towards `paid`, `basis` and `fee_percent` (10 characters of 0-9 and a-z; usage read since changes nothing): sent back with a delete that gives money back (`SubscriptionDeleteRequest.refund_fingerprint`), which is refused once the quote counts other orders, counts them otherwise, or the shop's rule or fee changed. |
+| `orders` | list of object | yes | The orders counted, in the order they were delivered, each with its own share left and what that is worth — each order counts the unused part of what it delivered itself, so `fraction` is their worths over `paid`, not a product of `traffic_left` and `time_left`; empty for a service with none. |
+| `orders[].id` | integer | yes |  |
+| `orders[].type` | [OrderType](#ordertype) | yes |  |
+| `orders[].amount` | string | yes | What it counts towards `paid`, in Toman: its amount less the cashback it earned. |
+| `orders[].left` | string | yes | Its own share left by `basis`, 0 to 1 as a decimal to four places, rounded down (for example `0.8333`): of the time it delivered, of its traffic, or for `both` the less of those it has — the same rules as `fraction`. `0.0000` on every line of a quote whose `reason` gives nothing back. |
+| `orders[].worth` | string | yes | What that share is worth before the fee, in Toman to the cent, rounded down: `amount` × its exact share left. The worths add up to `paid` × `fraction` (before rounding) — `0.00` on every line when `reason` gives nothing back; a delete giving money back splits `refund_amount` over the orders by them. |
+
+### SubscriptionRefundQuoteResponse
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `quote` | [SubscriptionRefundQuote](#subscriptionrefundquote) | yes |  |
 
 ### SubscriptionResponse
 
@@ -1477,6 +1565,27 @@ An agent's bot whose traffic is used up or cannot cover even its smallest plan o
 | `balance` | integer | yes | The traffic it can still sell, in bytes. |
 | `smallest_plan` | integer or null | yes | The traffic its smallest plan on sale needs, in bytes; null while no plan is on sale. |
 
+### TutorialLink
+
+A place to install or download a guide's app: its button's label and its address.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `label` | string | yes | 1 to 32 characters: «Google Play». |
+| `url` | string | yes | An http or https address written whole (`https://…`), at most 512 characters, to a domain (not localhost, not an IP address), with no user name or password and no space or invisible character (a zero-width non-joiner in its path is fine). |
+
+### TutorialMediaKind
+
+What a guide's media item is: a picture (`photo`: JPEG, PNG or WebP), an MP4 `video`, a GIF (`animation`: a GIF, or a silent MP4 Telegram keeps as one), any other file (`document`), or a `link` — an address with a button label, and no file.
+
+String: `photo`, `video`, `animation`, `document`, `link`.
+
+### TutorialPlatformKind
+
+Which device a platform is for: `android`, `ios` (iPhone and iPad), `windows`, `macos`, `linux`, `tv` or `other`. The mini app shows the platform of the customer's own device first and draws its icon by it; customers never read it as text.
+
+String: `android`, `ios`, `windows`, `macos`, `linux`, `tv`, `other`.
+
 ### UserDetailResponse
 
 One customer, as their page shows them. Their services, orders and payments come from those lists, filtered with `user=`.
@@ -1494,6 +1603,31 @@ One customer, as their page shows them. Their services, orders and payments come
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `delivery` | [Delivery](#delivery) | yes |  |
+
+### UserPaymentMethod
+
+A payment method as one customer is offered it (`GET /users/{id}/payment-methods`).
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer | yes | The method (`PaymentMethodRow.id`). |
+| `label` | string | yes |  |
+| `driver` | string | yes |  |
+| `kind` | [GatewayKind](#gatewaykind) or null | yes | Null for a driver no longer installed. |
+| `enabled` | boolean | yes | Its switch. |
+| `min_account_days` | integer or null | yes | The account age it asks (`PaymentMethodRow.min_account_days`); null or 0 for none. |
+| `rule` | [MethodRule](#methodrule) or null | yes | This customer's rule on it; null for none: its own rules hold. |
+| `note` | string or null | yes | Why the rule; null without one, or none written. |
+| `created_by` | string or null | yes | Who set the rule or last changed it; null without one. |
+| `ruled_at` | string (date-time) or null | yes | When the rule was set or last changed; null without one. |
+| `state` | string: `on`, `off`, `young`, `blocked`, `allowed` | yes | Why it is or is not offered to them now — its amounts and a card method's room for the day aside: `on` offered (switched on, their account old enough); `off` not offered: switched off — or, whatever its switch and allow list, not usable by them at all: its driver is no longer installed (`kind` null), or its gateway takes only a payer with a Telegram account and they have none; `young` not offered, their account younger than `min_account_days`; `blocked` never offered, on its block list; `allowed` offered, on its allow list, whatever its switch and their account's age. A free order (nothing to pay) is taken whatever their block list or age: the wallet settles it. |
+
+### UserPaymentMethodsResponse
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `account_days` | integer or null | yes | How old the customer's account is, in whole days since `UserRow.created_at` (for a customer brought by an import, the day they joined the other bot). Null when that is unknown: old enough for any age a method asks (`state` is never `young` for them), so no age is shown. |
+| `methods` | list of [UserPaymentMethod](#userpaymentmethod) | yes | In checkout order; never the wallet nor «خارج از فروشگاه». |
 
 ### UserRef
 

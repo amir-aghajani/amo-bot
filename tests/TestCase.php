@@ -19,6 +19,7 @@ use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Texts\BotText;
+use App\Support\LocalTime;
 use App\Support\PhpVersion;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\HandlerStack;
@@ -82,6 +83,7 @@ abstract class TestCase extends BaseTestCase
         'imports.path' => 'imports',
         'receipts.path' => 'receipts',
         'tickets.path' => 'tickets',
+        'tutorials.path' => 'tutorials',
         'poller.lock' => 'bot-poll.lock',
     ];
 
@@ -160,6 +162,8 @@ abstract class TestCase extends BaseTestCase
         // The current shop and request id are process-wide: the next test starts with neither.
         CurrentBot::reset();
         RequestId::reset();
+        // So is the shop's clock: a test that read times in another zone leaves the next one on the suite's UTC.
+        LocalTime::use('UTC');
 
         foreach ($this->swapped as $id) {
             $this->app()->container()->set($id, $this->definition($id));
