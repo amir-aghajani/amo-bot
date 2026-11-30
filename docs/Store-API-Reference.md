@@ -1662,7 +1662,7 @@ Extra devices for a service: how many, and the payment method.
 
 ### GET /payment-methods
 
-The payment methods for a kind of order, in checkout order. The same as the bot's checkout offers this customer: every enabled method whose account age they meet (`PaymentMethodRow.min_account_days` in the panels), and any method — switched off or not, whatever their account's age — support put them on the allow list of, never one support put them on the block list of; except the wallet for a wallet top-up — and, given the amount to pay, only the methods that take it: within their bounds (`min_amount`, `max_amount`), and a card-to-card method with a card that has room for it today — or one the customer holds an unpaid payment of, for that kind and amount, which asking again shows them on its card.
+The payment methods for a kind of order, in checkout order. The same as the bot's checkout offers this customer: every enabled method whose account age they meet (`PaymentMethodRow.min_account_days` in the panels), and any method — switched off or not, whatever their account's age — support put them on the allow list of, never one support put them on the block list of; except the wallet for a wallet top-up — and, given the amount to pay, only the methods that take it: within their bounds (`min_amount`, `max_amount`), and a card-to-card method with a card this customer may be shown that has room for it today (a card the shop limits to some customer groups is shown to their members alone; one in no group, to everyone) — or one the customer holds an unpaid payment of, for that kind and amount, which asking again shows them on its card.
 
 - **Who:** the signed-in customer ([the customer scheme](#the-customer-scheme)).
 
@@ -1671,7 +1671,7 @@ The payment methods for a kind of order, in checkout order. The same as the bot'
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
 | `for` | query | string: `purchase`, `renewal`, `wallet_topup`, `extra_traffic`, `extra_time`, `extra_devices` | yes | The kind of order: a purchase, a renewal, a wallet top-up, or a service's extra traffic, time or devices. Anything else is a 422 on `for`. |
-| `amount` | query | string | no | The amount to pay, in Toman (after its discounts): whole Toman, as the bot reads one (Persian digits and separators accepted). Left out: every method of the kind, whatever its bounds. 0, a free order: every method of the kind switched on (or on the customer's allow list), whatever their block list, their account's age and its bounds — never a card-to-card method with no card switched on —: the shop settles it with nothing taken, whichever is named. Anything else is a 422 on `amount`. |
+| `amount` | query | string | no | The amount to pay, in Toman (after its discounts): whole Toman, as the bot reads one (Persian digits and separators accepted). Left out: every method of the kind, whatever its bounds (a card-to-card method while a card of it this customer may be shown is switched on — or while the shop takes card payments in support's private chat, or the customer holds an unpaid payment of it for that kind). 0, a free order: every method of the kind switched on (or on the customer's allow list), whatever their block list, their account's age and its bounds — a card-to-card method on the same terms as left out —: the shop settles it with nothing taken, whichever is named. Anything else is a 422 on `amount`. |
 
 **Answers**
 

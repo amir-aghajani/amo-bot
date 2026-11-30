@@ -15,20 +15,29 @@ use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Support\Persian;
 
 /**
  * One customer group (a row of the panel's «گروه‌ها»; it has no route for one: read from the list): a card of its members,
- * its «همکار» switch and its place in the admin's order; its customers on the users list (the screen's main way on); and
- * the group renamed (typed), «همکار» switched, moved up or down, deleted — asked first, red, in the panel's words (its
- * customers only leave it). A group the seat's own account is in (one of the shop's admins') is not switched to
- * «همکار» from here: their own prices are another admin's.
+ * its «همکار» and «زیرمجموعه‌ها هم عضو شوند» switches and its place in the admin's order; its customers on the users list
+ * (the screen's main way on); and the group renamed (typed), switched, moved up or down, deleted — asked first, red, in
+ * the panel's words (its customers only leave it; a card shown to it and to other groups is shown to those alone after);
+ * a delete the panel refuses (a card-to-card card shown to this group alone) said over the group, whole, as it names the
+ * cards. A group the seat's own account is in (one of the shop's
+ * admins') is not switched to «همکار» from here: their own prices are another admin's. «زیرمجموعه‌ها هم عضو شوند»
+ * switched on for a group with members is asked first: it brings their referrals in at once, and switched off takes none
+ * out.
  *
  * Opened with the group's id. Actions: `users` (id: the users list narrowed to it), `name` (id: asks), `ap` (id, 1|0:
- * «همکار» on or off), `up` / `down` (id), `del` (id: asks), `gone` (id: deleted). Answers: `name` (id).
+ * «همکار» on or off), `rf` (id, 1|0: «زیرمجموعه‌ها هم عضو شوند» on — asked first with members — or off), `rfy` (id: on,
+ * as asked), `up` / `down` (id), `del` (id: asks), `gone` (id: deleted). Answers: `name` (id).
  */
 final class GroupScreen extends BaseScreen
 {
     public const ID = 'ugv';
+
+    /** A delete's line on the cards shown to the group (the panel's CARDS_ON_DELETE, groups-list.tsx). */
+    public const CARDS_ON_DELETE = 'کارتی از روش‌های کارت به کارت که برای این گروه و گروه‌های دیگر است، بعد از حذف فقط به مشتری‌های آن گروه‌های دیگر نشان داده می‌شود؛ گروهی که تنها گروه یک کارت است حذف نمی‌شود.';
 
     public function show(Admin $admin, array $args): View
     {
@@ -52,8 +61,9 @@ final class GroupScreen extends BaseScreen
         $name = Customer::text($group, 'name') ?? '';
         switch ($action) {
             case 'users':
-                // The list as the card counts it: a search or a pill left on it would hide some (its order stays).
-                $admin->remember(UsersScreen::ID, ['group' => $id, 'group_name' => $name, 'page' => 1, 'search' => '', 'f' => []]);
+                // The list as the card counts it: a search, a pill or a loyalty tier left on it would hide some (its
+                // order stays).
+                $admin->remember(UsersScreen::ID, ['group' => $id, 'group_name' => $name, 'loyalty' => null, 'loyalty_name' => null, 'page' => 1, 'search' => '', 'f' => []]);
 
                 return $admin->open(UsersScreen::ID);
             case 'name':
@@ -64,6 +74,31 @@ final class GroupScreen extends BaseScreen
                 $admin->notice($on ? '▶️ «همکار» روشن شد' : '⏸ «همکار» خاموش شد');
 
                 return $this->show($admin, [(string) $id]);
+            case 'rf':
+                $on = ($args[1] ?? '') === '1';
+                // A second tap of a stale button: as it stands already, nothing asked or sent.
+                if ($on === Json::on($group, 'with_referrals')) {
+                    return $this->show($admin, [(string) $id]);
+                }
+                $members = Customer::members($group);
+                if ($on && $members > 0) {
+                    // Switched on, it brings the members' referrals in at once, and switched off it takes none out: asked.
+                    return $admin->confirm(
+                        '«' . GroupsScreen::REFERRALS . '» روشن شود؟',
+                        Button::to(Words::yes('روشن شود', '▶️'), self::ID, 'rfy', $id),
+                        Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id),
+                        Fmt::e('زیرمجموعه‌های ' . Persian::number($members) . ' عضو فعلی «' . $name . '»، و زیرمجموعه‌های آن‌ها تا آخر زنجیره، همین حالا عضو گروه می‌شوند؛ خاموش کردنش بعدا کسی را بیرون نمی‌آورد. مدیران ربات و نماینده‌ها این‌طور عضو نمی‌شوند و کسی هم از راه آن‌ها نمی‌آید، حتی اگر خودشان عضو گروه باشند.')
+                            . (Json::on($group, 'agent_pricing') ? "\n" . Fmt::e('این گروه «همکار» است؛ آن‌ها هم قیمت نماینده می‌پردازند.') : ''),
+                    );
+                }
+
+                return $this->referrals($admin, $id, $name, $on);
+            case 'rfy':
+                if (Json::on($group, 'with_referrals')) {
+                    return $this->show($admin, [(string) $id]);
+                }
+
+                return $this->referrals($admin, $id, $name, true);
             case 'up':
             case 'down':
                 $ids = Customer::ids($groups);
@@ -88,15 +123,41 @@ final class GroupScreen extends BaseScreen
                     'این گروه حذف شود؟',
                     Button::to(Words::yes('حذف شود'), self::ID, 'gone', $id),
                     Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id),
-                    Fmt::e('«' . $name . '» حذف می‌شود.') . "\n" . $details,
+                    Fmt::e('«' . $name . '» حذف می‌شود.') . "\n" . $details . "\n" . Fmt::e(self::CARDS_ON_DELETE),
                     danger: true,
                 );
             case 'gone':
-                $admin->api->delete("/customer-groups/{$id}");
+                try {
+                    $admin->api->delete("/customer-groups/{$id}");
+                } catch (ApiRefusal $refusal) {
+                    if ($refusal->status !== 422 || $refusal->field('cards') === null) {
+                        throw $refusal;
+                    }
+
+                    // A card shown to this group alone: the refusal names the cards, longer than a popup shows — said
+                    // over the group's screen, whole.
+                    return $this->show($admin, [(string) $id])->notices(['⚠️ ' . $refusal->lines()]);
+                }
                 $admin->notice('🗑 گروه حذف شد');
 
                 return $admin->open(GroupsScreen::ID);
         }
+
+        return $this->show($admin, [(string) $id]);
+    }
+
+    /**
+     * «زیرمجموعه‌ها هم عضو شوند» switched on or off (the other switch left out keeps its value), the group again — how
+     * many came in with it said (the save's `brought`).
+     *
+     * @throws ApiRefusal
+     */
+    private function referrals(Admin $admin, int $id, string $name, bool $on): View
+    {
+        $joined = Customer::int($admin->api->put("/customer-groups/{$id}", ['name' => $name, 'with_referrals' => $on]), 'brought');
+        $admin->notice($on
+            ? '▶️ «' . GroupsScreen::REFERRALS . '» روشن شد' . ($joined > 0 ? ' · ' . Persian::number($joined) . ' نفر به گروه ' . ($joined === 1 ? 'آمد' : 'آمدند') : '')
+            : '⏸ «' . GroupsScreen::REFERRALS . '» خاموش شد');
 
         return $this->show($admin, [(string) $id]);
     }
@@ -159,6 +220,7 @@ final class GroupScreen extends BaseScreen
     {
         $id = Customer::int($group, 'id');
         $partner = Json::on($group, 'agent_pricing');
+        $referrals = Json::on($group, 'with_referrals');
         $ids = Customer::ids($groups);
         $at = (int) array_search($id, $ids, true);
 
@@ -166,6 +228,7 @@ final class GroupScreen extends BaseScreen
             ->card([
                 'مشتری‌ها' => Fmt::number(Customer::members($group)) . ' نفر',
                 'همکار' => Fmt::onOff($partner),
+                GroupsScreen::REFERRALS => Fmt::onOff($referrals),
                 'جایگاه' => Fmt::number($at + 1) . ' از ' . Fmt::number(count($ids)),
                 'ساخته شده' => Fmt::date(Customer::text($group, 'created_at')),
             ])
@@ -176,13 +239,17 @@ final class GroupScreen extends BaseScreen
         if ($mine) {
             $view->note('حساب خود شما در این گروه است؛ روشن کردن «همکار» آن با مدیر دیگری است.');
         }
-        $view->tiles(Button::to(Words::edit('نام'), self::ID, 'name', $id), $mine ? null : Button::to(Words::turn(!$partner, 'همکار'), self::ID, 'ap', $id, $partner ? 0 : 1))
+        $view->tiles(
+            Button::to(Words::edit('نام'), self::ID, 'name', $id),
+            $mine ? null : Button::to(Words::turn(!$partner, 'همکار'), self::ID, 'ap', $id, $partner ? 0 : 1),
+            Button::to(Words::turn(!$referrals, GroupsScreen::REFERRALS), self::ID, 'rf', $id, $referrals ? 0 : 1),
+        )
             ->row(
                 $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id) : null,
                 $at < count($ids) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id) : null,
             )
             ->row(Button::to(Words::DELETE . ' گروه', self::ID, 'del', $id)->danger());
 
-        return $view->help('همکار: ' . GroupsScreen::PARTNER)->back(GroupsScreen::ID);
+        return $view->help('همکار: ' . GroupsScreen::PARTNER . "\n" . GroupsScreen::REFERRALS . ': ' . GroupsScreen::REFERRALS_HINT)->back(GroupsScreen::ID);
     }
 }

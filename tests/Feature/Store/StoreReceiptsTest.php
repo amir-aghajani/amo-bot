@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Store;
 
 use App\Core\Exceptions\ValidationException;
+use App\Core\Http\AfterResponse;
 use App\Core\Http\ErrorHandler;
 use App\Modules\Accounts\Enums\SignInMethod;
 use App\Modules\Catalog\Models\Plan;
@@ -108,6 +109,35 @@ final class StoreReceiptsTest extends HttpTestCase
         $this->telegram()->reset();
         $this->service(ReportSender::class)->flush();
         self::assertSame(['message_id' => 101, 'allow_sending_without_reply' => true], json_decode($this->telegram()->params(0)['reply_parameters'] ?? '', true), 'the verdict under the photo');
+    }
+
+    public function testAReceiptGoesToTheGroupOnceItsAnswerIsOutNotAtTheSchedulersRun(): void
+    {
+        $this->reportGroup();
+        $payment = $this->transfer();
+        // Whatever an earlier test left for after its answer is not this one's.
+        $this->service(AfterResponse::class)->run(static fn(): bool => false);
+
+        self::assertSame(200, $this->sendReceipt($payment, 'r.png')->getStatusCode());
+        self::assertSame([], $this->telegram()->calls(), 'the answer waits on no Telegram call');
+
+        $this->service(AfterResponse::class)->run(static fn(): bool => true);
+        self::assertSame(['sendPhoto'], $this->telegram()->calls(), 'at once, the request closed');
+        self::assertStringContainsString("🧾 <b>رسید جدید</b> · پرداخت \u{200E}#{$payment->id}", $this->telegram()->params(0)['caption']);
+        self::assertNotNull(ReportMessage::query()->sole()->sent_at);
+    }
+
+    public function testWhereTheRequestCannotBeClosedTheReceiptWaitsForTheScheduler(): void
+    {
+        $this->reportGroup();
+        $payment = $this->transfer();
+
+        self::assertSame(200, $this->sendReceipt($payment, 'r.png')->getStatusCode());
+        $this->service(AfterResponse::class)->run(static fn(): bool => false);
+
+        self::assertSame([], $this->telegram()->calls(), "never held up on Telegram: Apache's PHP module, CGI, php -S");
+        self::assertNull(ReportMessage::query()->sole()->sent_at);
+        self::assertSame(1, $this->service(ReportSender::class)->flush(), 'the scheduler\'s round sends it');
     }
 
     public function testThePanelServesAnUploadedReceiptAndSaysSoOnceItIsGone(): void

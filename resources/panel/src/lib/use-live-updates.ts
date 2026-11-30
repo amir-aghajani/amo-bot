@@ -18,7 +18,9 @@ type Area = keyof ChangesResponse['versions']
 const AREA_QUERIES: Record<Area, readonly QueryKey[]> = {
   // Customers, their wallets and their groups: the users screen and its groups, a customer's page, a wallet, the referral
   // program's people, the agents (their level, credit and wallet) with the program's counts and each level's, the agent's
-  // own account (their wallet), the dashboard's newcomers, whom a mass gift to a customer group would reach.
+  // own account (their wallet), the dashboard's newcomers, whom a mass gift to a customer group would reach, the groups
+  // a card-to-card card is shown to (a group renamed or gone), each loyalty tier's customers (who pays agent prices may go
+  // without the perks: an agent, a «همکار» group's member).
   users: [
     queryKeys.users,
     queryKeys.everyUser,
@@ -33,6 +35,8 @@ const AREA_QUERIES: Record<Area, readonly QueryKey[]> = {
     queryKeys.account,
     queryKeys.dashboards,
     queryKeys.massGrants,
+    queryKeys.paymentMethods,
+    queryKeys.loyaltyTiers,
   ],
   // The servers and their inbounds — and whether a plan's entry, a move or the plan form can sell on one —, the mass
   // gift's servers, the dashboard's failing ones, each server's test terms and whether it gives a test now.
@@ -113,7 +117,8 @@ const AREA_QUERIES: Record<Area, readonly QueryKey[]> = {
   // The commissions and the alerts on referrers — and what a customer's referrals earned them, on their page.
   referrals: [queryKeys.referrals, queryKeys.referrers, queryKeys.invitees, queryKeys.referralCommissions, queryKeys.referralAlerts, queryKeys.everyUser],
   // The agency's levels and requests, the agents' bots and their traffic — on an agent's page too; an agent's traffic too
-  // short to sell anything (account, dashboard), or a plan of theirs (plans), or to give a test —, the owner's shops.
+  // short to sell anything (account, dashboard), or a plan of theirs (plans), or to give a test —, the owner's shops, each
+  // loyalty tier's customers (an agent may go without the perks).
   agency: [
     queryKeys.agency,
     queryKeys.agencyLevels,
@@ -127,6 +132,7 @@ const AREA_QUERIES: Record<Area, readonly QueryKey[]> = {
     queryKeys.shops,
     queryKeys.dashboards,
     queryKeys.testServers,
+    queryKeys.loyaltyTiers,
   ],
   channels: [queryKeys.botChannels],
   broadcasts: [queryKeys.broadcasts],
@@ -138,8 +144,20 @@ const AREA_QUERIES: Record<Area, readonly QueryKey[]> = {
   // The customers' reviews: their list, the sidebar's and the dashboard's count of those waiting on support.
   reviews: [queryKeys.reviews, queryKeys.queues, queryKeys.dashboards],
   // The shop's prizes and gifts: the gift codes and their batches, the lucky wheel's slices and its spins; its loyalty
-  // tiers — a customer's on their page —, its cashback rules and its nightly draws with their winners.
-  rewards: [queryKeys.giftCodes, queryKeys.giftCodeBatches, queryKeys.wheelPrizes, queryKeys.wheelSpins, queryKeys.loyaltyTiers, queryKeys.everyUser, queryKeys.cashbackRules, queryKeys.lotteryDraws],
+  // tiers — a customer's on their page and on the users screen, the screen's pill of them —, its cashback rules and its
+  // nightly draws with their winners.
+  rewards: [
+    queryKeys.giftCodes,
+    queryKeys.giftCodeBatches,
+    queryKeys.wheelPrizes,
+    queryKeys.wheelSpins,
+    queryKeys.loyaltyTiers,
+    queryKeys.loyaltyTierChoices,
+    queryKeys.users,
+    queryKeys.everyUser,
+    queryKeys.cashbackRules,
+    queryKeys.lotteryDraws,
+  ],
   // The discount codes and the timed sales.
   discounts: [queryKeys.discountCodes, queryKeys.sales],
   // «آموزش‌ها»: the devices, their guides and their media, and the space their files take.

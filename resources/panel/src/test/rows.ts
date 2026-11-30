@@ -423,7 +423,7 @@ export function orderRow(overrides: Partial<OrderRow> = {}): OrderRow {
   }
 }
 
-/** A customer as the users table lists them: the one the other rows belong to, an active customer with a service running. */
+/** A customer as the users table lists them: the one the other rows belong to, an active customer with a service running, on no loyalty tier. */
 export function userRow(overrides: Partial<UserRow> = {}): UserRow {
   return {
     id: 10,
@@ -439,6 +439,7 @@ export function userRow(overrides: Partial<UserRow> = {}): UserRow {
     discount_percent: 0,
     counts: { orders: 1, subscriptions: 1, active_subscriptions: 1 },
     groups: [{ id: 3, name: 'VIP' }],
+    loyalty: null,
     created_at: '2026-09-01T10:00:00Z',
     last_seen_at: '2026-10-06T09:00:00Z',
     ...overrides,
@@ -666,9 +667,9 @@ export function planRow(overrides: Partial<PlanRow> = {}): PlanRow {
   }
 }
 
-/** One of the admin's groups of customers: group 1 «VIP», its customers paying plans' own prices, three of them in it. */
+/** One of the admin's groups of customers: group 1 «VIP», its customers paying plans' own prices, its members' referrals not brought in, three of them in it. */
 export function groupRow(overrides: Partial<CustomerGroupRow> = {}): CustomerGroupRow {
-  return { id: 1, name: 'VIP', agent_pricing: false, sort: 1, counts: { users: 3 }, created_at: '2026-10-01T10:00:00Z', ...overrides }
+  return { id: 1, name: 'VIP', agent_pricing: false, with_referrals: false, sort: 1, counts: { users: 3 }, created_at: '2026-10-01T10:00:00Z', ...overrides }
 }
 
 /** Category 1 «ماهانه», on, two plans under it. */
@@ -887,11 +888,11 @@ export function cardDriverRow(): DriverDescription {
 }
 
 /**
- * Card 11 of a card method: امیر رضایی's, switched on, no bank, no cap, nothing taken today, no payment shown it — named
+ * Card 11 of a card method: امیر رضایی's, switched on, for everyone, no bank, no cap, nothing taken today, no payment shown it — named
  * in one line as the server names it (PaymentCard::summary()), of its number, holder and bank as overridden.
  */
 export function paymentCardRow(overrides: Partial<PaymentCardRow> = {}): PaymentCardRow {
-  const card = { id: 11, number: '6037997700001119', holder: 'امیر رضایی', bank: null, enabled: true, daily_cap: null, today: '0.00', payments: 0, ...overrides }
+  const card = { id: 11, number: '6037997700001119', holder: 'امیر رضایی', bank: null, enabled: true, daily_cap: null, groups: [], today: '0.00', payments: 0, ...overrides }
   return { summary: [`${card.number.slice(0, 4)} •••• •••• ${card.number.slice(-4)}`, card.holder, card.bank ?? ''].filter((part) => part !== '').join(' · '), ...card }
 }
 

@@ -263,6 +263,28 @@ final class UpgradesTest extends TestCase
         self::assertSame([], self::tutorials($installed, 1), 'the tables were there: no defaults');
     }
 
+    public function testTheCardGroupsTableMadeWithoutItsIndexAndKeysGetsThemWhenRunAgain(): void
+    {
+        $installed = self::firstRelease();
+        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.11.1', static function (): void {});
+        // 0.11.2 stopped right after making the table (its columns and primary key, one statement), the switch added.
+        $schema = $installed->getSchemaBuilder();
+        $schema->table('customer_groups', static fn(Blueprint $table) => $table->boolean('with_referrals')->default(false));
+        $schema->create('payment_card_groups', static function (Blueprint $table): void {
+            $table->foreignId('payment_card_id');
+            $table->foreignId('customer_group_id');
+            $table->primary(['payment_card_id', 'customer_group_id']);
+        });
+        $fresh = self::shape(self::freshInstall());
+        self::assertNotSame($fresh['payment_card_groups'], self::shape($installed)['payment_card_groups'], 'the index and keys missing before');
+
+        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', '0.11.1', Application::VERSION, static function (): void {});
+
+        self::assertSame($fresh['payment_card_groups'], self::shape($installed)['payment_card_groups'], 'its index and both keys added');
+        self::assertSame($fresh['orders'], self::shape($installed)['orders'], 'the spending index too');
+        self::assertSame($fresh, self::shape($installed));
+    }
+
     public function testATermKeptInDaysIsKeptInHours(): void
     {
         $installed = self::firstRelease();
@@ -609,6 +631,8 @@ final class UpgradesTest extends TestCase
         $platforms = $installed->table('tutorial_platforms')->count();
 
         $upgrade($installed->getSchemaBuilder(), $installed);
+        // The releases since 0.11.1 too, for the whole shape below.
+        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', '0.11.1', Application::VERSION, static function (): void {});
 
         $fresh = self::shape(self::freshInstall());
         foreach (['payment_methods', 'payment_method_users', 'orders', 'subscriptions'] as $table) {
@@ -718,10 +742,12 @@ final class UpgradesTest extends TestCase
             $rows = self::upgradedRows($whole);
             self::assertSame(array_fill_keys([1, 2, 3], self::defaultTutorials()), $rows['tutorials'], 'every shop: the defaults');
             self::assertSame(['moved' => [20 * self::GB, null, null, 0], 'built' => [30 * self::GB, null, null, 0], 'revived' => [10 * self::GB, null, '2026-10-10 12:00:00', 10 * self::GB], 'handed' => [0, '2026-10-05 12:00:00', null, 0], 'bought' => [0, '2026-10-02 12:00:00', null, 0], 'agents' => [25 * self::GB, null, null, 0]], $rows['services']);
-            self::assertSame(self::shape(self::freshInstall('amo_')), self::shape($whole), 'as a fresh install');
             // Each run stopped and run again is held to the tables 0.11.1 makes or changes in full, the others by name.
             $mine = ['tutorial_platforms', 'tutorial_guides', 'tutorial_media', 'payment_methods', 'payment_method_users', 'orders', 'subscriptions'];
             $shape = self::shape($whole, $mine);
+            // The releases since 0.11.1 too, for the whole shape.
+            (new Upgrades($whole))->run(self::ROOT . '/database/upgrades', '0.11.1', Application::VERSION, static function (): void {});
+            self::assertSame(self::shape(self::freshInstall('amo_')), self::shape($whole), 'as a fresh install');
             $writes = self::writes($whole);
             $upgrade($whole->getSchemaBuilder(), $whole);
             self::assertSame([], $writes->getArrayCopy(), 'run again, it writes nothing');

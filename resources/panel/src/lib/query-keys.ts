@@ -134,6 +134,8 @@ export const queryKeys = {
   testServers: ['test-servers'] as const,
   /** The loyalty tiers (pages/loyalty), the cashback rules (pages/cashback) and the nightly draws (pages/lottery). */
   loyaltyTiers: ['loyalty-tiers'] as const,
+  /** The same tiers as the users table's «سطح وفاداری» pill reads them (components/users/users-list): read again with the rewards alone, not with every order. */
+  loyaltyTierChoices: ['loyalty-tier-choices'] as const,
   cashbackRules: ['cashback-rules'] as const,
   lotteryDraws: ['lottery-draws'] as const,
   /** The discount codes (pages/discount-codes) and the timed sales (pages/sales). */

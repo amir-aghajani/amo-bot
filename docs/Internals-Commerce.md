@@ -27,7 +27,13 @@ which is an exact map in `tests/Unit/Core/LayersTest`. Two choices worth knowing
 - **The checkout lives in Payments, not Orders.** Paying is the wallet's shortfall and a gateway's next step, over
   `PaymentService`, which hands paid orders to `OrderService`. Orders calls no Payments service.
 - **Loyalty lives in Discounts.** A tier's discount is one of the automatic discounts; its extra cashback is read by
-  `Rewards\Services\Cashback`. Rewards depends on Discounts, never the other way.
+  `Rewards\Services\Cashback`. Rewards depends on Discounts, never the other way. The users table shows and filters
+  the tiers without Users naming Discounts: Users owns the contract `Contracts\CustomerTiers` — `tiersOf()`, each of a
+  page's customers' tier in one aggregate query, and `narrow()`, a users query cut to `loyalty=<tier id>` or `none` —,
+  and `Discounts\Services\LoyaltyStandings` implements it (bound in `bootstrap/container.php`), so `UserDirectory`
+  gives every `UserRow` its `loyalty`. A customer who goes without the perks (`Perks`) is on none there, and in
+  `LoyaltyTiers`' counts; those who spent nothing are counted on the tier the filter puts them on, the one
+  `Loyalty::tierFor()` gives 0 Toman (of two from 0, which the form refuses but the table allows, the later).
 
 ## The purchase path
 
@@ -326,6 +332,26 @@ number and is never deleted (`payments.card_id` restricts it). The upgrade to 0.
 settings its first row and gave every payment of the method that card; a number its form would have read as none made
 no row, and that method is offered to nobody until a card is added (its payments keep no card).
 
+A card may be limited to customer groups (`PaymentCard::groups()`, `payment_card_groups`; no row: everyone).
+`PaymentCards::visible()` splits the method's enabled cards for a customer into those of a group they are in and those
+of no group, never one whose groups they are in none of — with no customer, the second alone; a card is judged by its
+rows there, so one in any group is never everyone's. `pick()` draws among the first with room, and among the second
+only when none of those has room; `offers()` asks the same visibility, so every caller of both passes the paying
+customer (the `holds` and `toSupport()` shortcuts unchanged). The form's `cards` rows carry `group_ids` (the shop's
+groups, each once; left out, a kept card keeps its own and a new one is for everyone), which `keep()` syncs after
+reading the groups again under a lock — one deleted meanwhile is refused, never dropped. **A card limited to groups is
+never made everyone's by a side path** ("no group = everyone" with `ON DELETE CASCADE`): `CustomerGroups::delete()`
+refuses a group a card is shown to alone (422 on `cards`, naming them), the restore of a file made before 0.11.2 keeps
+the current rows and switches off a card it would leave in none of its groups (`Restorer::keepCardGroups()`), and an
+import adds its cards for everyone, switched off, leaving the others' groups as they are. Nor at the same moment:
+`delete()` locks the cards of the methods the group's cards are on — method by method, each method's by sort, then id,
+the order of a method's form and of `pick()` —, then the group, and decides "shown to it alone" from locking reads —
+two groups of one card deleted at once, the second waits and finds the card shown to it alone, so neither leaves it
+public; a deadlock all the same is tried again (`Ledger::ATTEMPTS`). `pick()` locks the cards and their group rows as it reads them, which may cross a form's or a delete's locks:
+`PaymentService::openPayment()` — database work alone — is tried again on a deadlock (`Ledger::ATTEMPTS`). The bot's
+card group picker locks the method's cards around its read and its save (`Methods::locked()`), so two taps at once
+never save over each other's groups.
+
 A card-to-card top-up asks more than its order (`PaymentCards::amountFor()`): 1 to `WalletSettings::uniqueMax()` Toman,
 a sum no other open payment to the card asks — held within the method's `max_amount` (`extra()`: nothing more for an
 amount at its most), and a card's room judged on that held sum. The order keeps the amount asked (`OrderService::open()` finds an order by
@@ -472,7 +498,8 @@ twice, but the request would fail. So every money write is tried again, `Ledger:
 [Conventions](Conventions.md#only-once): `Ledger::append()` on its own, a wallet transfer, the delivery of a top-up and
 of an agent's traffic, the order a manual order makes (`OrderService::openManual()`), a payment's settlement (the
 wallet's checkout, `payBySupport()`, `approve()`), a refund, cashback earned, a referrer's commission and the start
-gifts, a gift code's Toman and a spin of the wheel. Not tried again: what moves no money (a receipt's verdict, a cancel,
+gifts, a gift code's Toman and a spin of the wheel — and, though it moves no money, a card payment's opening, whose card
+locks may cross a form's ([above](#payments)). Not tried again: what moves no money (a receipt's verdict, a cancel,
 an expiry, which gathers the pictures to delete inside it) and an account merge. Laravel counts a lock wait timeout as a
 concurrency error too, so a write that waited out `innodb_lock_wait_timeout` for a lock waits again.
 
@@ -649,6 +676,16 @@ profile is kept as `Customers::profile()` reads it: a first or last name that sh
 spaces of any kind, zero-width or filler characters alone) is no name. A visit alone is
 written at most once a minute and quietly (`ChangeFeed::quietly()`), so presence does not make every open panel reload.
 `UserActions` holds support's decisions about an account (the website's admins never touch an admin's or an agent's).
+A customer group with `with_referrals` («زیرمجموعه‌ها هم عضو شوند») takes its members' referral chains in
+(`CustomerGroups::referralsJoin()`: `users.referred_by` walked level by level, each customer once, in chunks, the banned
+too, never an admin, an agent or the acting admin's own account (`Actor::is()`) — the chain stops at them, and one of
+them put in a group by hand passes it on to no one): for each such group a customer newly joins (`assign()`, `join()`),
+for every member as the switch goes on (`update()`), each in the same transaction as the write, its levels read with
+locking reads, and for a newcomer through a member's link (`referred()`, in `register()`'s transaction; nothing
+through an admin's or an agent's link). `referred()` uses plain reads, so sign-ups never wait on each other; on MySQL or
+MariaDB those may see the database as it was when the sign-up began, so a newcomer whose sign-up ran while an admin's
+save was walking their referrer's chain — seconds, switching on a big group — can, rarely, be left out — put in by hand. Leaving cascades nothing, and an import's referral ties bring no one in (`Imports\Writers\ReferralWriter`). The
+cascade rides on the grant that allowed the write.
 `CustomerPictures` is the one rule for uploaded pictures (receipts, ticket pictures): judged by their bytes, re-encoded,
 one budget per customer, refused with a 503 while the host's disk is nearly full.
 

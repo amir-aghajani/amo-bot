@@ -8,6 +8,7 @@ use App\Core\Database\Page;
 use App\Core\Database\PageRequest;
 use App\Modules\Auth\Services\Reviewers;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
+use App\Modules\Users\Contracts\CustomerTiers;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Enums\UserStatus;
 use App\Modules\Users\Models\CustomerGroup;
@@ -15,10 +16,11 @@ use App\Modules\Users\Models\User;
 use App\Modules\Users\Models\WalletTransaction;
 use App\Modules\Users\Models\WalletTransfer;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 
 /**
- * The customers screen («کاربران»): a filterable, searchable page with each customer's counts and groups, and a
- * customer's wallet ledger. Decisions about a customer are UserActions'.
+ * The customers screen («کاربران»): a filterable, searchable page with each customer's counts, groups and loyalty tier
+ * (CustomerTiers), and a customer's wallet ledger. Decisions about a customer are UserActions'.
  */
 final class UserDirectory
 {
@@ -29,9 +31,10 @@ final class UserDirectory
     public function __construct(
         private readonly WalletService $wallet,
         private readonly Reviewers $reviewers,
+        private readonly CustomerTiers $tiers,
     ) {}
 
-    /** A page of customers by status, role and group, searched, newest first or by a column. */
+    /** A page of customers by status, role, group and loyalty tier, searched, newest first or by a column. */
     public function search(PageRequest $list): Page
     {
         $query = User::query()->withCount(self::counts())->addSelect(User::balanceColumn())->with('groups');
@@ -48,9 +51,10 @@ final class UserDirectory
         if ($group !== null) {
             $query->whereHas('groups', static fn(Builder $groups) => $groups->whereKey($group));
         }
+        $this->tiers->narrow($query, $list->text('loyalty'));
         $list->search($query, self::applySearch(...));
 
-        return Page::fetch($query, $list, $this->present(...), $list->sort([
+        return Page::fetchTogether($query, $list, $this->presentAll(...), $list->sort([
             'joined' => 'id',
             'last_seen' => 'last_seen_at',
             'balance' => User::balanceOrder(),
@@ -107,10 +111,23 @@ final class UserDirectory
         ];
     }
 
-    /** @return array<string, mixed> One row with its counts loaded now (after an edit of a single user). */
+    /** @return array<string, mixed> One row with its counts and loyalty tier read now (after an edit of a single user). */
     public function presentWithCounts(User $user): array
     {
-        return $this->present($user->loadCount(self::counts())->load('groups'));
+        return $this->presentAll(new Collection([$user->loadCount(self::counts())->load('groups')]))[0];
+    }
+
+    /**
+     * The rows, their loyalty tiers looked up together (CustomerTiers::tiersOf()): a page asks one query for them all.
+     *
+     * @param Collection<int, User> $users Their counts read with them (withCount()/loadCount()) and their groups loaded
+     * @return list<array<string, mixed>>
+     */
+    private function presentAll(Collection $users): array
+    {
+        $tiers = $this->tiers->tiersOf(array_values($users->all()));
+
+        return array_values($users->map(fn(User $user): array => $this->present($user, $tiers[$user->id] ?? null))->all());
     }
 
     /**
@@ -129,8 +146,13 @@ final class UserDirectory
         ];
     }
 
-    /** @return array<string, mixed> One table row, its counts read with it (withCount()/loadCount()). */
-    public function present(User $user): array
+    /**
+     * One table row, its counts read with it (withCount()/loadCount()).
+     *
+     * @param array{id: int, name: string}|null $loyalty Their loyalty tier now (CustomerTiers::tiersOf())
+     * @return array<string, mixed>
+     */
+    private function present(User $user, ?array $loyalty): array
     {
         return self::presentRef($user) + [
             'phone' => $user->phone,
@@ -147,6 +169,8 @@ final class UserDirectory
                 'active_subscriptions' => (int) $user->getAttribute('active_subscriptions_count'),
             ],
             'groups' => $user->groups->map(static fn(CustomerGroup $group): array => CustomerGroups::presentRef($group))->values()->all(),
+            // Their loyalty tier («سطح وفاداری»); null for none, and for one who goes without the perks.
+            'loyalty' => $loyalty,
             'created_at' => $user->created_at?->toIso8601String(),
             'last_seen_at' => $user->last_seen_at?->toIso8601String(),
         ];

@@ -65,6 +65,11 @@ final class PremiumTextsTest extends BotTestCase
             $texts->render(BotText::ServerButton, ['server' => PremiumText::name('🇩🇪 آلمان', '555')]),
             "the server's own premium emoji is the icon: the label's own emoji stays plain",
         );
+        self::assertSame(
+            "🌍 \u{200F}<tg-emoji emoji-id=\"555\">🇩🇪</tg-emoji> \u{200F}\u{200E}Berlin\u{200E}\u{200F}",
+            $texts->render(BotText::ServerButton, ['server' => PremiumText::name('🇩🇪 Berlin', '555')]),
+            "a Latin name's too, past its right-to-left mark",
+        );
         self::assertSame(self::text(BotText::BotOff), $texts->get(BotText::BotOff), 'a popup draws no premium emoji');
     }
 

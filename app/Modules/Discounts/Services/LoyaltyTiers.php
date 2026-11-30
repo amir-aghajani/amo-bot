@@ -13,6 +13,7 @@ use App\Modules\Users\Models\User;
 use App\Support\Input;
 use App\Support\Money;
 use App\Support\Validation;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * The loyalty tiers as the panels keep them («سطوح وفاداری»): a unique name, a threshold of Toman spent (no two tiers at
@@ -29,7 +30,10 @@ final class LoyaltyTiers
     private const TAKEN = 'سطحی با این نام وجود دارد.';
     private const SAME_THRESHOLD = 'سطح دیگری با همین حد خرید هست؛ هر سطح حد خرید خودش را دارد.';
 
-    public function __construct(private readonly Loyalty $loyalty) {}
+    public function __construct(
+        private readonly Loyalty $loyalty,
+        private readonly DiscountSettings $settings,
+    ) {}
 
     /**
      * Every tier, lowest threshold first, with its customers counted.
@@ -39,7 +43,7 @@ final class LoyaltyTiers
     public function all(): array
     {
         $tiers = $this->loyalty->tiers();
-        $customers = self::population($tiers);
+        $customers = $this->population($tiers);
 
         return array_map(static fn(LoyaltyTier $tier): array => self::present($tier, $customers[$tier->id] ?? 0), $tiers);
     }
@@ -80,7 +84,7 @@ final class LoyaltyTiers
      */
     public function presentOne(LoyaltyTier $tier): array
     {
-        return self::present($tier, self::population($this->loyalty->tiers())[$tier->id] ?? 0);
+        return self::present($tier, $this->population($this->loyalty->tiers())[$tier->id] ?? 0);
     }
 
     /** @return array{id: int, name: string, min_spent: string, discount_percent: int, cashback_percent: int, customers: int} */
@@ -98,12 +102,14 @@ final class LoyaltyTiers
 
     /**
      * How many customers each tier holds now (by tier id): every customer's spending read in one grouped query, each put
-     * on their tier; a tier from 0 Toman also holds every customer who has spent nothing.
+     * on their tier; the tier 0 Toman reaches (Loyalty::tierFor(): of two from 0, the later) also holds every customer
+     * who has spent nothing. One who goes without the perks (Perks) is on none, as the users table's `loyalty` filter
+     * (LoyaltyStandings) lists them.
      *
      * @param list<LoyaltyTier> $tiers The lowest threshold first
      * @return array<int, int>
      */
-    private static function population(array $tiers): array
+    private function population(array $tiers): array
     {
         if ($tiers === []) {
             return [];
@@ -112,15 +118,23 @@ final class LoyaltyTiers
         $counts = [];
         $orders = Order::spending()->toBase();
         // Each order at what it kept (Order::keptAmount()), as Loyalty::spent() counts it.
-        $spent = $orders->selectRaw('SUM(' . Order::keptAmount($orders->getGrammar()) . ') AS spent')->groupBy('user_id')->pluck('spent');
-        foreach ($spent as $sum) {
+        $spent = $orders->selectRaw('user_id, SUM(' . Order::keptAmount($orders->getGrammar()) . ') AS spent')->groupBy('user_id')->pluck('spent', 'user_id');
+        $withheld = $this->settings->agentsWithoutPerks()
+            ? array_flip(User::query()->where(static fn(Builder $agents) => LoyaltyStandings::wherePaysAgentPrices($agents))->pluck('id')->all())
+            : [];
+        foreach ($spent as $user => $sum) {
+            if (isset($withheld[$user])) {
+                continue;
+            }
             $tier = Loyalty::tierFor(Money::normalize(is_numeric($sum) ? (string) $sum : '0'), $tiers);
             if ($tier !== null) {
                 $counts[$tier->id] = ($counts[$tier->id] ?? 0) + 1;
             }
         }
-        if (!Money::isPositive($tiers[0]->min_spent)) {
-            $counts[$tiers[0]->id] = ($counts[$tiers[0]->id] ?? 0) + max(0, User::query()->count() - $spent->count());
+        $zero = Loyalty::tierFor(Money::normalize(0), $tiers);
+        if ($zero !== null) {
+            $idle = count(array_diff_key($withheld, $spent->all()));
+            $counts[$zero->id] = ($counts[$zero->id] ?? 0) + max(0, User::query()->count() - $spent->count() - $idle);
         }
 
         return $counts;

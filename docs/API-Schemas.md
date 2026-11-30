@@ -329,10 +329,18 @@ A customer group («گروه»), in the admin's order. A broadcast can target on
 | `id` | integer | yes |  |
 | `name` | string | yes |  |
 | `agent_pricing` | boolean | yes | Its members pay the plans' agent prices («قیمت نماینده»), as agents do (a «همکار» group). |
+| `with_referrals` | boolean | yes | A member's referrals join it too («زیرمجموعه‌ها هم عضو شوند»): whoever signs up through a member's referral link joins it then; a customer put in it — and every member, as the switch goes on — brings in the referrals they already have, and theirs, down the chain. Never one of the shop's admins or agents, and the chain stops at them; taking a customer out takes none of their referrals out. |
 | `sort` | integer | yes |  |
 | `counts` | object | yes |  |
 | `counts.users` | integer | yes |  |
 | `created_at` | string (date-time) or null | yes |  |
+
+### CustomerGroupSavedResponse
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `group` | [CustomerGroupRow](#customergrouprow) | yes |  |
+| `brought` | integer, at least 0 | yes | How many customers this save brought into the group: switching `with_referrals` on takes in its members' referrals, down the chain; 0 for any other save. |
 
 ### CustomerGroupsResponse
 
@@ -1620,7 +1628,7 @@ A payment method as one customer is offered it (`GET /users/{id}/payment-methods
 | `note` | string or null | yes | Why the rule; null without one, or none written. |
 | `created_by` | string or null | yes | Who set the rule or last changed it; null without one. |
 | `ruled_at` | string (date-time) or null | yes | When the rule was set or last changed; null without one. |
-| `state` | string: `on`, `off`, `young`, `blocked`, `allowed` | yes | Why it is or is not offered to them now — its amounts and a card method's room for the day aside: `on` offered (switched on, their account old enough); `off` not offered: switched off — or, whatever its switch and allow list, not usable by them at all: its driver is no longer installed (`kind` null), or its gateway takes only a payer with a Telegram account and they have none; `young` not offered, their account younger than `min_account_days`; `blocked` never offered, on its block list; `allowed` offered, on its allow list, whatever its switch and their account's age. A free order (nothing to pay) is taken whatever their block list or age: the wallet settles it. |
+| `state` | string: `on`, `off`, `young`, `blocked`, `allowed` | yes | Why it is or is not offered to them now — its amounts and a card method's cards aside (their room for the day, and the customer groups a card is shown to): `on` offered (switched on, their account old enough); `off` not offered: switched off — or, whatever its switch and allow list, not usable by them at all: its driver is no longer installed (`kind` null), or its gateway takes only a payer with a Telegram account and they have none; `young` not offered, their account younger than `min_account_days`; `blocked` never offered, on its block list; `allowed` offered, on its allow list, whatever its switch and their account's age. A free order (nothing to pay) is taken whatever their block list or age: the wallet settles it. |
 
 ### UserPaymentMethodsResponse
 
@@ -1675,6 +1683,7 @@ A customer, as a row of the users table. (The panel login is not a customer.)
 | `counts.subscriptions` | integer | yes |  |
 | `counts.active_subscriptions` | integer | yes |  |
 | `groups` | list of [NamedRef](#namedref) | yes | The customer groups they are in, in the groups' order. |
+| `loyalty` | [NamedRef](#namedref) or null | yes | Their loyalty tier («سطح وفاداری») now: the highest whose threshold what they spent reached. Null for none — no tier reached, a shop without tiers, or one who goes without the customers' perks (an agent, or in a «همکار» group, while «همکارها فقط با قیمت همکاری بخرند» is on). |
 | `created_at` | string (date-time) or null | yes |  |
 | `last_seen_at` | string (date-time) or null | yes |  |
 

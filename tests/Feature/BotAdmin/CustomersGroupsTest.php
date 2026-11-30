@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Feature\BotAdmin;
 
+use App\Modules\Telegram\Admin\Sections\Customers\GroupScreen;
+use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Models\CustomerGroup;
@@ -11,9 +13,11 @@ use Tests\BotTestCase;
 
 /**
  * «👥 گروه‌های کاربران» in the bot's management: the groups in the admin's order with their members, a group added (its
- * name typed, «همکار» switched on the form), renamed, switched, moved and deleted — asked first — through the panel's
+ * name typed, «همکار» switched on the form), renamed, switched, moved and deleted — asked first, saying what it does to
+ * the cards shown to it among other groups — through the panel's
  * routes; its customers on the users list; a shop's admin changing them as the owner does, but for «همکار» prices of
- * their own account.
+ * their own account; «زیرمجموعه‌ها هم عضو شوند» kept by a rename or «همکار», long names cut before the members and
+ * marks are, and a group deleted while a customer's groups are open said over them.
  */
 final class CustomersGroupsTest extends BotTestCase
 {
@@ -92,6 +96,7 @@ final class CustomersGroupsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('ugv', 'del', $partners->id), chat: self::OWNER));
         self::assertStringContainsString('هیچ مشتری‌ای در این گروه نیست', $this->screen());
+        self::assertStringContainsString('کارتی از روش‌های کارت به کارت که برای این گروه و گروه‌های دیگر است، بعد از حذف فقط به مشتری‌های آن گروه‌های دیگر نشان داده می‌شود', $this->screen(), 'what it does to the cards, as the panel says');
         self::assertStringContainsString('این گروه حذف شود؟', $this->screen());
         self::assertContains(Nav::to('ugv', 'gone', $partners->id), $this->window(), 'asked first');
         $this->send($this->tap(Nav::to('ugv', 'gone', $partners->id), chat: self::OWNER));
@@ -206,6 +211,201 @@ final class CustomersGroupsTest extends BotTestCase
         $this->send($this->tap(Nav::to('ugv', 'show', $vip->id), chat: 7200));
         self::assertContains(Nav::to('ugv', 'ap', $vip->id, 1), $this->window(), 'another admin switches it');
         self::assertStringNotContainsString('خود شماست', $this->screen());
+    }
+
+    public function testANewGroupTakesReferralsInWhenSwitchedOnTheForm(): void
+    {
+        $this->owner(UserRole::Admin);
+
+        $this->send($this->tap(Nav::to('ug', 'add', 'new'), chat: self::OWNER));
+        $this->send($this->message('دعوتی‌ها', chat: self::OWNER));
+        self::assertStringContainsString('زیرمجموعه‌ها هم عضو شوند: <b>⏸ خاموش</b>', $this->screen());
+        self::assertStringContainsString('مدیران ربات و نماینده‌ها این‌طور عضو نمی‌شوند', $this->screen(), 'what it does, said on the form');
+        self::assertContains(Nav::to('ug', 'rf', 1), $this->window(), 'beside «همکار», carrying what it sets');
+        self::assertContains(Nav::to('ug', 'ap', 1), $this->window());
+        $this->send($this->tap(Nav::to('ug', 'rf', 1), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('ug', 'rf', 1), chat: self::OWNER));
+        self::assertContains(Nav::to('ug', 'rf', 0), $this->window(), 'a second tap of a stale button sets it the same');
+        $this->send($this->tap(Nav::to('ug', 'make'), chat: self::OWNER));
+        $group = CustomerGroup::query()->where('name', 'دعوتی‌ها')->sole();
+        self::assertTrue($group->with_referrals);
+        self::assertFalse($group->agent_pricing);
+        self::assertStringContainsString('زیرمجموعه‌ها هم عضو شوند: <b>🟢 روشن</b>', $this->screen(), 'its state on its own screen');
+
+        $this->send($this->tap(Nav::to('ug'), chat: self::OWNER));
+        self::assertContains('دعوتی‌ها · ۰ نفر · 🔗 با زیرمجموعه‌ها', $this->buttonLabels($this->buttonsCall()), 'marked on the list');
+
+        // The next group's form starts with the switch off again.
+        $this->send($this->tap(Nav::to('ug', 'add', 'new'), chat: self::OWNER));
+        $this->send($this->message('بعدی', chat: self::OWNER));
+        self::assertContains(Nav::to('ug', 'rf', 1), $this->window());
+    }
+
+    public function testSwitchingReferralsOnForAGroupWithMembersIsAskedFirstAndBringsTheirChainIn(): void
+    {
+        $this->owner(UserRole::Admin);
+        $ali = $this->customer(['telegram_id' => 1111, 'first_name' => 'Ali']);
+        $sara = $this->customer(['telegram_id' => 2222, 'first_name' => 'Sara', 'referred_by' => $ali->id]);
+        $reza = $this->customer(['telegram_id' => 3333, 'first_name' => 'Reza', 'referred_by' => $sara->id]);
+        $vip = $this->customerGroup('VIP', [$ali], ['agent_pricing' => true]);
+        $empty = $this->customerGroup('خالی');
+
+        $this->send($this->tap(Nav::to('ugv', 'show', $vip->id), chat: self::OWNER));
+        self::assertStringContainsString('زیرمجموعه‌ها هم عضو شوند: <b>⏸ خاموش</b>', $this->screen());
+        self::assertContains(Nav::to('ugv', 'rf', $vip->id, 1), $this->window());
+
+        $this->send($this->tap(Nav::to('ugv', 'rf', $vip->id, 1), chat: self::OWNER));
+        self::assertStringContainsString('روشن شود؟', $this->screen(), 'asked first: it is not undone by switching it off');
+        self::assertStringContainsString('خاموش کردنش بعدا کسی را بیرون نمی‌آورد', $this->screen());
+        self::assertStringContainsString('آن‌ها هم قیمت نماینده می‌پردازند', $this->screen(), 'a «همکار» group: their prices said');
+        self::assertContains(Nav::to('ugv', 'rfy', $vip->id), $this->window());
+        self::assertFalse($vip->refresh()->with_referrals, 'nothing sent before the yes');
+
+        $this->send($this->tap(Nav::to('ugv', 'rfy', $vip->id), chat: self::OWNER));
+        self::assertTrue($vip->refresh()->with_referrals);
+        self::assertSame([$ali->id, $sara->id, $reza->id], $vip->users()->orderBy('users.id')->pluck('users.id')->map(intval(...))->all(), 'down the chain');
+        self::assertSame('▶️ «زیرمجموعه‌ها هم عضو شوند» روشن شد · ۲ نفر به گروه آمدند', $this->popup());
+        self::assertContains(Nav::to('ugv', 'rf', $vip->id, 0), $this->window());
+        $this->send($this->tap(Nav::to('ugv', 'rfy', $vip->id), chat: self::OWNER));
+        self::assertSame(3, $vip->users()->count(), 'a stale yes changes nothing');
+
+        $this->send($this->tap(Nav::to('ugv', 'rf', $vip->id, 0), chat: self::OWNER));
+        self::assertFalse($vip->refresh()->with_referrals);
+        self::assertTrue($vip->agent_pricing, '«همکار» left as it was');
+        self::assertSame(3, $vip->users()->count(), 'switched off, it takes no one out');
+
+        $this->send($this->tap(Nav::to('ugv', 'rf', $empty->id, 1), chat: self::OWNER));
+        self::assertTrue($empty->refresh()->with_referrals, 'a group without members: switched at once');
+        self::assertSame('▶️ «زیرمجموعه‌ها هم عضو شوند» روشن شد', $this->popup());
+    }
+
+    public function testACustomerPutInAGroupThatTakesReferralsBringsTheirsAndTakingThemOutKeepsThem(): void
+    {
+        $this->owner(UserRole::Admin);
+        $ali = $this->customer(['telegram_id' => 1111, 'first_name' => 'Ali']);
+        $sara = $this->customer(['telegram_id' => 2222, 'first_name' => 'Sara', 'referred_by' => $ali->id]);
+        $vip = $this->customerGroup('VIP', overrides: ['with_referrals' => true]);
+
+        $this->send($this->tap(Nav::to('usg', 'show', $ali->id), chat: self::OWNER));
+        self::assertContains('▫️ VIP · ۰ نفر · 🔗 با زیرمجموعه‌ها', $this->buttonLabels($this->buttonsCall()), 'marked on its switch, as on the list');
+        self::assertStringContainsString('کسی هم از راه آن‌ها نمی‌آید، حتی وقتی خودتان آن‌ها را در گروه بگذارید', $this->screen(), 'an admin or agent put in by hand brings no one');
+        $this->send($this->tap(Nav::to('usg', 'sw', $ali->id, $vip->id, 1), chat: self::OWNER));
+        self::assertTrue($sara->groups()->whereKey($vip->id)->exists(), 'their referral came with them');
+        self::assertSame('✅ به «VIP» اضافه شد · ۱ زیرمجموعه هم آمد', $this->popup());
+
+        $this->send($this->tap(Nav::to('usg', 'sw', $ali->id, $vip->id, 0), chat: self::OWNER));
+        self::assertFalse($ali->groups()->whereKey($vip->id)->exists());
+        self::assertTrue($sara->groups()->whereKey($vip->id)->exists(), 'taken out alone');
+    }
+
+    public function testADeleteRefusedForCardsShownToTheGroupAloneIsSaidWholeOverTheGroup(): void
+    {
+        $this->owner(UserRole::Admin);
+        $vip = $this->customerGroup('VIP');
+        $method = $this->cardMethod();
+        foreach ([$method->cards()->sole(), $this->paymentCard($method), $this->paymentCard($method), $this->paymentCard($method)] as $card) {
+            $card->groups()->attach($vip->id);
+        }
+
+        $this->send($this->tap(Nav::to('ugv', 'del', $vip->id), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('ugv', 'gone', $vip->id), chat: self::OWNER));
+        self::assertNotNull(CustomerGroup::query()->find($vip->id), 'refused by the panel');
+        self::assertNull($this->popup(), 'not in a popup, which cuts past 200 characters');
+        self::assertGreaterThan(200, mb_strlen(strip_tags(explode("\n", $this->screen())[0])), 'a refusal longer than a popup shows');
+        self::assertStringContainsString('⚠️ ۴ کارت فقط به این گروه نشان داده می‌شوند', $this->screen(), 'over the group');
+        self::assertStringContainsString('۱ کارت دیگر', $this->screen(), 'whole: its last words too');
+        self::assertContains(Nav::to('ugv', 'del', $vip->id), $this->window(), 'the group\'s own screen');
+    }
+
+    public function testADeleteAsksSayingACardOfThisAndOtherGroupsIsShownToTheOthersAfter(): void
+    {
+        $this->owner(UserRole::Admin);
+        $vip = $this->customerGroup('VIP', [$this->customer()]);
+        $gold = $this->customerGroup('طلایی');
+        $card = $this->cardMethod()->cards()->sole();
+        $card->groups()->attach([$vip->id, $gold->id]);
+
+        $this->send($this->tap(Nav::to('ugv', 'del', $vip->id), chat: self::OWNER));
+        self::assertStringContainsString('یک مشتری در این گروه است', $this->screen());
+        self::assertStringContainsString(GroupScreen::CARDS_ON_DELETE, $this->screen(), 'the cards shown to it among others, as the panel says');
+        self::assertContains(Nav::to('ugv', 'gone', $vip->id), $this->window());
+
+        $this->send($this->tap(Nav::to('ugv', 'gone', $vip->id), chat: self::OWNER));
+        self::assertNull(CustomerGroup::query()->find($vip->id));
+        self::assertSame([$gold->id], array_map(intval(...), $card->groups()->pluck('customer_groups.id')->all()), 'shown to the other group alone after');
+    }
+
+    public function testRenamingAGroupOrSwitchingPartnerKeepsItsReferralsSwitch(): void
+    {
+        $this->owner(UserRole::Admin);
+        $vip = $this->customerGroup('VIP', overrides: ['with_referrals' => true]);
+
+        $this->send($this->tap(Nav::to('ugv', 'ap', $vip->id, 1), chat: self::OWNER));
+        self::assertTrue($vip->refresh()->agent_pricing);
+        self::assertTrue($vip->with_referrals, '«همکار» switched on: the other switch left out, kept');
+        $this->send($this->tap(Nav::to('ugv', 'ap', $vip->id, 0), chat: self::OWNER));
+        self::assertTrue($vip->refresh()->with_referrals, 'and off');
+
+        $this->send($this->tap(Nav::to('ugv', 'name', $vip->id), chat: self::OWNER));
+        $this->send($this->message('ویژه', chat: self::OWNER));
+        self::assertSame('ویژه', $vip->refresh()->name);
+        self::assertTrue($vip->with_referrals, 'renamed: kept');
+        self::assertStringContainsString('زیرمجموعه‌ها هم عضو شوند: <b>🟢 روشن</b>', $this->screen());
+    }
+
+    public function testOneReferralBroughtInIsSaidInTheSingular(): void
+    {
+        $this->owner(UserRole::Admin);
+        $ali = $this->customer(['telegram_id' => 1111, 'first_name' => 'Ali']);
+        $this->customer(['telegram_id' => 2222, 'first_name' => 'Sara', 'referred_by' => $ali->id]);
+        $vip = $this->customerGroup('VIP', [$ali]);
+
+        $this->send($this->tap(Nav::to('ugv', 'rf', $vip->id, 1), chat: self::OWNER));
+        self::assertStringContainsString('مدیران ربات و نماینده‌ها این‌طور عضو نمی‌شوند و کسی هم از راه آن‌ها نمی‌آید، حتی اگر خودشان عضو گروه باشند.', $this->screen(), 'an admin or agent in the group brings no one');
+        $this->send($this->tap(Nav::to('ugv', 'rfy', $vip->id), chat: self::OWNER));
+        self::assertSame('▶️ «زیرمجموعه‌ها هم عضو شوند» روشن شد · ۱ نفر به گروه آمد', $this->popup());
+    }
+
+    public function testLongGroupNamesKeepTheirMembersAndMarksWhole(): void
+    {
+        $this->owner(UserRole::Admin);
+        $ali = $this->customer(['telegram_id' => 1111, 'first_name' => 'Ali']);
+        // A name as long as a group's may be (CustomerGroups::NAME_MAX), both marks on.
+        $long = $this->customerGroup('مشتری‌های ویژه نمایندگی شهر ساری', [$ali], ['agent_pricing' => true, 'with_referrals' => true]);
+        $middle = $this->customerGroup('دعوتی‌های پاییز', [$ali], ['with_referrals' => true]);
+
+        $this->send($this->tap(Nav::to('ug'), chat: self::OWNER));
+        $labels = $this->buttonLabels($this->buttonsCall());
+        self::assertContains('مشتری‌های ویژه نمایندگی شهر ساری · ۱ نفر · 🤝 · 🔗', $labels, 'past a button\'s most in words: the marks by their emoji, the name and the members whole');
+        self::assertContains('دعوتی‌های پاییز · ۱ نفر · 🔗 با زیرمجموعه‌ها', $labels, 'within it: in words');
+        self::assertStringContainsString('🤝 گروه «همکار»', $this->screen(), 'the help says which emoji is which');
+        self::assertStringContainsString('🔗 «زیرمجموعه‌ها هم عضو شوند»', $this->screen());
+
+        $this->send($this->tap(Nav::to('usg', 'show', $ali->id), chat: self::OWNER));
+        $labels = $this->buttonLabels($this->buttonsCall());
+        $switch = array_values(array_filter($labels, static fn(string $label): bool => str_contains($label, 'مشتری‌های ویژه')))[0] ?? '';
+        self::assertStringStartsWith('✅ مشتری‌های ویژه', $switch);
+        self::assertStringEndsWith('… · ۱ نفر · 🤝 · 🔗', $switch, 'a customer\'s switch: the name cut, its members and marks whole');
+        self::assertSame(Button::LABEL_MOST, mb_strlen($switch));
+        self::assertContains('✅ دعوتی‌های پاییز · ۱ نفر · 🔗 با زیرمجموعه‌ها', $labels);
+        self::assertContains(Nav::to('usg', 'sw', $ali->id, $long->id, 0), $this->window());
+        self::assertContains(Nav::to('usg', 'sw', $ali->id, $middle->id, 0), $this->window());
+    }
+
+    public function testAGroupDeletedSinceACustomersGroupsWereDrawnIsSaidOverThemAgain(): void
+    {
+        $this->owner(UserRole::Admin);
+        $ali = $this->customer(['telegram_id' => 1111, 'first_name' => 'Ali']);
+        $vip = $this->customerGroup('VIP', [$ali]);
+        $gold = $this->customerGroup('طلایی');
+
+        $this->send($this->tap(Nav::to('usg', 'show', $ali->id), chat: self::OWNER));
+        $gold->delete();
+        $this->send($this->tap(Nav::to('usg', 'sw', $ali->id, $gold->id, 1), chat: self::OWNER));
+        self::assertSame([$vip->id], $ali->groups()->pluck('customer_groups.id')->map(intval(...))->all(), 'refused by the panel: their groups as they were');
+        self::assertStringStartsWith('<b>⚠️ ', $this->screen(), 'the refusal over their groups');
+        self::assertNotContains(Nav::to('usg', 'sw', $ali->id, $gold->id, 1), $this->window(), 'the dead switch gone');
+        self::assertContains(Nav::to('usg', 'sw', $ali->id, $vip->id, 0), $this->window());
     }
 
     /** @return list<string> The window's buttons, as the last screen drew them. */

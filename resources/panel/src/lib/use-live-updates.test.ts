@@ -34,6 +34,8 @@ const DERIVED: Record<Area, QueryKey[]> = {
     queryKeys.account, // the agent's own level, credit and wallet
     queryKeys.dashboards, // new customers, the customers in all, the latest ones and their balance
     queryKeys.massGrants, // whom a gift to a customer group would reach: its members
+    queryKeys.paymentMethods, // the groups a card is shown to: one renamed, or gone
+    queryKeys.loyaltyTiers, // each tier's customers: who pays agent prices (an agent, a «همکار» group's member) may go without the perks
   ],
   servers: [
     queryKeys.servers,
@@ -132,6 +134,7 @@ const DERIVED: Record<Area, QueryKey[]> = {
     queryKeys.shops, // the owner's picker: the agents' bots
     queryKeys.dashboards, // an agent's traffic too short to sell anything
     queryKeys.testServers, // an agent's traffic too short to give a test
+    queryKeys.loyaltyTiers, // each tier's customers: an agent may go without the perks
   ],
   channels: [queryKeys.botChannels],
   broadcasts: [queryKeys.broadcasts],
@@ -154,6 +157,8 @@ const DERIVED: Record<Area, QueryKey[]> = {
     queryKeys.wheelPrizes, // the wheel's slices
     queryKeys.wheelSpins, // the spins customers made
     queryKeys.loyaltyTiers, // the loyalty tiers screen: each tier's terms and how many customers it holds
+    queryKeys.loyaltyTierChoices, // the users screen's pill of the tiers
+    queryKeys.users, // the users screen: each customer's tier
     queryKeys.everyUser, // a customer's page: the tier they are on, the next one
     queryKeys.cashbackRules, // the cashback rules
     queryKeys.lotteryDraws, // the nightly draws, each with its winners

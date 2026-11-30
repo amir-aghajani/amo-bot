@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { UsersList } from '@/components/users/users-list'
-import type { CustomerGroupsResponse, UsersResponse } from '@/lib/api-types'
+import type { CustomerGroupsResponse, LoyaltyTierRow, LoyaltyTiersResponse, UserRow, UsersResponse } from '@/lib/api-types'
 import { UsersPage } from '@/pages/users'
 import { AGENT_SHOP, signedIn, until } from '@/test/render'
 import { botSettingsResponse, botSettingsRow, userRow } from '@/test/rows'
@@ -12,6 +12,9 @@ import { json, server } from '@/test/server'
  * finds alone, as every list takes it —, «ارسال پیام» in a row's menu, one excused from the phone rule marked where
  * their number would be, the bot's admin role asked about first (an agent's shop handed over with the agent's access),
  * the bot's admins alone by the role's pill (where the website's settings send the owner to see who its admins are), a search or a filter that found nobody says what to change: the search, the filters, or both;
+ * each customer's loyalty tier in a column — who is on none while «همکارها فقط با قیمت همکاری بخرند» is on behind its ⓘ —,
+ * and a pill that narrows the list to a tier — in threshold order — or to those on none, kept in the address, a tier
+ * deleted since said so (in a shop with no tier, neither column nor pill, unless the list is narrowed by one);
  * and a row's dialog goes with the list when its section goes out of sight.
  */
 
@@ -22,6 +25,7 @@ function open(at: string, users = [userRow()]) {
   server()
     .on('GET', '/api/admin/users', json({ users, meta: { ...META, total: users.length, last_page: 1 } } satisfies UsersResponse))
     .on('GET', '/api/admin/customer-groups', json({ groups: [] } satisfies CustomerGroupsResponse))
+    .on('GET', '/api/admin/loyalty/tiers', json({ tiers: [] } satisfies LoyaltyTiersResponse))
   render(<UsersList />, { wrapper: signedIn({ at }).wrapper })
 }
 
@@ -69,6 +73,7 @@ describe('the bot’s admin role', () => {
     server()
       .on('GET', '/api/admin/users', json({ users: [userRow()], meta: { ...META, total: 1, last_page: 1 } } satisfies UsersResponse))
       .on('GET', '/api/admin/customer-groups', json({ groups: [] } satisfies CustomerGroupsResponse))
+      .on('GET', '/api/admin/loyalty/tiers', json({ tiers: [] } satisfies LoyaltyTiersResponse))
     render(<UsersList />, { wrapper: signedIn({ at: '/users', session: AGENT_SHOP }).wrapper })
 
     fireEvent.pointerDown(await screen.findByRole('button', { name: /^عملیات / }), { button: 0, ctrlKey: false, pointerType: 'mouse' })
@@ -147,6 +152,7 @@ describe('a row’s dialog', () => {
     server()
       .on('GET', '/api/admin/users', json({ users: [userRow()], meta: { ...META, total: 1, last_page: 1 } } satisfies UsersResponse))
       .on('GET', '/api/admin/customer-groups', json({ groups: [] } satisfies CustomerGroupsResponse))
+      .on('GET', '/api/admin/loyalty/tiers', json({ tiers: [] } satisfies LoyaltyTiersResponse))
     render(<UsersPage />, { wrapper: signedIn({ at: '/users' }).wrapper })
     fireEvent.pointerDown(await screen.findByRole('button', { name: /^عملیات / }), { button: 0, ctrlKey: false, pointerType: 'mouse' })
     fireEvent.click(await screen.findByRole('menuitem', { name: 'گروه‌ها' }))
@@ -156,5 +162,107 @@ describe('a row’s dialog', () => {
 
     await until(() => expect(dialog.open).toBe(false))
     expect(screen.getByRole('region', { name: 'گروه‌ها' }).hidden).toBe(false)
+  })
+})
+
+/** Loyalty tier `id` «name», from `min_spent` Toman. */
+const tier = (id: number, name: string, min_spent: string): LoyaltyTierRow => ({ id, name, min_spent, discount_percent: 5, cashback_percent: 0, customers: 1 })
+
+/** The shop's tiers, lowest threshold first, as the server lists them. */
+const TIERS = [tier(1, 'برنزی', '0.00'), tier(2, 'طلایی', '2000000.00')]
+
+/** The list at `at` in a shop with `tiers`, the server answering `users`. */
+function openTiered(at: string, users: UserRow[] = [userRow()], tiers = TIERS) {
+  server()
+    .on('GET', '/api/admin/users', json({ users, meta: { ...META, total: users.length, last_page: 1 } } satisfies UsersResponse))
+    .on('GET', '/api/admin/customer-groups', json({ groups: [] } satisfies CustomerGroupsResponse))
+    .on('GET', '/api/admin/loyalty/tiers', json({ tiers } satisfies LoyaltyTiersResponse))
+  render(<UsersList />, { wrapper: signedIn({ at }).wrapper })
+}
+
+/** The tier each read of the list asked for — null for none. */
+const loyalties = () =>
+  server()
+    .sent('GET', '/api/admin/users')
+    .map((request) => request.query.get('loyalty'))
+
+describe('the loyalty tiers', () => {
+  it('show each customer’s tier in a column of its own, the tier’s name — nothing for one on none', async () => {
+    openTiered('/users', [userRow({ id: 11, loyalty: { id: 2, name: 'طلایی' } }), userRow({ id: 12 })])
+
+    expect(await screen.findByRole('columnheader', { name: /^سطح وفاداری/ })).toBeTruthy()
+    expect(screen.getByText('طلایی').closest('tr')?.textContent).toContain('#11')
+    expect(screen.getByText('#12').closest('tr')?.textContent).not.toMatch(/طلایی|برنزی/)
+  })
+
+  it('say behind the column’s ⓘ who is on none while «همکارها فقط با قیمت همکاری بخرند» is on — the agents too in the main shop', async () => {
+    openTiered('/users')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'درباره سطح وفاداری' }))
+    expect(await screen.findByText('تا وقتی «همکارها فقط با قیمت همکاری بخرند» روشن است، نماینده‌ها و کاربرهای گروه‌های «همکار» سطحی ندارند.')).toBeTruthy()
+  })
+
+  it('have no column in a shop with no tier — nor while the list is not narrowed by one', async () => {
+    openTiered('/users', [userRow()], [])
+
+    await screen.findByText('#10')
+    expect(screen.queryByRole('columnheader', { name: /^سطح وفاداری/ })).toBeNull()
+  })
+
+  it('keep the column of a list narrowed by a tier in a shop with none left', async () => {
+    openTiered('/users?loyalty=none', [userRow()], [])
+
+    await screen.findByText('#10')
+    expect(screen.getByRole('columnheader', { name: /^سطح وفاداری/ })).toBeTruthy()
+  })
+
+  it('narrow the list to a tier — offered in threshold order — or to the customers on none', async () => {
+    openTiered('/users')
+
+    const pill = await screen.findByRole('combobox', { name: 'سطح وفاداری همه' })
+    fireEvent.keyDown(pill, { key: 'Enter' })
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual(['همه', 'برنزی', 'طلایی', 'بدون سطح'])
+    fireEvent.click(screen.getByRole('option', { name: 'بدون سطح' }))
+
+    await until(() => expect(loyalties().at(-1)).toBe('none'))
+    expect(screen.getByRole('combobox', { name: 'سطح وفاداری بدون سطح' })).toBeTruthy()
+  })
+
+  it.each([
+    ['/users?loyalty=2', '2', 'طلایی'],
+    ['/users?loyalty=none', 'none', 'بدون سطح'],
+    ['/users?loyalty=gold', null, 'همه'],
+    ['/users?loyalty=0', null, 'همه'],
+  ])('take a tier or none from the address (%s) — anything else is no filter', async (at, sent, shown) => {
+    openTiered(at)
+
+    expect(await screen.findByRole('combobox', { name: `سطح وفاداری ${shown}` })).toBeTruthy()
+    expect(loyalties()).toEqual([sent])
+  })
+
+  it('keep a tier deleted since over a list narrowed to it — said so, not «همه» —, and let it go', async () => {
+    openTiered('/users?loyalty=7', [])
+
+    const pill = await screen.findByRole('combobox', { name: 'سطح وفاداری سطح حذف‌شده' })
+    expect(loyalties()).toEqual(['7'])
+    expect(await screen.findByText('با این فیلتر کسی نیست.')).toBeTruthy()
+    fireEvent.keyDown(pill, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('option', { name: 'همه' }))
+
+    await until(() => expect(loyalties().at(-1)).toBeNull())
+  })
+
+  it('offer no pill in a shop with no tier', async () => {
+    openTiered('/users', [userRow()], [])
+
+    await screen.findByText('#10')
+    expect(screen.queryByRole('combobox', { name: /^سطح وفاداری/ })).toBeNull()
+  })
+
+  it('in a shop with no tier, keep the pill of a list narrowed to those on none', async () => {
+    openTiered('/users?loyalty=none', [userRow()], [])
+
+    expect(await screen.findByRole('combobox', { name: 'سطح وفاداری بدون سطح' })).toBeTruthy()
+    expect(loyalties()).toEqual(['none'])
   })
 })

@@ -286,7 +286,9 @@ them, and take the role from anyone who should not have it.
 Once every customer is in: who brought whom, set on a customer the shop knows no referrer of yet. What the other bot
 paid for it stays there: nothing is credited, and the referral's «هدیه شروع» counts as decided — neither side gets one
 for a first purchase here. A referral who bought in the other bot does not count toward their referrer's «جایزه دعوت»
-here ([Referrals](Referrals.md)).
+here ([Referrals](Referrals.md)). Nor does a tie bring anyone into a group whose «زیرمجموعه‌ها هم عضو شوند» is on
+([Customers](Customers.md#groups)): the import brings the other bot's groups and ties as they were — that switch acts on
+sign-ups here and on what you change.
 
 ### Plans
 
@@ -372,8 +374,10 @@ requires already is left as it is.
 
 Into the shop's card-to-card method — its first, or one made for them switched off, «کارت به کارت» —, **each card
 switched off**, even in a method that is on: a card the other bot showed may be one nobody checks any more, or one it
-showed to a few customers alone (as Faoxima could; the review names those). Check each, then switch it on
-([Payment methods](Payment-Methods.md#card-to-card)). A number that is no valid card's — not 16 digits, or failing the
+showed to a few customers alone (as Faoxima could; the review names those). Each comes for everyone: check each, give
+it «نمایش به» groups if it should be shown to some alone ([cards for some customer groups](Payment-Methods.md#cards-for-some-customer-groups)),
+then switch it on ([Payment methods](Payment-Methods.md#card-to-card)). The shop's own cards keep their groups. A
+number that is no valid card's — not 16 digits, or failing the
 card-number check — is named in the report; a card the shop shows already is left as it is.
 
 ### Things deleted since

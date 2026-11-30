@@ -20,6 +20,7 @@ use App\Modules\Telegram\Admin\Sections\Owner\Agency\AgentTermsScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Agency\AgentTrafficScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Payments\DepositSettingsScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Payments\PaymentCardFormScreen;
+use App\Modules\Telegram\Admin\Sections\Owner\Payments\PaymentCardGroupsScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Payments\PaymentCardScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Payments\PaymentCardsScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Payments\PaymentDriversScreen;
@@ -77,6 +78,7 @@ final class OwnerScreens
         PaymentCardsScreen::ID => PaymentCardsScreen::class,
         PaymentCardScreen::ID => PaymentCardScreen::class,
         PaymentCardFormScreen::ID => PaymentCardFormScreen::class,
+        PaymentCardGroupsScreen::ID => PaymentCardGroupsScreen::class,
         PaymentMethodUsersScreen::ID => PaymentMethodUsersScreen::class,
         PaymentMethodUserScreen::ID => PaymentMethodUserScreen::class,
         DepositSettingsScreen::ID => DepositSettingsScreen::class,

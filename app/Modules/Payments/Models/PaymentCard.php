@@ -6,16 +6,20 @@ namespace App\Modules\Payments\Models;
 
 use App\Modules\Bots\Models\Concerns\BelongsToBot;
 use App\Modules\Payments\DTO\CardTransfer;
+use App\Modules\Users\Models\CustomerGroup;
 use App\Support\BankCard;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
 /**
- * A card a card-to-card method shows: its number (16 bare digits), whose it is, the owner's word for it (`bank`) and how
- * much it may take in a day (`daily_cap`, Toman on the shop's clock; null: no cap). Each payment of the method is shown
- * one of its enabled cards, picked at random (Services\PaymentCards), and always that one after.
+ * A card a card-to-card method shows: its number (16 bare digits), whose it is, the owner's word for it (`bank`), how
+ * much it may take in a day (`daily_cap`, Toman on the shop's clock; null: no cap) and the customer groups it is shown to
+ * (`groups`; none: everyone). Each payment of the method is shown one of its enabled cards, picked at random
+ * (Services\PaymentCards), and always that one after.
  *
  * @property int $id
  * @property int $payment_method_id
@@ -28,6 +32,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read PaymentMethod $method
+ * @property-read Collection<int, CustomerGroup> $groups
  */
 class PaymentCard extends Model
 {
@@ -62,6 +67,12 @@ class PaymentCard extends Model
     public function method(): BelongsTo
     {
         return $this->belongsTo(PaymentMethod::class, 'payment_method_id');
+    }
+
+    /** @return BelongsToMany<CustomerGroup, $this> The customer groups it is shown to; none: everyone. */
+    public function groups(): BelongsToMany
+    {
+        return $this->belongsToMany(CustomerGroup::class, 'payment_card_groups');
     }
 
     /** @return HasMany<Payment, $this> */

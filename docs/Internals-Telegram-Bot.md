@@ -217,6 +217,16 @@ such as a ticket's button «🟡 #37 · …»: a line takes the direction of its
 - `Messages::rowNumbers()` marks the numbers in a wallet line's stored note — written bare by the server («شارژ کیف پول
   (سفارش #4)») or by support — for the bot's wallet history (`MenuHandler::wallet()`).
 
+**A name of the shop's with Latin letters** — any `PremiumText`: a plan's, a category's, a location's, an «آموزش»
+device's — goes between right-to-left marks as `BotTexts` fills it in (`PremiumText::inLine()`). Bare, «Atom — ۱۵
+گیگابایت / …» is laid out left to right — its first letter's direction —, and the Persian digits after the name join it.
+The first mark keeps the line right to left when the name starts it; it goes before a leading emoji, since a flag's
+letters are left to right — a premium one's too, which shows plain, or stays in a message's words, wherever it is not
+lifted out as a button's icon. A premium emoji also takes a mark after itself and its spaces, so a button whose icon it
+becomes still starts with one: `PlainWording::icon()`, and `EmojiMap::label()` deciding whether a name's own premium
+emoji is the icon, see through the mark before it. The last keeps what follows off the name. A name that starts left to right also takes a left-to-right
+mark on each side, inside those, to keep its own order; a name without Latin letters goes in as it is.
+
 `TextCatalogTest` and `BotCustomTextsTest` hold every default to the rule, filled with handles and numbers too. The
 panel's preview marks its samples the same way (`fillSamples()`), and the searches ignore the marks (`Page::term()`,
 the bot texts screen's `normalize()`), so a number pasted from a bot message is found. The code writes a mark as
@@ -456,6 +466,11 @@ updates), its topics `ReportTopics` (each made under a lease, so two processes n
   «🖼 تصویر فرستاده نشد…» for an upload it would not take as a photo. Only Telegram out of reach or asking to wait, or
   the topic gone or closed, goes up. Markup Telegram cannot parse
   goes as plain words (`TelegramHtml::decode()`).
+- **When** — after each update (the webhook, the poller), every minute (`SendReportsTask`), and after a web request
+  that queued one: `ShopReports` notes the shop and defers `SendQueuedReports` on `Core\Http\AfterResponse`, which
+  `public/index.php` runs once the answer is out — only where PHP can close the request early
+  (`fastcgi_finish_request()`, `litespeed_finish_request()`), so no answer ever waits on Telegram; elsewhere the
+  scheduler sends it.
 - **Acting** — the buttons (`ReceiptReview`, `DeliveryRetry`, `AgencyReview`, `TicketClose`) and replies
   (`TicketReplies`, a receipt's reason) work for bot admins only, judged by the account that pressed — never by being in
   the group or by the button's data (`GroupButtons::admin()`, `presser()`, `writer()`). They act through the same

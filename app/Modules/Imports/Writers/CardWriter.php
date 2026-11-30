@@ -58,6 +58,7 @@ final class CardWriter
 
         // Switched off whatever the other bot said: a card customers are shown takes their money, so the owner switches
         // each on once they have checked it is theirs.
+        // For everyone (no `group_ids`): the other bot kept no card for a group of this shop's.
         $row = ['id' => null, 'number' => $number, 'holder' => trim($card->holder), 'bank' => $card->bank === null || trim($card->bank) === '' ? null : trim($card->bank), 'enabled' => false, 'daily_cap' => null];
         try {
             // The card and its link together.
@@ -67,7 +68,9 @@ final class CardWriter
                 $this->links->add($run->import, Links::CARD, $card->key, $made === null ? null : (int) $made);
             });
         } catch (ValidationException $e) {
-            $run->skipped(self::KIND, $card->key, ProblemReason::Refused, BankCard::mask($number) . ': ' . Run::words($e));
+            // A right-to-left mark first, so the line stays right to left, then a left-to-right one: bare, the masked
+            // number reads backwards.
+            $run->skipped(self::KIND, $card->key, ProblemReason::Refused, "\u{200F}\u{200E}" . BankCard::mask($number) . ': ' . Run::words($e));
 
             return;
         }
@@ -89,6 +92,7 @@ final class CardWriter
         }
 
         $this->db->transaction(function () use ($method, $row): void {
+            // Its cards as they are — their `group_ids` left out, so each keeps its groups.
             $kept = $method->cards()->lockForUpdate()->get()->map(static fn(PaymentCard $card): array => [
                 'id' => $card->id,
                 'number' => $card->number,

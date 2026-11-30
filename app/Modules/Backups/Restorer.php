@@ -33,7 +33,10 @@ use Illuminate\Database\Query\Builder;
  * this restore names it, and restoring that state brings it back. A file made before 0.11.1 holds none of «آموزش»'s
  * tables: the scope's devices, guides and media then stay as they are — what was built since is not lost to a restore
  * of the day before —, those of a shop the file does not bring back aside; nor the payment methods' allow and block
- * lists and least account age: those of a customer and a method it brings back stay too (keepMethodRules()).
+ * lists and least account age: those of a customer and a method it brings back stay too (keepMethodRules()). A file made
+ * before 0.11.2 holds no card's customer groups: those of a card and a group it brings back stay, and a card it brings
+ * back left in none of its groups is switched off — a card limited to groups is never shown to everyone
+ * (keepCardGroups()).
  * Columns a later version dropped are left out, columns it added take their default; a file of an older version (no
  * older than BackupTables::OLDEST_RESTORABLE) then goes through the upgrades since (each safe to repeat), as a
  * database of that version would — after the restore's commit, not in it: an upgrade's own changes to a table commit
@@ -53,6 +56,9 @@ final class Restorer
     /** The payment methods' allow and block lists (0.11.1): a file made before them holds no such table. */
     private const RULES = 'payment_method_users';
 
+    /** The customer groups a card is shown to (0.11.2): a file made before them holds no such table. */
+    private const CARD_GROUPS = 'payment_card_groups';
+
     /** @var array<string, list<string>> */
     private array $columns = [];
 
@@ -70,14 +76,31 @@ final class Restorer
 
     /**
      * What restoring the file would leave out or change for what is gone since it was made — a shop's —, what it leaves as
-     * it is (a file made before 0.11.1), and whether it can be restored at all.
+     * it is (a file made before 0.11.1, or 0.11.2), what it switches off (the cards keepCardGroups() would leave in no
+     * group that the file brings back switched on: one off already is not switched off), and whether it can be restored
+     * at all.
      *
      * @throws \App\Core\Exceptions\ValidationException when it cannot: services on servers that are gone
      */
     public function analyse(string $path, BackupContents $contents): BackupAnalysis
     {
+        $keepsGroups = self::beforeCardGroups($contents);
+        $cardGroups = $this->cardGroupsNow($contents->scope, $keepsGroups);
+        /** @var array{payment_cards: array<int, true>, customer_groups: array<int, true>} $brought The cards the file brings back switched on and the groups it brings back, by id */
+        $brought = ['payment_cards' => [], 'customer_groups' => []];
+        $bring = static function (string $table, array $columns, array $row) use (&$brought): void {
+            if (isset($brought[$table]) && ($table !== 'payment_cards' || self::switchedOn($columns, $row))) {
+                $brought[$table][(int) self::value($columns, $row, 'id')] = true;
+            }
+        };
+
         if (!$contents->scope->isShop()) {
-            return new BackupAnalysis([], [], self::beforeTutorials($contents), self::beforeRules($contents));
+            foreach ($cardGroups === [] ? [] : $this->reader->rows($path) as [$table, $columns, $row]) {
+                $bring($table, $columns, $row);
+            }
+            $off = self::leftInNoGroup($cardGroups, $brought['payment_cards'], $brought['customer_groups']);
+
+            return new BackupAnalysis([], [], self::beforeTutorials($contents), self::beforeRules($contents), $keepsGroups, count($off));
         }
 
         $named = [];
@@ -87,6 +110,7 @@ final class Restorer
                     $named[$i][(string) $value] = ($named[$i][(string) $value] ?? 0) + 1;
                 }
             }
+            $bring($table, $columns, $row);
         }
 
         $missing = [];
@@ -106,7 +130,9 @@ final class Restorer
             $counts[$rule][$table] = ($counts[$rule][$table] ?? 0) + $rows;
         }
 
-        return new BackupAnalysis($missing, $counts, self::beforeTutorials($contents), self::beforeRules($contents));
+        $off = self::leftInNoGroup($cardGroups, $brought['payment_cards'], $brought['customer_groups']);
+
+        return new BackupAnalysis($missing, $counts, self::beforeTutorials($contents), self::beforeRules($contents), $keepsGroups, count($off));
     }
 
     /**
@@ -121,14 +147,16 @@ final class Restorer
         $keptTutorials = self::beforeTutorials($contents) ? array_values(array_intersect($tables, self::TUTORIALS)) : [];
         $tables = array_values(array_diff($tables, $keptTutorials));
         $keepsRules = self::beforeRules($contents);
+        $keepsCardGroups = self::beforeCardGroups($contents);
         $deleteActs = ForeignKeys::deleteActs($this->db);
         $this->fileColumns = [];
 
-        $restored = ForeignKeys::without($this->db, fn(): array => $this->db->transaction(function () use ($path, $scope, $tables, $analysis, $deleteActs, $keptTutorials, $keepsRules): array {
+        $restored = ForeignKeys::without($this->db, fn(): array => $this->db->transaction(function () use ($path, $scope, $tables, $analysis, $deleteActs, $keptTutorials, $keepsRules, $keepsCardGroups): array {
             $owners = $scope->isShop() ? $this->ownersRows($scope, $deleteActs) : null;
             $bots = $scope->isShop() ? [] : $this->db->table('bots')->get(['id', 'panel_epoch', 'webhook_secret'])->all();
             $links = $scope->isShop() ? null : $this->ownerLinks();
             $methods = $this->methodsNow($scope, $keepsRules);
+            $cardGroups = $this->cardGroupsNow($scope, $keepsCardGroups);
             foreach (array_diff(BackupTables::TRANSIENT, BackupTables::KEPT_ON_RESTORE, $scope->isShop() ? BackupTables::OWNERS_TRANSIENT : []) as $table) {
                 $this->db->table($table)->when($scope->shop !== null, static fn(Builder $query) => $query->where('bot_id', $scope->shop))->delete();
             }
@@ -138,6 +166,7 @@ final class Restorer
 
             $restored = $this->insertAll($path, $tables, $analysis);
             $this->keepMethodRules($methods);
+            $this->keepCardGroups($cardGroups, $scope);
             if (!$scope->isShop()) {
                 $this->dropTutorialsOfBotsGone($keptTutorials);
             }
@@ -173,6 +202,69 @@ final class Restorer
     private static function beforeRules(BackupContents $contents): bool
     {
         return !array_key_exists(self::RULES, $contents->rows);
+    }
+
+    /** Whether the file was made before the cards' customer groups (0.11.2): it holds no table of them. */
+    private static function beforeCardGroups(BackupContents $contents): bool
+    {
+        return !array_key_exists(self::CARD_GROUPS, $contents->rows);
+    }
+
+    /**
+     * The scope's cards' customer groups, read before their rows go (a delete may apply its key's rule: ForeignKeys::
+     * deleteActs()) — for a file made before 0.11.2 (`$before`), which holds none; else nothing.
+     *
+     * @return list<array{payment_card_id: int, customer_group_id: int}>
+     */
+    private function cardGroupsNow(BackupScope $scope, bool $before): array
+    {
+        $rows = $before ? $this->rowsOf(self::CARD_GROUPS, $scope)->get(['payment_card_id', 'customer_group_id'])->all() : [];
+
+        return array_values(array_map(static fn(object $row): array => ['payment_card_id' => (int) $row->payment_card_id, 'customer_group_id' => (int) $row->customer_group_id], $rows));
+    }
+
+    /**
+     * After the file's rows went in (cardGroupsNow() read before): the cards' groups' rows put back as they were — those
+     * of a card and a group the file brought back; the others go —, and a card the file brought back that is left in none
+     * of its groups switched off (leftInNoGroup()): a card limited to groups is never shown to everyone.
+     *
+     * @param list<array{payment_card_id: int, customer_group_id: int}> $before
+     */
+    private function keepCardGroups(array $before, BackupScope $scope): void
+    {
+        if ($before === []) {
+            return;
+        }
+        $cards = array_fill_keys(array_map(intval(...), $this->rowsOf('payment_cards', $scope)->pluck('id')->all()), true);
+        $groups = array_fill_keys(array_map(intval(...), $this->rowsOf('customer_groups', $scope)->pluck('id')->all()), true);
+        $kept = array_values(array_filter($before, static fn(array $row): bool => isset($cards[$row['payment_card_id']], $groups[$row['customer_group_id']])));
+        foreach (array_chunk($kept, intdiv(self::INSERT_VALUES, 2)) as $chunk) {
+            $this->db->table(self::CARD_GROUPS)->insert($chunk);
+        }
+        foreach (array_chunk(self::leftInNoGroup($before, $cards, $groups), self::INSERT_VALUES) as $chunk) {
+            $this->db->table('payment_cards')->whereIn('id', $chunk)->update(['enabled' => false]);
+        }
+    }
+
+    /**
+     * The cards of `$rows` (their groups before a restore) that `$cards` holds, none of whose groups `$groups` does: a
+     * restore of a file made before 0.11.2 switches them off, rather than leave them in no group — shown to everyone.
+     *
+     * @param list<array{payment_card_id: int, customer_group_id: int}> $rows
+     * @param array<int, true> $cards
+     * @param array<int, true> $groups
+     * @return list<int>
+     */
+    private static function leftInNoGroup(array $rows, array $cards, array $groups): array
+    {
+        $kept = [];
+        foreach ($rows as ['payment_card_id' => $card, 'customer_group_id' => $group]) {
+            if (isset($cards[$card])) {
+                $kept[$card] = ($kept[$card] ?? false) || isset($groups[$group]);
+            }
+        }
+
+        return array_keys(array_filter($kept, static fn(bool $any): bool => !$any));
     }
 
     /**
@@ -530,6 +622,18 @@ final class Restorer
         [$column, $parent] = BackupTables::CHILDREN[$table] ?? throw new \LogicException("{$table} is no table of a shop's.");
 
         return $query->whereIn($column, $this->rowsOf($parent, $scope)->select('id'));
+    }
+
+    /**
+     * Whether the file's card row comes back switched on: its `enabled` as the file holds it — a file without the column
+     * gives the card the column's default, on.
+     *
+     * @param list<string> $columns
+     * @param list<mixed> $row
+     */
+    private static function switchedOn(array $columns, array $row): bool
+    {
+        return !in_array('enabled', $columns, true) || filter_var(self::value($columns, $row, 'enabled'), FILTER_VALIDATE_BOOL);
     }
 
     /**

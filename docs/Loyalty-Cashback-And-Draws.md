@@ -23,16 +23,20 @@ given back:
 ### The tiers
 
 «سطوح وفاداری» lists the shop's tiers by their threshold, the lowest first, each with its discount, its extra cashback and
-how many customers are on it now. «افزودن سطح»:
+how many customers are on it now — as the users list's «سطح وفاداری» filter finds them
+([Customers](Customers.md#loyalty-tiers-in-the-list)). «افزودن سطح»:
 
 - «نام سطح» — what the customer sees in the bot's wallet and on the website, 32 characters at most, one name a shop;
 - «حد خرید (تومان)» — what a customer must have spent to be on it, in whole Toman; two tiers never share one. 0 — every
-  customer, from the start (customers who have bought nothing are counted on it too);
+  customer, from the start (customers who have bought nothing are counted on it too), but those who go without the
+  customers' perks;
 - «درصد تخفیف» — 0 to 100, taken off what the customer buys;
 - «درصد کش‌بک اضافه» — 0 to 100, added to the cashback rules' percent.
 
 A customer is on the highest tier whose threshold they reached. A shop with no tier has no loyalty program. Deleting a
-tier moves its customers down to the tier below it (or none); nothing they bought changes.
+tier moves its customers down to the tier below it (or none); nothing they bought changes. **An agent, or a customer of
+a «همکار» group, stands on no tier** while «همکارها فقط با قیمت همکاری بخرند» is on, whatever they spent
+([Discounts](Discounts.md#agents-and-colleagues)): neither the tiers' counts nor the users list put them on one.
 
 ### The discount
 
@@ -49,7 +53,10 @@ code, when one is used, applies after it ([how discounts stack](Discounts.md#how
   line each. The tier is the one their delivered orders reach, counted in the order the deliveries were made: a second
   delivery of the same moment never tells it again.
 - The shop's website shows it too ([below](#settings-for-developers)).
-- Support sees it on the customer's page: the card «سطح وفاداری» (the tier and its perks, what they spent, the next tier).
+- Support sees it on the customer's page: the card «سطح وفاداری» (the tier and its perks, what they spent, the next tier);
+  and in the users list, the column «سطح وفاداری» and its filter — «همه», a tier, or «بدون سطح»
+  ([Customers](Customers.md#loyalty-tiers-in-the-list)) —; the bot's «⚙️ مدیریت» narrows its users list by tier too
+  («🏅 سطح», [Managing the shop from the bot](Bot-Management.md#sales)).
 
 ## Cashback
 

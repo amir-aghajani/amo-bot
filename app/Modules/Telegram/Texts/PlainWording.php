@@ -12,7 +12,8 @@ use App\Support\Text;
  * `<tg-emoji emoji-id="…">😀</tg-emoji>`. Telegram reads no tag there, so the bot turns each into what it can show: a
  * button's one premium emoji, at the start of its label, becomes the button's icon (Telegram draws it before the label;
  * the bot's API client does this as it sends — icons()) — also one right after the label's own leading emoji, as a
- * name's comes after a wording's symbol («🌍 %server%»), which it then takes the place of —; a notice shows each one's
+ * name's comes after a wording's symbol («🌍 %server%»), which it then takes the place of, and either one after a Latin
+ * name's right-to-left mark —; a notice shows each one's
  * plain emoji; and the wording sent as a message keeps them (html()).
  */
 final class PlainWording
@@ -22,6 +23,9 @@ final class PlainWording
 
     /** What Telegram would show as typed: any tag at all, a premium emoji written another way among them. */
     private const ANY_TAG = '/<\/?[a-z][a-z-]*[^>]*>/i';
+
+    /** The right-to-left mark a Latin name opens with (PremiumText::inLine()). */
+    private const RTL = "\u{200F}";
 
     public const NO_TAGS = 'این متن قالب‌بندی ندارد و تگ‌ها همان‌طور که نوشته شده‌اند نشان داده می‌شوند؛ آن‌ها را بردارید. تنها تگی که پذیرفته می‌شود ایموجی پرمیوم (<tg-emoji>) است.';
     public const FORM = 'ایموجی پرمیوم را همان‌طور بنویسید که «ایموجی پرمیوم» می‌گذارد؛ مثلا <tg-emoji emoji-id="5368324170671202286">👍</tg-emoji>.';
@@ -54,7 +58,8 @@ final class PlainWording
      * A button's label as Telegram takes it: its leading premium emoji's id — its icon, null without one — and the label
      * without it; any other premium emoji in it shows its plain one. A premium emoji right after the label's own leading
      * emoji (a plain one and spaces: a name's after a wording's symbol, «🌍 %server%») is its icon too, in that emoji's
-     * place.
+     * place. Either may have a right-to-left mark before it (a Latin name's, PremiumText::inLine()), which goes with it:
+     * the words after it start with a mark of their own.
      *
      * @return array{?string, string}
      */
@@ -62,7 +67,13 @@ final class PlainWording
     {
         $own = PremiumText::leadingEmoji($label);
         $lead = $own === null ? 0 : strlen($own) + strspn($label, ' ', strlen($own));
-        if (preg_match(self::TAG, $label, $tag, PREG_OFFSET_CAPTURE) === 1 && ($tag[0][1] === 0 || ($lead > strlen((string) $own) && $tag[0][1] === $lead))) {
+        $places = $lead > strlen((string) $own) ? [0, $lead] : [0];
+        foreach ($places as $place) {
+            if (substr($label, $place, strlen(self::RTL)) === self::RTL) {
+                $places[] = $place + strlen(self::RTL);
+            }
+        }
+        if (preg_match(self::TAG, $label, $tag, PREG_OFFSET_CAPTURE) === 1 && in_array($tag[0][1], $places, true)) {
             $rest = ltrim(self::shown(substr($label, $tag[0][1] + strlen($tag[0][0]))));
             // A label of its premium emoji alone keeps it as words: Telegram takes no button without them.
             if ($rest !== '') {

@@ -19,6 +19,7 @@ use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Texts\BotText;
+use App\Modules\Telegram\Texts\PremiumText;
 use App\Support\LocalTime;
 use App\Support\PhpVersion;
 use GuzzleHttp\Exception\ConnectException;
@@ -351,13 +352,14 @@ abstract class TestCase extends BaseTestCase
     }
 
     /**
-     * A bot text's default wording, with `$values` filled in — a part's Html or a name's PremiumText as its words.
+     * A bot text's default wording, with `$values` filled in — a part's Html as its words, a name's PremiumText set apart
+     * as the bot fills it in (PremiumText::inLine()).
      *
      * @param array<string, scalar|\Stringable> $values
      */
     protected static function text(BotText $text, array $values = []): string
     {
-        return Messages::fill($text->spec()->default, array_map(static fn(mixed $value): string => (string) $value, $values));
+        return Messages::fill($text->spec()->default, array_map(static fn(mixed $value): string => $value instanceof PremiumText ? $value->inLine() : (string) $value, $values));
     }
 
     /** The fake panel (any outgoing HTTP: a panel, Resend) as the outgoing client's transport for this test. */

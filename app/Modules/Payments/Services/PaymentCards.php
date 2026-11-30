@@ -17,6 +17,7 @@ use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentCard;
 use App\Modules\Payments\Models\PaymentMethod;
+use App\Modules\Users\Models\CustomerGroup;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\WalletSettings;
 use App\Support\Input;
@@ -25,6 +26,7 @@ use App\Support\Money;
 use App\Support\Persian;
 use App\Support\Validation;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\Relation;
 
 /**
  * The cards of a card-to-card method (PaymentCard): kept by the method's form as one list (`cards`), and one picked at
@@ -33,6 +35,12 @@ use Illuminate\Database\Eloquent\Builder;
  * was shown. A card-to-card top-up is also made a few Toman larger at random (WalletSettings::uniqueMax()), so no two
  * open payments to one card ask the same sum and a receipt is told apart at a glance — never past the method's
  * `max_amount` (extra()); its card is picked with room for the most it may ask.
+ *
+ * A card may be limited to customer groups (payment_card_groups; none: everyone): a customer in one of its groups is shown
+ * one of their groups' cards, and one of the cards for everyone only when none of those has room (all full or off);
+ * nobody outside a card's groups is ever shown it — a visitor, the cards for everyone alone. A card's groups are read
+ * from its rows there as they are (visible()): one in any group is never a card for everyone. Groups changed later move
+ * no open payment.
  *
  * While the shop takes card payments in support's private chat (toSupport()), no card is picked: a payment is shown none
  * (payments.card_id null — "sent to support's chat" wherever it is shown), takes no card's room, and the method is
@@ -77,14 +85,14 @@ final class PaymentCards
     }
 
     /**
-     * Whether the method takes a `$type` order of `$amount` now: an enabled card of it has room for it today (the few
-     * Toman amountFor() may add counted, most()) — or `$customer` holds a payment of it shown a card, waiting for its
-     * transfer, on an open order of that kind and amount: asking again shows them that payment again, its card switched
-     * off or full since or not (PaymentService reuses the order and its payment), and takes no more room. For any amount
-     * (null), an enabled card, or such a payment of any amount. While the shop takes card payments in support's private
-     * chat (toSupport()), any: no card is picked.
+     * Whether the method takes a `$type` order of `$amount` now: an enabled card of it `$customer` may be shown (visible())
+     * has room for it today (the few Toman amountFor() may add counted, most()) — or `$customer` holds a payment of it
+     * shown a card, waiting for its transfer, on an open order of that kind and amount: asking again shows them that
+     * payment again, its card switched off or full since or not (PaymentService reuses the order and its payment), and
+     * takes no more room. For any amount (null), such a card, or such a payment of any amount. While the shop takes card
+     * payments in support's private chat (toSupport()), any: no card is picked.
      */
-    public function offers(PaymentMethod $method, OrderType $type, ?string $amount, ?User $customer = null): bool
+    public function offers(PaymentMethod $method, OrderType $type, ?string $amount, ?User $customer): bool
     {
         if ($this->toSupport()) {
             return true;
@@ -93,20 +101,27 @@ final class PaymentCards
         if ($customer !== null && self::holds($method, $customer, $type, $amount)) {
             return true;
         }
-        $cards = $method->cards()->where('enabled', true)->get()->all();
+        $cards = array_merge(...self::visible($method, $customer));
 
         return $amount === null ? $cards !== [] : self::withRoom($cards, $this->most($method, $type, $amount)) !== [];
     }
 
     /**
-     * A card for a new payment of a `$type` order of `$amount`: one at random among the method's enabled cards with room
-     * for it (the few Toman amountFor() may add counted, most()); null when none has. Inside the caller's transaction
-     * the cards are locked as they are read, and what they took read as it stands (a locking read): of two payments at
-     * once, the second waits for the first and is held to what it took.
+     * A card for `$customer`'s new payment of a `$type` order of `$amount`: one at random among the method's enabled cards
+     * of a group they are in with room for it (the few Toman amountFor() may add counted, most()) — none of those having
+     * room, among its cards for everyone with room (visible()); null when none has. Inside the caller's transaction the
+     * cards and their groups are locked as they are read, and what they took read as it stands (a locking read): of two
+     * payments at once, the second waits for the first and is held to what it took.
      */
-    public function pick(PaymentMethod $method, OrderType $type, string $amount): ?PaymentCard
+    public function pick(PaymentMethod $method, OrderType $type, string $amount, ?User $customer): ?PaymentCard
     {
-        $cards = self::withRoom($method->cards()->where('enabled', true)->lockForUpdate()->get()->all(), $this->most($method, $type, $amount), lock: true);
+        [$theirs, $everyone] = self::visible($method, $customer, lock: true);
+        $room = self::withRoom([...$theirs, ...$everyone], $this->most($method, $type, $amount), lock: true);
+        $ids = array_map(static fn(PaymentCard $card): int => $card->id, $theirs);
+        $cards = array_values(array_filter($room, static fn(PaymentCard $card): bool => in_array($card->id, $ids, true)));
+        if ($cards === []) {
+            $cards = array_values(array_filter($room, static fn(PaymentCard $card): bool => !in_array($card->id, $ids, true)));
+        }
 
         return $cards === [] ? null : $cards[random_int(0, count($cards) - 1)];
     }
@@ -163,11 +178,11 @@ final class PaymentCards
     }
 
     /**
-     * The cards of `$methods` for their rows, each with what it took today and its payments counted — read for every
-     * method at once: the methods screen lists them all.
+     * The cards of `$methods` for their rows, each with its groups (in the groups' order; none: everyone), what it took
+     * today and its payments counted — read for every method at once: the methods screen lists them all.
      *
      * @param list<PaymentMethod> $methods
-     * @return array<int, list<array{id: int, number: string, holder: string, bank: string|null, summary: string, enabled: bool, daily_cap: string|null, today: string, payments: int}>> By method id, in their order; a method without cards left out
+     * @return array<int, list<array{id: int, number: string, holder: string, bank: string|null, summary: string, enabled: bool, daily_cap: string|null, groups: list<array{id: int, name: string}>, today: string, payments: int}>> By method id, in their order; a method without cards left out
      */
     public function present(array $methods): array
     {
@@ -175,6 +190,7 @@ final class PaymentCards
             return [];
         }
         $cards = PaymentCard::query()->whereIn('payment_method_id', array_map(static fn(PaymentMethod $method): int => $method->id, $methods))
+            ->with(['groups' => static fn(Relation $groups) => $groups->orderBy('customer_groups.sort')->orderBy('customer_groups.id')])
             ->withCount(self::counted())->orderBy('sort')->orderBy('id')->get()->all();
         $today = self::takenToday(array_map(static fn(PaymentCard $card): int => $card->id, $cards));
 
@@ -188,6 +204,7 @@ final class PaymentCards
                 'summary' => $card->summary(),
                 'enabled' => $card->enabled,
                 'daily_cap' => $card->daily_cap,
+                'groups' => array_values($card->groups->map(static fn(CustomerGroup $group): array => ['id' => $group->id, 'name' => $group->name])->all()),
                 'today' => $today[$card->id] ?? Money::normalize(0),
                 'payments' => (int) $card->getAttribute('payments_count'),
             ];
@@ -199,11 +216,12 @@ final class PaymentCards
     /**
      * The method form's `cards` as it would leave them, every refusal under `cards` at once: one to MOST rows, each a
      * card's number (16 digits passing the Luhn check, as CardNumber reads one), its holder, its bank (optional), its
-     * switch (on when left out) and its daily cap (blank: none) — a kept card by its `id`. No number twice; a card
-     * payments were made to keeps its number, and is switched off rather than left out.
+     * switch (on when left out), its daily cap (blank: none) and its customer groups (`group_ids`: the shop's, each once;
+     * empty: everyone; left out — null —: a kept card keeps its own, a new one is for everyone) — a kept card by its `id`.
+     * No number twice; a card payments were made to keeps its number, and is switched off rather than left out.
      *
      * @param array<string, mixed> $input
-     * @return list<array{id: int|null, number: string, holder: string, bank: string|null, enabled: bool, daily_cap: string|null}>
+     * @return list<array{id: int|null, number: string, holder: string, bank: string|null, enabled: bool, daily_cap: string|null, group_ids: list<int>|null}>
      * @throws ValidationException
      */
     public function read(array $input, ?PaymentMethod $method): array
@@ -220,6 +238,7 @@ final class PaymentCards
         }
 
         $kept = $method === null ? [] : $method->cards()->withCount(self::counted())->get()->keyBy('id')->all();
+        $known = self::shopsGroups($rows);
         $number = new CardNumber('number', 'number', label: 'شماره کارت');
         $errors = [];
         $read = [];
@@ -279,6 +298,12 @@ final class PaymentCards
             if ($cap === false) {
                 $errors[] = $place . Validation::notWholeToman('سقف روزانه', 'بدون سقف');
             }
+            $groups = array_key_exists('group_ids', $row) ? self::groupIds($row['group_ids']) : null;
+            if ($groups === false) {
+                $errors[] = $place . 'گروه‌های این کارت را به صورت فهرست بفرستید.';
+            } elseif ($groups !== null && array_diff($groups, $known) !== []) {
+                $errors[] = $place . 'یکی از گروه‌های این کارت پیدا نشد؛ صفحه را دوباره باز کنید.';
+            }
 
             $read[] = [
                 'id' => $card?->id,
@@ -287,13 +312,15 @@ final class PaymentCards
                 'bank' => $bank === '' ? null : $bank,
                 'enabled' => Input::truthy($switch),
                 'daily_cap' => $cap === false ? null : $cap,
+                'group_ids' => $groups === false ? null : $groups,
             ];
         }
 
         $listed = array_filter(array_column($read, 'id'));
         foreach ($kept as $id => $card) {
             if (!in_array($id, $listed, true) && (int) $card->getAttribute('payments_count') > 0) {
-                $errors[] = sprintf('با کارت %s پرداخت شده و حذف نمی‌شود؛ به جای حذف، خاموشش کنید.', $card->summary());
+                // The card after a left-to-right mark: after the Persian words its masked number would read backwards.
+                $errors[] = sprintf("با کارت \u{200E}%s پرداخت شده و حذف نمی‌شود؛ به جای حذف، خاموشش کنید.", $card->summary());
             }
         }
         if ($errors !== []) {
@@ -305,20 +332,31 @@ final class PaymentCards
 
     /**
      * Keeps the method's cards as read(): each listed card saved in its place, a new one added, one left out deleted
-     * (read() let only a card without payments go). Inside the caller's transaction.
+     * (read() let only a card without payments go); a card's groups set when given (`group_ids` not null). Inside the
+     * caller's transaction, the groups given read again under a lock: one deleted meanwhile is refused, never dropped —
+     * a card left in none of its groups would be shown to everyone.
      *
-     * @param list<array{id: int|null, number: string, holder: string, bank: string|null, enabled: bool, daily_cap: string|null}> $rows
+     * @param list<array{id: int|null, number: string, holder: string, bank: string|null, enabled: bool, daily_cap: string|null, group_ids: list<int>|null}> $rows
+     * @throws ValidationException on `cards`: a group given is gone
      */
     public function keep(PaymentMethod $method, array $rows): void
     {
+        $given = array_values(array_unique(array_merge(...array_map(static fn(array $row): array => $row['group_ids'] ?? [], $rows))));
+        if ($given !== [] && CustomerGroup::query()->whereIn('id', $given)->sharedLock()->count() !== count($given)) {
+            throw ValidationException::on('cards', 'یکی از گروه‌های کارت‌ها پیدا نشد؛ صفحه را دوباره باز کنید.');
+        }
+
         $kept = $method->cards()->get()->keyBy('id');
         foreach ($rows as $index => $row) {
             $values = ['number' => $row['number'], 'holder' => $row['holder'], 'bank' => $row['bank'], 'enabled' => $row['enabled'], 'daily_cap' => $row['daily_cap'], 'sort' => $index + 1];
             $card = $row['id'] === null ? null : $kept->get($row['id']);
             if ($card === null) {
-                $method->cards()->create($values);
+                $card = $method->cards()->create($values);
             } else {
                 $card->fill($values)->save();
+            }
+            if ($row['group_ids'] !== null) {
+                $card->groups()->sync($row['group_ids']);
             }
         }
 
@@ -336,6 +374,77 @@ final class PaymentCards
             ->whereHas('order', static fn(Builder $order): Builder => $order->where(['user_id' => $customer->id, 'type' => $type->value, 'status' => OrderStatus::Pending->value])
                 ->when($amount !== null, static fn(Builder $sized): Builder => $sized->where('amount', $amount)))
             ->exists();
+    }
+
+    /**
+     * The method's enabled cards `$customer` may be shown, as two lists: those of a group they are in, and those of no
+     * group — for everyone —; never one whose groups they are in none of. With no customer (a visitor), those for everyone
+     * alone. A card's groups are its rows in payment_card_groups, whatever became of the group a row names: a card in any
+     * group is never one for everyone. With `$lock`, the cards and those rows are locked as they are read.
+     *
+     * @return array{list<PaymentCard>, list<PaymentCard>}
+     */
+    private static function visible(PaymentMethod $method, ?User $customer, bool $lock = false): array
+    {
+        $query = $method->cards()->where('enabled', true);
+        $cards = ($lock ? $query->lockForUpdate() : $query)->get()->all();
+        if ($cards === []) {
+            return [[], []];
+        }
+        $rows = (new PaymentCard())->groups()->newPivotStatement()
+            ->whereIn('payment_card_id', array_map(static fn(PaymentCard $card): int => $card->id, $cards));
+        $groups = [];
+        foreach (($lock ? $rows->lockForUpdate() : $rows)->get(['payment_card_id', 'customer_group_id']) as $row) {
+            $groups[(int) $row->payment_card_id][] = (int) $row->customer_group_id;
+        }
+        $in = $customer === null || $groups === [] ? [] : array_map(intval(...), $customer->groups()->allRelatedIds()->all());
+
+        $theirs = [];
+        $everyone = [];
+        foreach ($cards as $card) {
+            if (!isset($groups[$card->id])) {
+                $everyone[] = $card;
+            } elseif (array_intersect($groups[$card->id], $in) !== []) {
+                $theirs[] = $card;
+            }
+        }
+
+        return [$theirs, $everyone];
+    }
+
+    /**
+     * The shop's customer groups among those the form's rows name, in one read.
+     *
+     * @param list<mixed> $rows
+     * @return list<int>
+     */
+    private static function shopsGroups(array $rows): array
+    {
+        $named = [];
+        foreach ($rows as $row) {
+            foreach (is_array($row) && is_array($row['group_ids'] ?? null) ? $row['group_ids'] : [] as $id) {
+                $named[] = Input::integerOf($id) ?? 0;
+            }
+        }
+        $named = array_values(array_unique(array_filter($named, static fn(int $id): bool => $id > 0)));
+
+        return $named === [] ? [] : array_map(intval(...), CustomerGroup::query()->whereIn('id', $named)->pluck('id')->all());
+    }
+
+    /**
+     * A row's `group_ids` as group ids, each once; false when it is not a list of whole numbers from 1 up.
+     *
+     * @return list<int>|false
+     */
+    private static function groupIds(mixed $value): array|false
+    {
+        if (!is_array($value) || !array_is_list($value)) {
+            return false;
+        }
+        // Whole numbers only: "2abc", a list or 0 is no group's id.
+        $ids = array_map(static fn(mixed $id): int => Input::integerOf($id) ?? 0, $value);
+
+        return in_array(0, $ids, true) ? false : array_values(array_unique($ids));
     }
 
     /**

@@ -8,6 +8,7 @@ declare(strict_types=1);
  * static files.
  */
 
+use App\Core\Http\AfterResponse;
 use App\Core\Http\ErrorHandler;
 use App\Core\Http\Middleware\SecurityHeadersMiddleware;
 use App\Core\Http\RequestId;
@@ -113,6 +114,8 @@ try {
 
     $app = require dirname(__DIR__) . '/bootstrap/app.php';
     $app->http()->run();
+    // What the request left for after its answer (the report group's queue), the answer already out.
+    $app->container()->get(AfterResponse::class)->run();
 } catch (\Throwable $e) {
     $lastResort((string) $e);
 }

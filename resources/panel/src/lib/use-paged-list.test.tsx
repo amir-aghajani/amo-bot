@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { SectionedPage } from '@/components/sectioned-page'
 import { USER_SECTIONS } from '@/components/shell/nav'
 import { api } from '@/lib/api'
-import type { PageMeta } from '@/lib/api-types'
+import type { PageMeta, UsersResponse } from '@/lib/api-types'
 import { usePagedList } from '@/lib/use-paged-list'
 import { providers, until } from '@/test/render'
 import { json, server, type SentRequest } from '@/test/server'
@@ -134,6 +134,35 @@ describe('a list opened', () => {
 
     expect(lastQuery()).toEqual({ type: 'renewal' })
     expect(at(result)).toBe('/orders?type=renewal')
+  })
+
+  it('takes a filter that is both an id and a closed set — the users’ `loyalty`: a tier’s id, or `none` — either way, and nothing else', async () => {
+    server().on('GET', '/api/admin/users', json({ users: [], meta: { page: 1, per_page: 25, total: 0, last_page: 1, sort: 'joined', dir: 'desc' } } satisfies UsersResponse))
+    for (const [typed, taken] of [
+      ['none', 'none'],
+      ['4', '4'],
+      ['gold', ''],
+      ['0', ''],
+    ]) {
+      const { wrapper } = providers({ at: `/users?loyalty=${typed}` })
+      const hook = renderHook(
+        () =>
+          usePagedList({
+            queryKey: ['users'],
+            read: (query) => api.get<UsersResponse>('/users', query),
+            list: 'users',
+            params: ['loyalty'],
+            ids: ['loyalty'],
+            choices: { loyalty: ['none'] },
+            address: '/users',
+          }),
+        { wrapper },
+      )
+      await until(() => expect(hook.result.current.meta).toBeDefined())
+
+      expect(hook.result.current.params, typed).toEqual({ loyalty: taken })
+      expect(server().sent('GET', '/api/admin/users').at(-1)?.query.get('loyalty') ?? '', typed).toBe(taken)
+    }
   })
 
   it('narrows nothing by its status tab alone: an empty tab is no search that found nothing', async () => {

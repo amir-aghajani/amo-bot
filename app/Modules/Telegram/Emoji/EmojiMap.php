@@ -165,7 +165,7 @@ final class EmojiMap
      * A button's label, its variables filled (`$label`), with its leading emoji drawn premium when the wording itself starts
      * with it (`$wording`, unfilled) and the map has it — so the API client sends it as the button's icon (PlainWording) —;
      * unless a premium emoji already stands at the label's start or right after that emoji (a name's own, which is the
-     * icon then), or the map is off.
+     * icon then; a Latin name's right-to-left mark before it — PremiumText::inLine()), or the map is off.
      */
     public function label(string $wording, string $label): string
     {
@@ -176,7 +176,8 @@ final class EmojiMap
         }
         $rest = substr($label, strlen($leading));
         $after = ltrim($rest, ' ');
-        if (str_starts_with($after, '<tg-emoji') || trim($after) === '') {
+        $named = str_starts_with($after, "\u{200F}") ? substr($after, strlen("\u{200F}")) : $after;
+        if (str_starts_with($named, '<tg-emoji') || trim($after) === '') {
             return $label;
         }
 

@@ -2,7 +2,7 @@ import { fireEvent, render, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AddMethodModal } from '@/components/payments/add-method-modal'
-import type { DriverDescription, PaymentMethodSavedResponse } from '@/lib/api-types'
+import type { CustomerGroupsResponse, DriverDescription, PaymentMethodSavedResponse } from '@/lib/api-types'
 import { providers, until } from '@/test/render'
 import { cardDriverRow, cardMethodRow, cubePayDriverRow, cubePayMethodRow } from '@/test/rows'
 import { json, refusal, server } from '@/test/server'
@@ -32,7 +32,10 @@ const DRIVERS: DriverDescription[] = [
 
 function open() {
   const onCreated = vi.fn()
-  server().on('GET', '/api/admin/payment-methods/drivers', json({ drivers: DRIVERS }))
+  server()
+    .on('GET', '/api/admin/payment-methods/drivers', json({ drivers: DRIVERS }))
+    // The groups a card may be shown to, which a card method's form reads: none.
+    .on('GET', '/api/admin/customer-groups', json({ groups: [] } satisfies CustomerGroupsResponse))
   render(<AddMethodModal open onClose={vi.fn()} onCreated={onCreated} />, { wrapper: providers().wrapper })
   return onCreated
 }
@@ -81,7 +84,7 @@ describe('adding a payment method', () => {
       max_amount: '',
       instructions: '',
       auto_approve_after: '0',
-      cards: [{ number: '6037997700001119', holder: 'امیر رضایی', bank: '', enabled: true, daily_cap: '' }],
+      cards: [{ number: '6037997700001119', holder: 'امیر رضایی', bank: '', enabled: true, daily_cap: '', group_ids: [] }],
     })
   })
 

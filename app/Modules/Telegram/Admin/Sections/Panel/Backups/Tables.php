@@ -54,6 +54,7 @@ final class Tables
         'custom_emojis' => 'ایموجی‌های پرمیوم',
         'import_links' => 'آنچه از ربات قبلی آمده',
         'customer_group_user' => 'اعضای گروه‌های کاربران',
+        'payment_card_groups' => 'گروه‌های کارت‌های بانکی',
         'plan_servers' => 'سرورهای پلن‌ها',
         'plan_server_inbounds' => 'اینباندهای پلن‌ها',
         'lottery_winners' => 'برنده‌های قرعه‌کشی',

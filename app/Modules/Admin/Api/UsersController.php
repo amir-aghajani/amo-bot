@@ -31,7 +31,7 @@ final class UsersController extends ApiController
         private readonly CustomerProfile $profile,
     ) {}
 
-    /** GET /users?search=&status=&role=&group=&sort=&dir=&page= */
+    /** GET /users?search=&status=&role=&group=&loyalty=&sort=&dir=&page= */
     public function index(Request $request, Response $response): Response
     {
         return $this->json($response, $this->users->search($this->pageRequest($request))->toArray('users'));

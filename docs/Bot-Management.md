@@ -372,13 +372,17 @@ the account as it stands. The warning said first, for an end passed or near, poi
   page of them, and «❌ رد همه رسیدهای در انتظار» every one that was waiting as you confirmed.
 - **«🛒 سفارش‌ها»** — the tabs with «🆘 نیازمند رسیدگی», a search, and «🎛 فیلتر و ترتیب» with the type besides; an
   order with its payments, its service and its customer; «🔁 تلاش دوباره برای تحویل», «🚫 لغو سفارش».
-- **«👥 کاربران»** — a search (`#12` is customer 12), chips for the status and the role, «👫 گروه», and «↕️ ترتیب» —
+- **«👥 کاربران»** — a search (`#12` is customer 12), chips for the status and the role, «👫 گروه», «🏅 سطح» — the
+  loyalty tiers, each with how many are on it, then «بدون سطح», and «همه سطح‌ها» to clear it; in a shop with no tier
+  «همه سطح‌ها» alone ([Customers](Customers.md#loyalty-tiers-in-the-list)) —, and «↕️ ترتیب» —
   newest or oldest member, the latest or earliest visit, the most or least in the wallet, orders or active services. A
   row is «👤» and the name with the wallet («⛔️» for a banned one, «🛡» for an admin). A customer's page is one card —
   status, role, username, Telegram id, wallet, services, orders, groups, own discount — and «📇 حساب» (their number,
   mobile, joining, last visit), their referrer and invitees where they have any, their agency. Its buttons, the quick ones
   first: «✉️ ارسال پیام» (blue: the words, a preview, «✔️ ارسال پیام»), «👛 کیف پول», «➕ افزودن سفارش», «📡 سرویس‌ها»,
-  «🛒 سفارش‌ها», «💳 پرداخت‌ها», «🎧 تیکت‌ها», «👫 گروه‌ها», «🔐 ورود به وب‌سایت» (their ways in, two-factor sign-in and
+  «🛒 سفارش‌ها», «💳 پرداخت‌ها», «🎧 تیکت‌ها», «👫 گروه‌ها» (a switch a group; put in one that takes referrals in, the
+  notice says how many came with them — «✅ به «VIP» اضافه شد · ۳ زیرمجموعه هم آمدند»), «🔐 ورود به وب‌سایت» (their
+  ways in, two-factor sign-in and
   devices: «🔓 خاموش کردن ورود دو مرحله‌ای», «🚪 خروج از همه دستگاه‌ها»), «✏️ تخفیف اختصاصی», the excuse from the
   phone number as a switch, «💬 گفتگو در تلگرام»; the admin's last — «🛡 مدیر ربات کردن» (asked first, saying what the role hands over, its yes red), «✅ رفع مسدودی», and in red
   «🛡 برداشتن مدیریت ربات» and «⛔️ مسدود کردن». **The wallet** lists its ledger, each line with the balance after it;
@@ -430,7 +434,14 @@ the account as it stands. The warning said first, for an end passed or near, poi
   comes before another try ([Plans](Plans.md#changing-several-prices-at-once)).
 - **«🗂 دسته‌بندی‌ها»** — a row a category with how many plans it has; added, renamed, given a premium emoji, switched,
   reordered, deleted (asked); «📦 پلن‌های این دسته».
-- **«👫 گروه‌های کاربران»** — added, renamed, «همکار» switched, reordered, deleted; «👥 مشتری‌های این گروه».
+- **«👫 گروه‌های کاربران»** — a row a group with its members, «🤝 همکار» and «🔗 با زیرمجموعه‌ها» marked; added,
+  renamed, «همکار» and «زیرمجموعه‌ها هم عضو شوند» switched, reordered, deleted; «👥 مشتری‌های این گروه». The second
+  switch, turned on for a group with members, asks first — «زیرمجموعه‌های ۱۲ عضو فعلی «VIP»، و زیرمجموعه‌های آن‌ها تا آخر
+  زنجیره، همین حالا عضو گروه می‌شوند؛ خاموش کردنش بعدا کسی را بیرون نمی‌آورد. …», a line more for a «همکار» group —,
+  «▶️ بله، روشن شود», and says how many came in («۵ نفر به گروه آمدند»; [Customers](Customers.md#groups)). A delete
+  asks first, in the panel's words: its customers only leave the group, and a card-to-card card shown to it and to other
+  groups is shown to those others alone after. A delete refused while a card is shown to the group alone is said over
+  the group, naming the cards.
 - **«🧪 اکانت تست»** — the tests taken, newest first, each one's state, customer and server, chips by state, a search; a
   test's page leads to its service, its customer and «🧪 اکانت‌های تست این مشتری». While tests are off, «▶️ روشن کردن «اکانت تست»» turns them on at a tap. «🖥 سرورهای اکانت تست»:
   each server's terms (the owner changes them — the same card as the server page's «🧪 اکانت تست»); «⚙️ قوانین اکانت
@@ -443,7 +454,20 @@ the account as it stands. The warning said first, for an end passed or near, poi
   driver's own form — a choice whose options are long, as Rikhtam's coins are, shows one option to a row, so none is cut),
   «⏸ خاموش کردن» / «▶️ روشن کردن» — its state «🟢 روشن» or «⏸ خاموش» —, «🔼 بالاتر» / «🔽 پایین‌تر», «🗑 حذف روش پرداخت». «➕ افزودن روش پرداخت» lists the
   drivers by how they settle — «🏧 تایید دستی», «💳 درگاه آنلاین» — each with a line of what it does. A card method's
-  «💳 کارت‌ها»: each card's page with «📋 کپی شماره کارت», a card added, edited, switched, reordered. Every method but
+  «💳 کارت‌ها»: a row a card, naming its group (or counting its groups); each card's page — «نمایش به» among its facts,
+  «همه» or its groups — with «📋 کپی شماره کارت» and «👫 گروه‌ها»: «همه» for everyone, then a switch a group, saved at a
+  tap ([Payment methods](Payment-Methods.md#cards-for-some-customer-groups)) — but unticking the last group of a card
+  switched on asks first («کارت برای همه شود؟»: it would be shown to everyone at once; «✅ بله، برای همه شود» or back to
+  the groups), while a card switched off is unticked at once and said to be for everyone («کارت برای همه است»), not
+  shown to them; «همه» itself is never asked. A card added, edited, switched,
+  reordered. **While the shop has groups, a card added** («➕ افزودن کارت») — and a new card method's first card — has no
+  switch of its own: it is made switched off, and its «👫 گروه‌ها» opens at once («⏸ کارت غیرفعال اضافه شد؛ گروه‌هایش را
+  انتخاب کنید و بعد فعالش کنید»); pick its groups, then «▶️ فعال کردن کارت» — with none picked, «▶️ فعال کردن برای
+  همه». It stays off as the form said even when every group is deleted before «✔️ ساختن»; its «👫 گروه‌ها» then offers
+  «▶️ فعال کردن برای همه». A shop without groups adds it as before, with its own switch. When every card switched on is
+  for groups, the cards, the method and the methods' list say so first («همه کارت‌های فعال فقط برای گروه‌اند؛ …»); and
+  when some switched on are for groups and every one for everyone took its daily cap today, they say customers in none of
+  those groups are offered no card-to-card until tomorrow («سقف روزانه کارت‌های فعال بدون گروه پر شده؛ …»). Every method but
   the wallet has who may use it ([Payment methods](Payment-Methods.md#who-may-use-a-method)): «⏳ حداقل عمر حساب»
   (days, typed, or «🗑 خالی کردن»), and «✅ لیست سفید (۳)» and «🚫 لیست سیاه (۱)» — each a paged list with a search, a
   row's page saying why and who put them there and when, with «🗑 برداشتن از لیست» (asked first; it takes them off only

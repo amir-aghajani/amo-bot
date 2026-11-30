@@ -543,11 +543,14 @@ final class PaymentService
 
     /**
      * The order's open card payment with that method (touched, so its expiry restarts) or a new one, under a lock on the
-     * order: two taps make one payment. A new one is shown a card picked for it — none while the shop takes card payments
+     * order: two taps make one payment. A new one is shown a card picked for it among those its customer may be shown
+     * (PaymentCards::pick(): their groups' first) — none while the shop takes card payments
      * in support's private chat (PaymentCards::toSupport()) —, and a top-up's (while the shop listens to its bank SMS, any
      * order's) asks a few Toman more at random (PaymentCards::amountFor()). An open one keeps what it was shown; one shown
      * no card gets a card once the shop shows cards again (as one made before cards does), at the sum it asks — or, when
-     * another payment asks the same sum, a fresh one.
+     * another payment asks the same sum, a fresh one. Tried again on a deadlock (Core\Database\Ledger::ATTEMPTS) — the
+     * cards and their groups locked as they are picked may cross a method's form or a group's delete locking them too —:
+     * nothing in it but database work, every row read again inside it.
      *
      * @throws MethodUnavailableException no card of the method has room for the amount today
      */
@@ -568,7 +571,7 @@ final class PaymentService
             if ($toSupport) {
                 return $this->newPayment($order, $method, null, $this->cards->amountFor($method, null, $order->type, $order->amount));
             }
-            $card = $this->cards->pick($method, $order->type, $order->amount) ?? throw MethodUnavailableException::noCard($method);
+            $card = $this->cards->pick($method, $order->type, $order->amount, $order->user) ?? throw MethodUnavailableException::noCard($method);
             if ($open !== null) {
                 $sum = $this->cards->amountFor($method, $card, $order->type, $order->amount, keeping: $open);
                 $open->forceFill(['card_id' => $card->id] + self::asking($open, $sum))->save();
@@ -577,7 +580,7 @@ final class PaymentService
             }
 
             return $this->newPayment($order, $method, $card, $this->cards->amountFor($method, $card, $order->type, $order->amount));
-        });
+        }, Ledger::ATTEMPTS);
     }
 
     /**

@@ -17,10 +17,11 @@ use App\Modules\Telegram\Admin\Ui\Words;
 /**
  * «👥 کاربران» (the panel's «کاربران»): every customer of the bot or the website, newest first — searched by name,
  * handle, email, phone or number, narrowed by the panel's status and role pills (chips here), by one of the admin's
- * groups and ordered by a column as the panel's headers order it (UsersFilterScreen). Each row is a button — their mark,
- * name and the fact the list is ordered by (their wallet at first) — opening the customer's page (CustomerScreen). The
- * group and the order are this list's state beside its chips (`group`, `sort`, `dir`), said in the line of how many;
- * their buttons, beside the search, say only what they pick.
+ * groups, by a loyalty tier (or none) and ordered by a column as the panel's headers order it (UsersFilterScreen). Each
+ * row is a button — their mark, name and the fact the list is ordered by (their wallet at first) — opening the customer's
+ * page (CustomerScreen), where their loyalty tier is. The group, the tier and the order are this list's state beside its
+ * chips (`group`, `loyalty`, `sort`, `dir`), said in the line of how many; their buttons, beside the search, say only
+ * what they pick.
  */
 final class UsersScreen extends ListScreen
 {
@@ -39,6 +40,13 @@ final class UsersScreen extends ListScreen
 
     /** What a group deleted while picked is called. */
     public const GONE_GROUP = 'گروه حذف‌شده';
+
+    /** The loyalty filter's value for the customers on no tier (the API's `loyalty=none`), and its words. */
+    public const NO_TIER = 'none';
+    public const NO_TIER_LABEL = 'بدون سطح';
+
+    /** What a loyalty tier deleted while picked is called. */
+    public const GONE_TIER = 'سطح حذف‌شده';
 
     /**
      * The state of the list being drawn — its group and order —, for the query, the rows and the words over them.
@@ -66,6 +74,18 @@ final class UsersScreen extends ListScreen
         $dir = ($state['dir'] ?? null) === 'asc' ? 'asc' : 'desc';
 
         return [$sort, $dir];
+    }
+
+    /**
+     * The loyalty tier the list is narrowed to (`loyalty`): a tier's id, NO_TIER, or null for none.
+     *
+     * @param array<string, mixed> $state
+     */
+    public static function tier(array $state): int|string|null
+    {
+        $tier = $state['loyalty'] ?? null;
+
+        return is_int($tier) || $tier === self::NO_TIER ? $tier : null;
     }
 
     protected function screen(): string
@@ -118,6 +138,10 @@ final class UsersScreen extends ListScreen
         if (is_int($this->state['group'] ?? null)) {
             $fixed['group'] = $this->state['group'];
         }
+        $tier = self::tier($this->state);
+        if ($tier !== null) {
+            $fixed['loyalty'] = (string) $tier;
+        }
 
         return $fixed;
     }
@@ -129,19 +153,30 @@ final class UsersScreen extends ListScreen
 
     protected function empty(): string
     {
-        $narrowed = (string) ($this->state['search'] ?? '') !== '' || is_int($this->state['group'] ?? null) || array_filter((array) ($this->state['f'] ?? []), static fn(mixed $value): bool => $value !== self::ANY) !== [];
+        $narrowed = (string) ($this->state['search'] ?? '') !== '' || is_int($this->state['group'] ?? null) || self::tier($this->state) !== null || array_filter((array) ($this->state['f'] ?? []), static fn(mixed $value): bool => $value !== self::ANY) !== [];
 
         return $narrowed
             ? 'کاربری پیدا نشد؛ جستجو را کوتاه‌تر کنید یا فیلترها را بردارید.'
             : 'هنوز کاربری ثبت نشده است. اولین کسی که به ربات ' . Fmt::ltr('/start') . ' بزند یا در وب‌سایت ثبت‌نام کند این‌جا ظاهر می‌شود.';
     }
 
-    /** The group and the order in force, when they are not the list's own, in the line of how many (plain text). */
+    /**
+     * The group, the loyalty tier and the order in force, when they are not the list's own, in the line of how many (plain
+     * text) — a group's and a tier's name as it was picked.
+     */
     protected function narrowedBy(): array
     {
         $said = [];
         if (is_int($this->state['group'] ?? null)) {
             $said[] = 'گروه: ' . (is_string($this->state['group_name'] ?? null) ? $this->state['group_name'] : self::GONE_GROUP);
+        }
+        $tier = self::tier($this->state);
+        if ($tier !== null) {
+            $said[] = 'سطح وفاداری: ' . match (true) {
+                $tier === self::NO_TIER => self::NO_TIER_LABEL,
+                is_string($this->state['loyalty_name'] ?? null) => $this->state['loyalty_name'],
+                default => self::GONE_TIER,
+            };
         }
         [$sort, $dir] = self::order($this->state);
         if ([$sort, $dir] !== ['joined', 'desc']) {
@@ -156,11 +191,12 @@ final class UsersScreen extends ListScreen
         return Button::to(Customer::label($row, self::order($this->state)[0]), CustomerScreen::ID, Nav::SHOW, (int) ($row['id'] ?? 0));
     }
 
-    /** Beside «🔎 جستجو»: the group and the order pickers, saying only what they pick. */
+    /** Beside «🔎 جستجو»: the group, the loyalty tier and the order pickers, saying only what they pick. */
     protected function tools(Admin $admin): array
     {
         return [
             Button::to(Icons::GROUPS . ' گروه', UsersFilterScreen::ID, Nav::SHOW, UsersFilterScreen::GROUP),
+            Button::to(Icons::LOYALTY . ' سطح', UsersFilterScreen::ID, Nav::SHOW, UsersFilterScreen::LOYALTY),
             Button::to('↕️ ترتیب', UsersFilterScreen::ID, Nav::SHOW, UsersFilterScreen::SORT),
         ];
     }

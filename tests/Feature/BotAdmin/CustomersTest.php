@@ -6,6 +6,8 @@ namespace Tests\Feature\BotAdmin;
 
 use App\Modules\Accounts\Services\CustomerSessions;
 use App\Modules\Auth\Services\Reviewers;
+use App\Modules\Bots\CurrentBot;
+use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Ui\Nav;
@@ -58,6 +60,11 @@ final class CustomersTest extends BotTestCase
         $this->send($this->message('ali_r', chat: self::OWNER));
         self::assertContains(Nav::to('usv', 'show', $ali->id), $this->window(), 'found by the handle typed');
         self::assertNotContains(Nav::to('usv', 'show', $sara->id), $this->window());
+        // «✖️ پاک کردن جستجو» is no short label: a row of its own over the three pickers, not a fourth beside them.
+        $rows = array_map(static fn(array $row): array => array_reverse(array_column($row, 'text')), $this->inlineKeyboard($this->buttonsCall()));
+        $at = (int) array_search([Words::CLEAR_SEARCH], $rows, true);
+        self::assertSame([Words::CLEAR_SEARCH], $rows[$at], 'alone on its row');
+        self::assertSame(['👫 گروه', '🏅 سطح', '↕️ ترتیب'], $rows[$at + 1] ?? null, 'the pickers under it, in reading order');
 
         $this->send($this->tap(Nav::to('usv', 'show', $ali->id), chat: self::OWNER));
         $page = $this->screen();
@@ -89,6 +96,94 @@ final class CustomersTest extends BotTestCase
         self::assertSame([Nav::to('usv', 'show', $sara->id), Nav::to('usv', 'show', $ali->id)], array_slice($rows, 0, 2), 'the most money first');
         self::assertStringContainsString('· ترتیب: بیشترین موجودی اول', $this->screen(), 'the order in force, in the line of how many');
         self::assertContains('↕️ ترتیب', $this->buttonLabels($this->buttonsCall()), 'its button says only what it picks');
+    }
+
+    public function testTheLoyaltyTierNarrowsTheListAndATierDeletedWhilePickedIsSaidSo(): void
+    {
+        $this->owner(UserRole::Admin);
+        $ali = $this->customer(['telegram_id' => 1111, 'first_name' => 'Ali']);
+        $sara = $this->customer(['telegram_id' => 2222, 'first_name' => 'Sara']);
+        $server = $this->fakeServer();
+        $this->purchaseOrder($ali, $this->plan([], $server), $server, ['status' => OrderStatus::Fulfilled, 'amount' => '600000']);
+        $silver = $this->loyaltyTier('نقره‌ای', '100000');
+        $gold = $this->loyaltyTier('طلایی', '500000');
+        $vip = $this->customerGroup('VIP', [$sara]);
+
+        $this->send($this->tap(Nav::to('us'), chat: self::OWNER));
+        self::assertContains(Nav::to('usf', 'show', 'l'), $this->window(), 'its loyalty select beside the group\'s');
+        $row = array_values(array_filter($this->inlineKeyboard($this->buttonsCall()), static fn(array $row): bool => in_array('🔎 جستجو', array_column($row, 'text'), true)))[0] ?? [];
+        self::assertSame(['🔎 جستجو', '👫 گروه', '🏅 سطح', '↕️ ترتیب'], array_reverse(array_column($row, 'text')), 'one row beside the search, in reading order, each saying only what it picks');
+
+        $this->send($this->tap(Nav::to('usf', 'show', 'l'), chat: self::OWNER));
+        $labels = $this->buttonLabels($this->buttonsCall());
+        self::assertContains('✅ همه سطح‌ها', $labels);
+        self::assertContains('طلایی · ۱ نفر', $labels, 'as many as the list it opens');
+        self::assertContains('نقره‌ای · ۰ نفر', $labels);
+        self::assertContains(Nav::to('usf', 'l', 'none'), $this->window(), '«بدون سطح» last');
+        // In reading order: each row is drawn reversed.
+        $read = array_merge(...array_map(static fn(array $row): array => array_column(array_reverse($row), 'callback_data'), $this->inlineKeyboard($this->buttonsCall())));
+        $tiers = array_values(array_filter($read, static fn(?string $data): bool => str_starts_with((string) $data, Nav::to('usf', 'l'))));
+        self::assertSame([Nav::to('usf', 'l', 0), Nav::to('usf', 'l', $silver->id), Nav::to('usf', 'l', $gold->id), Nav::to('usf', 'l', 'none')], $tiers, 'lowest threshold first');
+
+        $this->send($this->tap(Nav::to('usf', 'l', $gold->id), chat: self::OWNER));
+        self::assertStringContainsString('۱ کاربر · سطح وفاداری: طلایی', $this->screen(), 'the tier in force, in the line of how many');
+        self::assertContains(Nav::to('usv', 'show', $ali->id), $this->window());
+        self::assertNotContains(Nav::to('usv', 'show', $sara->id), $this->window());
+
+        $this->send($this->tap(Nav::to('usf', 'l', 'none'), chat: self::OWNER));
+        self::assertStringContainsString('۲ کاربر · سطح وفاداری: بدون سطح', $this->screen(), 'Sara and the owner, who spent nothing');
+        self::assertContains(Nav::to('usv', 'show', $sara->id), $this->window());
+        self::assertNotContains(Nav::to('usv', 'show', $ali->id), $this->window());
+        $this->send($this->tap(Nav::to('usf', 'show', 'l'), chat: self::OWNER));
+        self::assertContains('✅ بدون سطح', $this->buttonLabels($this->buttonsCall()));
+
+        // A group's customers open on its list whole: the tier left on it goes.
+        $this->send($this->tap(Nav::to('ugv', 'users', $vip->id), chat: self::OWNER));
+        self::assertStringContainsString('۱ کاربر · گروه: VIP', $this->screen());
+        self::assertStringNotContainsString('سطح وفاداری', $this->screen());
+
+        // A tier deleted while picked: the list still narrowed to it (nobody), its picker saying so.
+        $this->send($this->tap(Nav::to('usf', 'g', 0), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('usf', 'l', $gold->id), chat: self::OWNER));
+        $gold->delete();
+        $this->send($this->tap(Nav::to('us'), chat: self::OWNER));
+        self::assertStringContainsString('۰ کاربر · سطح وفاداری: طلایی', $this->screen(), 'its name as it was picked');
+        $this->send($this->tap(Nav::to('usf', 'show', 'l'), chat: self::OWNER));
+        self::assertContains('✅ سطح حذف‌شده', $this->buttonLabels($this->buttonsCall()));
+        self::assertContains(Nav::to('usf', 'l', $gold->id), $this->window());
+        $this->send($this->tap(Nav::to('usf', 'l', $gold->id), chat: self::OWNER));
+        self::assertStringContainsString('۰ کاربر · سطح وفاداری: سطح حذف‌شده', $this->screen(), 'picked again: gone');
+
+        $this->send($this->tap(Nav::to('usf', 'l', 0), chat: self::OWNER));
+        self::assertStringNotContainsString('سطح وفاداری', $this->screen(), '«همه سطح‌ها»: no tier');
+        self::assertContains(Nav::to('usv', 'show', $ali->id), $this->window());
+    }
+
+    public function testNoTierNamesAgentsOnlyInTheMainShop(): void
+    {
+        $this->owner(UserRole::Admin);
+        $this->loyaltyTier('طلایی', '500000');
+        $shop = $this->agentBot();
+        CurrentBot::run($shop, fn() => $this->loyaltyTier('نقره‌ای', '100000'));
+
+        $this->send($this->tap(Nav::to('usf', 'show', 'l'), chat: self::OWNER));
+        self::assertStringContainsString('یا نماینده یا عضو گروه «همکار» هستند', $this->screen(), 'the main shop: its agents among them');
+
+        $this->send($this->tap(Nav::to('shop', 'pick', $shop->id), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('usf', 'show', 'l'), chat: self::OWNER));
+        self::assertStringContainsString('نقره‌ای · ۰ نفر', implode("\n", $this->buttonLabels($this->buttonsCall())), 'the agent\'s shop\'s own tiers');
+        self::assertStringContainsString('یا عضو گروه «همکار» هستند', $this->screen());
+        self::assertStringNotContainsString('نماینده', $this->screen(), 'an agent\'s shop has no agents');
+    }
+
+    public function testAShopWithoutTiersOffersOnlyEveryTier(): void
+    {
+        $this->owner(UserRole::Admin);
+
+        $this->send($this->tap(Nav::to('usf', 'show', 'l'), chat: self::OWNER));
+        self::assertStringContainsString('هنوز سطحی تعریف نشده است.', $this->screen());
+        self::assertStringContainsString('سطوح وفاداری» ساخته می‌شوند', $this->screen(), 'where tiers are made');
+        self::assertSame([Nav::to('usf', 'l', 0)], array_values(array_filter($this->window(), static fn(string $data): bool => str_starts_with($data, Nav::to('usf', 'l')))), 'no «بدون سطح»: everyone is on none');
     }
 
     public function testEachRowSaysTheFactTheListIsOrderedBy(): void

@@ -826,6 +826,7 @@ The shop's customers. Newest first, or sorted by `sort` and `dir`.
 | `status` | query | [UserStatus](API-Schemas.md#userstatus) | no | Only the banned customers (`banned`), or only the others (`active`). Empty for all |
 | `role` | query | [UserRole](API-Schemas.md#userrole) | no | Only the bot's admins (`admin`), or only everyone else (`customer`) |
 | `group` | query | integer | no | A customer group's id: only its members |
+| `loyalty` | query | string | no | A loyalty tier's id: only the customers on it now (`UserRow.loyalty`); `none` for the customers on no tier (everyone, in a shop without tiers). A tier the shop no longer has finds nobody; any other value is ignored |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 | `sort` | query | [UserSort](API-Schemas.md#usersort) | no | What to sort by. Anything else sorts by sign-up time |
 | `dir` | query | [SortDirection](API-Schemas.md#sortdirection) | no | The sort direction. Default `desc` (newest or largest first) |
@@ -1022,7 +1023,7 @@ An order support makes for a customer by hand: a plan (`plan_id`), or — withou
 
 ### PUT /api/{panel}/users/{id}/groups
 
-Set a customer's groups. Replaces their groups with the ones listed. On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403): a «همکار» group (`agent_pricing`) would set their prices. There, a «همکار» group the customer is not in yet asks the `catalog` grant and a recent sign-in, as a granted operation does (403 `فروشگاه گذاشتن مشتری در گروه «همکار» را به مدیران وب‌سایت نسپرده است.`, or the recent sign-in's refusal); the plain groups, and a «همکار» group they are in already, ask neither. An admin putting their own account in a «همکار» group it is not in — from the bot's management, where no rule above stops it — is a 403 (`قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`). A 422 on `group_ids` when one is not a group of the shop.
+Set a customer's groups. Replaces their groups with the ones listed. A group they join that brings referrals in (`with_referrals`) takes in the referrals they already have too, and theirs, down the chain — never one of the shop's admins or agents, nor the account of the admin asking, the chain stopping at them; a group they leave keeps their referrals. On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403): a «همکار» group (`agent_pricing`) would set their prices. There, a «همکار» group the customer is not in yet asks the `catalog` grant and a recent sign-in, as a granted operation does (403 `فروشگاه گذاشتن مشتری در گروه «همکار» را به مدیران وب‌سایت نسپرده است.`, or the recent sign-in's refusal); the plain groups, and a «همکار» group they are in already, ask neither. An admin putting their own account in a «همکار» group it is not in — from the bot's management, where no rule above stops it — is a 403 (`قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`). A 422 on `group_ids` when one is not a group of the shop.
 
 - **On the website:** the website's admins can also use it, as [`PUT /users/{id}/groups`](Store-Admin-API-Reference.md#put-usersidgroups).
 
@@ -1215,6 +1216,7 @@ A customer group to add or update.
 |---|---|---|---|
 | `name` | string | yes | Unique within the shop. |
 | `agent_pricing` | boolean | no | Its members pay the plans' agent prices. Left out: off for a new group, unchanged for an existing one. |
+| `with_referrals` | boolean | no | A member's referrals join it too (`CustomerGroupRow.with_referrals`). Left out: off for a new group, unchanged for an existing one. |
 
 **Answers**
 
@@ -1246,7 +1248,7 @@ The rows of an admin-ordered list in their new order, by id: 1 to 1000. A 422 on
 
 ### PUT /api/{panel}/customer-groups/{id}
 
-Update a customer group. A switch left out keeps its value. On the website's admin API, «همکار» (`agent_pricing`) is not switched on for a group one of the shop's admins is in (403): it would set an admin's prices. A panel can — but never for a group the admin asking is in themselves, from the bot's management with the owner's or the agent's seat (403 `قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`).
+Update a customer group. A switch left out keeps its value. Switching `with_referrals` on takes in its members' referrals at once, down the chain (never one of the shop's admins or agents, nor the account of the admin asking, the chain stopping at them). On the website's admin API, «همکار» (`agent_pricing`) is not switched on for a group one of the shop's admins is in (403): it would set an admin's prices. A panel can — but never for a group the admin asking is in themselves, from the bot's management with the owner's or the agent's seat (403 `قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`).
 
 - **On the website:** the website's admins can also use it, as [`PUT /customer-groups/{id}`](Store-Admin-API-Reference.md#put-customer-groupsid), when the website grants `catalog` ([grants](Store-Admin-API-Reference.md#grants)) and the sign-in is at most 15 minutes old.
 
@@ -1264,17 +1266,18 @@ A customer group to add or update.
 |---|---|---|---|
 | `name` | string | yes | Unique within the shop. |
 | `agent_pricing` | boolean | no | Its members pay the plans' agent prices. Left out: off for a new group, unchanged for an existing one. |
+| `with_referrals` | boolean | no | A member's referrals join it too (`CustomerGroupRow.with_referrals`). Left out: off for a new group, unchanged for an existing one. |
 
 **Answers**
 
 | Status | What it is | Body |
 |---|---|---|
-| `200` | Saved | [CustomerGroupResponse](API-Schemas.md#customergroupresponse) |
+| `200` | Saved | [CustomerGroupSavedResponse](API-Schemas.md#customergroupsavedresponse) |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
 ### DELETE /api/{panel}/customer-groups/{id}
 
-Delete a customer group. Its members just leave it.
+Delete a customer group. Its members just leave it. A 422 while a card-to-card card is shown to it alone (it would be shown to everyone): the message names the cards (the first three, the rest counted); give them another group, or none, first.
 
 - **On the website:** the website's admins can also use it, as [`DELETE /customer-groups/{id}`](Store-Admin-API-Reference.md#delete-customer-groupsid), when the website grants `catalog` ([grants](Store-Admin-API-Reference.md#grants)) and the sign-in is at most 15 minutes old.
 
@@ -9557,6 +9560,7 @@ A card in a card-to-card method's form: a card of the method kept by its `id`, a
 | `bank` | string or null | no | Its bank, or any word for it; at most 60 characters, blank or null for none. |
 | `enabled` | boolean | no | Left out: on. |
 | `daily_cap` | [AmountInput](API-Schemas.md#amountinput) or null | no | Whole Toman a day on the shop's clock; blank or null for no cap. |
+| `group_ids` | list of integer | no | The customer groups it is shown to (`CustomerGroupRow.id`); empty for everyone. Left out: a kept card keeps its groups, a new one is for everyone. A 422 on `cards` when one is not a group of the shop, or when it is anything but a list (null too). |
 
 ### PaymentCardRow
 
@@ -9571,6 +9575,7 @@ A card of a card-to-card method.
 | `summary` | string | yes | Which card, in one line as lists and reports name it: its first and last four digits, its holder and its bank, apart with « · », such as "6037 •••• •••• 1119 · امیر رضایی · ملت". |
 | `enabled` | boolean | yes | Off: no new payment is shown it; a payment shown it before still is. |
 | `daily_cap` | string or null | yes | The most it takes in a day on the shop's clock, in Toman; null for no cap. |
+| `groups` | list of [NamedRef](API-Schemas.md#namedref) | yes | The customer groups it is shown to, in the groups' order; empty for everyone. A member of one of them is shown one of their groups' cards that is switched on and has room for the sum today — one of the cards for everyone only when none has; nobody outside them is shown it. |
 | `today` | string | yes | What came to it today on the shop's clock: its payments made today that are paid, refunded or still open. |
 | `payments` | integer | yes | The payments shown it. A card with payments keeps its number and is never deleted (switch it off). |
 

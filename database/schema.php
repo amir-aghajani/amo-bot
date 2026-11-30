@@ -120,7 +120,9 @@ return [
          * `wallet_transfers` — «انتقال موجودی»: money a customer sent another of the shop from their wallet, with the two
          * ledger lines it wrote (`debit_id`, `credit_id`) and the website request's Idempotency-Key (`request_key`).
          *
-         * `customer_groups` — the admin's groups of customers («گروه»), members in `customer_group_user`.
+         * `customer_groups` — the admin's groups of customers («گروه»), members in `customer_group_user`. `with_referrals`:
+         * a member's referrals join it too — whoever joins through a member's link, and the ones a customer put in it (or
+         * a member, as the switch goes on) already has, down the chain.
          */
         'users' => static function (Blueprint $table): void {
             $table->bigIncrements('id');
@@ -235,6 +237,8 @@ return [
             $table->string('name', 32);
             // Its customers pay plans' agent prices («همکار»), as the agents do.
             $table->boolean('agent_pricing')->default(false);
+            // A member's referrals join it too (Users\Services\CustomerGroups).
+            $table->boolean('with_referrals')->default(false);
             $table->integer('sort')->default(0);
             $table->timestamps();
 
@@ -793,6 +797,8 @@ return [
          *
          * `payment_cards` — the cards a card-to-card method shows, one picked at random per payment among the enabled ones
          * whose `daily_cap` (Toman a day on the shop's clock; null: none) leaves room; `bank` is the owner's word for it.
+         * `payment_card_groups` — the customer groups a card is shown to (none: everyone): a member of one is shown one
+         * of their groups' cards, the cards for everyone only when none of those has room; nobody else sees it.
          *
          * `payment_method_users` — a customer on a method's allow list (`rule` allow: offered it even while it is switched
          * off, whatever their account's age) or block list (block: never offered it, its open payments taking no receipt),
@@ -851,6 +857,14 @@ return [
 
             // A method's cards in their order (its form, the pick).
             $table->index(['payment_method_id', 'sort']);
+        },
+
+        'payment_card_groups' => static function (Blueprint $table): void {
+            $table->foreignId('payment_card_id')->constrained('payment_cards')->cascadeOnDelete();
+            $table->foreignId('customer_group_id')->constrained('customer_groups')->cascadeOnDelete();
+
+            $table->primary(['payment_card_id', 'customer_group_id']);
+            $table->index('customer_group_id');
         },
 
         'payment_method_users' => static function (Blueprint $table): void {
@@ -1055,6 +1069,11 @@ return [
             $table->index(['bot_id', 'created_at', 'status', 'amount']);
             // A code's uses — in all, and a customer's —, counted from the index (Discounts\Services\DiscountCodes).
             $table->index(['discount_code_id', 'user_id', 'status']);
+            // What each customer of the shop spent (Order::spending() at Order::keptAmount()) summed from the index alone,
+            // customer by customer: the loyalty tiers' counts and the users screen's tier filter. Without it MySQL walks
+            // the user_id index above and reads every order's row — seconds on a large shop with little memory. Named
+            // short: Laravel's name passes MySQL's 64 after a long prefix.
+            $table->index(['bot_id', 'user_id', 'status', 'type', 'amount', 'refunded_amount'], 'orders_spending_index');
         },
 
         /*

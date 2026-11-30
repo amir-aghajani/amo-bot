@@ -21,12 +21,13 @@ use App\Support\Persian;
 
 /**
  * «👫 گروه‌های کاربران» (the users page's «گروه‌ها» section): the admin's customer groups in their order, how many over
- * them, each a button with its members counted and «همکار» marked (agent prices), opening the group's own screen
- * (GroupScreen); and «➕ افزودن گروه» — its name typed, «همکار» switched on the form, then one POST.
+ * them, each a button with its members counted, «🤝 همکار» marked (agent prices) and «🔗 با زیرمجموعه‌ها» (its members'
+ * referrals join it) — their emoji alone beside a long name (label()) —, opening the group's own screen (GroupScreen);
+ * and «➕ افزودن گروه» — its name typed, «همکار» and «زیرمجموعه‌ها هم عضو شوند» switched on the form, then one POST.
  *
  * The panel lists every group at once (no pages): this screen pages them itself. Actions: `page` (n), `add` (the name
- * asked; `new` for a new group, else the draft's again), `ap` (1|0: the draft's «همکار» on or off), `make` (added).
- * Answers: `name`.
+ * asked; `new` for a new group, else the draft's again), `ap` (1|0: the draft's «همکار» on or off), `rf` (1|0: its
+ * «زیرمجموعه‌ها هم عضو شوند»), `make` (added). Answers: `name`.
  */
 final class GroupsScreen extends BaseScreen
 {
@@ -36,6 +37,15 @@ final class GroupsScreen extends BaseScreen
 
     /** What a «همکار» group's members pay, in the panel's words. */
     public const PARTNER = 'مشتری‌های این گروه مثل نماینده‌ها قیمت نماینده پلن‌ها را می‌پردازند.';
+
+    /** The group switch that takes its members' referrals in (`with_referrals`), as the panel's form names it. */
+    public const REFERRALS = 'زیرمجموعه‌ها هم عضو شوند';
+
+    /** Who joins a group that takes its members' referrals in (CustomerGroups), in the panel's words, shorter. */
+    public const REFERRALS_HINT = 'کسی که با لینک یا کد دعوت یکی از اعضا ثبت‌نام کند عضو می‌شود، و مشتری‌ای که در گروه می‌گذارید زیرمجموعه‌هایش را، تا آخر زنجیره، با خودش می‌آورد؛ بیرون آوردن کسی زیرمجموعه‌هایش را بیرون نمی‌آورد. مدیران ربات و نماینده‌ها این‌طور عضو نمی‌شوند و کسی هم از راه آن‌ها نمی‌آید.';
+
+    /** A new group's draft, none: its name unasked, both switches off. */
+    private const NO_DRAFT = ['name' => null, 'partner' => false, 'referrals' => false];
 
     /** What a group's name is for, as the panel's form says. */
     public const NAME_HINT = 'فقط برای شما؛ مشتری آن را نمی‌بیند. پیام همگانی را می‌شود فقط برای یک گروه فرستاد.';
@@ -79,7 +89,7 @@ final class GroupsScreen extends BaseScreen
         $view->row(Button::to(Words::add('گروه'), self::ID, 'add', 'new')->success());
 
         return $view->pager($page, $pages, self::ID, 'page')
-            ->help('مشتری‌ها را برای خودتان دسته کنید — ' . Fmt::ltr('VIP') . '، همکاران، یک کمپین —؛ پیام همگانی را می‌شود فقط برای یک گروه فرستاد. مشتری را از صفحه خودش، «' . Icons::GROUPS . ' گروه‌ها»، در گروه بگذارید.' . "\n" . 'گروه «همکار»: ' . self::PARTNER)
+            ->help('مشتری‌ها را برای خودتان دسته کنید — ' . Fmt::ltr('VIP') . '، همکاران، یک کمپین —؛ پیام همگانی را می‌شود فقط برای یک گروه فرستاد. مشتری را از صفحه خودش، «' . Icons::GROUPS . ' گروه‌ها»، در گروه بگذارید.' . "\n" . Icons::AGENTS . ' گروه «همکار»: ' . self::PARTNER . "\n" . Icons::REFERRALS . ' «' . self::REFERRALS . '»: ' . self::REFERRALS_HINT)
             ->back(CatalogFmt::HUB)
             ->refresh(self::ID);
     }
@@ -92,15 +102,16 @@ final class GroupsScreen extends BaseScreen
                 break;
             case 'add':
                 if (($args[0] ?? '') === 'new') {
-                    $admin->remember(self::ID, ['name' => null, 'partner' => false]);
+                    $admin->remember(self::ID, self::NO_DRAFT);
                 }
                 $name = $admin->state(self::ID)['name'] ?? null;
 
                 return $admin->ask(self::nameQuestion(self::ID, 'name', [], is_string($name) ? $name : null));
             case 'ap':
+            case 'rf':
                 $draft = $admin->state(self::ID);
                 if (is_string($draft['name'] ?? null)) {
-                    $admin->remember(self::ID, ['partner' => ($args[0] ?? '') === '1']);
+                    $admin->remember(self::ID, [$action === 'ap' ? 'partner' : 'referrals' => ($args[0] ?? '') === '1']);
 
                     return $this->draft($admin);
                 }
@@ -110,8 +121,8 @@ final class GroupsScreen extends BaseScreen
                 if (!is_string($draft['name'] ?? null)) {
                     break;
                 }
-                $group = $admin->api->post('/customer-groups', ['name' => $draft['name'], 'agent_pricing' => Json::on($draft, 'partner')])['group'] ?? [];
-                $admin->remember(self::ID, ['name' => null, 'partner' => false]);
+                $group = $admin->api->post('/customer-groups', ['name' => $draft['name'], 'agent_pricing' => Json::on($draft, 'partner'), 'with_referrals' => Json::on($draft, 'referrals')])['group'] ?? [];
+                $admin->remember(self::ID, self::NO_DRAFT);
                 $admin->notice('✅ گروه اضافه شد');
 
                 return $admin->open(GroupScreen::ID, Nav::SHOW, [is_array($group) ? Customer::int($group, 'id') : 0]);
@@ -125,35 +136,52 @@ final class GroupsScreen extends BaseScreen
         if ($action !== 'name') {
             return $this->show($admin, []);
         }
-        $admin->remember(self::ID, ['name' => $answer->text(), 'partner' => ($admin->state(self::ID)['partner'] ?? false) === true]);
+        $draft = $admin->state(self::ID);
+        $admin->remember(self::ID, ['name' => $answer->text(), 'partner' => Json::on($draft, 'partner'), 'referrals' => Json::on($draft, 'referrals')]);
 
         return $this->draft($admin);
     }
 
     /**
-     * A group as its button: its name, its members, «همکار» marked.
+     * A group as a button — after `$mark` (a switch's tick) its name, its members, «همکار» marked and a group its members'
+     * referrals join — within a button's most (Button::LABEL_MOST): the marks in words while they fit beside the whole
+     * name, else their emoji alone (the help says which is which), the name cut to what is left; the members always whole.
      *
      * @param array<string, mixed> $group
      */
-    private static function label(array $group): string
+    public static function label(array $group, string $mark = ''): string
     {
-        return (Customer::text($group, 'name') ?? '') . ' · ' . Fmt::plain(Fmt::number(Customer::members($group))) . ' نفر' . (Json::on($group, 'agent_pricing') ? ' · ' . Icons::AGENTS . ' همکار' : '');
+        $name = Customer::text($group, 'name') ?? '';
+        $marks = array_filter([
+            Json::on($group, 'agent_pricing') ? [Icons::AGENTS, 'همکار'] : null,
+            Json::on($group, 'with_referrals') ? [Icons::REFERRALS, 'با زیرمجموعه‌ها'] : null,
+        ]);
+        $members = ' · ' . Fmt::plain(Fmt::number(Customer::members($group))) . ' نفر';
+        $tail = $members . implode('', array_map(static fn(array $flag): string => ' · ' . $flag[0] . ' ' . $flag[1], $marks));
+        if (mb_strlen($mark . $name . $tail) > Button::LABEL_MOST) {
+            $tail = $members . implode('', array_map(static fn(array $flag): string => ' · ' . $flag[0], $marks));
+        }
+
+        return $mark . Fmt::cut($name, Button::LABEL_MOST - mb_strlen($mark . $tail)) . $tail;
     }
 
-    /** The new group said once more: its name and «همکار» as a card, the switch to flip, «✔️ ساختن». */
+    /** The new group said once more: its name and its two switches as a card, the switches to flip, «✔️ ساختن». */
     private function draft(Admin $admin): View
     {
         $draft = $admin->state(self::ID);
         $partner = Json::on($draft, 'partner');
+        $referrals = Json::on($draft, 'referrals');
 
         return View::make(Words::add('گروه'), ...self::under(Fmt::bare(self::TITLE)))
             ->transient()
             ->card([
                 'نام گروه' => Fmt::e(is_string($draft['name'] ?? null) ? $draft['name'] : ''),
                 'همکار' => Fmt::onOff($partner),
+                self::REFERRALS => Fmt::onOff($referrals),
             ])
             ->note('همکار: ' . self::PARTNER)
-            ->row(Button::to(Words::turn(!$partner, 'همکار'), self::ID, 'ap', $partner ? 0 : 1))
+            ->note(self::REFERRALS . ': ' . self::REFERRALS_HINT)
+            ->tiles(Button::to(Words::turn(!$partner, 'همکار'), self::ID, 'ap', $partner ? 0 : 1), Button::to(Words::turn(!$referrals, self::REFERRALS), self::ID, 'rf', $referrals ? 0 : 1))
             ->row(Button::to(Words::CREATE, self::ID, 'make')->success())
             ->row(Button::to(Words::edit('نام'), self::ID, 'add'), Button::to(Words::CANCEL, self::ID));
     }

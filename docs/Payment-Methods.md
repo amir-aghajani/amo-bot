@@ -57,8 +57,8 @@ rules:
   they joined it; one whose join date is unknown counts as old enough, and no age is shown for them. Saved with
   «ذخیره تغییرات», as the rest of the form.
 - **«لیست سفید»** — customers who see the method even while it is switched off, or while their account is younger than
-  its rule: card to card switched off for everyone but a few trusted customers, say. Its bounds and its cards' daily
-  room still hold for them.
+  its rule: card to card switched off for everyone but a few trusted customers, say. Its bounds, its cards' daily room
+  and their [groups](#cards-for-some-customer-groups) still hold for them.
 - **«لیست سیاه»** — customers who never see it: after a fake receipt, say.
 
 Each list adds a customer with «افزودن مشتری» — the customer picker, which finds banned customers too and marks those
@@ -138,11 +138,13 @@ Each card of the method has:
 | «نام صاحب کارت» | As the bank shows it — the customer checks it before transferring |
 | «بانک» | Optional: the card's bank («ملت»), shown to the customer under the card's number — in the bot and on the website —, in the panels and in the report group |
 | «سقف روزانه (تومان)» | Optional: the most it takes in a day, on the shop's clock (its time zone); blank, no cap |
+| «نمایش به» | The customer groups it is shown to; none ticked, everyone — [below](#cards-for-some-customer-groups). There once the shop has a group |
 | switch | Off: no new payment is shown it |
 | ▲▼ | The cards' order in the form (the pick does not follow it) |
 
 Each new payment is shown **one of the cards at random**, among those switched on whose daily cap leaves room for its
-amount (a top-up's with the few Toman it may add — [below](#a-random-sum-on-card-to-card-top-ups)). What came to a card
+amount (a top-up's with the few Toman it may add — [below](#a-random-sum-on-card-to-card-top-ups)) and that its
+customer may be shown ([cards for some customer groups](#cards-for-some-customer-groups)). What came to a card
 today is its payments made since the shop's midnight that are paid, refunded or still waiting (pending, or with a
 receipt in review); a rejected or cancelled one does not count.
 
@@ -158,12 +160,12 @@ The list says when no card is left to show: «کارتی ندارد», «همه 
 today — each with «به مشتری پیشنهاد نمی‌شود».
 
 While card payments go to support's private chat ([Bot settings](Bot-Settings.md#card-to-card-payments)), no card is
-picked at all: the method is offered whatever its cards' switches and caps, no cap fills, and the list says «پرداخت کارت
+picked at all: the method is offered whatever its cards' switches, caps and groups, no cap fills, and the list says «پرداخت کارت
 به کارت به پیوی پشتیبانی می‌رود؛ کارت‌ها به مشتری نشان داده نمی‌شوند …» in place of the caps. Those payments name «کارت در
 پیوی پشتیبانی داده شد» where a card would be.
 
 A payment is shown **the same card every time**: tapping the method again, sending the receipt later, the website asking
-again with its key — even after the card was switched off or filled its cap. The payments screen, the receipt's review
+again with its key — even after the card was switched off, filled its cap or was given to other groups. The payments screen, the receipt's review
 and the report group's line («🏦 کارت: 6037 •••• •••• 1119 · holder · bank») name the card each payment was shown, so you
 know where to look for the money.
 
@@ -178,6 +180,40 @@ While the order would be dropped unpaid within a day («مهلت سفارش پر
 «مهلت پرداخت سفارش») —, and so do the mini app's pay screen and support's reminder («یادآوری به مشتری», which counts
 the order's idle time afresh from then); a later deadline is not shown. A card payment in support's private chat shows
 none: nothing drops it.
+
+### Cards for some customer groups
+
+A card's «نمایش به» limits it to some of the shop's customer groups ([Customers](Customers.md#groups)): a card for your
+VIP group, another for your colleagues, the rest for everyone. Tick one group or more; with none ticked, everyone sees
+it. The line under the boxes says who does («فقط مشتری‌های گروه «VIP» این کارت را می‌بینند.»). The boxes are there once
+the shop has a group; until then the form says where groups are made («گروه‌ها»).
+
+- **A customer in one of a card's groups** is shown one of their groups' cards — switched on, with room for the amount
+  today, at random among those as above. Only when none of those has room — all full, or all switched off — are they
+  shown one of the cards for everyone.
+- **Nobody outside a card's groups ever sees it**: not when the cards for everyone are full, nor when it is the only card
+  with room. Where no customer is known — a visitor of the website, say —, only the cards for everyone count.
+- **When every card switched on is limited to groups**, a customer in none of them is not offered card to card: the
+  method leaves their checkout, as when no card has room. The form warns of it («همه کارت‌های روشن فقط برای گروه‌اند؛ به
+  مشتری‌ای که در هیچ‌کدام از این گروه‌ها نیست کارت به کارت پیشنهاد نمی‌شود.»), and so does the list under the cards
+  («همه کارت‌های روشن فقط برای گروه‌اند؛ به مشتری بیرون از آن گروه‌ها پیشنهاد نمی‌شود.»). Keep one card for everyone
+  to keep the method open to all.
+- A customer on the method's allow list ([above](#who-may-use-a-method)) is held to the cards' groups too, as to their
+  daily room.
+- **A payment keeps the card it was shown** ([above](#its-cards-and-their-rotation)): a card's groups changed later, or
+  the customer's, move no open payment.
+- **A group a card is shown to alone is not deleted**: with no group left, the card would be shown to everyone. The
+  delete is refused, naming the cards — three at most, the rest counted — («یک کارت فقط به این گروه نشان داده می‌شود و
+  اگر گروه حذف شود به همه نشان داده می‌شود؛ اول گروه دیگری به آن بدهید یا آن را برای همه بگذارید: …»). Give the card
+  another group, or none (for everyone), first; then delete the group. A card switched off counts too, since switched on
+  again it would be everyone's; a card shown to that group and others keeps the others.
+- While card payments go to support's private chat, no card is picked, so the groups change nothing: the method is
+  offered to everyone ([above](#its-cards-and-their-rotation)).
+- **Restoring a backup made before 0.11.2** keeps the cards' groups as they are now, and switches off a card it would
+  leave in none of its groups, so it is never shown to everyone ([Backups](Backups.md#restoring)).
+- The bot's «⚙️ مدیریت» sets a card's groups too, from the card's «👫 گروه‌ها». While the shop has groups, a card added
+  there is made switched off and its groups open at once, to be switched on once they are picked — or for everyone
+  ([Managing the shop from the bot](Bot-Management.md#the-shop)); the panel's form adds cards as before.
 
 ## Approving receipts by themselves
 
@@ -963,7 +999,8 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
 ## The list
 
 - **▲▼** — the order of the checkout's buttons.
-- **«جزئیات»** — for a card method, its cards: each masked with its holder and bank, «(خاموش)» when switched off, and
+- **«جزئیات»** — for a card method, its cards: each masked with its holder and bank, the groups it is shown to alone (a
+  badge each — [cards for some customer groups](#cards-for-some-customer-groups)), «(خاموش)» when switched off, and
   what it took today against its cap («امروز ۲۵۰٬۰۰۰ تومان از ۳۰۰٬۰۰۰ تومان»; «پر شده» once full); under them, the
   review window when there is one, and the amounts it is offered for. For an online method: «پرداخت در صفحه CubePay،
   بدون رسید و با تایید خود درگاه» (with its own gateway's name), and its summary — the fee passed on, the test mode,

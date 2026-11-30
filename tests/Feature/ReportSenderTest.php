@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Core\Database\Lease;
+use App\Core\Http\AfterResponse;
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Settings\Services\ScheduleSettings;
@@ -533,6 +535,33 @@ final class ReportSenderTest extends DatabaseTestCase
         $this->service(ReportGroupState::class)->pause(600);
         $this->service(SendReportsTask::class)->run();
         self::assertNotNull(ReportMessage::query()->sole()->failed_at, 'four hours in the queue, past the owner\'s three: given up on');
+    }
+
+    public function testAfterTheAnswerOnlyTheShopsTheSchedulerServesSendAndAnEndedAgencysReportsWait(): void
+    {
+        $bot = $this->agentBot();
+        CurrentBot::run($bot, fn() => $this->reportGroup(-1009999));
+        $after = $this->service(AfterResponse::class);
+        // Whatever the shop's making left for after an answer is not this test's.
+        $after->run(static fn(): bool => false);
+        $this->reports()->takeQueued();
+
+        CurrentBot::run($bot, fn() => $this->reports()->newCustomer($this->customer(['telegram_id' => 3003]), null));
+        $after->run(static fn(): bool => true);
+        self::assertSame([FakeTelegram::AGENT_TOKEN], array_map($this->telegram()->tokenOf(...), array_keys($this->telegram()->calls())), "a serving agent's shop: at once, by its own bot");
+        self::assertSame(0, CurrentBot::run($bot, static fn(): int => ReportMessage::waiting()->count()));
+
+        // The agency ends: the scheduler no longer works through the shop (Bots::shops()), nor does the answer.
+        $agent = $bot->agent ?? self::fail('The shop has no agent.');
+        $agent->forceFill(['agency_level_id' => null])->save();
+        CurrentBot::run($bot, fn() => $this->reports()->newCustomer($this->customer(['telegram_id' => 3004]), null));
+        $this->reports()->newCustomer($this->customer(['telegram_id' => 3005]), null);
+        $after->run(static fn(): bool => true);
+
+        $tokens = array_map($this->telegram()->tokenOf(...), array_keys($this->telegram()->calls()));
+        self::assertSame([FakeTelegram::AGENT_TOKEN, FakeTelegram::TOKEN], $tokens, "the main shop's report alone goes out");
+        self::assertSame(0, ReportMessage::waiting()->count());
+        self::assertSame(1, CurrentBot::run($bot, static fn(): int => ReportMessage::waiting()->count()), "the agent's waits, as the scheduler leaves it");
     }
 
     private function reports(): ShopReports

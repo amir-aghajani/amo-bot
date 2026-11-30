@@ -424,6 +424,8 @@ export interface UserRow {
   }
   /** The customer groups they are in, in the groups' order. */
   groups: NamedRef[]
+  /** Their loyalty tier («سطح وفاداری») now: the highest whose threshold what they spent reached. Null for none — no tier reached, a shop without tiers, or one who goes without the customers' perks (an agent, or in a «همکار» group, while «همکارها فقط با قیمت همکاری بخرند» is on). */
+  loyalty: NamedRef | null
   created_at: string | null
   last_seen_at: string | null
 }
@@ -546,6 +548,8 @@ export interface CustomerGroupRow {
   name: string
   /** Its members pay the plans' agent prices («قیمت نماینده»), as agents do (a «همکار» group). */
   agent_pricing: boolean
+  /** A member's referrals join it too («زیرمجموعه‌ها هم عضو شوند»): whoever signs up through a member's referral link joins it then; a customer put in it — and every member, as the switch goes on — brings in the referrals they already have, and theirs, down the chain. Never one of the shop's admins or agents, and the chain stops at them; taking a customer out takes none of their referrals out. */
+  with_referrals: boolean
   sort: number
   counts: {
     users: number
@@ -561,12 +565,20 @@ export interface CustomerGroupResponse {
   group: CustomerGroupRow
 }
 
+export interface CustomerGroupSavedResponse {
+  group: CustomerGroupRow
+  /** How many customers this save brought into the group: switching `with_referrals` on takes in its members' referrals, down the chain; 0 for any other save. */
+  brought: number
+}
+
 /** A customer group to add or update. */
 export interface CustomerGroupRequest {
   /** Unique within the shop. */
   name: string
   /** Its members pay the plans' agent prices. Left out: off for a new group, unchanged for an existing one. */
   agent_pricing?: boolean
+  /** A member's referrals join it too (`CustomerGroupRow.with_referrals`). Left out: off for a new group, unchanged for an existing one. */
+  with_referrals?: boolean
 }
 
 export type WalletTransactionType = 'credit' | 'debit'
@@ -3695,6 +3707,8 @@ export interface PaymentCardRow {
   enabled: boolean
   /** The most it takes in a day on the shop's clock, in Toman; null for no cap. */
   daily_cap: string | null
+  /** The customer groups it is shown to, in the groups' order; empty for everyone. A member of one of them is shown one of their groups' cards that is switched on and has room for the sum today — one of the cards for everyone only when none has; nobody outside them is shown it. */
+  groups: NamedRef[]
   /** What came to it today on the shop's clock: its payments made today that are paid, refunded or still open. */
   today: string
   /** The payments shown it. A card with payments keeps its number and is never deleted (switch it off). */
@@ -3715,6 +3729,8 @@ export interface PaymentCardInput {
   enabled?: boolean
   /** Whole Toman a day on the shop's clock; blank or null for no cap. */
   daily_cap?: AmountInput | null
+  /** The customer groups it is shown to (`CustomerGroupRow.id`); empty for everyone. Left out: a kept card keeps its groups, a new one is for everyone. A 422 on `cards` when one is not a group of the shop, or when it is anything but a list (null too). */
+  group_ids?: number[]
 }
 
 export interface PaymentMethodsResponse {
@@ -4311,7 +4327,7 @@ export interface UserPaymentMethod {
   created_by: string | null
   /** When the rule was set or last changed; null without one. */
   ruled_at: string | null
-  /** Why it is or is not offered to them now — its amounts and a card method's room for the day aside: `on` offered (switched on, their account old enough); `off` not offered: switched off — or, whatever its switch and allow list, not usable by them at all: its driver is no longer installed (`kind` null), or its gateway takes only a payer with a Telegram account and they have none; `young` not offered, their account younger than `min_account_days`; `blocked` never offered, on its block list; `allowed` offered, on its allow list, whatever its switch and their account's age. A free order (nothing to pay) is taken whatever their block list or age: the wallet settles it. */
+  /** Why it is or is not offered to them now — its amounts and a card method's cards aside (their room for the day, and the customer groups a card is shown to): `on` offered (switched on, their account old enough); `off` not offered: switched off — or, whatever its switch and allow list, not usable by them at all: its driver is no longer installed (`kind` null), or its gateway takes only a payer with a Telegram account and they have none; `young` not offered, their account younger than `min_account_days`; `blocked` never offered, on its block list; `allowed` offered, on its allow list, whatever its switch and their account's age. A free order (nothing to pay) is taken whatever their block list or age: the wallet settles it. */
   state: 'on' | 'off' | 'young' | 'blocked' | 'allowed'
 }
 
@@ -9451,7 +9467,7 @@ export type PanelWrite =
   | { method: 'POST'; path: `/users/${number}/wallet`; body: WalletAdjustmentRequest; answer: WalletAdjustmentResponse }
   /** Make an order for a customer by hand («افزودن سفارش»), paid and delivered at once. */
   | { method: 'POST'; path: `/users/${number}/orders`; body: ManualOrderRequest; answer: ManualOrderResponse }
-  /** Set a customer's groups. Replaces their groups with the ones listed. On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403): a «همکار» group (`agent_pricing`) would set their prices. There, a «همکار» group the customer is not in yet asks the `catalog` grant and a recent sign-in, as a granted operation does (403 `فروشگاه گذاشتن مشتری در گروه «همکار» را به مدیران وب‌سایت نسپرده است.`, or the recent sign-in's refusal); the plain groups, and a «همکار» group they are in already, ask neither. An admin putting their own account in a «همکار» group it is not in — from the bot's management, where no rule above stops it — is a 403 (`قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`). A 422 on `group_ids` when one is not a group of the shop. */
+  /** Set a customer's groups. Replaces their groups with the ones listed. A group they join that brings referrals in (`with_referrals`) takes in the referrals they already have too, and theirs, down the chain — never one of the shop's admins or agents, nor the account of the admin asking, the chain stopping at them; a group they leave keeps their referrals. On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403): a «همکار» group (`agent_pricing`) would set their prices. There, a «همکار» group the customer is not in yet asks the `catalog` grant and a recent sign-in, as a granted operation does (403 `فروشگاه گذاشتن مشتری در گروه «همکار» را به مدیران وب‌سایت نسپرده است.`, or the recent sign-in's refusal); the plain groups, and a «همکار» group they are in already, ask neither. An admin putting their own account in a «همکار» group it is not in — from the bot's management, where no rule above stops it — is a 403 (`قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`). A 422 on `group_ids` when one is not a group of the shop. */
   | { method: 'PUT'; path: `/users/${number}/groups`; body: UserGroupsRequest; answer: UserResponse }
   /** Excuse a customer from the shop's phone rule, or hold them to it again. Excused, they are never asked for their phone number, wherever the shop asks it (`phone_required`). On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403). Logged with who did it. */
   | { method: 'PUT'; path: `/users/${number}/phone-exempt`; body: UserPhoneExemptRequest; answer: UserResponse }
@@ -9467,9 +9483,9 @@ export type PanelWrite =
   | { method: 'POST'; path: '/customer-groups'; body: CustomerGroupRequest; answer: CustomerGroupResponse }
   /** Reorder the customer groups. */
   | { method: 'POST'; path: '/customer-groups/reorder'; body: ReorderRequest; answer: CustomerGroupsResponse }
-  /** Update a customer group. A switch left out keeps its value. On the website's admin API, «همکار» (`agent_pricing`) is not switched on for a group one of the shop's admins is in (403): it would set an admin's prices. A panel can — but never for a group the admin asking is in themselves, from the bot's management with the owner's or the agent's seat (403 `قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`). */
-  | { method: 'PUT'; path: `/customer-groups/${number}`; body: CustomerGroupRequest; answer: CustomerGroupResponse }
-  /** Delete a customer group. Its members just leave it. */
+  /** Update a customer group. A switch left out keeps its value. Switching `with_referrals` on takes in its members' referrals at once, down the chain (never one of the shop's admins or agents, nor the account of the admin asking, the chain stopping at them). On the website's admin API, «همکار» (`agent_pricing`) is not switched on for a group one of the shop's admins is in (403): it would set an admin's prices. A panel can — but never for a group the admin asking is in themselves, from the bot's management with the owner's or the agent's seat (403 `قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`). */
+  | { method: 'PUT'; path: `/customer-groups/${number}`; body: CustomerGroupRequest; answer: CustomerGroupSavedResponse }
+  /** Delete a customer group. Its members just leave it. A 422 while a card-to-card card is shown to it alone (it would be shown to everyone): the message names the cards (the first three, the rest counted); give them another group, or none, first. */
   | { method: 'DELETE'; path: `/customer-groups/${number}`; body: undefined; answer: void }
   /** Retry delivering a paid order whose delivery failed or stalled. */
   | { method: 'POST'; path: `/orders/${number}/retry`; body: undefined; answer: OrderResponse }

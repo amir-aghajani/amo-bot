@@ -225,6 +225,27 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
         self::assertSame(['کارت ۱: این کارت در این روش نیست؛ صفحه را دوباره باز کنید.'], $this->decode($response)['errors']['cards'] ?? null, "another method's card is never taken over");
     }
 
+    public function testACardIsKeptForCustomerGroupsAndEachRowNamesThem(): void
+    {
+        $method = $this->cardMethod();
+        $card = $method->cards()->firstOrFail();
+        $vip = $this->customerGroup('VIP');
+        $gold = $this->customerGroup('طلایی');
+        $row = static fn(array $changes = []): array => $changes + ['id' => $card->id, 'number' => $card->number, 'holder' => $card->holder];
+        $groups = fn($response): array => $this->decode($response)['method']['cards'][0]['groups'];
+
+        $response = $this->putJson("/api/admin/payment-methods/{$method->id}", ['cards' => [$row(['group_ids' => [$gold->id, $vip->id, $gold->id]])]]);
+        self::assertSame([['id' => $vip->id, 'name' => 'VIP'], ['id' => $gold->id, 'name' => 'طلایی']], $groups($response), 'each once, in the groups\' order');
+        self::assertSame($groups($response), $this->decode($this->get('/api/admin/payment-methods'))['methods'][1]['cards'][0]['groups']);
+
+        self::assertCount(2, $groups($this->putJson("/api/admin/payment-methods/{$method->id}", ['cards' => [$row(['holder' => 'Sara'])]])), 'left out: kept');
+        self::assertSame([], $groups($this->putJson("/api/admin/payment-methods/{$method->id}", ['cards' => [$row(['group_ids' => []])]])), 'empty: everyone');
+
+        $response = $this->unchecked()->putJson("/api/admin/payment-methods/{$method->id}", ['cards' => [$row(['group_ids' => 'VIP']), ['number' => self::CARD_2, 'holder' => 'Reza', 'group_ids' => [$vip->id, 999]]]]);
+        self::assertSame(422, $response->getStatusCode());
+        self::assertSame(['کارت ۱: گروه‌های این کارت را به صورت فهرست بفرستید.', 'کارت ۲: یکی از گروه‌های این کارت پیدا نشد؛ صفحه را دوباره باز کنید.'], $this->decode($response)['errors']['cards']);
+    }
+
     public function testACardPaidToKeepsItsNumberAndIsSwitchedOffNotDeleted(): void
     {
         $method = $this->cardMethod();
@@ -239,7 +260,7 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
         ], $this->decode($response)['errors']['cards'], 'the record of where its payment went stands — and the spare, left out, simply goes');
 
         $response = $this->putJson("/api/admin/payment-methods/{$method->id}", ['cards' => [$row($spare)]]);
-        self::assertSame(['با کارت 6037 •••• •••• 1119 · AmoBot پرداخت شده و حذف نمی‌شود؛ به جای حذف، خاموشش کنید.'], $this->decode($response)['errors']['cards'], 'a card paid to is never left out');
+        self::assertSame(["با کارت \u{200E}6037 •••• •••• 1119 · AmoBot پرداخت شده و حذف نمی‌شود؛ به جای حذف، خاموشش کنید."], $this->decode($response)['errors']['cards'], 'a card paid to is never left out — after a left-to-right mark, or its number would read backwards');
 
         $response = $this->putJson("/api/admin/payment-methods/{$method->id}", ['cards' => [$row($paid, ['enabled' => false, 'holder' => 'Sara'])]]);
         self::assertSame(200, $response->getStatusCode());

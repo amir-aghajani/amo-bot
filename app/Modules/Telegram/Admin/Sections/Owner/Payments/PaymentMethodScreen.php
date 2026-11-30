@@ -20,7 +20,8 @@ use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 
 /**
- * One payment method (the panel's row and its menu): why nobody is offered it, first; then its card — driver, how it
+ * One payment method (the panel's row and its menu): why nobody is offered it — or, a card method's every card on limited
+ * to customer groups, nobody outside them —, first; then its card — driver, how it
  * settles, state, the amounts it is offered for, its gateway's word or a card method's automatic approval, payments, its
  * place in checkout —, a card method's cards; «✏️ ویرایش» (PaymentMethodFormScreen, the main action; not for one whose
  * driver is gone) with the switch beside it, a card method's cards, moved up or down the checkout order, and «🗑 حذف» —
@@ -292,7 +293,9 @@ final class PaymentMethodScreen extends BaseScreen
         $manual = ($method['driver'] ?? null) === 'manual';
         $cards = Json::rows($method, 'cards');
         $toSupport = Json::on($method, 'to_support');
-        $why = PaymentWords::unoffered($method);
+        // Offered to nobody, or — every card on limited to groups, or every one for everyone full today — to nobody
+        // outside them: first.
+        $why = PaymentWords::unoffered($method) ?? PaymentWords::groupsOnly($method) ?? PaymentWords::everyoneFull($method);
         $view = View::make(Icons::METHODS . ' ' . (string) ($method['label'] ?? ''), ...PaymentWords::under());
         if ($why !== null) {
             $view->line('⚠️ ' . Fmt::e($why));

@@ -558,6 +558,8 @@ final class DailyReportTest extends DatabaseTestCase
     private function queriesOf(callable $run): array
     {
         $db = $this->db();
+        // Only the run's: whatever an earlier test left in the log is not.
+        $db->flushQueryLog();
         $db->enableQueryLog();
         try {
             $run();

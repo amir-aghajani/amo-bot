@@ -119,7 +119,9 @@ abstract class ListScreen extends BaseScreen
 
     /**
      * Buttons beside «🔎 جستجو», after it in reading order, under the filter chips: what else narrows or orders the list
-     * («🎛 فیلتر و ترتیب», «✖️ حذف فیلترها»); a null one (not offered now) left out. Kept to one or two: a row.
+     * («🎛 فیلتر و ترتیب», «✖️ حذف فیلترها»); a null one (not offered now) left out. Kept to a few, their labels short
+     * (a word beside its emoji past two): a row — with a search on, «✖️ پاک کردن جستجو» over them, a row of its own,
+     * once they are more than one.
      *
      * @return list<Button|null>
      */
@@ -223,14 +225,18 @@ abstract class ListScreen extends BaseScreen
             }
             $view->grid(count($chips) > 4 ? 3 : max(1, count($chips)), ...$chips);
         }
-        $view->row(
-            match (true) {
-                !$this->searchable() => null,
-                $search === '' => Button::to(Words::SEARCH, $this->screen(), 'search'),
-                default => Button::to(Words::CLEAR_SEARCH, $this->screen(), 'clear'),
-            },
-            ...$this->tools($admin),
-        );
+        $tools = array_values(array_filter($this->tools($admin)));
+        $searching = match (true) {
+            !$this->searchable() => null,
+            $search === '' => Button::to(Words::SEARCH, $this->screen(), 'search'),
+            default => Button::to(Words::CLEAR_SEARCH, $this->screen(), 'clear'),
+        };
+        // «✖️ پاک کردن جستجو» is no short label: beside more than one tool it takes a row of its own, over them.
+        if ($search !== '' && count($tools) > 1) {
+            $view->row($searching)->row(...$tools);
+        } else {
+            $view->row($searching, ...$tools);
+        }
         $view->pager($page, $pages, $this->screen(), 'page');
 
         return $view->back($this->parent())->refresh($this->screen());

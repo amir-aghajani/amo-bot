@@ -9,6 +9,76 @@ screen shows it to every shop before it updates ([Releasing](Releasing.md#publis
 While a version is being made its changes collect under **Unreleased**; releasing it renames that heading to
 `## Version <version>`. The versions follow [Semantic Versioning](https://semver.org/).
 
+## Version 0.11.2
+
+### Added
+
+- **Card-to-card cards for some customer groups** — a card's «نمایش به», in its method's form and from the card's
+  «👫 گروه‌ها» in the bot's «⚙️ مدیریت»: the customer groups it is shown to, none ticked for everyone. A customer in one of a card's
+  groups is shown one of their groups' cards — switched on, with room left today —, and one of the cards for everyone
+  only when none of those has room; nobody outside a card's groups ever sees it, and where no customer is known only the
+  cards for everyone count. A payment keeps the card it was shown. When every card switched on is limited to groups,
+  customers in none of them are not offered card to card — the form and the list warn of it. A group a card is shown to
+  alone is not deleted, since the card would become everyone's: give the card another group, or none, first; deleting
+  a group a card shares with others leaves the card to the others, as the delete's dialog says
+  ([Payment methods](Payment-Methods.md#cards-for-some-customer-groups)).
+- **Referrals join their referrer's group** — a customer group's new switch «زیرمجموعه‌ها هم عضو شوند», off by default
+  (the list marks such a group «با زیرمجموعه‌ها»): whoever signs up through a member's invite link joins the group, and
+  a customer put in it — and every member, as it is switched on — brings in the referrals they already have, and
+  theirs, down the chain. Turned on for a group with members, it asks first, then says how many came in. Taking someone
+  out takes none of their referrals out; the bot's admins and agents are never brought in this way, the chain stops at
+  them, and one of them put in a group by hand passes it on to no one; banned customers come in too; an import's
+  referral ties, and a merge of two accounts, bring no one in. **A «همکار» group with it on gives agent prices to every referral it brings in**
+  ([Customers](Customers.md#groups)). The bot's «⚙️ مدیریت» switches it too.
+- **Loyalty tiers in the users list** — the column «سطح وفاداری» (its ⓘ saying who has none) and its filter — «همه»,
+  each tier, «بدون سطح» — in the panels' «کاربران» of a shop with tiers, and «🏅 سطح» in the bot's «⚙️ مدیریت». On no
+  tier: a customer below the lowest threshold, an agent or a «همکار» group's customer while «همکارها فقط با قیمت همکاری
+  بخرند» is on, and everyone in a shop without tiers ([Customers](Customers.md#loyalty-tiers-in-the-list)).
+
+### Changed
+
+- **The tiers' customer counts leave out who goes without the perks** — while «همکارها فقط با قیمت همکاری بخرند» is on,
+  the agents and the «همکار» groups' customers are counted on no tier, as they stand on none
+  ([Loyalty tiers](Loyalty-Cashback-And-Draws.md#the-tiers)).
+- **In a shop with customer groups, a card added from the bot is made switched off** — «➕ افزودن کارت» in «⚙️ مدیریت»,
+  and a new card method's first card there: its «👫 گروه‌ها» opens at once, to pick its groups, then «▶️ فعال کردن کارت»
+  — with none picked, «▶️ فعال کردن برای همه» —, so a card meant for a group is never shown to everyone meanwhile. A shop
+  without groups, and the panel's form, add cards as before ([Managing the shop from the bot](Bot-Management.md#the-shop)).
+
+### Fixed
+
+- **A plan, a category, a location or an «آموزش» device named in English no longer turns the bot's line around** — a
+  plan's button «Atom — ۱۵ گیگابایت / ۳۰ روز — ۲۹۵٬۰۰۰ تومان» was laid out left to right, the name on the left beside the
+  price and the «۱۵» beside the name. Such a name now goes in with invisible direction marks, in the buttons and the
+  messages alike, a flag before it too: the line stays right to left, the name keeps its own order, and its premium
+  emoji is still the button's icon ([Bot texts](Bot-Texts-And-Keyboards.md#numbers-commands-and-handles)). A Persian
+  name is sent as before.
+- **A receipt sent from the mini app or the website reaches the report group at once** — it waited for the scheduler's
+  next round, as did everything else done there or in the panel (a verdict, a reply, a purchase a gateway confirmed):
+  only the bot sent after each update. Now what a request queued goes out as soon as its answer is out, the customer
+  waiting on nothing — on a host whose PHP can close a request early, PHP-FPM or LiteSpeed (most cPanel hosts);
+  elsewhere it still goes with the scheduler, every minute ([The report group](Telegram-Group.md)).
+
+### Upgrading
+
+- **Update from «تنظیمات پنل › به‌روزرسانی»**: nothing else to do. No card is limited to a group, and no group takes
+  referrals in, until you set them; what moves at once is the two changes above — the tiers' counts in a shop with
+  «همکارها فقط با قیمت همکاری بخرند» on, and the bot's new cards in a shop with groups — and the two fixes, with nothing
+  to set. The update adds a table for the cards' groups, the groups' new switch and an index on the orders, built as it
+  runs — on a shop with hundreds of thousands of orders, a few seconds more. Since it changes the database, going back
+  to 0.11.1 afterwards takes your backup ([Upgrading](Upgrading.md)).
+- **A backup made before 0.11.2** restores keeping the cards' groups as they are now wherever both the card and the
+  group come back; a card it brings back whose groups all stay out of it is switched off, so it is never shown to
+  everyone; and the groups come back with «زیرمجموعه‌ها هم عضو شوند» off. Its warnings say so first
+  ([Backups](Backups.md#restoring)).
+- Tools of your own on the panels' API (the users and the groups on the website admins' API too): `GET /users` takes
+  `loyalty` (a tier's id, or `none`) and each `UserRow` has `loyalty` (`{id, name}` or null); a customer group has
+  `with_referrals`, which its saves take (left out: off for a new group, unchanged for one that exists), and
+  `PUT /users/{id}/groups` and `PUT /customer-groups/{id}` bring referrals in as above, the latter answering how many it
+  brought in (`brought`); `DELETE /customer-groups/{id}` is a `422` on `cards` while a card is shown to that group alone. A card method's cards have `groups` (empty: for
+  everyone), and its saves take each card's `group_ids` (left out: a card kept keeps its groups, a new one is for
+  everyone).
+
 ## Version 0.11.1
 
 ### Added

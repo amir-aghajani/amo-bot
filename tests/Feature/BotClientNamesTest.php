@@ -18,6 +18,7 @@ use App\Modules\Telegram\Handlers\PurchaseHandler;
 use App\Modules\Telegram\Handlers\RenewalHandler;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
+use App\Modules\Telegram\Texts\PremiumText;
 use App\Modules\Users\Models\User;
 use App\Support\Money;
 use Tests\BotTestCase;
@@ -221,7 +222,7 @@ final class BotClientNamesTest extends BotTestCase
     /** The plan's checkout on Berlin as drawn without a name or a discount. */
     private function checkoutText(): string
     {
-        return self::text(BotText::Checkout, ['plan' => $this->plan->name, 'server' => $this->berlin->name, 'amount' => Money::format('100000')]);
+        return self::text(BotText::Checkout, ['plan' => $this->plan->name, 'server' => PremiumText::server($this->berlin), 'amount' => Money::format('100000')]);
     }
 
     /** The checkout on Berlin with the name `$name` under it. */

@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { queryOptions, useQuery } from '@tanstack/react-query'
 import { MessageSquareText, Search, Tags, Users, Wallet } from 'lucide-react'
 import { Balance } from '@/components/balance'
 import { MessageDialog } from '@/components/customer/message-dialog'
 import { EmptyState } from '@/components/empty-state'
 import { FilterSelect } from '@/components/filter-select'
+import { InfoTip } from '@/components/info-tip'
 import { Dash, ListView, PhoneFacts, RowMenu, SortableHead } from '@/components/list-view'
 import { SearchBox } from '@/components/search-box'
 import { useSectionShown } from '@/components/sectioned-page'
@@ -17,7 +18,8 @@ import { AccountChangeConfirm, AccountMenuItems, AdminMark, useAccountChange } f
 import { GroupsModal } from '@/components/users/groups-modal'
 import { WalletModal } from '@/components/users/wallet-modal'
 import { api } from '@/lib/api'
-import type { UserRole, UserRow, UserSort, UsersResponse, UserStatus } from '@/lib/api-types'
+import type { LoyaltyTiersResponse, UserRole, UserRow, UserSort, UsersResponse, UserStatus } from '@/lib/api-types'
+import { appConfig, MAIN_SHOP } from '@/lib/config'
 import { formatNumber, timeAgo } from '@/lib/format'
 import { customerGroupsQuery } from '@/lib/queries'
 import { queryKeys } from '@/lib/query-keys'
@@ -33,10 +35,20 @@ const ROLES: Record<UserRole, string> = { admin: 'مدیران ربات', custom
 /** What the headers sort the customers by — the list's own order, the newest first, leads. */
 const SORTS: UserSort[] = ['joined', 'last_seen', 'balance', 'orders', 'services']
 
+/** The loyalty filter's value for the customers on no tier (the API's `loyalty=none`). */
+const NO_TIER = 'none'
+
 /**
- * Every customer of the bot or the website, searchable and filterable by status, role and group. Each name opens the
- * customer's page; the row menu writes to them («ارسال پیام»), bans, gives the admin role, adjusts the wallet and sets
- * the groups.
+ * The loyalty tiers, lowest threshold first, for the «سطح وفاداری» pill: the tiers' page's read under a key of its own,
+ * which the orders do not reload (each tier's count of customers is the server summing everyone's spending) — the
+ * tiers themselves change with the rewards alone.
+ */
+const tierChoicesQuery = queryOptions({ queryKey: queryKeys.loyaltyTierChoices, queryFn: () => api.get<LoyaltyTiersResponse>('/loyalty/tiers') })
+
+/**
+ * Every customer of the bot or the website, searchable and filterable by status, role, group and loyalty tier — whose
+ * column a shop with no tier has not, unless its list is narrowed by one. Each name opens the customer's page; the row
+ * menu writes to them («ارسال پیام»), bans, gives the admin role, adjusts the wallet and sets the groups.
  */
 export function UsersList() {
   const list = usePagedList({
@@ -44,13 +56,15 @@ export function UsersList() {
     read: (query) => api.get<UsersResponse>('/users', query),
     list: 'users',
     statuses: STATUSES,
-    params: ['role', 'group'],
-    ids: ['group'],
-    choices: { role: Object.keys(ROLES) },
+    params: ['role', 'group', 'loyalty'],
+    // A tier is named by its id, or none at all.
+    ids: ['group', 'loyalty'],
+    choices: { role: Object.keys(ROLES), loyalty: [NO_TIER] },
     sorts: SORTS,
     address: '/users',
   })
   const groups = useQuery(customerGroupsQuery)
+  const tiers = useQuery(tierChoicesQuery)
   const account = useAccountChange(list.replace)
   const [wallet, setWallet] = useState<UserRow | null>(null)
   const [grouping, setGrouping] = useState<UserRow | null>(null)
@@ -70,11 +84,20 @@ export function UsersList() {
   // What found nothing, to say what to change: the search, the filters, or both.
   const searched = list.search !== ''
   const inGroup = list.params.group ?? ''
-  const narrowed = list.filter !== '' || (list.params.role ?? '') !== '' || inGroup !== ''
+  const onTier = list.params.loyalty ?? ''
+  const narrowed = list.filter !== '' || (list.params.role ?? '') !== '' || inGroup !== '' || onTier !== ''
   // A group deleted while the list was narrowed to it (in the groups' section, or since the address was kept) still
   // narrows it: its pill stays, under a name that says so, rather than reading «همه» — or going — over a narrowed list.
   const groupOptions = (groups.data?.groups ?? []).map((row) => ({ value: String(row.id), label: row.name }))
   if (inGroup !== '' && !groupOptions.some((option) => option.value === inGroup)) groupOptions.push({ value: inGroup, label: 'گروه حذف‌شده' })
+  // The tiers lowest threshold first, then those on none; a tier deleted while picked stays as its group's pill does. A
+  // shop with no tier has no pill, unless its list is narrowed by one.
+  const tierOptions = (tiers.data?.tiers ?? []).map((tier) => ({ value: String(tier.id), label: tier.name }))
+  if (onTier !== '' && onTier !== NO_TIER && !tierOptions.some((option) => option.value === onTier)) tierOptions.push({ value: onTier, label: 'سطح حذف‌شده' })
+  // The tiers' column: in a shop with tiers, or a list narrowed by one — the tiers not read, while a row is on one.
+  const tierColumn = onTier !== '' || (tiers.data ? tiers.data.tiers.length > 0 : list.rows.some((user) => user.loyalty !== null))
+  // Who goes without the perks, a tier among them, while «همکارها فقط با قیمت همکاری بخرند» is on: an agent's shop has no agents.
+  const withheld = appConfig.shop === MAIN_SHOP ? 'نماینده‌ها و کاربرهای گروه‌های «همکار»' : 'کاربرهای گروه‌های «همکار»'
 
   return (
     <>
@@ -89,6 +112,14 @@ export function UsersList() {
         />
         {groups.data && groupOptions.length > 0 && (
           <FilterSelect label="گروه" value={inGroup} options={[{ value: '', label: 'همه' }, ...groupOptions]} onChange={(value) => list.setParam('group', value)} />
+        )}
+        {tiers.data && (tierOptions.length > 0 || onTier !== '') && (
+          <FilterSelect
+            label="سطح وفاداری"
+            value={onTier}
+            options={[{ value: '', label: 'همه' }, ...tierOptions, { value: NO_TIER, label: 'بدون سطح' }]}
+            onChange={(value) => list.setParam('loyalty', value)}
+          />
         )}
       </div>
 
@@ -139,6 +170,16 @@ export function UsersList() {
                 سفارش‌ها
               </SortableHead>
               <TableHead className="hidden xl:table-cell">گروه‌ها</TableHead>
+              {tierColumn && (
+                <TableHead className="hidden xl:table-cell">
+                  <span className="inline-flex items-center gap-1">
+                    سطح وفاداری
+                    <InfoTip small label="درباره سطح وفاداری">
+                      تا وقتی «همکارها فقط با قیمت همکاری بخرند» روشن است، {withheld} سطحی ندارند.
+                    </InfoTip>
+                  </span>
+                </TableHead>
+              )}
               <TableHead className="hidden md:table-cell">وضعیت</TableHead>
               <SortableHead list={list} by="last_seen" className="hidden xl:table-cell">
                 آخرین بازدید
@@ -212,6 +253,17 @@ export function UsersList() {
                     </span>
                   )}
                 </TableCell>
+                {tierColumn && (
+                  <TableCell className="hidden xl:table-cell">
+                    {user.loyalty === null ? (
+                      <Dash />
+                    ) : (
+                      <Badge variant="outline" className="font-normal">
+                        {user.loyalty.name}
+                      </Badge>
+                    )}
+                  </TableCell>
+                )}
                 <TableCell className="hidden md:table-cell">
                   <StatusBadge status={USER_STATUS[user.status]} />
                 </TableCell>
@@ -250,8 +302,9 @@ export function UsersList() {
       <MessageDialog customer={messaging} onClose={() => setMessaging(null)} />
       <GroupsModal
         user={grouping}
-        // The groups' counts move.
-        invalidates={[queryKeys.customerGroups]}
+        // The groups' counts move, and with a «همکار» group the tiers' (agents without perks); a group that takes referrals
+        // in changes other rows than theirs.
+        invalidates={[queryKeys.customerGroups, queryKeys.loyaltyTiers, queryKeys.users]}
         onClose={() => setGrouping(null)}
         onSaved={(user) => {
           list.replace(user)

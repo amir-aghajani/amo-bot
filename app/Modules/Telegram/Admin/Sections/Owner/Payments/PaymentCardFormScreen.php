@@ -4,24 +4,32 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Owner\Payments;
 
+use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Sections\Owner\Forms\DescribedForm;
 use App\Modules\Telegram\Admin\Sections\Owner\Forms\FormScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Json;
+use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 
 /**
  * A card of a card method added or edited (a row of the panel's CardsEditor): its number, holder, bank, daily cap and
  * switch — a new one walked, an edit on its card; a card payments were shown keeps its number —, saved with the
- * method's other cards in one PUT (Methods::saveCards()). A refusal names the card by its place («کارت ۲: …»).
+ * method's other cards in one PUT (Methods::saveCards()). A refusal names the card by its place («کارت ۲: …»). While the
+ * shop has customer groups a new card has no switch: it is made off and its groups open at once (pickGroups()), so a
+ * card meant for a group is never shown to everyone meanwhile (and kept off, as the form said, when every group is
+ * deleted before it is made); a shop without groups adds it as before.
  *
  * Actions besides the form's: `new` (method id), `edit` (card id).
  */
 final class PaymentCardFormScreen extends FormScreen
 {
     public const ID = 'pmcn';
+
+    /** What a new card is told while the shop has groups, over its fields. */
+    public const MADE_OFF = 'ℹ️ کارت غیرفعال ساخته می‌شود؛ بعد از ساختن، انتخاب کنید به کدام گروه‌ها نشان داده شود، یا به همه، و فعالش کنید.';
 
     protected function screen(): string
     {
@@ -35,8 +43,19 @@ final class PaymentCardFormScreen extends FormScreen
             DescribedForm::field('holder', 'text', 'نام صاحب کارت', 'همان‌طور که بانک نشان می‌دهد.', required: true),
             DescribedForm::field('bank', 'text', 'بانک', 'مشتری آن را زیر شماره کارت می‌بیند، در ربات و سایت؛ مثلا «ملت».'),
             DescribedForm::field('daily_cap', 'amount', 'سقف روزانه', 'خالی یعنی بدون سقف.'),
-            DescribedForm::field('enabled', 'toggle', 'فعال', 'غیرفعال که باشد، به پرداخت تازه‌ای نشان داده نمی‌شود.', default: true, walk: false),
+            self::grouped($state) ? null : DescribedForm::field('enabled', 'toggle', 'فعال', 'غیرفعال که باشد، به پرداخت تازه‌ای نشان داده نمی‌شود.', default: true, walk: false),
         ])), $this->crypt);
+    }
+
+    /**
+     * Whether the draft is a new card while the shop has customer groups: it is made off, its groups picked before it is
+     * switched on — never a moment shown to everyone —, so it has no switch of its own.
+     *
+     * @param array<string, mixed> $state
+     */
+    private static function grouped(array $state): bool
+    {
+        return self::isNew($state) && Json::on($state, 'grouped');
     }
 
     protected function title(array $state): string
@@ -59,6 +78,9 @@ final class PaymentCardFormScreen extends FormScreen
         if (Json::on($state, 'paid')) {
             $view->line('شماره کارت: ' . Fmt::code((string) ($state['number'] ?? '')) . ' — با این کارت پرداخت شده؛ شماره‌اش عوض نمی‌شود.');
         }
+        if (self::grouped($state)) {
+            $view->line(self::MADE_OFF);
+        }
     }
 
     protected function leave(Admin $admin, array $state): View
@@ -74,7 +96,7 @@ final class PaymentCardFormScreen extends FormScreen
                 return $admin->open(PaymentMethodsScreen::ID);
             }
             $admin->remember(PaymentCardsScreen::ID, ['method' => (int) $method['id']]);
-            $state = ['key' => 0, 'method' => (int) $method['id'], 'label' => (string) ($method['label'] ?? ''), 'stored' => null];
+            $state = ['key' => 0, 'method' => (int) $method['id'], 'label' => (string) ($method['label'] ?? ''), 'grouped' => Customer::groups($admin) !== [], 'stored' => null];
 
             return $this->begin($admin, $state, $this->form($admin, $state), walk: true);
         }
@@ -112,6 +134,13 @@ final class PaymentCardFormScreen extends FormScreen
         $method = Methods::find($admin, (int) ($state['method'] ?? 0)) ?? [];
         $cards = Methods::cards($method);
         $typed = $form->payload(self::draftOf($state));
+        // The shop's groups read again as it is saved: a new card is made off while there are any (a group made since the
+        // form opened too), and its groups opened at once — and when the form said it would be (every group deleted
+        // since), as said.
+        $grouped = self::grouped($state) || (self::isNew($state) && Customer::groups($admin) !== []);
+        if ($grouped) {
+            $typed['enabled'] = false;
+        }
         if (self::isNew($state)) {
             $cards[] = $typed;
         } else {
@@ -121,10 +150,34 @@ final class PaymentCardFormScreen extends FormScreen
                 }
             }
         }
-        Methods::saveCards($admin, $this->crypt, $method, $cards);
+        $saved = Methods::saveCards($admin, $this->crypt, $method, $cards);
         $admin->forget(self::ID);
+        if ($grouped) {
+            return self::pickGroups($admin, $saved, array_column($cards, 'id'));
+        }
         $admin->notice(self::isNew($state) ? '✅ کارت اضافه شد' : '✅ کارت ذخیره شد');
 
         return self::isNew($state) ? $admin->open(PaymentCardsScreen::ID, 'show', [(int) ($method['id'] ?? 0)]) : $admin->open(PaymentCardScreen::ID, 'show', [(int) $state['key']]);
+    }
+
+    /**
+     * A card just made off while the shop has groups — by this form or with a new card method
+     * (PaymentMethodFormScreen) —: its groups opened at once (PaymentCardGroupsScreen), where it is switched on; the
+     * method's cards if it cannot be told.
+     *
+     * @param array<string, mixed> $method The method as saved
+     * @param list<mixed> $before The ids of its cards before it
+     */
+    public static function pickGroups(Admin $admin, array $method, array $before): View
+    {
+        $admin->remember(PaymentCardsScreen::ID, ['method' => (int) ($method['id'] ?? 0)]);
+        $admin->notice('⏸ کارت غیرفعال اضافه شد؛ گروه‌هایش را انتخاب کنید و بعد فعالش کنید');
+        foreach (Json::rows($method, 'cards') as $card) {
+            if (!in_array((int) ($card['id'] ?? 0), $before, true)) {
+                return $admin->open(PaymentCardGroupsScreen::ID, Nav::SHOW, [(int) $card['id']]);
+            }
+        }
+
+        return $admin->open(PaymentCardsScreen::ID, Nav::SHOW, [(int) ($method['id'] ?? 0)]);
     }
 }

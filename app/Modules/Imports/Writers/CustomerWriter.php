@@ -240,7 +240,8 @@ final class CustomerWriter
 
     /**
      * Into the group of their name (a group link the groups stage made), when the owner brings groups — once (a
-     * membership link): taken out of it by the owner since, they stay out.
+     * membership link): taken out of it by the owner since, they stay out. Alone, whatever the group's «زیرمجموعه‌ها هم
+     * عضو شوند»: an import brings no one in by their referrer (ReferralWriter).
      */
     private function join(Run $run, User $user, ImportedCustomer $customer): void
     {

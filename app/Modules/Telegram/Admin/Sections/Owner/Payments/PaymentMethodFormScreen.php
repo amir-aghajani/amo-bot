@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Owner\Payments;
 
+use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Sections\Owner\Forms\DescribedForm;
 use App\Modules\Telegram\Admin\Sections\Owner\Forms\FormScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Words;
@@ -19,6 +20,8 @@ use App\Modules\Telegram\Admin\Ui\Words as UiWords;
  * again or cleared), a new card method's first card, and its switch — a new one walked, an edit on its card —, saved in
  * one call. An online gateway's notes (the address it calls) are said over it; for one that takes its webhook address
  * from the shop (Rialit), what the save did with it is said over the method's screen after (PaymentMethodScreen::saved()).
+ * While the shop has customer groups a new card method's first card is made off and its groups open after the save
+ * (PaymentCardFormScreen::pickGroups()), as a card added later is.
  *
  * Actions besides the form's: `new` (driver key), `edit` (method id).
  */
@@ -83,6 +86,9 @@ final class PaymentMethodFormScreen extends FormScreen
                 $view->line('ℹ️ ' . Words::note(is_scalar($note) ? (string) $note : ''));
             }
         }
+        if (self::isNew($state) && Json::on($state, 'grouped')) {
+            $view->line(PaymentCardFormScreen::MADE_OFF);
+        }
     }
 
     /**
@@ -107,7 +113,7 @@ final class PaymentMethodFormScreen extends FormScreen
             if ($driver === null || ($driver['traits']['builtin'] ?? false) === true) {
                 return $admin->open(PaymentDriversScreen::ID);
             }
-            $state = self::about($driver) + ['key' => 0, 'stored' => null];
+            $state = self::about($driver) + ['key' => 0, 'stored' => null, 'grouped' => ($driver['key'] ?? null) === 'manual' && Customer::groups($admin) !== []];
 
             return $this->begin($admin, $state, $this->form($admin, $state) ?? $form, walk: true);
         }
@@ -135,9 +141,13 @@ final class PaymentMethodFormScreen extends FormScreen
     protected function save(Admin $admin, array $state, DescribedForm $form): View
     {
         $body = $form->payload(self::draftOf($state));
+        $grouped = false;
         if ((string) $state['driver'] === 'manual') {
             if (self::isNew($state)) {
-                $card = ['enabled' => true];
+                // The shop's groups read again as it is saved: while there are any, its first card is made off — and when
+                // the form said it would be (every group deleted since), as said.
+                $grouped = Json::on($state, 'grouped') || Customer::groups($admin) !== [];
+                $card = ['enabled' => !$grouped];
                 foreach (self::CARD as $field => $key) {
                     $card[$key] = $body[$field] ?? '';
                     unset($body[$field]);
@@ -157,6 +167,9 @@ final class PaymentMethodFormScreen extends FormScreen
         $method = Json::part($answer, 'method');
         $id = (int) ($method['id'] ?? 0);
         $admin->forget(self::ID);
+        if ($grouped) {
+            return PaymentCardFormScreen::pickGroups($admin, $method, []);
+        }
         // A gateway that takes its webhook address from the shop (Rialit) had it registered by the save: what was done
         // is said over the method's screen.
         PaymentMethodScreen::saved($admin, $id, $answer['webhook'] ?? null);

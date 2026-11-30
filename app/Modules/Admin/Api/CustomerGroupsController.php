@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Api;
 
+use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Auth\Principal;
@@ -14,7 +15,8 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 
 /**
  * The admin's customer groups (a section of the users page), in the admin's order. Membership is set on a customer
- * (UsersController::groups); deleting a group just takes its customers out of it.
+ * (UsersController::groups); deleting a group just takes its customers out of it — refused while a card is shown to it
+ * alone (CustomerGroups::delete()).
  */
 final class CustomerGroupsController extends ApiController
 {
@@ -26,23 +28,24 @@ final class CustomerGroupsController extends ApiController
         return $this->json($response, ['groups' => $this->groups->all()]);
     }
 
-    /** POST /customer-groups — {name, agent_pricing?} */
+    /** POST /customer-groups — {name, agent_pricing?, with_referrals?} */
     public function store(Request $request, Response $response): Response
     {
         return $this->json($response, ['group' => $this->groups->present($this->groups->create($this->input($request)))], 201);
     }
 
     /**
-     * PUT /customer-groups/{id} — {name, agent_pricing?}: a switch left out keeps its value
+     * PUT /customer-groups/{id} — {name, agent_pricing?, with_referrals?}: a switch left out keeps its value; answered
+     * with the group and how many customers the save brought in through the referrals (`brought`)
      *
      * @param array<string, string> $args
      * @throws ActorRefusedException 403 from the website, «همکار» switched on with an admin in the group
      */
     public function update(Request $request, Response $response, array $args): Response
     {
-        $group = $this->groups->update($this->load(CustomerGroup::class, $args), Principal::of($request)->actor(), $this->input($request));
+        $group = $this->groups->update($this->load(CustomerGroup::class, $args), Principal::of($request)->actor(), $this->input($request), $brought);
 
-        return $this->json($response, ['group' => $this->groups->present($group)]);
+        return $this->json($response, ['group' => $this->groups->present($group), 'brought' => $brought]);
     }
 
     /** POST /customer-groups/reorder — {ids: [..]} */
@@ -57,6 +60,7 @@ final class CustomerGroupsController extends ApiController
      * DELETE /customer-groups/{id} — its customers just leave it
      *
      * @param array<string, string> $args
+     * @throws ValidationException 422 a card is shown to it alone
      */
     public function destroy(Request $request, Response $response, array $args): Response
     {

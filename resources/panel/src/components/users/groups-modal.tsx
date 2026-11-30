@@ -9,6 +9,7 @@ import { TextLink } from '@/components/text-link'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Skeleton } from '@/components/ui/skeleton'
 import { userLabel } from '@/components/user-identity'
+import { WithReferralsMark } from '@/components/users/group-form'
 import { api } from '@/lib/api'
 import type { UserRow } from '@/lib/api-types'
 import { formatNumber } from '@/lib/format'
@@ -27,7 +28,10 @@ interface GroupsModalProps {
   onSaved: (user: UserRow) => void
 }
 
-/** Which groups a customer is in, saved as a whole. With no group yet it says where groups are made. */
+/**
+ * Which groups a customer is in, saved as a whole; a group their referrals would join with them is marked so. With no
+ * group yet it says where groups are made.
+ */
 export function GroupsModal({ user, invalidates, onClose, onSaved }: GroupsModalProps) {
   return (
     <Modal open={user !== null} onClose={onClose} size="sm" title={user ? `گروه‌های ${userLabel(user)}` : 'گروه‌ها'}>
@@ -73,12 +77,14 @@ function GroupsForm({ user, invalidates, onCancel, onSaved }: { user: UserRow; i
       ) : (
         <ul className="-mx-2 grid gap-px" aria-label="گروه‌ها">
           {data.groups.map((group) => (
-            <li key={group.id}>
-              <label className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-fill">
+            // A group its members' referrals join is marked — a button, so beside the label, not in it.
+            <li key={group.id} className="flex items-center gap-2 rounded-lg px-2 transition-colors hover:bg-fill">
+              <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2">
                 <Checkbox checked={values.group_ids.includes(group.id)} onCheckedChange={(checked) => toggle(group.id, checked === true)} aria-label={group.name} />
-                <span className="flex-1">{group.name}</span>
-                <span className="text-footnote text-faint tabular">{formatNumber(group.counts.users)} نفر</span>
+                <span className="min-w-0 flex-1 wrap-anywhere">{group.name}</span>
               </label>
+              {group.with_referrals && <WithReferralsMark />}
+              <span className="text-footnote text-faint tabular">{formatNumber(group.counts.users)} نفر</span>
             </li>
           ))}
         </ul>

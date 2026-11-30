@@ -44,9 +44,15 @@ interface UsePagedListOptions<R, K, F extends string, S extends string> {
   statuses?: readonly F[]
   /** The other filters the collection takes, by query parameter ('' = not narrowed): `['server']`. */
   params?: readonly string[]
-  /** The values a filter may take when they are a closed set (an enum, the orders' `type`); any other value is no filter. */
+  /**
+   * The values a filter may take when they are a closed set (an enum, the orders' `type`); any other value is no filter.
+   * For a filter in `ids` too, the words it takes besides an id (the users' `loyalty`: a tier's id, or `none`).
+   */
   choices?: Readonly<Record<string, readonly string[]>>
-  /** The filters that name a row by its id (`server`, `user`): a value that is no whole number is no filter — the API would refuse it. */
+  /**
+   * The filters that name a row by its id (`server`, `user`): a value that is no whole number is no filter — the API would
+   * refuse it —, unless it is one of the filter's `choices`.
+   */
   ids?: readonly string[]
   /**
    * The keys the column headers sort by on the server (the API's `sort`, SortableHead). The first is the list's own
@@ -92,10 +98,15 @@ export function usePagedList<K extends string, R extends { meta: PageMeta } & Re
   const own: ListOrder<S> | null = first === undefined ? null : { sort: first, dir: 'desc' }
   const blank: View = { search: '', status: statuses[0] as F, params: Object.fromEntries(params.map((name) => [name, ''])), order: own, page: 1 }
 
-  /** A filter's value from an address: '' (no filter) for one outside its `choices`, or an id that is no whole number. */
+  /**
+   * A filter's value from an address: '' (no filter) for one outside its `choices`, or an id that is no whole number — a
+   * filter that is both takes either (one of its words, or an id).
+   */
   const filterOf = (name: string, value: string | null): string => {
-    if (value === null || (choices[name] !== undefined && !choices[name].includes(value))) return ''
-    return ids.includes(name) && !isId(value) ? '' : value
+    if (value === null) return ''
+    const listed = choices[name]?.includes(value)
+    if (ids.includes(name)) return listed === true || isId(value) ? value : ''
+    return listed === false ? '' : value
   }
 
   /** The view an address names; what it leaves out, or names wrongly, takes the default. */

@@ -70,7 +70,8 @@ final class PaymentMethods
      * The methods offered for this kind of order at `$amount`, in checkout order: those `$customer` may use now
      * (MethodAccess: switched on and their account old enough, or on its allow list — never on its block list; for a
      * guest, on and asking no age), with an installed driver, able to pay it (pays()), the amount within their bounds
-     * (within()) and — a card method — with a card that has room for it today — or one `$customer` holds a payment of
+     * (within()) and — a card method — with a card `$customer` may be shown (one limited to customer groups to their
+     * members alone; a guest, the cards for everyone) that has room for it today — or one `$customer` holds a payment of
      * waiting on such an order, which asking again shows them; any while the shop takes card payments in support's
      * private chat (PaymentCards::offers()) —; never one whose gateway's payer is a Telegram account to a `$customer`
      * without one (Rialit to a website customer signed in by SMS). A null amount is any: the bounds and the caps are not
@@ -165,7 +166,7 @@ final class PaymentMethods
 
     /**
      * Whether the method takes a `$type` order of `$amount` (null: any): within its bounds, — a card method — a card of it
-     * with room for it today (PaymentCards::offers(), with `$customer`), and — a gateway whose payer is a Telegram account
+     * `$customer` may be shown with room for it today (PaymentCards::offers()), and — a gateway whose payer is a Telegram account
      * (GatewayRegistry::paidByTelegram(): Rialit) — a `$customer` who has one. Who may use it at all (MethodAccess) is
      * forOrder()'s and payable()'s, and refusal()'s for an amount. Nothing to pay it takes whatever it is: the wallet
      * settles a free order (Checkout::pay()).
@@ -447,7 +448,7 @@ final class PaymentMethods
      * driver's) —, every refusal at once.
      *
      * @param array<string, mixed> $input
-     * @return array{array<string, mixed>, list<array{id: int|null, number: string, holder: string, bank: string|null, enabled: bool, daily_cap: string|null}>|null}
+     * @return array{array<string, mixed>, list<array{id: int|null, number: string, holder: string, bank: string|null, enabled: bool, daily_cap: string|null, group_ids: list<int>|null}>|null}
      * @throws ValidationException
      */
     private function form(GatewayDriver $driver, array $input, ?PaymentMethod $existing): array

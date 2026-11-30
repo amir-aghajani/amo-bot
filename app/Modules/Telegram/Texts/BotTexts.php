@@ -20,8 +20,9 @@ use App\Support\Validation;
  * Escaping happens here alone: a value is plain text, escaped into an HTML text and left as it is in a popup or a
  * button; a part (an Html, from part()) goes into another text as it is. A popup or a button may carry premium emoji
  * (PlainWording): a button's becomes its icon as it is sent, a popup shows their plain emoji. A plan's or a category's
- * name comes as a PremiumText: escaped with its premium emoji kept where Telegram reads HTML, as it is elsewhere. A value that starts with a
- * handle or a row's number takes a left-to-right mark where words come before it on its line (marked()).
+ * name comes as a PremiumText: escaped with its premium emoji kept where Telegram reads HTML, as it is elsewhere — set
+ * apart with direction marks when it has Latin letters (PremiumText::inLine()). A value that starts with a handle or a
+ * row's number takes a left-to-right mark where words come before it on its line (marked()).
  */
 final class BotTexts
 {
@@ -279,7 +280,7 @@ final class BotTexts
         foreach ($values as $name => $value) {
             $filled[$name] = match (true) {
                 $value instanceof Html => $html ? $value->html : throw new \LogicException("The bot text \"{$text->value}\" is shown as typed: %{$name}% takes plain text."),
-                $value instanceof PremiumText => $html ? PlainWording::html($value->text) : $value->text,
+                $value instanceof PremiumText => $html ? PlainWording::html($value->inLine()) : $value->inLine(),
                 $html => htmlspecialchars((string) $value),
                 default => (string) $value,
             };

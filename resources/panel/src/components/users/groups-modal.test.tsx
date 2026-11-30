@@ -9,7 +9,8 @@ import { json, server } from '@/test/server'
 /*
  * The groups a customer is in (components/users/groups-modal): with no group yet, the dialog says so and leads to where
  * one is made — the users page's «گروه‌ها» —, its save held while there is nothing to choose. The groups are a set: one
- * ticked off and on again is no change, wherever it came back in the list.
+ * ticked off and on again is no change, wherever it came back in the list. A group its members' referrals join is marked
+ * so, as in the groups' list.
  */
 
 const VIP = groupRow()
@@ -49,5 +50,20 @@ describe('a customer’s groups', () => {
 
     expect(save().getAttribute('aria-disabled')).toBe('true')
     expect(screen.getByRole('button', { name: 'بازگردانی تغییرات' }).getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('marks a group its members’ referrals join — who comes in behind a press, the group’s box left as it was', async () => {
+    show([VIP, groupRow({ ...COLLEAGUES, with_referrals: true })])
+
+    const mark = await screen.findByRole('button', { name: 'با زیرمجموعه‌ها' })
+    expect(screen.getAllByRole('button', { name: 'با زیرمجموعه‌ها' })).toHaveLength(1)
+    expect(mark.closest('li')?.textContent).toContain('همکاران')
+
+    const box = screen.getByRole('checkbox', { name: 'همکاران' })
+    expect(box.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(mark)
+    expect(await screen.findByText(/^کسی که با لینک یا کد دعوت یکی از اعضا ثبت‌نام کند به این گروه هم می‌آید/)).toBeTruthy()
+    expect(box.getAttribute('aria-checked')).toBe('true')
+    expect(save().getAttribute('aria-disabled')).toBe('true')
   })
 })

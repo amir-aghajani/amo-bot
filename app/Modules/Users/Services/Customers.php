@@ -18,10 +18,11 @@ use Illuminate\Database\UniqueConstraintViolationException;
 
 /**
  * Customers as they arrive, through the bot (Telegram\UserResolver) or the website (Telegram, email, Google or SMS
- * sign-in): one row per Telegram account, email or Google account in the shop, and every newcomer registered one way — attributed
- * to whoever's referral code they came with and reported to the group, in one transaction. An agent is the admin of
- * their own bot from their first arrival. A visit alone is written at most once a minute and quietly
- * (ChangeFeed::quietly()), so it does not make every open panel reload its customer lists.
+ * sign-in): one row per Telegram account, email or Google account in the shop, and every newcomer registered one way —
+ * attributed to whoever's referral code they came with (and put in the referrer's groups that take referrals in:
+ * CustomerGroups::referred()) and reported to the group, in one transaction. An agent is the admin of their own bot from
+ * their first arrival. A visit alone is written at most once a minute and quietly (ChangeFeed::quietly()), so it does
+ * not make every open panel reload its customer lists.
  */
 final class Customers
 {
@@ -37,6 +38,7 @@ final class Customers
         private readonly ShopReports $reports,
         private readonly ChangeFeed $changes,
         private readonly ConnectionInterface $db,
+        private readonly CustomerGroups $groups,
     ) {}
 
     /**
@@ -150,8 +152,9 @@ final class Customers
 
     /**
      * Makes the customer's row (or finds it, made by another arrival) and, when this call made it, registers the newcomer
-     * in the same transaction: their referrer and the report. A failed report rolls the newcomer back (their next arrival
-     * registers them afresh). After the commit the referrer is notified and the referral gifts run.
+     * in the same transaction: their referrer (and the referrer's groups that take referrals in) and the report. A failed
+     * report rolls the newcomer back (their next arrival registers them afresh). After the commit the referrer is notified
+     * and the referral gifts run.
      *
      * @param \Closure(): User $make
      */
@@ -163,6 +166,9 @@ final class Customers
                 return [$user, null];
             }
             $referrer = $this->referrals->attribute($user, $referralCode);
+            if ($referrer !== null) {
+                $this->groups->referred($user, $referrer);
+            }
             $this->reports->newCustomer($user, $referrer);
 
             return [$user, $referrer];

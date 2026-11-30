@@ -50,6 +50,8 @@ final class ChangeFeed
         'bot_hidden_servers' => 'plans',
         'payment_methods' => 'payment_methods',
         'payment_cards' => 'payment_methods',
+        // The customer groups a card is shown to: its method's row.
+        'payment_card_groups' => 'payment_methods',
         // A method's allow and block lists: its card's counts, and the customer page's «روش‌های پرداخت».
         'payment_method_users' => 'payment_methods',
         'orders' => 'orders',

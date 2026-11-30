@@ -51,6 +51,15 @@ the report group's «کاربران جدید» says who brought them. A customer
 referral, whatever link they open later — so a link opened in a Telegram account that pressed Start before brings
 nobody.
 
+### Referrals in their referrer's groups
+
+A customer group with «زیرمجموعه‌ها هم عضو شوند» on ([Customers](Customers.md#groups)) takes its members' referrals in:
+a newcomer who signs up through a member's link joins it as they become the member's referral, and a customer put in
+the group — or every member, as the switch goes on — brings in the referrals they already have, and theirs, down the
+chain. The bot's admins and agents never come in so, and the chain stops at them; one of them put in the group by hand
+passes it on to no one, through their link or their referrals. Taking someone out of the group takes none of their referrals out. The whole chain comes in, though a commission goes one level only
+([below](#what-earns-a-commission)). A «همکار» group so switched gives its agent prices to the referrals it brings in.
+
 ## What earns a commission
 
 Money that came in: a payment that is not from the wallet — a card transfer, an online gateway's payment, or money

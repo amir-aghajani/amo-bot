@@ -229,8 +229,10 @@ kept without its report waiting to go, and a report the database will not keep f
 Telegram takes about 20 messages a minute in a group; the shop sends 18 at most — receipts and failed deliveries
 first, then the rest, reviews last; within each, the oldest first. A burst of one ticket's messages folds into one report. While
 Telegram asks to wait, or the group has a problem, the reports wait and nothing is lost; a report not sent within a day
-is given up. The reports go out after each update the bot handles and every minute by the scheduler. The day and the
-minute are defaults, set in [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule) — as is how long a sent report is
+is given up. The reports go out after each update the bot handles, every minute by the scheduler, and — for what was
+done in the mini app, on the website or in the panel, a receipt sent from the mini app among them — as soon as that
+request's answer is out, on a host whose PHP can close a request early (PHP-FPM, LiteSpeed; elsewhere they wait for the
+scheduler). The day and the minute are defaults, set in [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule) — as is how long a sent report is
 kept (a week), so a reply to it is still known.
 
 **A picture that cannot go with its report** holds nothing up: the report goes as text, its buttons working as ever,

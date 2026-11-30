@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
+  CustomerGroupsResponse,
   DriverDescription,
   ManualMethodRow,
   PaymentMethodSavedResponse,
@@ -101,6 +102,8 @@ async function openAccess(method: ManualMethodRow = cardMethodRow()) {
 beforeEach(() => {
   vi.spyOn(toast, 'success')
   server().on('GET', '/api/admin/deposits/settings', json(depositSettingsRow({ enabled: false, key: null, last_test_at: null })))
+  // The groups a card may be shown to, which a card method's form reads: none.
+  server().on('GET', '/api/admin/customer-groups', json({ groups: [] } satisfies CustomerGroupsResponse))
 })
 
 describe('a method’s rules in the list', () => {

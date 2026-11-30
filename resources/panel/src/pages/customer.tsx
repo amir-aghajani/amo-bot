@@ -168,8 +168,8 @@ function CustomerView({ id, servers = shopServerChoices, serverPage, traffic, ag
           {/* Which payment methods they are offered, and their rule on each (the method's allow and block lists). */}
           <PaymentRulesCard customer={user} />
           <PhoneCard customer={user} invalidates={elsewhere} onSaved={changed} />
-          {/* The groups' counts move too. */}
-          <GroupsCard customer={user} invalidates={[...elsewhere, queryKeys.customerGroups]} onSaved={changed} />
+          {/* The groups' counts move too, and with a «همکار» group the tiers' (agents without perks). */}
+          <GroupsCard customer={user} invalidates={[...elsewhere, queryKeys.customerGroups, queryKeys.loyaltyTiers]} onSaved={changed} />
           <WebsiteAccountCard customer={user} account={website} />
           {agency && <AgencyCard agent={agency} agentPage={agentPage} />}
         </div>

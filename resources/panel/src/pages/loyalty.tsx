@@ -28,12 +28,13 @@ const percent = (value: number) => (value > 0 ? formatPercent(value) : <Dash />)
 export function LoyaltyPage() {
   const editor = useEditor<LoyaltyTierRow>()
   const [removing, setRemoving] = useState<LoyaltyTierRow | null>(null)
-  // A threshold orders the list and moves customers between tiers, so every save reads the list (and customers) again.
+  // A threshold orders the list and moves customers between tiers, so every save reads the list (and customers — the
+  // users table's rows and its pill of the tiers too) again.
   const list = useRows({
     query: tiersQuery,
     list: 'tiers',
     remove: (tier) => api.delete(`/loyalty/tiers/${tier.id}`),
-    invalidates: [queryKeys.loyaltyTiers, queryKeys.everyUser],
+    invalidates: [queryKeys.loyaltyTiers, queryKeys.users, queryKeys.everyUser, queryKeys.loyaltyTierChoices],
   })
   const tiers = list.rows
 

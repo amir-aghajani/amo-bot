@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Settings2, ShieldCheck } from 'lucide-react'
+import { optionsRead } from '@/components/check-list'
 import { driverDraft, driverPayload, type DriverDraft } from '@/components/driver-form/draft'
 import { DriverFields } from '@/components/driver-form/driver-fields'
 import { Field } from '@/components/field'
@@ -15,8 +16,9 @@ import { GatewayWebhook, keepWebhook, toastSaved } from '@/components/payments/g
 import { SwitchRow } from '@/components/switch-row'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
-import type { DriverDescription, DriverValues, PaymentMethodCreateRequest, PaymentMethodRow, PaymentMethodUpdateRequest, PaymentMethodWebhookResponse } from '@/lib/api-types'
+import type { DriverDescription, DriverValues, PaymentMethodCreateRequest, PaymentMethodRow, PaymentMethodsResponse, PaymentMethodUpdateRequest, PaymentMethodWebhookResponse } from '@/lib/api-types'
 import { amountDraft, formatNumber, wholeNumberOf } from '@/lib/format'
+import { customerGroupsQuery } from '@/lib/queries'
 import { queryKeys } from '@/lib/query-keys'
 import { asAmount, asWhole, trimmed, useForm } from '@/lib/use-form'
 
@@ -94,6 +96,15 @@ export function MethodForm({ driver, method, onSaved, onCancel, webhookFirst = f
   const stored: DriverValues | undefined = method ? { ...method.config } : undefined
   const kind = gatewayKind(driver)
   const cards = kind === 'manual'
+  // The groups a card may be shown to: a card method's alone.
+  const groups = useQuery({ ...customerGroupsQuery, enabled: cards })
+  // Whether card payments go to support's chat now (`to_support`, the shop's): the method's own word, or — a new one —
+  // any card method's on the methods' list already read; none there, not known: as if not.
+  const toSupport =
+    cards &&
+    (method && 'to_support' in method
+      ? method.to_support
+      : (queryClient.getQueryData<PaymentMethodsResponse>(queryKeys.paymentMethods)?.methods.some((row) => 'to_support' in row && row.to_support) ?? false))
   // The fields are the driver's own form's — the API's closed request of that driver (tests/Unit/Drivers/DriverFormsTest
   // holds the two together) —, with the label, the bounds, the switch, a card method's cards and its age rule: what a
   // save sends, and what is unsaved of it.
@@ -190,7 +201,17 @@ export function MethodForm({ driver, method, onSaved, onCancel, webhookFirst = f
       {/* An online gateway's terms of setting it up — the shop's address it calls, the webhook address to give Variza or Rialit —, for an edit too. */}
       {kind === 'online' && driver.notes.length > 0 && <GatewayNotes notes={driver.notes} />}
 
-      {cards && <CardsEditor cards={cardsOf(values)} onChange={(next) => set('cards', next)} errors={errors.cards} idPrefix="method" />}
+      {cards && (
+        <CardsEditor
+          cards={cardsOf(values)}
+          onChange={(next) => set('cards', next)}
+          errors={errors.cards}
+          idPrefix="method"
+          groups={groups.data?.groups}
+          groupsRead={optionsRead(groups, 'گروه‌ها')}
+          toSupport={toSupport}
+        />
+      )}
 
       <SwitchRow
         label="فعال"

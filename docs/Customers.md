@@ -17,12 +17,14 @@ to them, and the shop's notices reach them by email — when the shop's email go
 - **The search** finds a first or a last name (each on its own — not «first last» together), a handle with or without
   `@`, a piece of an email, an exact Telegram id, a phone number (4 digits or more) or a customer's number; `#12` is
   customer 12 alone.
-- **Filters**: «وضعیت» (active or banned), «نقش» — «مدیران ربات» or «مشتری‌ها» — and, once you have groups, «گروه».
+- **Filters**: «وضعیت» (active or banned), «نقش» — «مدیران ربات» or «مشتری‌ها» —, once you have groups, «گروه», and,
+  once the shop has loyalty tiers, «سطح وفاداری»: «همه», a tier, or «بدون سطح» ([below](#loyalty-tiers-in-the-list)).
 - **A row**: the name — a link to the customer's page —, and under it their @handle («بدون نام کاربری» without one), or
   a website customer's email. A customer without a name — Telegram gives none, or one of invisible characters only — is
   shown by their @handle, with their Telegram id under it, and as «بدون نام» when they have no handle either. Then their
   number, Telegram id and phone, the wallet («… تومان بدهی» in red for a debt), «n فعال از m» services, orders, groups,
-  status, when they were last seen (in the bot or on the website) and when they joined. A bot admin carries «مدیر».
+  their loyalty tier, status, when they were last seen (in the bot or on the website) and when they joined. A bot admin
+  carries «مدیر».
 
 **The columns** are those the screen has room for:
 
@@ -31,7 +33,7 @@ to them, and the shop's notices reach them by email — when the shop's email go
 | A phone | The name (its status under it), «کیف پول» and ⋮ |
 | A phone held sideways (640px and wider) | Those, with «شناسه تلگرام» and «سرویس‌ها» |
 | A tablet (768px and wider) | The name, «کیف پول», «سرویس‌ها», «وضعیت» and ⋮ |
-| A computer (1280px and wider) | Those, with «شناسه تلگرام», «موبایل», «سفارش‌ها», «گروه‌ها», «آخرین بازدید» and «عضویت» |
+| A computer (1280px and wider) | Those, with «شناسه تلگرام», «موبایل», «سفارش‌ها», «گروه‌ها», «سطح وفاداری» (in a shop with tiers), «آخرین بازدید» and «عضویت» |
 | The widest screens (1536px and wider) | All of them, with the customer's number («شماره») too |
 
 The row's menu (⋮):
@@ -43,6 +45,24 @@ The row's menu (⋮):
 - **«مدیر ربات کردن» / «برداشتن مدیریت ربات»** — the bot's admin role, asked first; making an admin says what the role
   hands over in this shop, as the «مدیر» mark beside an admin's name does ([the bot's admins](#the-bots-admins)).
 - **«مسدود کردن» / «رفع مسدودی»** — a ban, asked first; lifting it is at once.
+
+### Loyalty tiers in the list
+
+«سطح وفاداری» is the tier a customer stands on now, as the card of the same name on their page says
+([Loyalty tiers](Loyalty-Cashback-And-Draws.md#loyalty-tiers)): the highest whose threshold what they spent reached.
+The filter shows a tier's customers, or with «بدون سطح» those on none — a dash in the column:
+
+- a customer whose spending is below the lowest tier's threshold;
+- an agent, or a customer of a «همکار» group, while «همکارها فقط با قیمت همکاری بخرند» is on — they go without the
+  customers' perks, a tier among them ([Discounts](Discounts.md#agents-and-colleagues)). The column's ⓘ says so: «تا
+  وقتی «همکارها فقط با قیمت همکاری بخرند» روشن است، نماینده‌ها و کاربرهای گروه‌های «همکار» سطحی ندارند.» (in an
+  agent's shop, which has no agents, «کاربرهای گروه‌های «همکار»» alone);
+- everyone, in a shop without tiers — which shows neither the column nor the filter, but for a list still narrowed by
+  a tier (its address kept from before, say).
+
+A tier deleted while it narrows the list stays in the filter as «سطح حذف‌شده», and finds nobody. The tiers page counts
+each tier's customers by the same rule. The filter counts in the list's total as the others do, and joins them: a
+group's customers on one tier, say.
 
 ## Banning
 
@@ -150,15 +170,52 @@ An agent's credit — how far below zero their wallet may go when they buy traff
 ## Groups
 
 «کاربران › گروه‌ها» — the shop's own groups of customers: VIP, colleagues, a campaign. A group is a name (32 characters at
-most, unique in the shop), a place in the order (▲▼) and a switch, «همکار»; «ویرایش» and «حذف» in its menu. A
-customer's groups are ticked from their row's «گروه‌ها», or from the «گروه‌ها» card of their page.
+most, unique in the shop), a place in the order (▲▼) and two switches, «همکار» and «زیرمجموعه‌ها هم عضو شوند»;
+«ویرایش» and «حذف» in its menu. A customer's groups are ticked from their row's «گروه‌ها», or from the «گروه‌ها» card of
+their page.
 
 **«همکار»** — the group's customers pay the plans' agent prices, as your agents do: resellers who are no agents of the
 shop, a partner's staff ([Plans](Plans.md#agent-price)). The list marks such a group «همکار». A customer who leaves it
 pays the plans' prices from then on.
 
-A broadcast may go to one group ([Broadcasts](Broadcasts.md)). Deleting a group takes nothing from its customers — they
-leave it —, but a broadcast aimed at it then reaches nobody.
+**«زیرمجموعه‌ها هم عضو شوند»** — off by default: the members' referrals ([Referrals](Referrals.md)) join the group too.
+The list marks such a group «با زیرمجموعه‌ها».
+
+- **Whoever signs up through a member's invite link or code** joins the group as they sign up — and every other group of
+  their referrer's that has the switch on.
+- **A customer put in the group** — from the panel, the bot's management, the report group's card or the website —
+  brings in the referrals they already have, and theirs, down the whole chain. So does **every member at once** when
+  the switch is turned on for a group that has members. The switch's line says so as you turn it on («روشن کردنش با
+  ذخیره، زیرمجموعه‌های ۱۲ عضو فعلی را هم به گروه می‌آورد.»), and the save asks first, on the form itself: «زیرمجموعه‌های
+  ۱۲ عضو فعلی «VIP»، و زیرمجموعه‌های آن‌ها تا آخر زنجیره، همین حالا عضو گروه می‌شوند؛ خاموش کردنش بعدا کسی را بیرون
+  نمی‌آورد. …» — for a «همکار» group a line more, «این گروه «همکار» است؛ آن‌ها هم قیمت نماینده می‌پردازند.» —, with
+  «روشن شود» and «برگشت». Saved, it says how many came in («۵ زیرمجموعه هم به گروه آمدند.»). The bot's management asks
+  the same ([Managing the shop from the bot](Bot-Management.md#the-shop)).
+- **Taking someone out takes none of their referrals out**, and switching it off takes nobody out: those it brought stay
+  members until you take them out.
+- **The bot's admins and agents are never brought in this way**, and the chain stops at them: nobody below one comes in
+  through them. One you put in a group by hand passes it on to no one — neither whoever signs up through their link nor
+  the referrals they already have. Nor is the account of the admin making the change ever brought in, nor anyone through
+  it. Banned customers are brought in like anyone else.
+- **A referral is made only while the referral program is on**: a link opened while it is off makes nobody a referral
+  ([who becomes a referral](Referrals.md#how-a-customer-brings-others)), so it brings nobody into the group either; the
+  referrals made before still come in with a member.
+- **An import's referral ties bring no one in**: an import brings the other bot's groups and ties as they were
+  ([Importing](Importing.md#referrals)).
+- **Nor does a merge of two accounts**: the account that stays keeps its groups and takes the other's, and the
+  referrals it takes over stay in the groups they were in — put them in by hand, or switch the group off and on again.
+
+**A «همکار» group with this switch on gives agent prices to every referral it brings in**, and to theirs, down the
+chain. Switch both on only for a group whose members' referrals should all pay agent prices.
+
+A broadcast may go to one group ([Broadcasts](Broadcasts.md)), and a card-to-card card may be shown to some groups alone
+([Payment methods](Payment-Methods.md#cards-for-some-customer-groups)). Deleting a group takes nothing from its
+customers — they leave it —, but a broadcast aimed at it then reaches nobody, and a card shown to it and other groups is
+afterwards shown to the others' customers alone, as the delete's dialog says («کارتی از روش‌های کارت به کارت که برای این
+گروه و گروه‌های دیگر است، بعد از حذف فقط به مشتری‌های آن گروه‌های دیگر نشان داده می‌شود؛ …»). **A group a card is shown
+to alone is not deleted** — the card would then be shown to everyone —: the refusal names the cards («یک کارت فقط به این
+گروه نشان داده می‌شود و اگر گروه حذف شود به همه نشان داده می‌شود؛ …»). Give each another group, or none (for everyone),
+in «روش‌های پرداخت» first.
 
 **From the shop's website**, its admins may work the groups too, within limits that keep agent prices out of their own
 reach:
@@ -170,7 +227,9 @@ reach:
 - they cannot put an admin's or an agent's account in a group (or take one out): «حساب مدیران فروشگاه فقط از پنل یا «⚙️ مدیریت» ربات تغییر
   می‌کند.» (or, for an agent, «حساب نماینده‌ها فقط از پنل یا «⚙️ مدیریت» ربات تغییر می‌کند.»);
 - they cannot switch «همکار» on for a group an admin is in: «گروه «همکاران» حساب یکی از مدیران فروشگاه را دارد؛ «همکار»
-  کردن آن فقط از پنل یا «⚙️ مدیریت» ربات ممکن است.», naming the group.
+  کردن آن فقط از پنل یا «⚙️ مدیریت» ربات ممکن است.», naming the group;
+- a customer they put in a group that takes referrals in brings their referrals in, as from the panel — into a «همکار»
+  group only with that grant.
 
 Two accounts merged on the website never bring a «همکار» group into an admin's or an agent's account: when one side is
 an admin or an agent and the other is neither, the other side's «همکار» groups are left before the two are joined (its

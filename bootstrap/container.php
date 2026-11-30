@@ -56,6 +56,7 @@ use App\Modules\Bots\Scheduling\BotShops;
 use App\Modules\Bots\ShopScopeMiddleware;
 use App\Modules\Catalog\Services\CustomServiceSettings;
 use App\Modules\Discounts\Services\DiscountSettings;
+use App\Modules\Discounts\Services\LoyaltyStandings;
 use App\Modules\Imports\Imports;
 use App\Modules\Imports\Migrators\Faoxima\FaoximaMigrator;
 use App\Modules\Imports\Migrators\MirzaBot\MirzaBotMigrator;
@@ -126,6 +127,7 @@ use App\Modules\Updates\Maintenance;
 use App\Modules\Updates\ReleaseKey;
 use App\Modules\Updates\Updater;
 use App\Modules\Updates\Workspace;
+use App\Modules\Users\Contracts\CustomerTiers;
 use App\Modules\Users\Enums\PictureFolder;
 use App\Modules\Users\Services\CustomerPictures;
 use App\Modules\Users\Services\WalletSettings;
@@ -290,6 +292,8 @@ return [
 
     // A refund takes back what its order gave a service: the services' side of it (Payments names no service).
     RefundedOrders::class => autowire(RefundedDeliveries::class),
+    // The users table's loyalty tiers: the discounts' side of them (Users names no discount).
+    CustomerTiers::class => autowire(LoyaltyStandings::class),
     // The bot's buttons open the mini app the Store module keeps; the logos the panels upload for it, each shop's its own.
     'miniapp.logos' => factory(fn(Application $app) => $app->storagePath('uploads/logos')),
     // The backups: one made to download, uploads waiting to be restored, the states kept from before a restore.

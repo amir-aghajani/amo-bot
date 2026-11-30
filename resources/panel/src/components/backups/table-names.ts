@@ -50,6 +50,7 @@ export const TABLE_NAMES: Partial<Record<string, string>> = {
   import_links: 'آنچه از ربات قبلی آمده',
   // A shop's by their parent.
   customer_group_user: 'اعضای گروه‌های کاربران',
+  payment_card_groups: 'گروه‌های کارت‌های بانکی',
   plan_servers: 'سرورهای پلن‌ها',
   plan_server_inbounds: 'اینباندهای پلن‌ها',
   lottery_winners: 'برنده‌های قرعه‌کشی',

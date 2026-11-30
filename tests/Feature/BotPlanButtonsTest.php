@@ -9,12 +9,14 @@ use App\Modules\Orders\Enums\OrderPricing;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Telegram\Emoji\PremiumEmojiStatus;
 use App\Modules\Telegram\Handlers\PurchaseHandler;
 use App\Modules\Telegram\Handlers\RenewalHandler;
 use App\Modules\Telegram\Keyboard\MainMenu;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
+use App\Modules\Telegram\Texts\PremiumText;
 use App\Modules\Users\Models\User;
 use App\Support\Money;
 use Tests\BotTestCase;
@@ -82,6 +84,82 @@ final class BotPlanButtonsTest extends BotTestCase
         self::assertStringContainsString('<tg-emoji emoji-id="111">🔥</tg-emoji> طلایی', implode(PHP_EOL, $this->said()));
     }
 
+    public function testALatinNameIsSetApartSoItsButtonStaysRightToLeft(): void
+    {
+        $apart = "\u{200F}\u{200E}Atom\u{200E}\u{200F}";
+        $this->plan->forceFill(['name' => 'Atom'])->save();
+
+        $this->send($this->tap(MainMenu::PLANS));
+        self::assertStringStartsWith("{$apart} — ", $this->inlineKeyboard(0)[0][0]['text'], 'the line takes the first mark\'s direction, and the digits after the name stay off it');
+
+        $this->plan->forceFill(['name' => '🔥 Atom', 'emoji_id' => '111'])->save();
+        $this->send($this->tap(MainMenu::PLANS));
+        $button = $this->inlineKeyboard(0)[0][0];
+        self::assertSame('111', $button['icon_custom_emoji_id'] ?? null, 'its premium emoji, still the icon');
+        self::assertStringStartsWith("{$apart} — ", $button['text'], 'the marks after the icon, no space before them');
+
+        $this->send($this->tap(PurchaseHandler::planCallback($this->plan->id)));
+        self::assertStringContainsString("\u{200F}<tg-emoji emoji-id=\"111\">🔥</tg-emoji> {$apart}", implode(PHP_EOL, $this->said()), 'in its texts too, a mark before its premium emoji as well');
+    }
+
+    /**
+     * A premium flag shows plain wherever it is no icon — sent plain (an owner without Telegram Premium) or in a message —,
+     * and its letters are left to right: a mark before it keeps the line right to left; as the icon, the label still
+     * starts with a mark of its own.
+     */
+    public function testALatinPlansPremiumFlagIsItsIconAndShownPlainItStaysAfterTheFirstMark(): void
+    {
+        $apart = "\u{200F}\u{200E}Germany\u{200E}\u{200F}";
+        $this->plan->forceFill(['name' => '🇩🇪 Germany', 'emoji_id' => '111'])->save();
+
+        $this->send($this->tap(MainMenu::PLANS));
+        $button = $this->inlineKeyboard(0)[0][0];
+        self::assertSame('111', $button['icon_custom_emoji_id'] ?? null, 'its premium flag, the icon');
+        self::assertStringStartsWith("{$apart} — ", $button['text'], 'the label starting with the mark after the icon');
+
+        $this->service(PremiumEmojiStatus::class)->record(false);
+        $this->send($this->tap(MainMenu::PLANS));
+        $button = $this->inlineKeyboard(0)[0][0];
+        self::assertArrayNotHasKey('icon_custom_emoji_id', $button, 'sent plain: no icon');
+        self::assertStringStartsWith("\u{200F}🇩🇪 {$apart} — ", $button['text'], 'its plain flag after the first mark');
+
+        $this->send($this->tap(PurchaseHandler::planCallback($this->plan->id)));
+        $said = implode(PHP_EOL, $this->said());
+        self::assertStringContainsString("\u{200F}🇩🇪 {$apart}", $said, 'and in its texts');
+        self::assertStringNotContainsString('<tg-emoji', $said);
+    }
+
+    public function testALatinLocationKeepsItsPremiumIconAndAPlainFlagGoesAfterTheFirstMark(): void
+    {
+        $this->berlin->forceFill(['name' => '🇩🇪 Berlin', 'meta' => ['emoji_id' => '333']])->save();
+        $paris = $this->sellingServer('🇫🇷 Paris');
+        $this->planEntry($this->plan, $paris);
+
+        $this->send($this->tap(PurchaseHandler::planCallback($this->plan->id)));
+        $buttons = array_column(array_merge(...$this->inlineKeyboard(0)), null, 'callback_data');
+        $berlin = $buttons[PurchaseHandler::serverCallback($this->plan->id, $this->berlin->id)];
+        self::assertSame(
+            ["\u{200F}\u{200E}Berlin\u{200E}\u{200F}", '333'],
+            [$berlin['text'], $berlin['icon_custom_emoji_id'] ?? null],
+            "its premium flag, the icon in the wording's 🌍's place; the marks after it",
+        );
+        self::assertSame(
+            "🌍 \u{200F}🇫🇷 \u{200E}Paris\u{200E}\u{200F}",
+            $buttons[PurchaseHandler::serverCallback($this->plan->id, $paris->id)]['text'],
+            'a plain flag after the first mark: its letters are left to right, and the line would take their direction',
+        );
+
+        // In a message the premium flag stays in the words, Telegram reading its plain one first where it cannot draw it.
+        $line = "\u{200F}<tg-emoji emoji-id=\"333\">🇩🇪</tg-emoji> \u{200F}\u{200E}Berlin\u{200E}\u{200F}";
+        self::assertStringStartsWith(
+            "🌍 <b>{$line}</b>: ",
+            $this->service(BotTexts::class)->part(BotText::TestServerLine, ['server' => PremiumText::server($this->berlin), 'traffic' => '۱ گیگابایت', 'duration' => '۱ روز', 'hold' => ''])->html,
+            'the first mark before it',
+        );
+        $this->send($this->tap(PurchaseHandler::serverCallback($this->plan->id, $this->berlin->id)));
+        self::assertStringContainsString($line, implode(PHP_EOL, $this->said()));
+    }
+
     public function testALocationsPremiumEmojiIsItsButtonsIconInTheSymbolsPlaceAndPremiumInItsTexts(): void
     {
         $this->berlin->forceFill(['name' => '🇩🇪 برلین', 'meta' => ['emoji_id' => '333']])->save();
@@ -93,7 +171,7 @@ final class BotPlanButtonsTest extends BotTestCase
         $berlin = $buttons[PurchaseHandler::serverCallback($this->plan->id, $this->berlin->id)];
         self::assertSame(['برلین', '333'], [$berlin['text'], $berlin['icon_custom_emoji_id'] ?? null], "the location's premium emoji, as the icon, in the wording's 🌍's place");
         $other = $buttons[PurchaseHandler::serverCallback($this->plan->id, $paris->id)];
-        self::assertSame([self::text(BotText::ServerButton, ['server' => 'Paris']), null], [$other['text'], $other['icon_custom_emoji_id'] ?? null], 'one without: as it was');
+        self::assertSame([self::text(BotText::ServerButton, ['server' => PremiumText::server($paris)]), null], [$other['text'], $other['icon_custom_emoji_id'] ?? null], 'one without: as it was');
 
         $this->send($this->tap(PurchaseHandler::serverCallback($this->plan->id, $this->berlin->id)));
         self::assertStringContainsString('<tg-emoji emoji-id="333">🇩🇪</tg-emoji> برلین', implode(PHP_EOL, $this->said()));
@@ -108,8 +186,8 @@ final class BotPlanButtonsTest extends BotTestCase
         $this->send($this->tap(PurchaseHandler::planCallback($this->plan->id)));
 
         self::assertSame([[
-            ['text' => self::text(BotText::ServerButton, ['server' => 'Paris']), 'callback_data' => PurchaseHandler::serverCallback($this->plan->id, $paris->id), 'style' => 'primary'],
-            ['text' => self::text(BotText::ServerButton, ['server' => 'Berlin']), 'callback_data' => PurchaseHandler::serverCallback($this->plan->id, $this->berlin->id), 'style' => 'danger'],
+            ['text' => self::text(BotText::ServerButton, ['server' => PremiumText::server($paris)]), 'callback_data' => PurchaseHandler::serverCallback($this->plan->id, $paris->id), 'style' => 'primary'],
+            ['text' => self::text(BotText::ServerButton, ['server' => PremiumText::server($this->berlin)]), 'callback_data' => PurchaseHandler::serverCallback($this->plan->id, $this->berlin->id), 'style' => 'danger'],
         ]], array_slice($this->inlineKeyboard(0), 0, 1), 'one row, the plan\'s first location on the right');
     }
 
@@ -162,6 +240,6 @@ final class BotPlanButtonsTest extends BotTestCase
     /** The plan's checkout on Berlin at `$price`. */
     private function checkoutText(string $price): string
     {
-        return self::text(BotText::Checkout, ['plan' => $this->plan->name, 'server' => 'Berlin', 'amount' => Money::format($price)]);
+        return self::text(BotText::Checkout, ['plan' => $this->plan->name, 'server' => PremiumText::server($this->berlin), 'amount' => Money::format($price)]);
     }
 }

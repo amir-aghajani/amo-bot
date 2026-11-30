@@ -16,10 +16,11 @@ use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 
 /**
- * One card of a card method (a row of the panel's CardsEditor): its number, holder, bank, switch, daily cap and today's
- * take, and the payments shown it; «✏️ ویرایش» (PaymentCardFormScreen), switched on or off, moved up or down, and «🗑
- * حذف» — asked first, and only for a card no payment was shown (one that was keeps its number, made inactive instead).
- * Each change saves the method whole with its cards (Methods::saveCards()).
+ * One card of a card method (a row of the panel's CardsEditor): its number, holder, bank, switch, who it is shown to
+ * («نمایش به»: everyone, or its customer groups), daily cap and today's take, and the payments shown it; «✏️ ویرایش»
+ * (PaymentCardFormScreen), switched on or off, its groups (PaymentCardGroupsScreen), moved up or down, and «🗑 حذف» —
+ * asked first, and only for a card no payment was shown (one that was keeps its number, made inactive instead). Each
+ * change saves the method whole with its cards (Methods::saveCards()), each card keeping its groups.
  *
  * Actions: `on` (card id, 0/1), `up` (card id), `down` (card id), `del` (card id: asks), `gone` (card id: removes).
  */
@@ -47,6 +48,12 @@ final class PaymentCardScreen extends BaseScreen
         switch ($action) {
             case 'on':
                 $on = self::id($args, 1) === 1;
+                // «▶️ فعال کردن کارت» under groups picked: another admin's untick since leaves it for everyone — shown again.
+                if ($on && self::id($args, 2) === 1 && PaymentWords::groups((array) ($method['cards'][$index] ?? [])) === []) {
+                    $admin->notice('⚠️ گروه‌های این کارت عوض شده و حالا برای همه است؛ دوباره نگاه کنید.');
+
+                    return $admin->open(PaymentCardGroupsScreen::ID, Nav::SHOW, [$id]);
+                }
                 $cards[$index]['enabled'] = $on;
                 $method = Methods::saveCards($admin, $this->crypt, $method, $cards);
                 $admin->notice($on ? '✅ کارت فعال شد' : CatalogFmt::emoji(Words::INACTIVE) . ' کارت غیرفعال شد');
@@ -107,6 +114,7 @@ final class PaymentCardScreen extends BaseScreen
             'نام صاحب کارت' => Fmt::e((string) ($card['holder'] ?? '')),
             'بانک' => is_string($card['bank'] ?? null) ? Fmt::e($card['bank']) : '',
             'وضعیت' => Fmt::active($on),
+            'نمایش به' => PaymentWords::shownTo($card),
             'سقف روزانه' => is_scalar($card['daily_cap'] ?? null) ? Fmt::money((string) $card['daily_cap']) : 'بدون سقف',
             'امروز' => Fmt::money((string) ($card['today'] ?? '0')),
             'پرداخت‌ها' => Fmt::number((int) ($card['payments'] ?? 0)),
@@ -117,7 +125,7 @@ final class PaymentCardScreen extends BaseScreen
         }
 
         $view->row(Button::to(Words::EDIT, PaymentCardFormScreen::ID, 'edit', $id)->primary(), $on ? Button::to(Words::DEACTIVATE, self::ID, 'on', $id, 0)->danger() : Button::to(Words::ACTIVATE, self::ID, 'on', $id, 1)->success())
-            ->row(Button::copy(Words::copy('شماره کارت'), $number))
+            ->row(Button::to(PaymentCardGroupsScreen::TITLE, PaymentCardGroupsScreen::ID, Nav::SHOW, $id), Button::copy(Words::copy('شماره کارت'), $number))
             ->row(
                 $index > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id) : null,
                 $index < count($cards) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id) : null,
@@ -130,20 +138,13 @@ final class PaymentCardScreen extends BaseScreen
     }
 
     /**
-     * The open method (PaymentCardsScreen's) and where card `$id` is among its cards.
+     * The open method (PaymentCardsScreen's) and where card `$id` is among its cards (Methods::located()).
      *
      * @param array<string, mixed>|null $method The method as just saved, when it was
      * @return array{0: array<string, mixed>|null, 1: int|null}
      */
     private function find(Admin $admin, int $id, ?array $method = null): array
     {
-        $method ??= Methods::find($admin, (int) ($admin->state(PaymentCardsScreen::ID)['method'] ?? 0));
-        foreach (array_values(array_filter((array) ($method['cards'] ?? []), is_array(...))) as $index => $card) {
-            if ((int) ($card['id'] ?? 0) === $id) {
-                return [$method, $index];
-            }
-        }
-
-        return [$method, null];
+        return Methods::located($admin, $id, $method);
     }
 }

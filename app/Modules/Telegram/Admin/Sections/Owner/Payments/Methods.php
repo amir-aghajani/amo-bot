@@ -9,6 +9,7 @@ use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Owner\Forms\DescribedForm;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Json;
+use Illuminate\Database\Connection;
 
 /**
  * The payment methods as the API answers them, for the screens that work on one: the list in checkout order, one of
@@ -43,6 +44,48 @@ final class Methods
         }
 
         return null;
+    }
+
+    /**
+     * The open method (PaymentCardsScreen's) and where card `$id` is among its cards; the place null when it is not one
+     * of them.
+     *
+     * @param array<string, mixed>|null $method The method as just saved, when it was
+     * @return array{0: array<string, mixed>|null, 1: int|null}
+     * @throws ApiRefusal
+     */
+    public static function located(Admin $admin, int $id, ?array $method = null): array
+    {
+        $method ??= self::find($admin, (int) ($admin->state(PaymentCardsScreen::ID)['method'] ?? 0));
+        foreach (array_values(array_filter((array) ($method['cards'] ?? []), is_array(...))) as $index => $card) {
+            if ((int) ($card['id'] ?? 0) === $id) {
+                return [$method, $index];
+            }
+        }
+
+        return [$method, null];
+    }
+
+    /**
+     * `$change` run with the open method's cards locked first, as the panel's save locks them (PaymentMethods::update()),
+     * its reads after the lock: two taps handled at once — the webhook takes updates side by side — read and save one
+     * after the other, so neither saves over what the other just saved (a card's groups lost would show it to everyone).
+     * The panel's API is served in-process on this same connection (PanelBridge): its own transaction is a savepoint of
+     * this one. A refusal rolls it back and propagates.
+     *
+     * @template T
+     * @param \Closure(): T $change
+     * @return T
+     */
+    public static function locked(Connection $db, Admin $admin, \Closure $change): mixed
+    {
+        $method = (int) ($admin->state(PaymentCardsScreen::ID)['method'] ?? 0);
+
+        return $db->transaction(static function () use ($db, $method, $change): mixed {
+            $db->table('payment_cards')->where('payment_method_id', $method)->orderBy('sort')->orderBy('id')->lockForUpdate()->pluck('id');
+
+            return $change();
+        });
     }
 
     /**
@@ -112,7 +155,8 @@ final class Methods
     }
 
     /**
-     * A method's cards as the API takes them back: each kept by its id, in their order.
+     * A method's cards as the API takes them back: each kept by its id, in their order — their groups left out, so each
+     * keeps its own (PaymentCardGroupsScreen alone sends a card's `group_ids`).
      *
      * @param array<string, mixed> $method
      * @return list<array<string, mixed>>

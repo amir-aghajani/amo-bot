@@ -26,7 +26,8 @@ use Psr\Log\LoggerInterface;
  * picture cannot go; markup Telegram cannot parse goes as plain words.
  *
  * Each row is leased while it is sent (longer than a send can take) and marked sent only while still held, so the
- * poller, a cron run and a webhook request never send one twice. Called after every update and by SendReportsTask.
+ * poller, a cron run and a webhook request never send one twice. Called after every update, after a web request's
+ * answer that queued one (SendQueuedReports), and by SendReportsTask.
  */
 final class ReportSender
 {

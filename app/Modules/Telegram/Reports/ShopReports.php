@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Reports;
 
 use App\Core\Database\Lease;
+use App\Core\Http\AfterResponse;
 use App\Modules\Agency\Enums\AgencyRequestStatus;
 use App\Modules\Agency\Models\AgencyRequest;
 use App\Modules\Auth\Actor;
@@ -125,14 +126,27 @@ final class ShopReports
     private const CUSTOMER_NOTE = '📝 توضیح مشتری: ';
     private const SUPPORT_NOTE = '📝 توضیح پشتیبانی: ';
 
+    /** @var array<int, true> The shops this process queued a report in since takeQueued() (SendQueuedReports) */
+    private array $queued = [];
+
     public function __construct(
         private readonly ReportGroupState $group,
         private readonly ReportSettings $settings,
         private readonly GatewayRegistry $gateways,
         private readonly Reviewers $reviewers,
+        private readonly AfterResponse $after,
         private readonly ConnectionInterface $db,
         private readonly LoggerInterface $logger,
     ) {}
+
+    /** @return list<int> The shops a report was queued in since the last call (SendQueuedReports sends theirs) */
+    public function takeQueued(): array
+    {
+        $bots = array_keys($this->queued);
+        $this->queued = [];
+
+        return $bots;
+    }
 
     /** Someone started the bot for the first time — with the customer whose link brought them, if one did. */
     public function newCustomer(User $user, ?User $referrer): void
@@ -249,9 +263,10 @@ final class ShopReports
                 '👤 ' . self::customer($customer),
                 self::purpose($payment->order),
                 sprintf('💳 مبلغ: %s · %s', Money::format($payment->amount), self::name($method->label)),
-                // Which of the method's cards it was shown, or support's private chat: where to look for the money.
+                // Which of the method's cards it was shown, or support's private chat: where to look for the money. The
+                // card after a left-to-right mark: after the Persian words its masked number would read backwards.
                 ...match (true) {
-                    $payment->card !== null => ['🏦 کارت: ' . self::field($payment->card->summary())],
+                    $payment->card !== null => ["🏦 کارت: \u{200E}" . self::field($payment->card->summary())],
                     $this->gateways->isManual($method) => ['🏦 ' . Payment::TO_SUPPORT],
                     default => [],
                 },
@@ -838,7 +853,8 @@ final class ShopReports
     /**
      * Queue one report in `$bot`'s group, unless none is connected or the topic is switched off. Words that cannot be
      * composed are logged and the report dropped — never what it reports. The row goes in a savepoint of the caller's
-     * transaction; a database error goes up to the caller, whose transaction it is.
+     * transaction; a database error goes up to the caller, whose transaction it is. A web request's queue is sent once
+     * its answer is out (SendQueuedReports); the bot sends after each update, the scheduler every minute.
      *
      * @param \Closure(): (array<string, mixed>|null) $compose The row's attributes (text, copy_*, keyboard, ref, reply_ref,
      *                                                         clears_buttons), or null when there is nothing to say after all
@@ -873,6 +889,9 @@ final class ShopReports
                     ReportMessage::query()->create(['topic' => $topic, 'priority' => $topic->priority()] + $attributes);
                 }
             });
+            // A web request's (the mini app's receipt, the panel's verdict) goes out once its answer is (AfterResponse).
+            $this->queued[CurrentBot::id()] = true;
+            $this->after->defer(SendQueuedReports::class);
         });
     }
 

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
+  CustomerGroupsResponse,
   DriverDescription,
   FieldDescription,
   GatewayWebhookState,
@@ -13,7 +14,7 @@ import type {
 } from '@/lib/api-types'
 import { PaymentMethodsPage } from '@/pages/payment-methods'
 import { providers, until } from '@/test/render'
-import { cardMethodRow, cubePayDriverRow, cubePayMethodRow, depositSettingsRow, paymentCardRow, rialitDriverRow, rialitMethodRow, webhookState } from '@/test/rows'
+import { cardMethodRow, cubePayDriverRow, cubePayMethodRow, depositSettingsRow, groupRow, paymentCardRow, rialitDriverRow, rialitMethodRow, webhookState } from '@/test/rows'
 import { json, refusal, server } from '@/test/server'
 
 /*
@@ -24,7 +25,10 @@ import { json, refusal, server } from '@/test/server'
  * request; the wallet opens in its form too (its label, bounds and switch); a CubePay method says its gateway confirms
  * its payments, and its form keeps its token unless another is typed; one whose driver is no longer installed
  * says no customer is offered it, a card method no card is shown while card payments go to support's private chat (its
- * caps then beside the point); a method payments were made with is not offered a delete it would be refused; a Rialit
+ * caps then beside the point); a card shown to some customer groups alone names them (a long name cut short, in full
+ * behind it), and a method whose every card switched on is so — or whose every one for everyone took its cap today, beside
+ * some for groups — says nobody outside them is offered it — its form ticks the groups and sends their ids; a method
+ * payments were made with is not offered a delete it would be refused; a Rialit
  * method's save says what came of its webhook — registered just now, why it was not, or Rialit sending it to another
  * site's address, which opens (or keeps) the method's view where it is replaced —; and the page counts its methods once
  * their list was read — never a zero it does not know.
@@ -101,6 +105,8 @@ beforeEach(() => {
   vi.spyOn(toast, 'warning')
   // «تایید خودکار واریز» under the list, off (components/payments/deposits has its own tests).
   server().on('GET', '/api/admin/deposits/settings', json(depositSettingsRow({ enabled: false, key: null, last_test_at: null })))
+  // The groups a card may be shown to, which a card method's form reads: none.
+  server().on('GET', '/api/admin/customer-groups', json({ groups: [] } satisfies CustomerGroupsResponse))
 })
 
 describe('the payment methods', () => {
@@ -176,7 +182,8 @@ describe('the payment methods', () => {
       instructions: '',
       auto_approve_after: '0',
       cards: [
-        { number: '5892101012345670', holder: 'رضا', bank: '', enabled: true, daily_cap: '' },
+        // A new card with its groups (none: everyone); the kept one's untouched, so left for the server to keep.
+        { number: '5892101012345670', holder: 'رضا', bank: '', enabled: true, daily_cap: '', group_ids: [] },
         { id: 11, number: '6037997700001119', holder: 'سارا احمدی', bank: '', enabled: true, daily_cap: '' },
       ],
     })
@@ -262,6 +269,76 @@ describe('the payment methods', () => {
     expect(screen.getAllByText('همه کارت‌ها خاموش‌اند؛ به مشتری پیشنهاد نمی‌شود.').length).toBeGreaterThan(0)
     // Two lines a method (narrow and wide screens): one method each says so — the last still has a card with room.
     expect(screen.getAllByText('سقف روزانه کارت‌های روشن پر شده؛ تا فردا به مشتری پیشنهاد نمی‌شود.')).toHaveLength(2)
+  })
+
+  it('name the groups a card is shown to alone, and say of a method whose every card switched on is so that nobody outside them is offered it', async () => {
+    const vip = { id: 3, name: 'VIP' }
+    showMethods([
+      WALLET,
+      cardMethodRow({ id: 5, cards: [paymentCardRow({ groups: [vip] }), paymentCardRow({ id: 12, enabled: false })] }),
+      cardMethodRow({ id: 6, label: 'کارت سپه', cards: [paymentCardRow({ groups: [vip, { id: 4, name: 'همکاران' }] }), paymentCardRow({ id: 12 })] }),
+    ])
+
+    // Two lines a method (narrow and wide screens): the first method alone says so — the other has a card for everyone.
+    expect(await screen.findAllByText('همه کارت‌های روشن فقط برای گروه‌اند؛ به مشتری بیرون از آن گروه‌ها پیشنهاد نمی‌شود.')).toHaveLength(2)
+    expect(screen.getAllByText('VIP')).toHaveLength(4)
+    expect(screen.getAllByText('همکاران')).toHaveLength(2)
+  })
+
+  it('cut a long group name short in its badge on a phone — the whole name its title, and in the method form', async () => {
+    const name = 'مشتری‌های قدیمی و وفادار تهران'
+    showMethods([WALLET, cardMethodRow({ cards: [paymentCardRow({ groups: [{ id: 3, name }] })] })])
+
+    const shown = await screen.findAllByText(name)
+    expect(shown).toHaveLength(2)
+    for (const badge of shown) {
+      expect(badge.className).toContain('truncate')
+      expect(badge.closest('[data-slot="badge"]')?.getAttribute('title')).toBe(name)
+    }
+  })
+
+  it('say of a card method whose every card for everyone took its cap today, beside cards for groups, that nobody outside them is offered it till tomorrow', async () => {
+    const vip = { id: 3, name: 'VIP' }
+    const full = { daily_cap: '500000.00', today: '500000.00' }
+    showMethods([
+      WALLET,
+      cardMethodRow({ id: 5, cards: [paymentCardRow(full), paymentCardRow({ id: 12, groups: [vip] }), paymentCardRow({ id: 13, enabled: false })] }),
+      // A card for everyone with room left: offered to everyone.
+      cardMethodRow({ id: 6, label: 'کارت سپه', cards: [paymentCardRow(full), paymentCardRow({ id: 12, daily_cap: '500000.00', today: '100000.00' }), paymentCardRow({ id: 13, groups: [vip] })] }),
+      // The cards for groups full too: every card switched on is, said as ever.
+      cardMethodRow({ id: 7, label: 'کارت ملی', cards: [paymentCardRow(full), paymentCardRow({ id: 12, groups: [vip], ...full })] }),
+    ])
+
+    // Two lines a method (narrow and wide screens): the first method alone says so.
+    expect(await screen.findAllByText('سقف روزانه کارت‌های بدون گروه پر شده؛ تا فردا به مشتری بیرون از گروه‌ها پیشنهاد نمی‌شود.')).toHaveLength(2)
+    expect(screen.getAllByText('سقف روزانه کارت‌های روشن پر شده؛ تا فردا به مشتری پیشنهاد نمی‌شود.')).toHaveLength(2)
+    expect(screen.queryByText(/فقط برای گروه‌اند/)).toBeNull()
+  })
+
+  it('name no group of a card while card payments go to support’s private chat, where no card is shown', async () => {
+    showMethods([WALLET, cardMethodRow({ cards: [paymentCardRow({ groups: [{ id: 3, name: 'VIP' }] })], to_support: true })])
+
+    expect((await screen.findAllByText(/پرداخت کارت به کارت به پیوی پشتیبانی می‌رود/)).length).toBeGreaterThan(0)
+    expect(screen.queryByText('VIP')).toBeNull()
+    expect(screen.queryByText(/فقط برای گروه/)).toBeNull()
+  })
+
+  it('show a card to some groups from its method’s form — every card switched on so is warned of —, sent as their ids', async () => {
+    server()
+      .on('GET', '/api/admin/payment-methods/drivers', json({ drivers: [MANUAL] }))
+      .on('GET', '/api/admin/customer-groups', json({ groups: [groupRow({ id: 3, name: 'VIP' }), groupRow({ id: 4, name: 'همکاران', sort: 2 })] } satisfies CustomerGroupsResponse))
+      .on('PUT', '/api/admin/payment-methods/5', json({ method: cardMethodRow(), webhook: null } satisfies PaymentMethodSavedResponse))
+    showMethods([WALLET, cardMethodRow({ cards: [paymentCardRow({ groups: [{ id: 3, name: 'VIP' }] })] })])
+
+    fireEvent.click(await screen.findByRole('button', { name: 'کارت به کارت (ملت)' }))
+    const shownTo = within(await openDialog().findByRole('group', { name: 'کارت ۱ نمایش به' }))
+    expect(shownTo.getByRole('checkbox', { name: 'VIP' }).getAttribute('aria-checked')).toBe('true')
+    expect(openDialog().getByText(/همه کارت‌های روشن فقط برای گروه‌اند؛ به مشتری‌ای که در هیچ‌کدام از این گروه‌ها نیست/)).toBeTruthy()
+    fireEvent.click(shownTo.getByRole('checkbox', { name: 'همکاران' }))
+    fireEvent.click(openDialog().getByRole('button', { name: 'ذخیره تغییرات' }))
+
+    await until(() => expect(server().sent('PUT', '/api/admin/payment-methods/5')).toHaveLength(1))
+    expect(server().sent('PUT', '/api/admin/payment-methods/5')[0]?.body).toEqual(expect.objectContaining({ cards: [expect.objectContaining({ id: 11, group_ids: [3, 4] })] }))
   })
 
   it('say of a card method, while card payments go to support’s private chat, that no card is shown: no warning of its switches and caps', async () => {

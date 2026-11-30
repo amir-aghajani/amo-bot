@@ -51,6 +51,7 @@ final class BackupTables
      */
     public const CHILDREN = [
         'customer_group_user' => ['customer_group_id', 'customer_groups'],
+        'payment_card_groups' => ['payment_card_id', 'payment_cards'],
         'plan_servers' => ['plan_id', 'plans'],
         'plan_server_inbounds' => ['plan_server_id', 'plan_servers'],
         'lottery_winners' => ['lottery_draw_id', 'lottery_draws'],

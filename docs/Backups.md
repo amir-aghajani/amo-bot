@@ -118,6 +118,18 @@ and methods it brings back — a blocked customer stays blocked —; the rows of
 back go with them. The restore's warning says so first («لیست سفید و سیاه روش‌های پرداخت و حداقل عمر حساب در این
 پشتیبان نیست …»).
 
+**The cards' groups** ([Payment methods](Payment-Methods.md#cards-for-some-customer-groups)): a backup made before
+0.11.2 holds no card's «نمایش به» and no group's «زیرمجموعه‌ها هم عضو شوند». Its restore keeps each card's groups as
+they are now wherever both the card and the group are there after it; a card it brings back whose groups are all ones
+it does not bring back is switched off, so that it is never shown to everyone; and the groups come back with
+«زیرمجموعه‌ها هم عضو شوند» off. The restore's warnings say so first: «گروه‌هایی که هر کارت بانکی به آن‌ها نشان داده
+می‌شود در این پشتیبان نیست (پیش از نسخه 0.11.2 ساخته شده): آنچه الان برای کارت‌ها و گروه‌هایی که پشتیبان برمی‌گرداند
+تنظیم شده، می‌ماند. «زیرمجموعه‌ها هم عضو شوند» هم در آن نیست و گروه‌ها با آن خاموش برمی‌گردند.», and, when it switches
+some off, «خاموش می‌شود: ۲ کارت بانکی، که فقط برای گروه‌هایی است که پشتیبان برنمی‌گرداند؛ تا به همه نشان داده نشود.» —
+counting only the cards the backup brings back switched on: one it brings back switched off stays so, uncounted. Look
+the cards over afterwards, and switch on again those you give a group. A backup made since
+0.11.2 brings back each card's groups as they were then: a card that was for everyone comes back for everyone.
+
 **A whole installation's backup** restores only in the owner's panel, in the main shop, and replaces everything a backup
 holds, in every shop. What is never in a backup goes with it: everyone signed in to a website or the mini app signs in
 again, a chat with a bot half-way starts over, and the reports waiting for a group are dropped. An import from another

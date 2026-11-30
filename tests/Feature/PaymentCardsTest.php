@@ -239,7 +239,7 @@ final class PaymentCardsTest extends DatabaseTestCase
 
         self::assertSame($melli->id, $payment->card_id);
         $text = (string) ReportMessage::query()->where('ref', "receipt:{$payment->id}")->value('text');
-        self::assertStringContainsString('🏦 کارت: 5892 •••• •••• 5670 · Reza &lt;&amp;&gt; · ملی', $text, 'its card, the owner\'s words as text');
+        self::assertStringContainsString("🏦 کارت: \u{200E}5892 •••• •••• 5670 · Reza &lt;&amp;&gt; · ملی", $text, 'its card after a left-to-right mark (its number would read backwards), the owner\'s words as text');
     }
 
     public function testInSupportsPrivateChatNoCardIsPickedNorItsRoomTakenAndThePaymentSaysWhereItWent(): void

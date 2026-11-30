@@ -62,6 +62,11 @@ A number, a command or a handle you type yourself after Persian words needs the 
 it from a default text, where it stands before `#%order%`, `/menu` or `@BotFather`; «متن پیش‌فرض» puts the default
 wording back with its marks. The search ignores the marks: «سفارش #» finds the texts with an order's number.
 
+A name in English — a plan's, a category's, a location's or an «آموزش» device's — would turn a line around the same
+way: a line that starts with «Atom» is laid out left to right, and the digits after it join the name. So the bot puts
+invisible right-to-left marks around such a name wherever it fills one in, in your own wording too: the line stays right
+to left and the name keeps its own order. A name's premium emoji stays the button's icon. A Persian name goes in as it is.
+
 ### What Telegram refuses
 
 A message Telegram cannot read is not sent at all, so a wording is checked before it is saved. The checks run in this

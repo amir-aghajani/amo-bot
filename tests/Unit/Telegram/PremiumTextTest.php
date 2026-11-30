@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Telegram;
 
+use App\Modules\Telegram\Texts\PlainWording;
 use App\Modules\Telegram\Texts\PremiumText;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -22,6 +23,50 @@ final class PremiumTextTest extends TestCase
         self::assertSame('<tg-emoji emoji-id="7">🛍️</tg-emoji>ویژه', PremiumText::name('🛍️ویژه', '7')->text, 'a symbol with its variation mark, whole');
         self::assertSame('🔥 طلایی', PremiumText::name('🔥 طلایی', null)->text, 'none chosen');
         self::assertSame('طلایی 🔥', PremiumText::name('طلایی 🔥', '7')->text, 'no emoji to stand for: as it is');
+    }
+
+    /** @return iterable<string, array{string, ?string, string}> */
+    public static function inLine(): iterable
+    {
+        $apart = static fn(string $name): string => "\u{200F}\u{200E}{$name}\u{200E}\u{200F}";
+
+        yield 'a Latin name' => ['Atom', null, $apart('Atom')];
+        yield 'one ending in a sign' => ['Atom+', null, $apart('Atom+')];
+        yield 'one starting with a digit' => ['2X Pro', null, $apart('2X Pro')];
+        yield 'one starting with a bracket' => ['(VIP) Atom', null, $apart('(VIP) Atom')];
+        yield 'the first mark before its plain emoji' => ['🔥 Atom', null, "\u{200F}🔥 \u{200E}Atom\u{200E}\u{200F}"];
+        yield 'before its plain flag, whose letters are left to right' => ['🇩🇪 Berlin', null, "\u{200F}🇩🇪 \u{200E}Berlin\u{200E}\u{200F}"];
+        yield 'before its premium emoji too, and after it and its space' => ['🔥 Atom', '7', "\u{200F}" . '<tg-emoji emoji-id="7">🔥</tg-emoji> ' . $apart('Atom')];
+        yield 'before its premium flag, shown plain wherever it is no icon' => ['🇩🇪 Berlin', '333', "\u{200F}" . '<tg-emoji emoji-id="333">🇩🇪</tg-emoji> ' . $apart('Berlin')];
+        yield 'Persian with a Latin word: between right-to-left marks' => ['طلایی Pro', null, "\u{200F}طلایی Pro\u{200F}"];
+        yield 'and with its premium emoji' => ['🔥 طلایی Pro', '7', "\u{200F}" . '<tg-emoji emoji-id="7">🔥</tg-emoji> ' . "\u{200F}طلایی Pro\u{200F}"];
+        yield 'Persian: as it is' => ['طلایی', null, 'طلایی'];
+        yield 'Persian with its premium emoji: as it is' => ['🔥 طلایی', '7', '<tg-emoji emoji-id="7">🔥</tg-emoji> طلایی'];
+        yield 'digits alone: as they are' => ['100', null, '100'];
+        yield 'an emoji alone: as it is' => ['🔥', null, '🔥'];
+    }
+
+    #[DataProvider('inLine')]
+    public function testANameWithLatinLettersIsSetApartAfterItsLeadingEmoji(string $name, ?string $emojiId, string $inLine): void
+    {
+        self::assertSame($inLine, PremiumText::name($name, $emojiId)->inLine());
+        self::assertSame(PremiumText::name($name, $emojiId)->text, (string) PremiumText::name($name, $emojiId), 'its text stays as it is');
+    }
+
+    /**
+     * Set apart, a Latin name's premium emoji is still a button's icon — at the label's start or in a wording's symbol's
+     * place —, the words after it starting with their own mark; shown plain, the label starts with the mark.
+     */
+    public function testALatinNamesPremiumEmojiIsStillTheIconPastTheMarkBeforeIt(): void
+    {
+        $berlin = PremiumText::name('🇩🇪 Berlin', '333')->inLine();
+        $apart = "\u{200F}\u{200E}Berlin\u{200E}\u{200F}";
+
+        self::assertSame(['333', "{$apart} — ۱ گیگابایت"], PlainWording::icon("{$berlin} — ۱ گیگابایت"));
+        self::assertSame(['333', $apart], PlainWording::icon("🌍 {$berlin}"), "in the 🌍's place");
+        self::assertSame([null, "🌍\u{200F}🇩🇪 {$apart}"], PlainWording::icon("🌍{$berlin}"), 'run into the symbol: plain');
+        self::assertSame("\u{200F}🇩🇪 {$apart}", PlainWording::shown($berlin), 'plain, the mark first');
+        self::assertSame(['7', 'طلایی'], PlainWording::icon(PremiumText::name('🔥 طلایی', '7')->inLine()), 'a Persian name, as it was');
     }
 
     /** @return iterable<string, array{string, ?string}> */

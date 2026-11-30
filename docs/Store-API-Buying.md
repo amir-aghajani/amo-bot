@@ -70,12 +70,14 @@ Each way is offered for the amounts between its `min_amount` and `max_amount` (T
 
 - **With `amount`** — the price to pay after its discounts (a quote's `amount`, or `POST /discount-codes/check`'s),
   read as [money a customer types](Store-API.md#conventions) is, anything else a `422` on `amount` —, only the ways
-  that take that amount are listed: within their bounds, and, for a card-to-card way, with a card that has room for it
-  today (the shop may cap what each card takes in a day). A card-to-card way the customer already holds an unpaid
-  payment of, for that kind and amount, is listed whatever its card's room or switch now: paying again shows them that
-  payment, on its card.
-- **Without `amount`**, every way of the kind is listed (a card-to-card way while a card of it is switched on),
-  whatever its bounds: check them yourself.
+  that take that amount are listed: within their bounds, and, for a card-to-card way, with a card this customer may be
+  shown that has room for it today (the shop may cap what each card takes in a day, and may show a card to some
+  [customer groups](Payment-Methods.md#cards-for-some-customer-groups) alone: their members see it, the rest only the
+  cards in no group). A card-to-card way the customer already holds an unpaid payment of, for that kind and amount, is
+  listed whatever its card's room, switch or groups now: paying again shows them that payment, on its card.
+- **Without `amount`**, every way of the kind is listed (a card-to-card way while a card of it this customer may be
+  shown is switched on, while the shop takes card payments in support's private chat, or while the customer holds an
+  unpaid payment of it), whatever its bounds: check them yourself.
 
 An empty list means the shop takes no way to pay that kind of order, or that amount, now: say so, as the bot does
 («برای این مبلغ روش پرداختی نیست؛ مبلغ دیگری انتخاب کنید یا با پشتیبانی تماس بگیرید.»).
@@ -208,8 +210,9 @@ at a time, in this order, each a `422` on its field (but the `409` of step 6):
    بنویسید.`), or not the price now: a `409` ([the price shown](#the-price-shown)).
 7. The way to pay, against the price now known:
    - `method_id` — outside its bounds (`«کارت به کارت (ملت)» برای مبلغ‌های بین ۱۰٬۰۰۰ تومان و ۵۰۰٬۰۰۰ تومان است؛ روش
-     دیگری انتخاب کنید.`), or a card-to-card way none of whose cards has room for it today (`«کارت به کارت (ملت)» امروز
-     برای این مبلغ در دسترس نیست؛ روش دیگری انتخاب کنید.`): read the ways to pay for that amount again;
+     دیگری انتخاب کنید.`), or a card-to-card way none of whose cards this customer may be shown has room for it today
+     (`«کارت به کارت (ملت)» امروز برای این مبلغ در دسترس نیست؛ روش دیگری انتخاب کنید.`): read the ways to pay for that
+     amount again;
    - `status` — a card while the shop takes one receipt at a time and the customer's last receipt is still with support
      (`رسید سفارش #142 هنوز در حال بررسی پشتیبانی است؛ …`);
    - `method_id` — the wallet short of the price (`موجودی کیف پول کافی نیست؛ ۷۰٬۰۰۰ تومان کم است.`).
