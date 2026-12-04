@@ -282,14 +282,15 @@ final class DailyReportTest extends DatabaseTestCase
             '2026-04-24 20:30' => '8000', // 23:30 on the 24th
             '2026-04-24 21:30' => '16000', // 00:30 on the 25th
         ], ['2026-04-23' => '3000.00', '2026-04-24' => '12000.00', '2026-04-25' => '16000.00']];
-        // 2026-11-01 01:00 → 00:00: the 1st's first hour comes twice, and both are the 1st's.
+        // 2024-11-03 01:00 → 00:00: the 3rd's first hour comes twice, and both are the 3rd's. A past year's: the zone
+        // data of a later year may differ (newer data has no such change in Cuba in 2026).
         yield 'Havana, midnight repeated' => ['America/Havana', [
-            '2026-11-01 03:30' => '1000', // 23:30 on 31 October
-            '2026-11-01 04:30' => '2000', // 00:30 on the 1st, the first time
-            '2026-11-01 05:30' => '4000', // 00:30 on the 1st, the second time
-            '2026-11-02 04:30' => '8000', // 23:30 on the 1st
-            '2026-11-02 05:30' => '16000', // 00:30 on the 2nd
-        ], ['2026-10-31' => '1000.00', '2026-11-01' => '14000.00', '2026-11-02' => '16000.00']];
+            '2024-11-03 03:30' => '1000', // 23:30 on 2 November
+            '2024-11-03 04:30' => '2000', // 00:30 on the 3rd, the first time
+            '2024-11-03 05:30' => '4000', // 00:30 on the 3rd, the second time
+            '2024-11-04 04:30' => '8000', // 23:30 on the 3rd
+            '2024-11-04 05:30' => '16000', // 00:30 on the 4th
+        ], ['2024-11-02' => '1000.00', '2024-11-03' => '14000.00', '2024-11-04' => '16000.00']];
     }
 
     public function testTheDayBeforeOfAZoneThatMovesItsClockIsTheOneReported(): void
