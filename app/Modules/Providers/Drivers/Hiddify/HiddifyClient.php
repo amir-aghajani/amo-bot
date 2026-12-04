@@ -1,0 +1,249 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Providers\Drivers\Hiddify;
+
+use App\Core\Application;
+use App\Modules\Providers\Enums\AuthenticationFailure;
+use App\Modules\Providers\Exceptions\AuthenticationException;
+use App\Modules\Providers\Exceptions\NotFoundException;
+use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Exceptions\UnexpectedResponseException;
+use App\Modules\Providers\Support\PanelConnection;
+use App\Modules\Providers\Support\PanelCredentials;
+use App\Modules\Providers\Support\PanelHttp;
+use App\Modules\Providers\Support\Raw;
+use Psr\Http\Message\ResponseInterface;
+
+/**
+ * HTTP transport for Hiddify Manager's API v2 (Flask, under the panel's admin path — the server's address —: the admin
+ * API at /api/v2/admin, the panel's version at /api/v2/panel): JSON in, JSON out, an admin's UUID as the
+ * `Hiddify-API-Key` on every call, in lower case as Hiddify keeps it (10.x looks it up as it is sent). The key acts as
+ * that admin, who sees the users of its own branch only. Every route ends with a slash: without it Flask redirects.
+ *
+ * Hiddify refuses (400 «invalid») a User-Agent its bot list knows — the shop's own «AmoBot/…» among them —, so every
+ * call says it is «Amo-Connector/<version>», which no pattern of that list matches. Behind Hiddify's HAProxy, a path
+ * that is not the admin's reaches a decoy website: a page, not JSON.
+ *
+ * Failures are typed: ConnectionException (nothing answered), AuthenticationException (the key refused: 401 on 14.x,
+ * 403 «Unathorized» (sic) before), NotFoundException (only Hiddify's own «User not found», and «You have no user» for an
+ * empty list), UnexpectedResponseException (a redirect, a page, a route the panel does not have: a wrong address or a
+ * panel too old) and HiddifyApiException (the panel said no). The key travels in a header only, and a user's UUID in a
+ * path or in an answer is masked in whatever a failure quotes: it is the customer's credential. No answer's body goes
+ * into a failure — a listing carries every user's private keys.
+ */
+final class HiddifyClient
+{
+    /** Where the admin API is, under the address. */
+    public const ADMIN = '/api/v2/admin';
+
+    /** Where the panel's own information is, under the address. */
+    public const PANEL = '/api/v2/panel';
+
+    /** What the shop calls itself to Hiddify: no word of its bot list (ua-parser's spiders) — «bot» is one. */
+    public const AGENT = 'Amo-Connector';
+
+    private const UUID = '/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/';
+
+    /** Hiddify's words for a user it does not have (or not in the key's admin's branch), and for an empty list. */
+    private const NOT_FOUND = '/user not found|^you have no user/i';
+
+    /** How Hiddify refuses a key: «Unathorized» (sic) before 14, «Unauthorized» on 14. */
+    private const REFUSED_KEY = '/^una?u?thori[sz]ed/i';
+
+    /** Hiddify 11 answers a route it does not have with a 500 quoting Werkzeug's 404. */
+    private const UNKNOWN_ROUTE = '/^404 Not Found/i';
+
+    /** Hiddify's refusal of a UUID one of its users has, and the database's (a 13.x panel's deleted user keeps it). */
+    private const EXISTS = '/^the user exists/i';
+    private const DUPLICATE = '/duplicate|unique constraint|integrityerror/i';
+
+    /** A user limit of the key's admin: users, active users, total traffic, online users. */
+    private const LIMIT = '/limit reached/i';
+
+    /** Hiddify's 400 for a path that is not the admin's, and for a User-Agent of its bot list. */
+    private const INVALID_PATH = 'invalid request';
+    private const INVALID_AGENT = 'invalid';
+
+    /**
+     * Hiddify 14's 403s on a child node: an admin's or agent's key refused there altogether («Only the super admin can
+     * manage a node; use the parent panel»), and any write refused («Users and admins are managed on the parent panel;
+     * on a node they are read-only»).
+     */
+    private const CHILD_NODE = '/manage a node|managed on the parent panel/i';
+
+    /** What of an error of Hiddify's own (a 5xx) may be repeated: a short sentence, no statement, values or trace. */
+    private const OWN_MAX = 160;
+    private const NOT_OWN = '/\[SQL|\[parameters|Traceback|\n/i';
+
+    /** The longest panel message kept. */
+    private const SAID_MAX = 300;
+
+    /** What to do about a refusal, in Hiddify's own terms — appended to the generic explanation. */
+    private const HINT_KEY = "«کلید API» همان UUID آخر لینک پنل ادمین است (\u{2068}https://panel.example.com/AdminPath/UUID\u{2069})؛ UUID ادمینی را بدهید که در پنل هست، و آدرس پنل را با مسیر همان پنل.";
+    private const HINT_ADDRESS = "آدرس پنل لینک پنل ادمین \u{2068}Hiddify\u{2069} است تا پیش از UUID ادمین (مثل \u{2068}https://panel.example.com/AdminPath\u{2069})، و نسخه پنل باید 10.50 یا بالاتر باشد.";
+    private const HINT_REDIRECT = "معمولا \u{2068}https\u{2069} به‌جای \u{2068}http\u{2069}، یا آدرس دیگری برای پنل.";
+    private const HINT_NOT_API = "احتمالا مسیر ادمین در آدرس پنل اشتباه است: \u{2068}Hiddify\u{2069} به هر مسیر دیگری سایت پوششی خود را نشان می‌دهد. آدرس پنل لینک پنل ادمین است تا پیش از UUID ادمین.";
+    private const HINT_PATH = 'مسیر آدرس پنل مسیر ادمین نیست (شاید مسیر لینک کاربران است)؛ لینک پنل ادمین را تا پیش از UUID ادمین بدهید.';
+    private const HINT_AGENT = "\u{2068}Hiddify\u{2069} درخواست را به خاطر \u{2068}User-Agent\u{2069} آن رد کرد؛ اگر پراکسی یا \u{2068}CDN\u{2069} جلوی پنل این هدر را عوض می‌کند، آن را خاموش کنید.";
+    private const HINT_LIMIT = 'ادمین «کلید API» به سقف کاربر، کاربر فعال یا ترافیکی که در پنل برایش گذاشته شده رسیده است؛ سقف این ادمین را در پنل بالا ببرید، یا کاربری را خاموش یا حذف کنید.';
+    private const HINT_ANOTHER = 'این کاربر زیرمجموعه ادمین «کلید API» نیست؛ UUID یک سوپر ادمین، یا ادمینی را بدهید که کاربران فروشگاه را ساخته است.';
+    private const HINT_NODE = "این آدرس یک نود فرزند \u{2068}Hiddify\u{2069} است، که کاربرانش را پنل اصلی (والد) اداره می‌کند؛ آدرس پنل و «کلید API» را از پنل اصلی بدهید.";
+
+    public function __construct(
+        private readonly PanelHttp $http,
+        private readonly PanelConnection $connection,
+        private readonly PanelCredentials $credentials,
+    ) {}
+
+    /** The User-Agent of every call. */
+    public static function userAgent(): string
+    {
+        return self::AGENT . '/' . Application::VERSION;
+    }
+
+    /**
+     * @return array<mixed> The answer: an object, or a list
+     * @throws ProviderException
+     */
+    public function get(string $path): array
+    {
+        return $this->request('GET', $path, []);
+    }
+
+    /**
+     * @param array<string, mixed> $json
+     * @return array<mixed>
+     * @throws ProviderException
+     */
+    public function post(string $path, array $json): array
+    {
+        return $this->request('POST', $path, ['json' => $json]);
+    }
+
+    /**
+     * @param array<string, mixed> $json
+     * @return array<mixed>
+     * @throws ProviderException
+     */
+    public function patch(string $path, array $json): array
+    {
+        return $this->request('PATCH', $path, ['json' => $json]);
+    }
+
+    /** @throws ProviderException */
+    public function delete(string $path): void
+    {
+        $this->request('DELETE', $path, []);
+    }
+
+    /** Text with every UUID in it masked: a user's is its credential. */
+    public static function mask(string $text): string
+    {
+        return preg_replace(self::UUID, '…', $text) ?? '';
+    }
+
+    /**
+     * @param array<string, mixed> $options Guzzle request options
+     * @return array<mixed>
+     * @throws ProviderException
+     */
+    private function request(string $method, string $path, array $options): array
+    {
+        if (!$this->credentials->usesToken()) {
+            throw AuthenticationException::missingCredentials();
+        }
+
+        $response = $this->http->send($this->connection, $method, $path, PanelHttp::withHeaders($options, [
+            'Hiddify-API-Key' => strtolower(trim((string) $this->credentials->token)),
+            'Accept' => 'application/json',
+            'User-Agent' => self::userAgent(),
+        ]));
+
+        return $this->decode($method, self::mask($path), $response);
+    }
+
+    /**
+     * The answer's JSON — judged by parsing it: 10.x answers some routes with JSON text as a page —, or the typed failure
+     * it stands for. `$method` and `$shown` (the path, masked) name the call in the log.
+     *
+     * @return array<mixed>
+     * @throws ProviderException
+     */
+    private function decode(string $method, string $shown, ResponseInterface $response): array
+    {
+        $status = $response->getStatusCode();
+        if (PanelHttp::isRedirect($response)) {
+            throw new UnexpectedResponseException($status, location: self::mask($response->getHeaderLine('Location')), hint: self::HINT_REDIRECT);
+        }
+
+        // Every answer of the API is JSON, its refusals included; anything else came from something else — HAProxy's
+        // decoy site, mostly, for a path that is not the admin's.
+        $raw = trim((string) $response->getBody());
+        if ($raw === '' && $status < 300) {
+            return [];
+        }
+        try {
+            $body = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            if ($raw !== '' && in_array($raw[0], ['{', '['], true)) {
+                // JSON cut short (a proxy's limit, a dropped connection): its start may be a listing's — private keys.
+                throw new UnexpectedResponseException($status, 'an answer that is not whole JSON');
+            }
+            $page = PanelHttp::notTheApi($response, self::HINT_ADDRESS, self::HINT_NOT_API);
+
+            throw new UnexpectedResponseException($status, self::mask($page->excerpt), hint: match (true) {
+                $page->hint !== '' => $page->hint,
+                $status >= 500 => '',
+                default => self::HINT_NOT_API,
+            });
+        }
+        if ($status < 300) {
+            return is_array($body) ? $body : [];
+        }
+
+        $said = self::said(is_array($body) ? $body : []);
+        $unknownRoute = $status >= 500 && preg_match(self::UNKNOWN_ROUTE, $said) === 1;
+
+        throw match (true) {
+            $status === 401, $status === 403 && preg_match(self::REFUSED_KEY, $said) === 1 => new AuthenticationException("The panel refused the API key (HTTP {$status}): {$said}", AuthenticationFailure::Token, $said, self::HINT_KEY),
+            $status === 403 && preg_match(self::CHILD_NODE, $said) === 1 => new HiddifyApiException($method, $shown, 403, $said, self::HINT_NODE, broken: true),
+            $status === 403 => new HiddifyApiException($method, $shown, 403, $said, self::HINT_ANOTHER),
+            ($status === 404 || $unknownRoute) && preg_match(self::NOT_FOUND, $said) === 1 => new NotFoundException("Hiddify {$method} {$shown}: {$said}"),
+            // A route the panel does not have: its words name the address, which no message repeats.
+            $status === 404, $unknownRoute => new UnexpectedResponseException(404, hint: self::HINT_ADDRESS),
+            $status === 400 && $said === self::INVALID_PATH => new HiddifyApiException($method, $shown, 400, $said, self::HINT_PATH, broken: true),
+            $status === 400 && $said === self::INVALID_AGENT => new HiddifyApiException($method, $shown, 400, $said, self::HINT_AGENT, broken: true),
+            $status === 400 && preg_match(self::EXISTS, $said) === 1 => new HiddifyApiException($method, $shown, 400, $said, clash: true),
+            $status >= 500 && preg_match(self::DUPLICATE, $said) === 1 => new HiddifyApiException($method, $shown, $status, 'Duplicate entry', clash: true),
+            $status === 400 && preg_match(self::LIMIT, $said) === 1 => new HiddifyApiException($method, $shown, 400, $said, self::HINT_LIMIT),
+            $status >= 500 => new HiddifyApiException($method, $shown, $status, mb_strlen($said) <= self::OWN_MAX && preg_match(self::NOT_OWN, $said) !== 1 ? $said : ''),
+            default => new HiddifyApiException($method, $shown, $status, $said),
+        };
+    }
+
+    /**
+     * The panel's words as one line, a UUID in them masked: `msg` (Hiddify's own), else `message` (its framework's,
+     * answering JSON), and for a validation the fields it refused with why — never the values sent.
+     *
+     * @param array<mixed> $body
+     */
+    private static function said(array $body): string
+    {
+        $message = $body['msg'] ?? $body['message'] ?? null;
+        $said = is_scalar($message) ? (string) $message : '';
+
+        $issues = [];
+        $fields = Raw::array(Raw::objectOf($body['detail'] ?? null), 'json');
+        foreach ($fields as $field => $why) {
+            // Marshmallow's (before 14): a field and its messages; pydantic's (14): a list of {loc, msg, …}.
+            $issues[] = is_array($why) && isset($why['msg'])
+                ? implode('.', Raw::stringsOf($why['loc'] ?? null)) . ': ' . Raw::string($why, 'msg')
+                : "{$field}: " . implode(' ', Raw::stringsOf($why));
+        }
+        $said = $issues === [] ? $said : ltrim("{$said}: " . implode('; ', $issues), ': ');
+
+        return mb_substr(self::mask($said), 0, self::SAID_MAX);
+    }
+}

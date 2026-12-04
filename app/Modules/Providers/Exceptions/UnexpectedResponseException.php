@@ -31,9 +31,12 @@ final class UnexpectedResponseException extends ProviderException
         return true;
     }
 
-    /** A 5xx page from something in front of the panel (a proxy that gave up waiting): the panel may have done it. */
+    /**
+     * A 5xx page from something in front of the panel (a proxy that gave up waiting): the panel may have done it — unless
+     * it answered a read before the write was sent (beforeWrite()).
+     */
     public function mayHaveBeenDone(): bool
     {
-        return parent::mayHaveBeenDone() || $this->httpStatus >= 500;
+        return !$this->sentNoWrite() && (parent::mayHaveBeenDone() || $this->httpStatus >= 500);
     }
 }

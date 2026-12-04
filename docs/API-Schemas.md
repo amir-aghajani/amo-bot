@@ -954,6 +954,7 @@ A plan category.
 | `is_active` | boolean | yes |  |
 | `serves_subscriptions` | boolean or null | yes | As on the servers screen: null if never checked, false if it serves no subscription links. Either way customers are not offered the entry. |
 | `driver_label` | string | yes |  |
+| `sold_whole` | boolean | yes | The server's panel has no inbounds (its connector's `inbounds` trait false): a sale gets everything it serves, and an entry on it takes `all_inbounds: true`. False for a connector this install lacks. |
 | `inbounds` | list of [PlanInboundRef](#planinboundref) | yes |  |
 | `unsellable_reason` | string or null | yes | Why nothing can be sold on the server now (switched off, no subscription links, full…); null when it can. |
 
@@ -1035,12 +1036,13 @@ A server a plan is sold on. `inbounds` is what a purchase gets today (resolved f
 |---|---|---|---|
 | `server` | [PlanServerRef](#planserverref) | yes |  |
 | `all_inbounds` | boolean | yes |  |
+| `sold_whole` | boolean | yes | The server's panel has no inbounds (its connector's `inbounds` trait false): a purchase gets everything it serves, `inbounds` is empty and the entry is the whole server. False for a connector this install lacks. |
 | `inbounds` | list of [PlanInboundRef](#planinboundref) | yes |  |
 | `unsellable_reason` | string or null | yes | Why customers are not offered this entry now (the server is switched off, serves no subscription links, is full, has no sellable inbound…); null when they are. |
 
 ### PlanServerEntryInput
 
-A server the plan is sold on: the whole server (every inbound marked sellable at purchase time) or the picked inbounds. A connector without inbounds always sells the whole server.
+A server the plan is sold on: the whole server (every inbound marked sellable at purchase time) or the picked inbounds. On a server whose `sold_whole` is true (its connector has no inbounds) an entry takes `all_inbounds: true`.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|

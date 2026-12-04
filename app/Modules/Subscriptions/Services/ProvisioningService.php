@@ -18,6 +18,7 @@ use App\Modules\Orders\Exceptions\DeliveryTakenOverException;
 use App\Modules\Orders\Exceptions\ServiceChangedHandsException;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Providers\Contracts\ProviderInterface;
+use App\Modules\Providers\DTO\Capabilities;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\DTO\ClientSpec;
@@ -30,6 +31,7 @@ use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Models\ServerInbound;
 use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Services\ServerHealth;
+use App\Modules\Providers\Services\ServerReadiness;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Subscriptions\DTO\TestTerms;
 use App\Modules\Subscriptions\Enums\ExtraKind;
@@ -1136,7 +1138,7 @@ final class ProvisioningService
             if ($client->subscriptionUrl === null) {
                 $this->takeBack($target, $client->name, $left);
 
-                throw MoveException::targetServer($target, 'برای کلاینت لینک اشتراک نساخت؛ سرور اشتراک پنلش را بررسی کنید.');
+                throw MoveException::targetServer($target, 'برای کلاینت لینک اشتراک نساخت؛ ' . ServerReadiness::noLinks($this->providers->capabilities($target->driver)));
             }
 
             // The old client off its panel; if that panel refuses, the new one goes again and nothing moved. A delete
@@ -1492,7 +1494,7 @@ final class ProvisioningService
             } catch (ProviderException) {
                 throw $e;
             }
-            if ($client === null || !self::took($client, $spec, $sentAt)) {
+            if ($client === null || !self::took($client, $spec, $sentAt, $this->providers->capabilities($server->driver))) {
                 throw $e;
             }
             $this->logger->info('{server} took the update of client {name} though it did not answer; it is recorded', ['server' => $server->name, 'name' => $spec->name]);
@@ -1502,24 +1504,41 @@ final class ProvisioningService
     }
 
     /**
-     * Whether the client has what `$spec` sends it — sent at `$sentAt` —: its quota, term (tookTerm()), switch, and device
-     * limit where its panel keeps one.
+     * Whether the client has what `$spec` sends it — sent at `$sentAt` —: its quota, term (tookTerm(), as its panel keeps
+     * terms: `$panel`), switch — or off though sent on, used up by its own numbers (usedUp()): a panel switches such a
+     * client off by itself (S-UI's minute job), maybe before the read —, and device limit where its panel keeps one.
      */
-    private static function took(ClientInfo $client, ClientSpec $spec, Carbon $sentAt): bool
+    private static function took(ClientInfo $client, ClientSpec $spec, Carbon $sentAt, Capabilities $panel): bool
     {
         return $client->totalBytes === $spec->totalBytes
-            && $client->enabled === $spec->enabled
+            && ($client->enabled === $spec->enabled || ($spec->enabled && self::usedUp($client)))
             && ($client->ipLimit === null || $client->ipLimit === $spec->ipLimit)
-            && self::tookTerm($client->expiry, $spec->expiry, $sentAt);
+            && self::tookTerm($client->expiry, $spec->expiry, $sentAt, $panel);
+    }
+
+    /** Whether a client is used up by its own numbers: past its quota, or its deadline gone by. */
+    private static function usedUp(ClientInfo $client): bool
+    {
+        $deadline = $client->expiry->deadline();
+
+        return ($client->totalBytes > 0 && $client->uploadBytes + $client->downloadBytes >= $client->totalBytes)
+            || ($deadline !== null && $deadline->getTimestamp() <= Carbon::now()->getTimestamp());
     }
 
     /**
-     * Whether a client's term (`$has`) is the one sent at `$sentAt`: the same, or as a panel words it that starts no term
-     * at the first connection nor takes a deadline gone by (Remnawave) — a term waiting for the first connection started
-     * while the call was out (its deadline that term after a moment between the sending and now), a deadline gone by
-     * moved to the soonest the panel takes or left as it had passed. TERM_SLACK each side for the panel's clock.
+     * Whether a client's term (`$has`) is the one sent at `$sentAt`: the same, or as its panel (`$panel`) words it.
+     * - One that starts no term at the first connection nor takes a deadline gone by (Remnawave): a term waiting for the
+     *   first connection started while the call was out (its deadline that term after a moment between the sending and
+     *   now), a deadline gone by moved to the soonest the panel takes or left as it had passed.
+     * - One that keeps a waiting term in whole days (Capabilities::$wholeDayTerms: S-UI, and Hiddify): that term rounded
+     *   up to its days — waiting, so up to a day longer; started while the call was out, its deadline that many days
+     *   after a moment between the sending and now (S-UI's first traffic).
+     * - One that keeps deadlines in whole days too (Capabilities::$wholeDays: Hiddify): a deadline less than a day later
+     *   (a whole day later is what a one-day take-back that never landed leaves), and a term started meanwhile up to a
+     *   day later still: its days counted from its first connection's day (start_date), ending at that day's end.
+     * TERM_SLACK each side for the panel's clock, where its clock sets the term.
      */
-    private static function tookTerm(Expiry $has, Expiry $sent, Carbon $sentAt): bool
+    private static function tookTerm(Expiry $has, Expiry $sent, Carbon $sentAt, Capabilities $panel): bool
     {
         $deadline = $has->deadline()?->getTimestamp();
         $wanted = $sent->deadline()?->getTimestamp();
@@ -1528,10 +1547,18 @@ final class ProvisioningService
             return true;
         }
         $now = Carbon::now()->getTimestamp();
+        $dayTerms = $panel->wholeDays || $panel->wholeDayTerms;
+        $waits = $has->pendingSeconds();
+        if ($pending !== null && $waits !== null) {
+            return $waits >= $pending && $waits < $pending + ($dayTerms ? ServiceTerms::DAY : 0);
+        }
+        // The term the panel keeps for the one sent: its whole days where it rounds one.
+        $term = $pending !== null && $dayTerms ? (int) ceil($pending / ServiceTerms::DAY) * ServiceTerms::DAY : $pending;
 
         return $deadline !== null && match (true) {
-            $pending !== null => $deadline >= $sentAt->getTimestamp() + $pending - self::TERM_SLACK && $deadline <= $now + $pending + self::TERM_SLACK,
+            $term !== null => $deadline >= $sentAt->getTimestamp() + $term - self::TERM_SLACK && $deadline <= $now + $term + ($panel->wholeDays ? ServiceTerms::DAY : 0) + self::TERM_SLACK,
             $wanted !== null && $wanted <= $now => $deadline <= $now + self::TERM_SLACK,
+            $wanted !== null && $panel->wholeDays => $deadline >= $wanted - self::TERM_SLACK && $deadline < $wanted + ServiceTerms::DAY,
             default => false,
         };
     }
@@ -1817,7 +1844,7 @@ final class ProvisioningService
     private function create(Server $server, Collection $inbounds, ClientSpec $spec, array $row, \Closure $complete): Subscription
     {
         if (!$this->onPanel($server, static fn(ProviderInterface $panel): bool => $panel->servesSubscriptions())) {
-            throw new NoServerAvailableException("سرور اشتراک (Subscription) در پنل «{$server->name}» فعال نیست؛ آن را فعال کنید و سرور را دوباره بررسی کنید.");
+            throw new NoServerAvailableException("پنل «{$server->name}» لینک اشتراک نمی‌دهد؛ " . ServerReadiness::noLinks($this->providers->capabilities($server->driver)));
         }
 
         $observed = now();
@@ -1825,7 +1852,7 @@ final class ProvisioningService
         if ($client->subscriptionUrl === null) {
             $this->takeBack($server, $spec->name);
 
-            throw new NoServerAvailableException("پنل «{$server->name}» برای کلاینت لینک اشتراک نساخت؛ سرور اشتراک پنل را بررسی کنید.");
+            throw new NoServerAvailableException("پنل «{$server->name}» برای کلاینت لینک اشتراک نساخت؛ سرور را دوباره بررسی کنید.");
         }
 
         try {

@@ -111,7 +111,7 @@ module implements: `Core\Scheduling\Shops` is the Bots module's `BotShops`.
 
 | Module | What it is |
 |---|---|
-| Providers | The VPN panels: connectors (3X-UI, PasarGuard, HMPanel, Marzban, Rebecca, Remnawave), servers and their health |
+| Providers | The VPN panels: connectors (3X-UI, PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel, Hiddify Manager, S-UI), servers and their health |
 | Catalog | Plans, categories, and which servers can sell a plan today |
 | Subscriptions | A customer's service on a panel: provisioning, sync, renewal, moves, grants, extras, reminders |
 | Orders, Payments | The order's lifecycle; payment methods, the checkout the bot and the website share, the settlement |
@@ -374,7 +374,7 @@ container entry so the test suite points it at a folder of its own:
 | The updater's work and the maintenance flag | `storage/updates/`, `storage/updating.flag` |
 | Backups made for a download, uploaded to restore, kept from before a restore | `storage/backups/{made,uploads,kept}` |
 | An import's uploaded file and the dump unpacked of it; its step's lock, and the one a new import begins under | `storage/imports/<id>/`, `storage/imports/<id>.lock`, `storage/imports/begin.lock` (`imports.path`) |
-| The tokens Marzban panels signed the shop in with, kept across requests | `storage/cache/panel-tokens/` (`panel.tokens`) |
+| The tokens Marzban panels signed the shop in with, and the user paths Hiddify panels told it, kept across requests | `storage/cache/panel-tokens/` (`panel.tokens`) |
 
 Writes are atomic (a temporary file renamed over the real one) or done under a file lock (`Core\Support\Files`,
 `FileLock`), so a reader never sees half a file. `storage/` is refused to the web by its `.htaccess`.

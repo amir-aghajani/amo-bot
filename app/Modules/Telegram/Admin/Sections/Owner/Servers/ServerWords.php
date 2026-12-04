@@ -19,6 +19,12 @@ final class ServerWords
     /** Said of a server whose connector this installation lacks (driver(): null) — its form cannot be drawn. */
     public const NO_FORM = 'فرم تنظیمات این کانکتور در این نسخه در دسترس نیست.';
 
+    /** Said of a server whose connector's panels have no inbounds (soldWhole()), as the panel's «اینباندها» card says it. */
+    public const SOLD_WHOLE = 'پنل این سرور اینباند ندارد؛ کل سرور فروخته می‌شود و هر سرویس همه پروتکل‌های روشن پنل را می‌گیرد.';
+
+    /** A server sold whole, in a word (a row of the list, a check's verdict). */
+    public const WHOLE = 'کل سرور';
+
     /** The panel's core («هسته»), in a word. */
     private const CORE_STATES = ['running' => 'در حال اجرا', 'stopped' => 'متوقف', 'error' => 'خطا', 'unknown' => 'نامشخص'];
 
@@ -55,13 +61,48 @@ final class ServerWords
      */
     public static function driver(Admin $admin, string $key): ?array
     {
+        return self::drivers($admin)[$key] ?? null;
+    }
+
+    /**
+     * Every connector GET /servers/drivers describes, by key: a list's one read for all its rows.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public static function drivers(Admin $admin): array
+    {
+        $drivers = [];
         foreach ((array) ($admin->api->get('/servers/drivers')['drivers'] ?? []) as $driver) {
-            if (is_array($driver) && ($driver['key'] ?? null) === $key) {
-                return $driver;
+            if (is_array($driver) && is_string($driver['key'] ?? null)) {
+                $drivers[$driver['key']] = $driver;
             }
         }
 
-        return null;
+        return $drivers;
+    }
+
+    /**
+     * Whether a server on connector `$driver` (driver()) is sold whole: its description says its panels have no inbounds
+     * (`inbounds` false) — said only once it says so; a connector not described is one with inbounds.
+     *
+     * @param array<string, mixed>|null $driver
+     */
+    public static function soldWhole(?array $driver): bool
+    {
+        return is_array($driver['traits'] ?? null) && ($driver['traits']['inbounds'] ?? null) === false;
+    }
+
+    /**
+     * Why a panel on connector `$driver` serves no subscription links and what to do, in its connector's words (its
+     * description's `no_links`: Capabilities::$noLinks); null for a connector that says nothing.
+     *
+     * @param array<string, mixed>|null $driver
+     */
+    public static function noLinks(?array $driver): ?string
+    {
+        $said = is_array($driver['traits'] ?? null) ? ($driver['traits']['no_links'] ?? null) : null;
+
+        return is_string($said) && $said !== '' ? $said : null;
     }
 
     /**
@@ -106,13 +147,15 @@ final class ServerWords
     }
 
     /**
-     * What a connection test found (ProbeResult): a verdict line, the host's vitals, the inbounds on offer, and whether
-     * subscription links are served — HTML lines.
+     * What a connection test found (ProbeResult): a verdict line, the host's vitals, the inbounds on offer — or, on a
+     * connector without them (`$driver`, driver()), that the server is sold whole —, and whether subscription links are
+     * served, with what to do in the connector's words when they are not — HTML lines.
      *
      * @param array<string, mixed> $probe
+     * @param array<string, mixed>|null $driver
      * @return list<string>
      */
-    public static function probe(array $probe): array
+    public static function probe(array $probe, ?array $driver = null): array
     {
         if (($probe['ok'] ?? false) !== true) {
             $lines = ['❌ <b>اتصال برقرار نشد</b>', Fmt::e(is_string($probe['error'] ?? null) ? $probe['error'] : '')];
@@ -125,7 +168,11 @@ final class ServerWords
 
         $inbounds = is_array($probe['inbounds'] ?? null) ? array_values(array_filter($probe['inbounds'], is_array(...))) : null;
         $enabled = $inbounds === null ? 0 : count(array_filter($inbounds, static fn(array $inbound): bool => Json::on($inbound, 'enabled')));
-        $lines = ['✅ <b>اتصال برقرار شد</b> · ' . ($inbounds === null ? 'اینباندها خوانده نشدند' : Fmt::number(count($inbounds)) . ' اینباند (' . Fmt::number($enabled) . ' فعال)')];
+        $lines = ['✅ <b>اتصال برقرار شد</b> · ' . match (true) {
+            self::soldWhole($driver) => self::WHOLE . ' فروخته می‌شود',
+            $inbounds === null => 'اینباندها خوانده نشدند',
+            default => Fmt::number(count($inbounds)) . ' اینباند (' . Fmt::number($enabled) . ' فعال)',
+        }];
 
         $status = is_array($probe['status'] ?? null) ? $probe['status'] : null;
         if ($status !== null) {
@@ -143,9 +190,10 @@ final class ServerWords
         if ($inbounds !== null && count($inbounds) > self::PROBE_INBOUNDS) {
             $lines[] = 'و ' . Fmt::number(count($inbounds) - self::PROBE_INBOUNDS) . ' اینباند دیگر…';
         }
+        $advice = self::noLinks($driver);
         $lines[] = match (true) {
             ($probe['serves_subscriptions'] ?? null) === true => "سرور اشتراک (\u{2068}Subscription\u{2069}) پنل فعال است؛ مشتری لینک اشتراک می‌گیرد.",
-            Json::on($probe, 'subscription_probed') => "⚠️ سرور اشتراک (\u{2068}Subscription\u{2069}) در پنل فعال نیست؛ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست.",
+            Json::on($probe, 'subscription_probed') => '⚠️ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست.' . ($advice !== null ? ' ' . Fmt::e($advice) : ''),
             default => "⚠️ وضعیت سرور اشتراک (\u{2068}Subscription\u{2069}) مشخص نشد؛ سرور را دوباره بررسی کنید.",
         };
 

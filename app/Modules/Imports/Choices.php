@@ -106,7 +106,7 @@ final class Choices
             $serverId = is_array($choice) ? Input::integerOf($choice['server_id'] ?? null) : null;
             $message = match (true) {
                 $choice === null && ((int) ($panel['services'] ?? 0) === 0 || $panel['driver'] === null), $action === self::SKIP => null,
-                $panel['driver'] === null => self::NO_CONNECTOR,
+                $panel['driver'] === null => is_string($panel['unsupported'] ?? null) ? $panel['unsupported'] : self::NO_CONNECTOR,
                 $action === self::ADD => ($panel['addable'] ?? false) === true ? null : self::NOT_ADDABLE,
                 $action === self::SERVER => match (true) {
                     $serverId === null || !isset($servers[$serverId]) => self::NO_SERVER,

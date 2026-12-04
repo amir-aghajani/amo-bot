@@ -280,7 +280,13 @@ function Placement({ plan, problems = false, className }: { plan: PlanRow; probl
           <InfoBadge
             key={entry.server.id}
             variant="outline"
-            info={entry.all_inbounds ? 'کل سرور: هر اینباندی که روی این سرور قابل فروش باشد.' : `${formatNumber(entry.inbounds.length)} اینباند انتخاب‌شده از این سرور.`}
+            info={
+              entry.sold_whole
+                ? 'کل سرور: این پنل اینباند ندارد و هر سرویس همه پروتکل‌های روشن پنل را می‌گیرد.'
+                : entry.all_inbounds
+                  ? 'کل سرور: هر اینباندی که روی این سرور قابل فروش باشد.'
+                  : `${formatNumber(entry.inbounds.length)} اینباند انتخاب‌شده از این سرور.`
+            }
           >
             {entry.server.name}
           </InfoBadge>

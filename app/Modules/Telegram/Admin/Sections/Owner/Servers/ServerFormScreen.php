@@ -84,7 +84,7 @@ final class ServerFormScreen extends FormScreen
     protected function extra(View $view, Admin $admin, array $state): void
     {
         if (is_array($state['probe'] ?? null)) {
-            $view->section('🧪 نتیجه تست اتصال')->lines(...ServerWords::probe($state['probe']));
+            $view->section('🧪 نتیجه تست اتصال')->lines(...ServerWords::probe($state['probe'], ServerWords::driver($admin, (string) ($state['driver'] ?? ''))));
         }
         $view->row(Button::to('🧪 تست اتصال', self::ID, 'test'));
     }

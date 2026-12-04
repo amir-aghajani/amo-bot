@@ -110,7 +110,12 @@ Rough order of work. Items marked ✅ exist in the code today; `[ ]` are open.
 - ✅ Rebecca (1.0 and later), by an admin's API key, its services sold as inbounds
 - ✅ Remnawave (2.1 and later), by an API token through its HTTPS proxy (an auth portal's key too), its internal squads
   sold as inbounds
-- [ ] Panels: Hiddify, WireGuard-based panels
+- ✅ NX-Panel (0.1 and later), by an API token with its scopes checked, its templates sold as inbounds
+- ✅ Hiddify Manager (10.50 and later), by an admin's UUID, a server sold whole, terms in whole days on the panel's own
+  clock
+- ✅ S-UI (1.6.8 and later), by an API token or an admin's login, every client's credentials made by the shop and its
+  link kept unguessable
+- [ ] Panels: WireGuard-based panels
 - ✅ Zarinpal (Iran's bank cards), an online gateway
 - ✅ AtlasPay (card-to-card it confirms from the bank's text, paid in its Telegram mini app), an online gateway
 - ✅ AbanGateway (card-to-card to the merchant's own cards, confirmed from the bank's text), an online gateway

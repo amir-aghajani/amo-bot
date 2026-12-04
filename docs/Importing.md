@@ -135,9 +135,12 @@ MirzaBot's become: `marzban` Marzban (or PasarGuard, for a panel MirzaBot added 
 `x-ui_single` 3X-UI — from the API token MirzaBot keeps: every panel of a MirzaBot later than 0.1.9 (its tables tell),
 and any it added without a username, as it adds them since. An older MirzaBot reached a 3X-UI panel by the admin's
 login, the way of a panel before v3, whose services do not come: the review names such a panel —, `rebecca` Rebecca,
-from the `rk_…` API key MirzaBot kept for it; `marzneshin`, `hiddify`, `WGDashboard`, `ibsng`, `mikrotik`,
-`mirza_agent`, `nexora` and `wg_mate` (and the `alireza_single` and `s_ui` an old MirzaBot may still have) have no
-connector yet. Its «فروش دستی» panels (`Manualsale`) are not listed either.
+from the `rk_…` API key MirzaBot kept for it; `marzneshin`, `WGDashboard`, `ibsng`, `mikrotik`, `mirza_agent` and
+`wg_mate` (and the `alireza_single` an old MirzaBot may still have) have no connector yet, and `hiddify`, `nexora` and
+an old MirzaBot's `s_ui` are not brought over yet, though the shop has Hiddify Manager, NX-Panel (called Nexora before
+its 0.1.0) and S-UI connectors: their services stay behind, and the review says to add such a server in «سرورها»
+yourself — a Nexora panel as «NX-Panel», once it is 0.1.0 or later. Its «فروش دستی» panels (`Manualsale`) are not
+listed either.
 
 A Rebecca panel is added as a new server with the key the old bot kept — an admin's key, whose admin should see every
 user (full access or sudo) and its usage ([Servers](Servers.md#the-connectors)); one the old bot reached another way,
@@ -395,8 +398,9 @@ choose «افزودن به‌عنوان سرور تازه» for its panel again 
 - The other bot's resellers' bots — and, unless chosen, their customers —, and those customers' wallets, which the
   resellers' bots keep in their own files, not in the database.
 - Stock and hand-sold configs, and services on panels the other bot no longer has.
-- Services on panels AmoBot has no connector for — Faoxima's Guard and WGDashboard panels, MirzaBot's Marzneshin,
-  Hiddify, WGDashboard, IBSng, MikroTik and the rest —: their customers and balances still come.
+- Services on panels the import brings none from — Faoxima's Guard and WGDashboard panels, MirzaBot's Marzneshin,
+  Hiddify, Nexora (NX-Panel), S-UI, WGDashboard, IBSng, MikroTik and the rest —: their customers and balances still
+  come.
 - The panels' own prices of extra traffic and time and of built services, and the products' options no plan keeps — a
   device limit of their own, one purchase each, only for customers who never bought (MirzaBot's), traffic reset on a
   schedule.

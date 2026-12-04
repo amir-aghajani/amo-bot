@@ -7,15 +7,32 @@ import { Switch } from '@/components/switch'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import type { ProbeInbound, ServerInboundRow } from '@/lib/api-types'
+import type { DriverDescription, ProbeInbound, ServerInboundRow } from '@/lib/api-types'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /** An inbound as the admin knows it — kept or just probed —: its remark, else its tag. */
 export const inboundName = (inbound: Pick<ProbeInbound, 'remark' | 'tag'>) => inbound.remark || inbound.tag
 
-/** What a server sells: its inbounds as the panel last listed them, each with its switch for sale. */
-export function InboundsCard({ page, inbounds }: { page: ServerPage; inbounds: ServerInboundRow[] }) {
+/**
+ * What a server sells: its inbounds as the panel last listed them, each with its switch for sale — or, on a connector
+ * (`driver`) whose panels have none, that the server is sold whole.
+ */
+export function InboundsCard({ page, inbounds, driver }: { page: ServerPage; inbounds: ServerInboundRow[]; driver?: DriverDescription }) {
+  // Said only once the connector says so: while its description is read, the server is one with inbounds.
+  if (driver?.traits.inbounds === false) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardHeading>
+            <CardTitle>اینباندها</CardTitle>
+            <CardDescription>پنل این سرور اینباند ندارد؛ کل سرور فروخته می‌شود و هر سرویس همه پروتکل‌های روشن پنل را می‌گیرد.</CardDescription>
+          </CardHeading>
+        </CardHeader>
+      </Card>
+    )
+  }
+
   const selling = inbounds.filter((inbound) => inbound.is_selectable && inbound.enabled).length
 
   return (

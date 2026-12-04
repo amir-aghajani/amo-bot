@@ -2,8 +2,18 @@ import { CircleCheck, TriangleAlert } from 'lucide-react'
 import { Callout } from '@/components/callout'
 import { inboundName } from '@/components/servers/inbounds-card'
 import { StatusDot } from '@/components/status-badge'
-import type { PanelStatusInfo, Probe } from '@/lib/api-types'
+import type { DriverDescription, PanelStatusInfo, Probe } from '@/lib/api-types'
 import { formatBytes, formatNumber, formatPercent, formatSpan } from '@/lib/format'
+
+/**
+ * Why a panel on connector `driver` serves no subscription links and what to do, in its connector's words (its
+ * description's `no_links`: Capabilities::$noLinks on the PHP side); none from a connector that says nothing, or before
+ * its description is read.
+ */
+export function noLinksAdvice(driver: DriverDescription | undefined): string | null {
+  const said = driver?.traits.no_links
+  return typeof said === 'string' && said !== '' ? said : null
+}
 
 /** The panel's core («هسته»), in a word. */
 const CORE_STATES: Record<PanelStatusInfo['core_state'], string> = {
@@ -23,8 +33,12 @@ function Stat({ label, value, sub }: { label: string; value: string; sub?: strin
   )
 }
 
-/** What a connection test found: a verdict line, the host's vitals, the inbounds on offer, and whether subscription links are served. */
-export function ProbeResult({ probe }: { probe: Probe }) {
+/**
+ * What a connection test found: a verdict line, the host's vitals, the inbounds on offer — or, on a connector (`driver`)
+ * whose panels have none, that the server is sold whole —, and whether subscription links are served, with what to do in
+ * the connector's words when they are not.
+ */
+export function ProbeResult({ probe, driver }: { probe: Probe; driver?: DriverDescription }) {
   if (!probe.ok) {
     return (
       <Callout tone="danger" icon={TriangleAlert} className="py-3">
@@ -44,6 +58,9 @@ export function ProbeResult({ probe }: { probe: Probe }) {
   const status = probe.status
   const inbounds = probe.inbounds ?? []
   const enabled = inbounds.filter((inbound) => inbound.enabled).length
+  // Said only once the connector says so, as the inbounds card does: while its description is read, the server is one with inbounds.
+  const soldWhole = driver?.traits.inbounds === false
+  const advice = noLinksAdvice(driver)
 
   return (
     // Said as it appears, as a failure is (an alert): the test's verdict is the answer to the button just pressed.
@@ -52,7 +69,9 @@ export function ProbeResult({ probe }: { probe: Probe }) {
         <div className="flex items-center gap-2">
           <CircleCheck className="size-4 shrink-0 text-success" aria-hidden />
           <span className="font-medium text-success">اتصال برقرار شد</span>
-          <span className="text-footnote text-muted-foreground">· {probe.inbounds ? `${formatNumber(inbounds.length)} اینباند (${formatNumber(enabled)} فعال)` : 'اینباندها خوانده نشدند'}</span>
+          <span className="text-footnote text-muted-foreground">
+            · {soldWhole ? 'کل سرور فروخته می‌شود' : probe.inbounds ? `${formatNumber(inbounds.length)} اینباند (${formatNumber(enabled)} فعال)` : 'اینباندها خوانده نشدند'}
+          </span>
         </div>
 
         {status && (
@@ -97,7 +116,7 @@ export function ProbeResult({ probe }: { probe: Probe }) {
         {probe.serves_subscriptions ? (
           <p className="text-footnote text-muted-foreground">سرور اشتراک (Subscription) پنل فعال است؛ مشتری لینک اشتراک می‌گیرد.</p>
         ) : probe.subscription_probed ? (
-          <p className="text-footnote text-warning">سرور اشتراک (Subscription) در پنل فعال نیست؛ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست.</p>
+          <p className="text-footnote text-warning">لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست.{advice && ` ${advice}`}</p>
         ) : (
           <p className="text-footnote text-warning">وضعیت سرور اشتراک (Subscription) مشخص نشد؛ سرور را دوباره بررسی کنید.</p>
         )}

@@ -552,7 +552,8 @@ final class MirzaBotMigratorTest extends TestCase
 
         self::assertSame(['base_url' => 'https://rb.example.com', 'auth_mode' => 'token', 'api_token' => self::REBECCA_KEY] + $options, $panels['ربکا']->connection, 'Rebecca on the `rk_…` API key MirzaBot kept as its password');
 
-        foreach (['مرزنشین', 'هیدیفای'] as $name) {
+        self::assertSame([[], 'این فروشگاه کانکتور این نوع پنل را دارد، ولی انتقال از ربات قبلی هنوز آن را پشتیبانی نمی‌کند؛ سرور را خودتان در «سرورها» اضافه کنید.', false], [$panels['هیدیفای']->connection, $panels['هیدیفای']->unsupported, $panels['هیدیفای']->addable()], 'a connector here, its services not brought over yet');
+        foreach (['مرزنشین'] as $name) {
             self::assertSame([[], 'این فروشگاه هنوز کانکتوری برای این نوع پنل ندارد.', false], [$panels[$name]->connection, $panels[$name]->unsupported, $panels[$name]->addable()], $name);
         }
         self::assertSame([[], null, false], [$panels['بی‌رمز']->connection, $panels['بی‌رمز']->unsupported, $panels['بی‌رمز']->addable()], 'a connector, nothing to sign in with: mapped to a server, never added');
@@ -665,6 +666,26 @@ final class MirzaBotMigratorTest extends TestCase
         ]);
 
         self::assertSame([], (new MirzaBotMigrator())->survey($staged)->warnings, 'http alone, and https on a panel never added; links through the bot of a panel without services');
+    }
+
+    public function testAKindWithAConnectorHereWhoseServicesStayBehindSaysSoAndNexoraIsNamedNxPanel(): void
+    {
+        $panel = static fn(string $id, string $name, string $type): array => ['id' => $id, 'name_panel' => $name, 'type' => $type, 'url_panel' => "https://p{$id}.example.com", 'username_panel' => 'admin', 'password_panel' => 'pw', 'version_panel' => '0', 'display_order' => $id];
+        $survey = (new MirzaBotMigrator())->survey(new ArrayStaged([
+            'marzban_panel' => [$panel('1', 'هیدیفای', 'hiddify'), $panel('2', 'اس‌یوآی', 's_ui'), $panel('3', 'نکسورا', 'nexora'), $panel('4', 'وایرگارد', 'WGDashboard')],
+        ]));
+        $why = [];
+        foreach ($survey->panels as $imported) {
+            $why[$imported->key] = [$imported->driver, $imported->unsupported, $imported->addable()];
+        }
+
+        $notBrought = 'این فروشگاه کانکتور این نوع پنل را دارد، ولی انتقال از ربات قبلی هنوز آن را پشتیبانی نمی‌کند؛ سرور را خودتان در «سرورها» اضافه کنید.';
+        self::assertSame([
+            'هیدیفای' => [null, $notBrought, false],
+            'اس‌یوآی' => [null, $notBrought, false],
+            'نکسورا' => [null, "این فروشگاه کانکتور \u{2068}NX-Panel\u{2069} را دارد، پنلی که پیش از نسخه 0.1.0 نامش \u{2068}Nexora\u{2069} بود، ولی انتقال از ربات قبلی هنوز آن را پشتیبانی نمی‌کند؛ وقتی پنل نسخه 0.1.0 یا بالاتر است، سرور را خودتان در «سرورها» با نوع «\u{2068}NX-Panel\u{2069}» اضافه کنید.", false],
+            'وایرگارد' => [null, 'این فروشگاه هنوز کانکتوری برای این نوع پنل ندارد.', false],
+        ], $why, 'Hiddify Manager, S-UI and NX-Panel (Nexora before its 0.1.0) have connectors here, their services not brought over yet; WGDashboard none');
     }
 
     public function testEveryGeneratorGoesOnAfterTheRowItStoppedAt(): void

@@ -72,7 +72,8 @@ Each rule is:
 - «درصد کش‌بک» — 1 to 100;
 - «نوع سفارش» — the kinds of order it is for: «خرید», «تمدید», «حجم اضافه», «زمان اضافه», «کاربر اضافه» (one at least;
   purchases and renewals ticked to start with). A wallet top-up and an agent's traffic never earn cashback;
-- «گروه مشتری» — one of the shop's customer groups, or «همه مشتری‌ها»;
+- «گروه مشتری» — one of the shop's customer groups, or «همه مشتری‌ها»; «گروه تازه» under it makes one by its name and
+  picks it, without leaving the rule ([Customers](Customers.md#groups));
 - «روش پرداخت» — the way the order was paid (the wallet is one), or «همه روش‌ها»;
 - its switch, in the list.
 

@@ -11,7 +11,7 @@ of them is in [Servers](Servers.md), [Services](Services.md), [Test accounts](Te
 
 | Module | Holds |
 |---|---|
-| `app/Modules/Providers` | Servers, the connector contract, the 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca and Remnawave connectors, panel health |
+| `app/Modules/Providers` | Servers, the connector contract, the 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel, Hiddify Manager and S-UI connectors, panel health |
 | `app/Modules/Subscriptions` | Services, provisioning, the operations, grants, renewals, extras, reminders, free test accounts, the automatic removal, the sync |
 | `app/Modules/Bots` | The bots, `CurrentBot` and the shop scope |
 | `app/Modules/Notifications` | Every notice a customer gets, kept for their website and sent by Telegram or email |
@@ -67,9 +67,32 @@ limit the panel enforces).
   auth portal's gate key as `X-Api-Key`) →
   `RemnawaveProvider`. Its internal squads are the shop's inbounds, several a client; a user is read by username, then
   addressed by its uuid (2.x) or id (3.x); no term from the first connection — one starts at the sale —, "never" a
-  deadline in 2099; every update sets no traffic reset and keeps the squads; no IP limit; rotation by revoking the
-  subscription; a link claimed is asked as a short id, or its config's credentials matched against the listing; no CPU
-  load in its status.
+  deadline in 2099; every update sets no traffic reset and keeps the squads; the device limit is its HWID device
+  limit; rotation by revoking the subscription; a link claimed is asked as a short id, or its config's credentials
+  matched against the listing; no CPU load in its status.
+- **NX-Panel** (`Drivers/NxPanel`, 0.1.0+): `NxPanelClient` (an API token made in the panel, the one way in, under
+  `/api/v1` at the address with its secret path) → `NxPanelProvider`. The token's scopes are checked at the connection
+  test, and the panel's version when the token may read it; its templates are the shop's inbounds, several a client,
+  named as a user is made; a user is found by name, then called by NX-Panel's id; a term is a deadline or a length from
+  the first connection, re-armed with `activatedAt` 0; the IP limit is held; "enabled" is anything but a person's off
+  (the panel's own switch-offs for time or traffic are not read as one); rotation is a new subscription id, held to the
+  link the panel answers (else put back and refused), then new credentials; a token's 120 calls a minute and the free
+  tier's cap of users are refusals with their hints.
+- **Hiddify Manager** (`Drivers/Hiddify`, 10.50+): `HiddifyClient` (an admin's UUID as `Hiddify-API-Key`, the one way
+  in, under the admin path; a User-Agent of its own, since Hiddify refuses a bot's) → `HiddifyProvider`, with
+  `HiddifyTerm` (whole days on the panel's calendar, in the server's `panel_timezone`, a deadline rounded up to its
+  day) and `HiddifyKeys` (a new link's UUID, WireGuard and SSH keys, minted with sodium). No inbounds (a server is
+  sold whole) and no IP limit; a client is made under a fresh random UUID every time, and only while no user has its
+  name (Hiddify takes any number by one: one that has it is refused as a name taken), a client by its name the oldest
+  of that name, one made by hand found so too; unlimited is Hiddify's 1,000,000 GiB cap; the link is the panel's client path, read off
+  the panel, or the server's prefix — without either the server serves no links; delete is the panel's soft delete
+  from 13.
+- **S-UI** (`Drivers/Sui`, 1.6.8+): `SuiClient` (an API token in the `Token` header, or an admin's login on the
+  panel's session API, under its web base path) → `SuiProvider`, with `SuiConfig` (the 15 credential sets the shop
+  makes for each client) and `SuiName` (a client's S-UI name: the shop's name and a secret tail, which is its link).
+  Its inbounds by id; no IP limit; every change a read-modify-write of the client's whole row, read back after; a term
+  from the first connection in whole days; rotation is a new tail, new credentials and its sessions closed; a traffic
+  reset is the client's own, never S-UI's global one.
 - **Shared** (`Providers/Support`): `PanelConnection` and `PanelCredentials` (the fields every connector's form shares,
   and how a stored server reads them back), `PanelHttp` (the one request shape — the connection's TLS rule and
   timeouts, redirects never followed — and the readings of an answer that is not the API; `anonymous()` reads a
@@ -95,7 +118,10 @@ its links' prefix reads them with `addresses()` from `base_url` and `meta` alone
 sign-in serves many calls; a 3X-UI session or a PasarGuard token is not renewed per call (PasarGuard notifies its admins
 of every sign-in). A Marzban token outlives even that: `MarzbanTokens` keeps it encrypted in `storage/cache/panel-tokens`
 until shortly before it ends, for that server, its way in and its login alone, so every PHP request — the bot's steps,
-a sync, an import — does not sign in afresh (Marzban, too, tells its admins of each sign-in). A server not stored yet —
+a sync, an import — does not sign in afresh (Marzban, too, tells its admins of each sign-in). So does the user path a
+Hiddify panel tells for its links (`HiddifyPaths`, a day, for that server, address and key; a connection test asks
+again), which the panel tells in an answer that carries every user — one that did not come in time is kept five
+minutes, the path told before served meanwhile (within a week past its day), else none. A server not stored yet —
 a probe of the add-server form — gets a client of its own.
 
 `ServerService` is everything the owner does with a server: one form for every connector (the server's own fields around
@@ -167,11 +193,17 @@ Three rules keep concurrent work safe — keep them in any change here:
 3. **What the panel took is always recorded.** A change that lost its lease after the panel accepted it (it stalled
    past its time) still writes the answer by the row's key and logs it (`record()`): undoing or retrying would apply
    it twice. A change whose answer never came, or whose read-back failed (`ProviderException::mayHaveBeenDone()`,
-   below), has the panel asked: a client there just as it was sent — its quota, term, switch and, where the panel keeps
-   one, device limit (`took()`) — took it, and that answer is recorded (`update()`). A term may come back as a panel
+   below), has the panel asked: a client there just as it was sent — its quota, term, switch (or off though sent on,
+   used up by its own numbers: a panel switches such a client off by itself) and, where the panel keeps one, device
+   limit (`took()`) — took it, and that answer is recorded (`update()`). A term may come back as a panel
    words it (`tookTerm()`, Remnawave's): one from the first connection as a deadline that far from a moment while the
-   call was out, a deadline gone by as the soonest the panel takes or as the one it had, within `TERM_SLACK` (5
-   minutes) for the panel's clock. So a retry never adds the same
+   call was out, a deadline gone by as the soonest the panel takes or as the one it had; from a panel that keeps a
+   waiting term in whole days (`Capabilities::$wholeDayTerms`: S-UI, and Hiddify), that term rounded up to its days —
+   still waiting, up to a day longer; started while the call was out, a deadline that many days from a moment while it
+   was out —; and from one that keeps deadlines in whole days too (`Capabilities::$wholeDays`: Hiddify), a deadline
+   less than a day later than the one sent (a whole day later is what a one-day take-back that never landed leaves),
+   and a started term up to a day later still (its days counted from its first connection's day) — a deadline within
+   `TERM_SLACK` (5 minutes) for the panel's clock. So a retry never adds the same
    renewal, extra or grant on top of what the panel has, nor does a refund take it back twice. A panel that cannot be
    asked, or has the client otherwise, leaves the failure as it came. A move that loses its lease before deleting the
    old client takes the new one back.

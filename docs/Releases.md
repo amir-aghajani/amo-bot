@@ -9,6 +9,78 @@ screen shows it to every shop before it updates ([Releasing](Releasing.md#publis
 While a version is being made its changes collect under **Unreleased**; releasing it renames that heading to
 `## Version <version>`. The versions follow [Semantic Versioning](https://semver.org/).
 
+## Version 0.11.3
+
+### Added
+
+- **NX-Panel servers** — «NX-Panel» in «افزودن سرور», for NX-Panel 0.1.0 and later (the panel once called Nexora). Its
+  address is the one it opens at with its secret panel path, and its one way in an API token made in its «Access ← API
+  tokens» with the scopes `users:read`, `users:write` and `templates:read` (or none); «تست اتصال» names a scope the
+  token lacks. Its templates are what a plan sells, several together; the plan's devices are its IP limit, so «کاربر
+  اضافه» is sold on it; «تغییر لینک» gives a new link and new credentials. A token answers 120 calls a minute unless
+  made with more, and the free NX-Panel serves 50 users: a refusal for either says what to do
+  ([Servers](Servers.md#the-connectors)).
+- **Hiddify Manager servers** — «Hiddify Manager» in «افزودن سرور», for 10.50 and later: its address is the admin link
+  up to the admin's UUID, and that UUID is its «کلید API». Hiddify has no inbounds, so a server is sold whole, and no
+  device limit. Its terms are whole days on the panel's own calendar — an end rounded up to the end of its day, never
+  less than was paid, so an hourly plan or a short test gets the rest of its day, or, counted from the first
+  connection, the rest of the day it first connects and the whole day after it —: set «ساعت سرور پنل» under
+  «تنظیمات پیشرفته» to the panel server's clock (Tehran, the default, on a usual install; UTC in Docker; Moscow or
+  Shanghai for Russia or China). The links are the panel's own, on the user path it tells; a panel that does not tell
+  it (to an admin who is not a super admin, before 14) sells once «آدرس اشتراک» is filled. «تغییر لینک» gives a new
+  UUID with new WireGuard and SSH keys, on a host whose PHP has the sodium extension ([Servers](Servers.md#the-connectors)).
+- **S-UI servers** — «S-UI» in «افزودن سرور», alireza0's sing-box panel, 1.6.8 and later: its address with its web base
+  path (`/app` by default), and an API token from its «ادمین‌ها» page (made with an expiry of 0) or an admin's username
+  and password. Its inbounds are what a plan sells; it has no device limit, and a term from the first connection is
+  whole days there. The shop makes every client's credentials, and adds a secret tail to each client's name on the
+  panel, since on S-UI the name is the subscription link — customers and the shop see the name without it. «تغییر
+  لینک» gives a new tail, so a new link, and new credentials, and closes the client's open connections
+  ([Servers](Servers.md#the-connectors)).
+- **A customer group made where it is picked** — «گروه تازه» at the top of a customer's «گروه‌ها», of a card's «نمایش به»
+  and under a cashback rule's «گروه مشتری»: a name, and the group is added at once and ticked or picked there, without
+  leaving the form (its two switches off, for «گروه‌ها» to turn on); while a name typed there is not added, the form's
+  save waits for «افزودن» or «انصراف». Beside the users list's «گروه» filter, «گروه تازه» opens the whole group form. «گروه‌ها» keeps its own «افزودن گروه» ([Customers](Customers.md#groups)).
+
+### Changed
+
+- **«No subscription link» says what to do in its connector's words** — the server's «سرور لینک اشتراک نمی‌دهد؛ …»,
+  a sale refused for it, a check's result and the server's «لینک اشتراک», in the panels and in the bot: a 3X-UI panel's
+  subscription service is off — turn it on in the panel —; a Hiddify panel does not say where its links are — fill the
+  server's «آدرس اشتراک» under «تنظیمات پیشرفته» —; then check the server again. The server's «لینک اشتراک» says
+  «ساخته نمی‌شود» rather than «در پنل فعال نیست» ([Servers](Servers.md#whether-it-can-sell)).
+- **The panels' settings search knows the new panels** — «NX-Panel», «Hiddify», «S-UI», «sing-box» and «تمپلیت», in
+  English or Persian, find «سرورها».
+- **A server whose panel has no inbounds is offered whole** — in a plan's «سرورها», in the panels and in the bot's
+  «⚙️ مدیریت», a Hiddify Manager server is always «کل سرور», without an inbound count, a warning or inbounds to pick,
+  and its page says its panel has none instead of offering to read them; the servers list and a connection check say
+  so («کل سرور», «کل سرور فروخته می‌شود») in place of an inbound count ([Plans](Plans.md)).
+- **An import from MirzaBot says why its Hiddify, NX-Panel (Nexora) and S-UI panels stay behind** — the shop has their
+  connectors now, but an import does not bring their services yet: add such a server in «سرورها» yourself — a Nexora
+  panel as «NX-Panel», once it is 0.1.0 or later ([Importing](Importing.md)).
+
+### Fixed
+
+- **A refund whose answer never came is no longer refused when the panel took it and then switched the service off** —
+  a refund that leaves a customer past the traffic or time left, timed out on its way, while the panel's own job
+  switched the used-up service off before the shop asked: the refund was refused as not done, and refunding again took
+  the traffic or days off a second time. It is now the refund the panel took, done once.
+
+### Upgrading
+
+- **Update from «تنظیمات پنل › به‌روزرسانی»**: nothing else to do, and the database does not change. The three panels
+  are in «افزودن سرور» at once; servers you have stay as they are. For «تغییر لینک» on Hiddify Manager servers the
+  host's PHP needs the sodium extension — the one the panel's own updates use (cPanel › *Select PHP Version* ›
+  *Extensions*).
+- Tools of your own on the panels' API: `POST /servers`, `PUT /servers/{id}` and `POST /servers/test` take three new
+  `driver` values, each with its own closed shape — `nxpanel` (`auth_mode` `token` alone; `api_token` the panel's
+  token), `hiddify` (`auth_mode` `token` alone; `base_url` the admin link up to the admin's UUID, `api_token` that
+  UUID; and `panel_timezone`, one of `Asia/Tehran` — the default, blank or left out —, `UTC`, `Europe/Moscow` and
+  `Asia/Shanghai`) and `s-ui` (`token`, or `password` with `username`, `password` and `clear_password`) —, and
+  `GET /servers/drivers` lists them. A Hiddify server's `subscription_url` is the users' link up to the user's UUID.
+  `GET /plans/options` gives each server `sold_whole` (true: its panel has no inbounds, an entry on it is the whole
+  server), and a plan's `servers` entries carry it too (the plans on the website admins' API too); a plan's save takes
+  an entry on such a server only with `all_inbounds: true`.
+
 ## Version 0.11.2
 
 ### Added

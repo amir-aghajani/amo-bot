@@ -3,7 +3,7 @@
 # Servers
 
 «سرورها», the owner's alone: the VPN panels the shop sells on — 3X-UI v3, PasarGuard 3.1+, HMPanel 2.5+, Marzban 0.8+,
-Rebecca 1.0+ or Remnawave 2.1+.
+Rebecca 1.0+, Remnawave 2.1+, NX-Panel 0.1+, Hiddify Manager 10.50+ or S-UI 1.6.8+.
 Every shop sells on the same servers: an agent's plans are built on them too, and a server's services are every shop's.
 An agent's panel has no servers page.
 
@@ -22,17 +22,17 @@ address, and in amber why it cannot sell, when it cannot; then «وضعیت», �
 
 ## Adding a server
 
-«افزودن سرور» asks which software runs the panel — «3X-UI», «PasarGuard», «HMPanel (HMray)», «Marzban», «Rebecca» or
-«Remnawave», each with its notes and a link to its project —, then its form:
+«افزودن سرور» asks which software runs the panel — «3X-UI», «PasarGuard», «HMPanel (HMray)», «Marzban», «Rebecca»,
+«Remnawave», «NX-Panel», «Hiddify Manager» or «S-UI», each with its notes and a link to its project —, then its form:
 
 | Field | What it takes |
 |---|---|
 | «نام سرور» | 100 characters at most. **Customers see it**: it is the server's «لوکیشن» in the bot, on the shop's website and its status page — name it as a customer should read it («آلمان ۱») |
 | «ایموجی پرمیوم نام» | Optional: a premium emoji from the bot's list ([Bot texts and keyboards](Bot-Texts-And-Keyboards.md#premium-emoji)). Picked, its plain emoji becomes the name's first, and the bot draws that one premium: the location's button gets it as its icon — in place of the «🌍» its wording starts with —, and the texts that name the location (`%server%`) show it in its place. The website, the status page and the panels show the plain one. While it is chosen the name must start with an emoji |
-| «آدرس پنل» | The panel's own address, 255 characters at most, http or https: 3X-UI's with its web base path (`https://host:2053/AbCdEf`), without the `/panel` or `/login` of its pages after it; PasarGuard's dashboard address without `/dashboard` (`https://panel.example.com:8000`), no `/api` either; HMPanel's the address its sign-in page opens at (`https://panel.example.com`), without `/api`, `/dashboard`, `/clients` or any page of it; Marzban's dashboard address without `/dashboard` (`https://panel.example.com:8000`), no `/api` or `/docs` either; Rebecca's likewise; Remnawave's the https address of its reverse proxy, the domain its dashboard opens at (`https://panel.example.com`), without `/dashboard`, `/auth` or `/api` — its own port over plain http only on the shop's own host or its private network ([Remnawave](#the-connectors)). No `user:pass@`, `?` or `#` |
-| «احراز هویت» | «توکن API» (3X-UI, Remnawave) or «کلید API» (PasarGuard, HMPanel, Rebecca) — recommended —, or «نام کاربری و رمز». HMPanel, Rebecca and Remnawave offer their key or token alone: their APIs take no admin's password. Marzban offers «نام کاربری و رمز» alone: its API has no keys |
-| «توکن API» / «کلید API» | 3X-UI's from *Settings → Security → API Token*, an **Admin** token (a Monitor or Node one only reads the status). PasarGuard's from *API Keys* (version 5.1 and later): the whole `pg_key_…` key, which the panel shows once, made with *Inherit admin permissions* — or with the users' permissions (create, view, edit, delete, reset usage, revoke) and viewing groups (their simple list is enough) and the system —, best without an expiry or a request cap. HMPanel's from «تنظیمات ← API» (*Settings → API*): the whole `hmp_…` key, which the panel shows once, made with the scope `*` — or with `clients.read`, `clients.write`, `clients.renew` and `inbounds.read`. Rebecca's from «حساب من ← کلیدهای API» (*My Account → API keys*): the whole `rk_…` key, which the panel shows once — a full access or sudo admin's ([Rebecca](#the-connectors)). Remnawave's from *Remnawave Settings → API Tokens*: the whole token — `eyJ…`, three parts joined by dots —, which the panel shows once, made with the scopes `users:*`, `internal-squads:read` and `system:read` (`*` works too, but opens the whole panel) |
-| «نام کاربری» / «رمز عبور» | The panel admin you sign in with (PasarGuard: an admin made in the dashboard who sees every user — the one of its env file signs in only in debug mode ([PasarGuard](#the-connectors)); Marzban: a sudo admin, who sees every user — another sees only the users it made) |
+| «آدرس پنل» | The panel's own address, 255 characters at most, http or https: 3X-UI's with its web base path (`https://host:2053/AbCdEf`), without the `/panel` or `/login` of its pages after it; PasarGuard's dashboard address without `/dashboard` (`https://panel.example.com:8000`), no `/api` either; HMPanel's the address its sign-in page opens at (`https://panel.example.com`), without `/api`, `/dashboard`, `/clients` or any page of it; Marzban's dashboard address without `/dashboard` (`https://panel.example.com:8000`), no `/api` or `/docs` either; Rebecca's likewise; Remnawave's the https address of its reverse proxy, the domain its dashboard opens at (`https://panel.example.com`), without `/dashboard`, `/auth` or `/api` — its own port over plain http only on the shop's own host or its private network ([Remnawave](#the-connectors)); NX-Panel's the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without `/api`, `/sub`, `/users` or any page of it — or, when its API has a path of its own under «Settings ← Addresses» (*Settings → Addresses*), that path's address; Hiddify Manager's the admin link up to the admin's UUID — its domain and admin path (`https://panel.example.com/AdminPath`) —, never the bare domain, the UUID, `/admin` or `/api`; S-UI's with its web base path (`https://panel.example.com:2095/app`; `/app` unless the panel was set otherwise), without `/apiv2`, `/api` or a page after it. No `user:pass@`, `?` or `#` |
+| «احراز هویت» | «توکن API» (3X-UI, Remnawave, NX-Panel, S-UI) or «کلید API» (PasarGuard, HMPanel, Rebecca, Hiddify Manager) — recommended —, or «نام کاربری و رمز». HMPanel, Rebecca, Remnawave, NX-Panel and Hiddify Manager offer their key or token alone: their APIs take no admin's password. Marzban offers «نام کاربری و رمز» alone: its API has no keys |
+| «توکن API» / «کلید API» | 3X-UI's from *Settings → Security → API Token*, an **Admin** token (a Monitor or Node one only reads the status). PasarGuard's from *API Keys* (version 5.1 and later): the whole `pg_key_…` key, which the panel shows once, made with *Inherit admin permissions* — or with the users' permissions (create, view, edit, delete, reset usage, revoke) and viewing groups (their simple list is enough) and the system —, best without an expiry or a request cap. HMPanel's from «تنظیمات ← API» (*Settings → API*): the whole `hmp_…` key, which the panel shows once, made with the scope `*` — or with `clients.read`, `clients.write`, `clients.renew` and `inbounds.read`. Rebecca's from «حساب من ← کلیدهای API» (*My Account → API keys*): the whole `rk_…` key, which the panel shows once — a full access or sudo admin's ([Rebecca](#the-connectors)). Remnawave's from *Remnawave Settings → API Tokens*: the whole token — `eyJ…`, three parts joined by dots —, which the panel shows once, made with the scopes `users:*`, `internal-squads:read` and `system:read` (`*` works too, but opens the whole panel). NX-Panel's from «Access ← API tokens» (*Access → API tokens*): the whole token, which the panel shows once, made with the scopes `users:read`, `users:write` and `templates:read` — or none, for the whole of its admin's role. Hiddify Manager's is the UUID at the end of the admin link (`…/AdminPath/<UUID>`): a super admin's, or the admin's whose branch the shop's users are made in. S-UI's from its «ادمین‌ها» (*Admins*) page, under «توکن‌های API»: exactly 32 letters and digits, which the panel shows once, made with an expiry of 0 (none) — a token with an expiry stops the shop when it runs out |
+| «نام کاربری» / «رمز عبور» | The panel admin you sign in with (PasarGuard: an admin made in the dashboard who sees every user — the one of its env file signs in only in debug mode ([PasarGuard](#the-connectors)); Marzban: a sudo admin, who sees every user — another sees only the users it made; S-UI: the admin you sign in to its panel with) |
 | «کلید TOTP» | 3X-UI only, when its two-factor login is on: the Base32 secret it showed as you turned it on. The shop makes each sign-in's code from it |
 
 Under «تنظیمات پیشرفته»:
@@ -40,9 +40,10 @@ Under «تنظیمات پیشرفته»:
 | Field | What it takes |
 |---|---|
 | «کلید دروازه» | Remnawave only, for a panel behind an auth portal (Caddy's or TinyAuth): the portal's API key — TinyAuth's whole `Basic …` value —, sent with every call. Blank for a panel without one ([Remnawave](#the-connectors)) |
+| «ساعت سرور پنل» | Hiddify Manager only: the zone of the panel server's clock, which Hiddify writes a service's last day and last connection in — «تهران (نصب معمولی)», the default, «UTC (نصب Docker)», «مسکو (نصب برای روسیه)» or «شانگهای (نصب برای چین)» ([Hiddify Manager](#the-connectors)) |
 | «بررسی گواهی TLS» | On. Off for a panel with a self-signed certificate |
 | «تایم‌اوت اتصال (ثانیه)» | 5 to 120, 30 by default: how long a call to the panel may take (connecting gives up after 10 seconds at most) |
-| «آدرس اشتراک» | Blank: the subscription links are the panel's own. Set, the full prefix before the link's token, when the links must come from another address (a reverse proxy): `https://sub.example.com/sub` (HMPanel's links: `https://sub.example.com/s`; Remnawave's, the prefix before the user's short id: `https://sub.example.com`) |
+| «آدرس اشتراک» | Blank: the subscription links are the panel's own. Set, the full prefix before the link's token, when the links must come from another address (a reverse proxy): `https://sub.example.com/sub` (HMPanel's links: `https://sub.example.com/s`; Remnawave's, the prefix before the user's short id: `https://sub.example.com`; NX-Panel's, the prefix before the user's subscription id; S-UI's, the prefix before the client's name). Hiddify Manager's is the users' link up to the user's UUID — its domain and user path (`https://sub.example.com/UserPath`) —, and is required where the panel does not tell the shop its user path ([Hiddify Manager](#the-connectors)) |
 | «اتصال از طریق پراکسی SOCKS5» | Off: the shop talks to the panel directly. On, every request the shop makes to this panel goes through a SOCKS5 proxy ([below](#a-panel-behind-a-socks5-proxy)), and these appear: |
 | «آدرس پراکسی» | The proxy's host name or IP address, without `socks5://` and without a port: `proxy.example.com`, `203.0.113.10` (an IP typed in Persian digits is read as the same IP) |
 | «پورت پراکسی» | 1 to 65535, 1080 by default |
@@ -104,8 +105,13 @@ against it; the list and its page say the first that does:
 2. «سرور غیرفعال است.»
 3. «سرور هنوز بررسی نشده است؛ …» — no check has learned yet whether it serves subscription links (a new server whose
    first check could not connect says this too).
-4. «سرور لینک اشتراک نمی‌دهد؛ …» — every service gets one subscription link and nothing else, so a panel without its
-   subscription service cannot sell. Turn it on in the panel, then «بررسی اتصال».
+4. «سرور لینک اشتراک نمی‌دهد؛ …» — every service gets one subscription link and nothing else, so a panel that serves
+   none cannot sell. Only two connectors can find a panel so, and the reason goes on with what to do in that connector's
+   words — the same sentence a check, a refused sale and the bot say: a 3X-UI panel whose subscription service is off
+   (its «آدرس اشتراک» changes where the links point, never whether there are any: turn the service on in the panel), and
+   a Hiddify panel that does not tell the shop where its links are (to an admin who is not a super admin, before 14:
+   fill the server's «آدرس اشتراک» under «تنظیمات پیشرفته» — it has no subscription service to turn on). Then «بررسی
+   اتصال».
 5. «ظرفیت سرور پر است.»
 
 A plan sold on a server that cannot sell is simply not offered there; one with nowhere left to sell leaves the bot
@@ -121,7 +127,8 @@ whose connector this installation no longer has is not checked: «کانکتور
   it, on a line of its own, the technical detail (the panel's own words, or cURL's) —, and why it cannot sell, if it
   cannot. A check made on this page shows its own result in the failure's place. The panel's CPU, RAM, disk
   and uptime are shown only for a check made on this page now (or just after adding it): nothing of them is kept. Then
-  how the shop signs in, where the links come from («از تنظیمات پنل», or your prefix), the SOCKS5 proxy when the panel
+  how the shop signs in, where the links come from («از تنظیمات پنل», or your prefix — «ساخته نمی‌شود» for a panel that
+  serves none, with what to do unless the reason it cannot sell says it already), the SOCKS5 proxy when the panel
   is reached through one, the TLS check, the timeout, and
   its active services: every shop's — what its capacity counts —, and, when agents' customers have services here too,
   how many of them are the open shop's (a link to them on «اشتراک‌ها», which lists the open shop's alone).
@@ -142,7 +149,9 @@ whose connector this installation no longer has is not checked: «کانکتور
 The panel's inbounds as the shop last read them — PasarGuard's groups play their part; HMPanel's are the inbounds of
 the 3X-UI panels beneath it, each named after its panel («Germany · DE»); Marzban's are those of its Xray config, each
 by its tag; Rebecca's are its services, a plan picking one; Remnawave's are its internal squads, a client in several at
-once —, each with its protocol, port, clients and the «فروش» switch. A plan sold on the whole server uses every inbound marked «فروش» and enabled on the
+once; NX-Panel's are its templates, a client on several at once; S-UI's are its inbounds that take clients, each by its
+tag; Hiddify Manager has none, and a plan on it sells the whole server —, each with its protocol, port, clients and the
+«فروش» switch. A plan sold on the whole server uses every inbound marked «فروش» and enabled on the
 panel, at the moment of each purchase; a plan that pins its inbounds uses those whatever the switch says
 ([Plans](Plans.md)); a service moved here, on a plan without this server, gets the inbounds marked. Every service is
 one client on the panel, attached to its inbounds.
@@ -551,6 +560,162 @@ and «🟢 پنل سرور «…» دوباره جواب می‌دهد» when it
 - **An error of Remnawave's own** (an answer of 500 or more) to a change counts as no clear answer: the panel may have
   made the change before it failed, so the shop asks the panel before doing it again. An end the panel refuses as past
   says to check that the shop's host and the panel's server keep the same time.
+
+**NX-Panel** (0.1.0 and later — before it the panel was called Nexora —, a panel of nodes whose users are served through
+templates):
+
+- **Its API token is the one way in**: made in its «Access ← API tokens» (*Access → API tokens*), the whole token,
+  which the panel shows once, with the scopes `users:read`, `users:write` and `templates:read` — or with none, which
+  leaves it the whole of its admin's role. NX-Panel's own sign-in wants a browser and its second factor, so no admin's
+  password is typed here. The token acts as the admin it was made for: a reseller's reaches only that reseller's users.
+  «تست اتصال» reads the token and names a scope it lacks; a refused token says it is wrong, deleted or past its time (a
+  token may be made with a lifetime).
+- **Its version is checked when the token may read the panel's own information**: «تست اتصال» then holds the panel to
+  0.1.0, and the server's status shows the host's RAM, disk and uptime — NX-Panel reports a load average, not a CPU
+  load («—»), and its cores run on its nodes, so their state reads «نامشخص». A token that may not read it is let
+  through unchecked, and the server shows no status.
+- **Its templates are the inbounds**: «اینباندها» lists them by name, each with its inbounds' tags. A user is served on
+  every node of the templates its plan gives, each named as the user is made; a template with no inbound or endpoint
+  gives a user nothing: it shows switched off and cannot be sold. A plan on this server may sell several templates
+  together, and an update leaves a user's templates as they are.
+- A service's term is NX-Panel's own: a deadline, or a length counted from the first connection — exact, to the
+  second. A term from the first connection given to a user that had started (a renewal of an ended service) waits for
+  its next connection again.
+- **The plan's devices are its IP limit** — addresses at once, across its nodes; 0 for none —, and «کاربر اضافه» is
+  sold on it.
+- **Switched off is a person's off**: NX-Panel switches a user off itself when its time or traffic runs out, and back on
+  once a renewal or a gift puts it within them again — to the shop that is no switch-off, and the sync never copies it
+  as one. A renewal or gift that still leaves such a user out of time or traffic does not switch it on, and a
+  reseller's allowance run out stays the reseller's to lift. A user the panel switched off so, which the shop then
+  switches off, is switched on first, so the off is a person's and the panel never lifts it.
+- «تغییر لینک» gives the user a new subscription id — so a new link — and new credentials (its UUID, password,
+  Shadowsocks keys and WireGuard key), only once the panel shows that its link carries the new id: on a panel whose
+  links do not, the old id is put back, nothing changes, and the change is refused; new credentials the panel refuses
+  have the old id put back too. A traffic reset zeroes the current cycle's usage (the lifetime totals stay). A deleted
+  service is deleted for good: its name is free on the panel again.
+- A client's name is 3 to 64 English letters, digits and `_ . @ -`, a shorter one with leading zeros (`{n}` gives
+  `007`): NX-Panel finds a user by a search that also reads notes and subscription ids, which a name of a digit or two
+  would match by the thousand ([Bot settings](Bot-Settings.md#service-usernames)). A shorter name already on the panel
+  is still found on a panel of up to 50,000 users.
+- The comment, naming the customer's Telegram id, is the user's description, and the Telegram id also goes in its
+  Telegram contact; a service handed to another customer clears the previous owner's id there.
+- The link is the user's subscription link — one the panel gives as a path is made whole on the panel's scheme, host
+  and port, never its secret path —, or «آدرس اشتراک» in front of the user's subscription id
+  (`https://sub.example.com/sub`).
+- **A link a customer claims** ([Services added by their link](Service-Claims.md)) is a subscription link — up to four
+  of its parts looked up as a user's subscription id —, or a config, whose UUID, password or Shadowsocks key is matched
+  against the panel's 3,000 oldest users'.
+- **A token answers 120 calls a minute** unless it was made with more («Requests per minute»); past that NX-Panel
+  refuses every call until the minute is over, and the shop leaves the server alone a while («خطا در اتصال», with what
+  to do) — but a claim by a link that meets the limit fails alone, and the server stays in use. The sync lists 1,000
+  users a call — a panel of more than 50,000 is asked service by service instead —, but a busy shop wants a token with
+  a higher limit.
+- **The free NX-Panel serves a limited number of users (50)**: past that it makes no new user until its licence is
+  activated or old users are deleted, and a sale it refuses so says that; a reseller's own cap of users is refused the
+  same way.
+- A user counts as online when NX-Panel saw its traffic in the last 90 seconds. **An error of NX-Panel's own** (an
+  answer of 500 or more) to a change counts as no clear answer: the shop asks the panel before doing it again.
+
+**Hiddify Manager** (10.50 and later — a multi-protocol panel that gives each user every protocol its server has on):
+
+- **An admin's UUID is the key, the one way in**: Hiddify's API takes an admin's UUID and no password. «آدرس پنل» is
+  the admin link up to the UUID — its domain and admin path (`https://panel.example.com/AdminPath`) —, and «کلید API»
+  the UUID at its end (`…/AdminPath/<UUID>`): a super admin's, or the admin's whose branch the shop's users are made
+  in. That admin sees its own branch alone: another admin's user is no client of the shop's. An admin's limit of users,
+  active users or traffic refuses a sale — or a service switched back on — with what to do. The address must keep the
+  admin path — at any other Hiddify shows its decoy website — and never reach the UUID, `/admin` or `/api`. A Hiddify 14
+  child node manages no users of its own: give the parent panel's address and key, as the refusal says.
+- **Hiddify refuses a request it takes for a bot's**, so the shop calls it under a name of its own; a proxy or CDN in
+  front of the panel that changes a request's User-Agent makes it refuse every call, and the refusal says so.
+- **No inbounds**: every user gets every protocol the server has on, so the server is sold whole. The plan form adds it
+  only as «کل سرور», with no inbounds to count or pick, and says the panel has none; the server's «اینباندها» says the
+  same, with nothing to read from the panel. The servers list and a check's result say «کل سرور فروخته می‌شود» in
+  place of an inbound count; in the bot, its row says «کل سرور» and its page drops the inbounds' count and buttons.
+- **No device limit**: a plan's device count is not applied, and no «کاربر اضافه» is sold on it.
+- **Terms are whole days on the panel's calendar**: an end is rounded up to the end of its day — never less than was
+  paid —, and a term from the first connection is whole days, rounded up, counted from the end of the day it first
+  connects. So an hourly plan or a test of a few hours gets the rest of its last day — or, counted from the first
+  connection, the rest of the day it first connects and the whole day after it. The shop shows the end the panel
+  keeps. The day is the panel server's: set «ساعت سرور پنل» under «تنظیمات پیشرفته» to its clock — Tehran on a usual
+  install (the default), Moscow or Shanghai on one for Russia or China, UTC on a Docker install. Set otherwise, the
+  shop reads the panel's days and times in the wrong zone; a last connection that would read as later than now reads
+  unknown.
+- **Unlimited traffic** is Hiddify's largest quota, 1,000,000 GB (it has no unlimited one), and a user's quota never
+  resets on a schedule. Its usage is one total.
+- **Every new client gets a fresh random UUID**: Hiddify knows a user by its UUID — every config's credential and its
+  link's path —, its name being free text two users may share. So a name used again — a deleted service's, a typed
+  one — never brings back an earlier client's link, and no link is guessed from a name. A name a user on the panel has
+  already (one made by hand, another bot's) is taken: the shop makes its client under the next name. A client made by
+  hand is found by its name. A client's name is 1 to 64 English letters, digits and `_ . @ -`
+  ([Bot settings](Bot-Settings.md#service-usernames)).
+- «تغییر لینک» gives the user a new UUID — so a new link and new configs — with new WireGuard and SSH keys, which the
+  shop makes with PHP's sodium extension: on a host without it (cPanel › *Select PHP Version* › *Extensions*) Hiddify
+  servers offer no «تغییر لینک», as the connector's notes say.
+- The comment, naming the customer's Telegram id, and the Telegram id go to the user each when there is one: Hiddify
+  keeps what is left out, so a service handed to a customer without a Telegram id keeps the previous owner's there.
+- **The link** is `<domain>/<user path>/<UUID>/`: «آدرس اشتراک» in front of the UUID when it is set
+  (`https://sub.example.com/UserPath`), else the panel's own domain with the user path the panel tells — Hiddify 14
+  tells any admin, earlier versions a super admin alone; the shop keeps it a day, and «بررسی اتصال» asks again (press
+  it after changing the panel's user path). A panel that tells none, or links meant to come from a domain of their own,
+  want «آدرس اشتراک»: until it is set, the server serves no subscription link and cannot sell. A panel tells the path
+  on a page that lists every user: one with very many users may not answer it in time, and is then not asked again for
+  five minutes — sales meanwhile use the path it told before, up to a week past its day, or find no link when it told
+  none —, so set «آدرس اشتراک» there too.
+- **A link a customer claims** ([Services added by their link](Service-Claims.md)) carries the user's UUID — a
+  subscription link's path, a config's id or password, a Shadowsocks 2022 key —; up to four are looked up, and another
+  admin's user is passed by. Since two users may share a name, a user found counts only when it is the one the shop
+  counts by that name — its own client, else the oldest of that name.
+- A deleted service: Hiddify 13 and later keep a deleted user aside, its UUID still taken; earlier versions delete it
+  for good.
+- Its status shows the host's CPU, RAM, disk and connections; Hiddify says nothing of its cores, whose state reads
+  «نامشخص». A user counts as online when Hiddify counted its traffic in the last two minutes. The sync reads the admin's
+  whole branch in one call.
+- **An error of Hiddify's own** (an answer of 500 or more) to a change counts as no clear answer: the shop asks the
+  panel before doing it again.
+
+**S-UI** (1.6.8 and later, alireza0's sing-box panel):
+
+- **An API token, or an admin's username and password**: the token is made on the panel's «ادمین‌ها» (*Admins*) page,
+  under «توکن‌های API», with an expiry of 0 (none) — a token with an expiry stops the shop when it runs out —: exactly
+  32 letters and digits, which the panel shows once. Recommended. With a username and password the shop signs in to the
+  panel's own session, and again by itself when it has expired; S-UI shuts the sign-in to an IP for 10 minutes after 10
+  failures from it.
+- «آدرس پنل» carries the panel's web base path (`/app` unless it was set otherwise:
+  `https://panel.example.com:2095/app`). A panel bound to a domain in its settings answers on that domain alone: give
+  the address on it.
+- «تست اتصال» holds the panel to 1.6.8 — before it, a client saved on several inbounds failed —, and refuses one that
+  does not say its version.
+- **Its inbounds** are those that take clients — those S-UI lists clients on: not a tun, direct or cloudflared one, a
+  ShadowTLS one before its version 3, nor a managed Shadowsocks one —, each by its tag, with its protocol, port, TLS
+  and clients. A sale on an inbound the panel no longer has, or that takes no clients, is refused before anything is
+  sent, saying to read the server's inbounds again.
+- **The shop makes every client's credentials**: S-UI makes none, so a new client is sent a set for each of the
+  panel's 15 protocols. **Each client's name on S-UI is the shop's name with a secret tail** of 12 letters and digits
+  (`amir_1~…`): on S-UI the name is the subscription link, so the tail keeps links unguessable. The shop shows its own
+  name everywhere; on the panel the client carries the tail.
+- S-UI writes the host the shop reaches it at into the configs of inbounds that have no address: give «آدرس پنل» on a
+  domain customers can reach too, or set the inbounds' addresses in the panel.
+- **Every change reads the client's whole row** and sends it back with only what it changes — S-UI empties a column
+  left out —, then reads it back: a save S-UI answered as done but its database did not keep (a full disk, say) is said
+  so, with a hint to look at the panel's log.
+- A service's end is exact; **a term from the first connection is whole days in S-UI**, so one of a few hours (an
+  hourly plan, a test) is rounded up to a whole day. The comment, naming the customer's Telegram id, is the client's
+  description; its remark and group stay as you set them.
+- **No device limit**: a plan's device count is not applied, and no «کاربر اضافه» is sold on it.
+- A client's name is 1 to 51 English letters, digits and `. _ -` — with its tail, S-UI's 64
+  ([Bot settings](Bot-Settings.md#service-usernames)).
+- «تغییر لینک» gives the client a new tail — so a new link — and new credentials for every protocol, and closes its
+  open connections; a client made by hand and claimed gets its tail then. A traffic reset zeroes that client's usage
+  alone: S-UI's own reset, which resets and switches on every client of the panel, is never used.
+- The link is S-UI's own — its subscription address (its «Sub URI», else its subscription domain or the panel's host,
+  its port and path) and the client's name on S-UI —, or «آدرس اشتراک» in front of that name. S-UI's subscription
+  server has no switch: it always serves.
+- **A link a customer claims** ([Services added by their link](Service-Claims.md)) is a subscription link — its last
+  part, the client's name on S-UI with its secret tail — or a config, whose UUID, password or key is matched against
+  the first 2,000 clients. A client made by hand has no tail, so its name is no secret: it is found by a config alone.
+  Of two clients with one name, only the one the shop would work with (the tailed one, then the newest) is claimed.
+- Its status shows the host's CPU, RAM, disk and uptime, and sing-box's state and version. A user counts as online
+  while S-UI lists it as connected (traffic in its last ten seconds).
 
 Another panel is a driver ([Drivers](Drivers.md#a-vpn-panel-connector)). For developers, `panel:probe` tries a panel
 from a console as «تست اتصال» does ([Console commands](Console-Commands.md)); a shop never needs it.

@@ -30,7 +30,8 @@ final class ThreeXuiDriverTest extends TestCase
 
         self::assertSame(['3x-ui', '3X-UI'], [$card['key'], $card['label']]);
         self::assertNotEmpty(array_filter($card['notes'], static fn(string $note): bool => str_contains($note, 'نسخه 3')), 'the versions it needs');
-        self::assertEquals((object) ['mark' => '3X', 'vendor' => 'MHSanaei', 'docs_url' => 'https://github.com/MHSanaei/3x-ui', 'inbounds' => true, 'link_rotation' => true], $card['traits']);
+        self::assertEquals((object) ['mark' => '3X', 'vendor' => 'MHSanaei', 'docs_url' => 'https://github.com/MHSanaei/3x-ui', 'inbounds' => true, 'link_rotation' => true, 'no_links' => (new ThreeXuiDriver())->capabilities()->noLinks], $card['traits']);
+        self::assertStringContainsString('روشن کنید', (string) $card['traits']->no_links, 'a panel serving no links: its subscription service switched on');
         self::assertSame(['base_url', 'auth_mode', 'api_token', 'username', 'password', 'totp_secret', 'verify_tls', 'timeout', 'subscription_url', 'proxy_enabled', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'], array_column($card['fields'], 'name'));
         $fields = array_column($card['fields'], null, 'name');
         self::assertSame(['auth_mode' => ['password']], (array) $fields['totp_secret']['when'], 'the two-factor secret is the password way in\'s');

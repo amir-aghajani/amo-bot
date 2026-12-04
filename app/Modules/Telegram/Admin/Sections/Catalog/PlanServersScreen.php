@@ -19,7 +19,7 @@ use App\Support\Persian;
  * The servers a plan in the form is sold on (the panel's «سرورها» tab, the draft PlanEditScreen keeps): each entry the
  * whole server — every inbound marked sellable, now and later — or chosen inbounds; a server that cannot sell now stays
  * listed with why. Add one (pick the server, then the whole of it or its inbounds), or take one off; nothing is saved
- * before the form is.
+ * before the form is. A server whose panel has no inbounds (`sold_whole`) is only ever the whole server.
  *
  * Every list of choices — the plan's servers, the servers to add, a server's inbounds — goes by pages (View::paged).
  *
@@ -37,6 +37,9 @@ final class PlanServersScreen extends BaseScreen
 
     /** Who sets a server up for an agent's seat, which has no servers' pages: the main shop's support. */
     private const SETS_UP = 'پشتیبانی';
+
+    /** What a server sold whole (its panel without inbounds, Hiddify's) gives a sale. */
+    private const SOLD_WHOLE = 'این پنل اینباند ندارد و هر سرویس همه پروتکل‌های روشن پنل را می‌گیرد.';
 
     public function show(Admin $admin, array $args): View
     {
@@ -97,6 +100,9 @@ final class PlanServersScreen extends BaseScreen
             case 'in':
                 if ($server === null) {
                     break;
+                }
+                if (self::soldWhole($server)) {
+                    return $this->mode($admin, $server);
                 }
                 $admin->remember(self::ID, ['server' => $id, 'ids' => [], 'page' => 1]);
 
@@ -175,6 +181,14 @@ final class PlanServersScreen extends BaseScreen
                 $lines[] = '⚠️ پشتیبانی فروشگاه اصلی این سرور را برای این فروشگاه پنهان کرده است؛ پلن روی آن فروخته نمی‌شود.';
                 continue;
             }
+            if (self::soldWhole($server)) {
+                $lines[] = '• ' . Fmt::e((string) $server['name']) . ' · کل سرور';
+                if (is_string($server['unsellable_reason'] ?? null)) {
+                    $lines[] = '⚠️ ' . Fmt::e($server['unsellable_reason'] . ' تا درست نشود، مشتری این سرور را نمی‌بیند.');
+                }
+                $lines[] = self::SOLD_WHOLE;
+                continue;
+            }
             $all = (bool) $entry['all_inbounds'];
             $inbounds = array_filter((array) ($server['inbounds'] ?? []), static fn(mixed $inbound): bool => is_array($inbound) && ($all ? self::sellable($inbound) : in_array((int) ($inbound['id'] ?? 0), $entry['inbound_ids'], true)));
             $lines[] = '• ' . Fmt::e((string) $server['name']) . ' · ' . ($all ? 'کل سرور · ' . Persian::number(count($inbounds)) . ' اینباند قابل فروش' : Persian::number(count($inbounds)) . ' اینباند انتخاب‌شده');
@@ -206,7 +220,7 @@ final class PlanServersScreen extends BaseScreen
             }
         }
         $view->paged(1, array_map(static fn(array $server): Button => Button::to(
-            (is_string($server['unsellable_reason'] ?? null) ? '⚠️ ' : CatalogFmt::emoji(Words::ACTIVE) . ' ') . Fmt::cut((string) $server['name'], 24) . ' · ' . Persian::number(self::sellableCount($server)) . ' اینباند',
+            (is_string($server['unsellable_reason'] ?? null) ? '⚠️ ' : CatalogFmt::emoji(Words::ACTIVE) . ' ') . Fmt::cut((string) $server['name'], 24) . ' · ' . (self::soldWhole($server) ? 'کل سرور' : Persian::number(self::sellableCount($server)) . ' اینباند'),
             self::ID,
             'pick',
             (int) $server['id'],
@@ -216,7 +230,7 @@ final class PlanServersScreen extends BaseScreen
     }
 
     /**
-     * How the server is added: whole, or chosen inbounds.
+     * How the server is added: whole, or chosen inbounds — one sold whole (soldWhole()) only whole.
      *
      * @param array<string, mixed> $server
      */
@@ -225,6 +239,11 @@ final class PlanServersScreen extends BaseScreen
         $view = View::make(Icons::SERVERS . ' ' . (string) $server['name'], ...PlanEditScreen::under(Fmt::bare(self::TITLE)));
         if (is_string($server['unsellable_reason'] ?? null)) {
             $view->line('⚠️ ' . Fmt::e($server['unsellable_reason'] . ' تا درست نشود، مشتری این پلن را روی آن نمی‌بیند.'));
+        }
+        if (self::soldWhole($server)) {
+            return $view->line('کل سرور؛ ' . self::SOLD_WHOLE)
+                ->row(Button::to(Icons::SERVERS . ' کل سرور', self::ID, 'all', (int) $server['id'])->primary())
+                ->back(self::ID, 'add');
         }
         $view->line('• کل سرور: هر اینباندی که ' . ($admin->seat->isOwner() ? 'در صفحه سرور «قابل فروش» باشد' : self::SETS_UP . ' روی این سرور برای فروش گذاشته باشد') . '، حالا و در آینده، جزو این پلن است (الان ' . Persian::number(self::sellableCount($server)) . ' مورد).')
             ->line('• انتخاب اینباندها: فقط همان اینباندهایی که علامت می‌زنید.');
@@ -301,6 +320,17 @@ final class PlanServersScreen extends BaseScreen
     private static function sellable(array $inbound): bool
     {
         return (bool) ($inbound['enabled'] ?? false) && (bool) ($inbound['is_selectable'] ?? false);
+    }
+
+    /**
+     * A server whose panel has no inbounds (`sold_whole`, Hiddify's): a sale gets everything it serves, so an entry on it
+     * is always the whole server.
+     *
+     * @param array<string, mixed> $server
+     */
+    private static function soldWhole(array $server): bool
+    {
+        return ($server['sold_whole'] ?? false) === true;
     }
 
     /**

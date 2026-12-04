@@ -157,7 +157,11 @@ final class PlanScreen extends BaseScreen
             $inbounds = count(Json::part($entry, 'inbounds'));
             $view->line(is_string($entry['unsellable_reason'] ?? null)
                 ? '⚠️ ' . $name . ': ' . Fmt::e($entry['unsellable_reason'] . ' تا درست نشود، مشتری این پلن را روی «' . $entry['server']['name'] . '» نمی‌بیند.')
-                : '• ' . $name . ' · ' . ((bool) ($entry['all_inbounds'] ?? false) ? 'کل سرور (الان ' . Persian::number($inbounds) . ' اینباند)' : Persian::number($inbounds) . ' اینباند انتخاب‌شده'));
+                : '• ' . $name . ' · ' . match (true) {
+                    (bool) ($entry['sold_whole'] ?? false) => 'کل سرور',
+                    (bool) ($entry['all_inbounds'] ?? false) => 'کل سرور (الان ' . Persian::number($inbounds) . ' اینباند)',
+                    default => Persian::number($inbounds) . ' اینباند انتخاب‌شده',
+                });
         }
 
         // The main action first, the switch beside it; the copy and the places after; the delete last.

@@ -100,7 +100,7 @@ export function ServerForm({ driver, server, onSaved, onCancel }: ServerFormProp
 
       <DriverFields driver={driver} stored={stored} draft={values} set={set} error={error} idPrefix="server" />
 
-      {probe.result && <ProbeResult probe={probe.result.probe} />}
+      {probe.result && <ProbeResult probe={probe.result.probe} driver={driver} />}
 
       <FormActions
         error={formError}

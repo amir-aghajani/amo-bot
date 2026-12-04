@@ -456,12 +456,14 @@ final class PurchaseProvisioningTest extends DatabaseTestCase
     public function testAPanelThatStoppedServingSubscriptionsSinceTheLastCheckFailsTheOrderInsteadOfDeliveringNothing(): void
     {
         FakeProvider::$subscriptionBase = null;
+        FakeProvider::$capabilities = new Capabilities(inbounds: true, noLinks: 'سرویس اشتراک پنل تست را روشن کنید.');
 
         $order = $this->checkout($this->customer, $this->plan, $this->berlin);
 
         self::assertSame(OrderStatus::Failed, $order->status);
-        self::assertStringContainsString('سرور اشتراک', (string) $order->notes);
-        self::assertStringContainsString('«Berlin»', (string) $order->notes);
+        self::assertStringContainsString('پنل «Berlin» لینک اشتراک نمی‌دهد؛ سرویس اشتراک پنل تست را روشن کنید.', (string) $order->notes, 'what to do in its connector\'s own words');
+        FakeProvider::$capabilities = new Capabilities(inbounds: true);
+        self::assertStringContainsString('لینک اشتراک نمی‌دهد؛ سرور را دوباره بررسی کنید.', (string) $this->checkout($this->customer, $this->plan, $this->berlin)->notes, 'a connector that says nothing');
         self::assertSame([], FakeProvider::$created, 'no client was made for a link that cannot exist');
         self::assertNull($order->subscription);
     }

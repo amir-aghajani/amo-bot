@@ -79,12 +79,15 @@ use App\Modules\Payments\Drivers\Zarinpal\ZarinpalDriver;
 use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Payments\Services\PaymentSettings;
+use App\Modules\Providers\Drivers\Hiddify\HiddifyDriver;
 use App\Modules\Providers\Drivers\HmPanel\HmPanelDriver;
 use App\Modules\Providers\Drivers\Marzban\MarzbanDriver;
 use App\Modules\Providers\Drivers\Marzban\MarzbanTokens;
+use App\Modules\Providers\Drivers\NxPanel\NxPanelDriver;
 use App\Modules\Providers\Drivers\PasarGuard\PasarGuardDriver;
 use App\Modules\Providers\Drivers\Rebecca\RebeccaDriver;
 use App\Modules\Providers\Drivers\Remnawave\RemnawaveDriver;
+use App\Modules\Providers\Drivers\Sui\SuiDriver;
 use App\Modules\Providers\Drivers\ThreeXui\ThreeXuiDriver;
 use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Support\PanelHttp;
@@ -322,10 +325,13 @@ return [
     // --- Domain registries: register additional drivers here ---------------------------------
     // The panel connectors, by what servers.driver holds (Providers\Drivers) — and, on them, the client of each
     // server's panel, kept a while (ProviderRegistry).
-    'panel.drivers' => factory(static fn(ContainerInterface $c): Registry => new Registry([$c->get(ThreeXuiDriver::class), $c->get(PasarGuardDriver::class), $c->get(HmPanelDriver::class), $c->get(MarzbanDriver::class), $c->get(RebeccaDriver::class), $c->get(RemnawaveDriver::class)])),
-    // The bearer tokens a panel signed in with gives, kept encrypted across requests (Marzban's: MarzbanTokens).
+    'panel.drivers' => factory(static fn(ContainerInterface $c): Registry => new Registry([$c->get(ThreeXuiDriver::class), $c->get(PasarGuardDriver::class), $c->get(HmPanelDriver::class), $c->get(MarzbanDriver::class), $c->get(RebeccaDriver::class), $c->get(RemnawaveDriver::class), $c->get(NxPanelDriver::class), $c->get(HiddifyDriver::class), $c->get(SuiDriver::class)])),
+    // The bearer tokens a panel signed in with gives, kept encrypted across requests (Marzban's: MarzbanTokens), and what
+    // else a panel tells that outlives a request.
     'panel.tokens' => factory(fn(Application $app) => $app->storagePath('cache/panel-tokens')),
     MarzbanTokens::class => autowire()->constructorParameter('directory', get('panel.tokens')),
+    // Hiddify keeps the user path its panel tells for the links beside them (Drivers\Hiddify\HiddifyPaths).
+    HiddifyDriver::class => autowire()->constructorParameter('pathsFolder', get('panel.tokens')),
     ProviderRegistry::class => factory(static function (PanelHttp $http, ContainerInterface $c): ProviderRegistry {
         $registry = new ProviderRegistry($http);
         foreach ($c->get('panel.drivers')->all() as $driver) {

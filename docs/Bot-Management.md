@@ -600,7 +600,10 @@ A start or an end is typed as a Jalali day, an hour after it if you like, in the
   سرویس · ۲/۲ اینباند»). A server's card — its state, connector, panel address, inbounds, services —: «🔌 بررسی اتصال»
   (blue), «🔄 خواندن اینباندها از پنل», «📡 اینباندها» (each a button «🟢» for sale or «⏸» not, a tap the other),
   «✏️ تنظیمات اتصال» (its connector's own form), «🧪 اکانت تست», «🎁 افزودن زمان و حجم» to its services, «🔀 انتقال
-  سرویس‌ها» to another server, «📋 کپی آدرس پنل», and «🗑 حذف سرور» in red. **«➕ افزودن سرور»**: the connector, its form
+  سرویس‌ها» to another server, «📋 کپی آدرس پنل», and «🗑 حذف سرور» in red. A server whose panel has no inbounds
+  (Hiddify Manager) is sold whole: its row says «کل سرور», and its card says so in place of the inbounds' count, without
+  «🔄 خواندن اینباندها از پنل» or «📡 اینباندها». A panel serving no subscription links is told what to do in its
+  connector's words. **«➕ افزودن سرور»**: the connector, its form
   a field at a time — a secret typed is never shown back —, «🧪 تست اتصال», «✔️ افزودن سرور» ([Servers](Servers.md)).
 - **«🤝 نمایندگان»** (the owner's) — a card of the program, its «درخواست‌های در انتظار» saying how many are renewals
   («۳ (۱ تمدید)»); «📥 درخواست‌ها» (by state, by kind — «هر دو نوع», «🤝 نمایندگی», «🔄 تمدید» —, «↕️ تازه‌ترین اول»

@@ -20,7 +20,8 @@ shop up to sell.
   - `gd` — the QR card a delivered service comes with, and pictures written again without their metadata. Without it
     the bot sends a service's link as text, and uploaded pictures are kept as they came.
   - `sodium` and `zip` — installing a new release from the panel ([Upgrading](Upgrading.md)). Without them you upgrade
-    by hand.
+    by hand. `sodium` also makes the keys of a renewed link on Hiddify Manager servers: without it they offer no
+    «تغییر لینک» ([Servers](Servers.md#the-connectors)).
 - **Write access** to `storage/` and to the shop's folder, where the installer writes `config.php`.
 - **PHP that runs as your account** is best — PHP-FPM, suEXEC or LiteSpeed's LSAPI, as most hosts have it. The files
   the shop writes are then yours alone. Under Apache's `mod_php` the other accounts on the server can read them

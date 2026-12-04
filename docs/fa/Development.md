@@ -133,8 +133,8 @@ app/
     Payments       gateways (wallet, card-to-card, CubePay, Zarinpal, AtlasPay, AbanGateway, Plisio, AqayePardakht,
                    Variza, Bluepal, Rialit, Rikhtam's crypto, and "outside": money support took for an order it made),
                    the bank deposits that approve card payments (ForApp, Rikhtam), the checkout, the settlement
-    Providers      the VPN panels: the contract, 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca and Remnawave, servers and
-                   inbounds
+    Providers      the VPN panels: the contract, 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel,
+                   Hiddify Manager and S-UI, servers and inbounds
     Referrals      invite links and commissions
     Reviews        customers' reviews of the shop: written on its website, decided by support
     Rewards        cashback, gift codes, the lucky wheel, the nightly draw

@@ -22,10 +22,12 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * way in, the subscription links, the SOCKS5 proxy, TLS, the timeout) — why nothing is sold on it now over it, what a
  * check just found (or its last error) under it —; then its actions: «🔌 بررسی اتصال» (the main one), the inbounds read
  * again from its panel, its inbounds for sale, its connection's form, its free test accounts, the days and traffic given
- * to its services, moving its services, and «🗑 حذف سرور» (red, asked first). The server opened is kept for its sections
- * (ServerWords::current()).
+ * to its services, moving its services, and «🗑 حذف سرور» (red, asked first). A server whose panel has no inbounds
+ * (ServerWords::soldWhole(), Hiddify's) says it is sold whole instead, with nothing of inbounds to count, read or pick.
+ * The server opened is kept for its sections (ServerWords::current()).
  *
- * Actions: `check`, `sync` (the inbounds read again), `del` (asks), `gone` (deletes).
+ * Actions: `check`, `sync` (the inbounds read again; an older button on a server sold whole only says so), `del` (asks),
+ * `gone` (deletes).
  */
 final class ServerScreen extends BaseScreen
 {
@@ -62,6 +64,13 @@ final class ServerScreen extends BaseScreen
 
                 return $this->view($admin, (array) ($answer['server'] ?? []), $probe);
             case 'sync':
+                $server = (array) ($admin->api->get("/servers/{$id}")['server'] ?? []);
+                if (ServerWords::soldWhole(ServerWords::driver($admin, (string) ($server['driver'] ?? '')))) {
+                    // An older window's button: a panel without inbounds has none to read.
+                    $admin->notice(ServerWords::SOLD_WHOLE);
+
+                    return $this->view($admin, $server, self::probe($admin, $id));
+                }
                 $answer = $admin->api->post("/servers/{$id}/inbounds/sync");
                 $inbounds = array_filter((array) ($answer['inbounds'] ?? []), is_array(...));
                 $admin->notice('✅ اینباندها از پنل خوانده شدند: ' . Fmt::plain(Fmt::number(count($inbounds))) . ' اینباند');
@@ -111,12 +120,14 @@ final class ServerScreen extends BaseScreen
     {
         $id = (int) ($server['id'] ?? 0);
         $driver = ServerWords::driver($admin, (string) ($server['driver'] ?? ''));
+        $whole = ServerWords::soldWhole($driver);
         $form = is_array($server['form'] ?? null) ? $server['form'] : null;
         $counts = Json::part($server, 'counts');
         $address = (string) ($server['base_url'] ?? '');
+        $reason = is_string($server['unsellable_reason'] ?? null) ? $server['unsellable_reason'] : null;
         $view = View::make(Icons::SERVERS . ' ' . (string) ($server['name'] ?? ''), Words::ROOT, Fmt::bare(ServersScreen::TITLE));
-        if (is_string($server['unsellable_reason'] ?? null)) {
-            $view->line('⚠️ فعلا چیزی روی این سرور فروخته یا به آن منتقل نمی‌شود: ' . Fmt::e($server['unsellable_reason']));
+        if ($reason !== null) {
+            $view->line('⚠️ فعلا چیزی روی این سرور فروخته یا به آن منتقل نمی‌شود: ' . Fmt::e($reason));
         }
 
         $view->card([
@@ -124,12 +135,12 @@ final class ServerScreen extends BaseScreen
             'آخرین بررسی' => is_string($server['last_checked_at'] ?? null) ? Fmt::date($server['last_checked_at'], true) : null,
             'کانکتور' => Fmt::ltr((string) ($server['driver_label'] ?? '')),
             'آدرس پنل' => Fmt::code($address),
-            'اینباندهای فروش' => Fmt::number((int) ($counts['selectable_inbounds'] ?? 0)) . ' از ' . Fmt::number((int) ($counts['inbounds'] ?? 0)),
+            'اینباندهای فروش' => $whole ? null : Fmt::number((int) ($counts['selectable_inbounds'] ?? 0)) . ' از ' . Fmt::number((int) ($counts['inbounds'] ?? 0)),
             'اشتراک‌های فعال' => $this->active($admin, $server),
             'احراز هویت' => $form === null || !array_key_exists('auth_mode', $form) && !array_key_exists('username', $form) ? null : $this->wayIn($form, $driver),
             'لینک اشتراک' => match ($server['serves_subscriptions'] ?? null) {
                 true => is_string($form['subscription_url'] ?? null) && $form['subscription_url'] !== '' ? Fmt::ltr($form['subscription_url']) : 'از تنظیمات پنل',
-                false => '⛔️ در پنل فعال نیست',
+                false => self::noLinks($driver, $reason),
                 default => '⚠️ نامشخص — سرور را بررسی کنید',
             },
             "پراکسی \u{2068}SOCKS5\u{2069}" => $form === null ? null : self::proxy($form),
@@ -138,8 +149,11 @@ final class ServerScreen extends BaseScreen
             'یادداشت' => is_string($server['notes'] ?? null) && $server['notes'] !== '' ? Fmt::e(Fmt::cut($server['notes'], 120)) : null,
             'افزوده‌شده' => Fmt::date(is_string($server['created_at'] ?? null) ? $server['created_at'] : null),
         ]);
+        if ($whole) {
+            $view->note(ServerWords::SOLD_WHOLE);
+        }
         if ($probe !== null) {
-            $view->section('🔌 نتیجه بررسی اتصال')->lines(...ServerWords::probe($probe));
+            $view->section('🔌 نتیجه بررسی اتصال')->lines(...ServerWords::probe($probe, $driver));
         } elseif (is_string($server['last_error'] ?? null)) {
             $view->section('🔴 آخرین خطا')->line(Fmt::e($server['last_error']));
             if (is_string($server['last_error_detail'] ?? null)) {
@@ -151,18 +165,34 @@ final class ServerScreen extends BaseScreen
         }
 
         return $view
-            ->row(Button::to('🔌 بررسی اتصال', self::ID, 'check', $id)->primary(), Button::to('🔄 خواندن اینباندها از پنل', self::ID, 'sync', $id))
+            // A panel without inbounds has none to read or pick: the card says it is sold whole.
+            ->row(Button::to('🔌 بررسی اتصال', self::ID, 'check', $id)->primary(), $whole ? null : Button::to('🔄 خواندن اینباندها از پنل', self::ID, 'sync', $id))
             ->row(
                 // How many are for sale is the card's: the button says only where it goes.
-                Button::to(ServerInboundsScreen::TITLE, ServerInboundsScreen::ID, 'show', $id),
+                $whole ? null : Button::to(ServerInboundsScreen::TITLE, ServerInboundsScreen::ID, 'show', $id),
                 $driver !== null ? Button::to(Words::edit('تنظیمات اتصال'), ServerFormScreen::ID, 'edit', $id) : null,
             )
             ->row(Button::to(Icons::TESTS . ' اکانت تست', TestServerScreen::ID, 'srv', $id, TestServerScreen::FROM_SERVER), Button::to(ServerGrantsScreen::TITLE, ServerGrantsScreen::ID, 'show', $id))
             ->row(Button::to(ServerMigrationsScreen::TITLE, ServerMigrationsScreen::ID, 'show', $id), $address !== '' ? Button::copy(Words::copy('آدرس پنل'), $address) : null)
             ->row(Button::to(Words::DELETE . ' سرور', self::ID, 'del', $id)->danger())
-            ->help('<b>🔌 بررسی اتصال</b>: پنل همین حالا پرسیده می‌شود و وضعیت هسته، منابع سرور و اینباندهایش این‌جا نشان داده می‌شود. <b>🔄 خواندن اینباندها</b>: فهرست اینباندها دوباره از پنل خوانده می‌شود؛ علامت فروش هر کدام می‌ماند. <b>🗑 حذف</b> فقط برای سروری است که اشتراکی رویش نیست؛ وگرنه آن را در تنظیمات اتصال غیرفعال کنید.')
+            ->help($whole
+                ? '<b>🔌 بررسی اتصال</b>: پنل همین حالا پرسیده می‌شود و وضعیت هسته و منابع سرور این‌جا نشان داده می‌شود. <b>🗑 حذف</b> فقط برای سروری است که اشتراکی رویش نیست؛ وگرنه آن را در تنظیمات اتصال غیرفعال کنید.'
+                : '<b>🔌 بررسی اتصال</b>: پنل همین حالا پرسیده می‌شود و وضعیت هسته، منابع سرور و اینباندهایش این‌جا نشان داده می‌شود. <b>🔄 خواندن اینباندها</b>: فهرست اینباندها دوباره از پنل خوانده می‌شود؛ علامت فروش هر کدام می‌ماند. <b>🗑 حذف</b> فقط برای سروری است که اشتراکی رویش نیست؛ وگرنه آن را در تنظیمات اتصال غیرفعال کنید.')
             ->back(ServersScreen::ID)
             ->refresh(self::ID, 'show', $id);
+    }
+
+    /**
+     * The card's word for a panel that serves no subscription links, with what to do in its connector's words — said
+     * once: not again when the reason over the card (ServerReadiness) carries it already.
+     *
+     * @param array<string, mixed>|null $driver
+     */
+    private static function noLinks(?array $driver, ?string $reason): string
+    {
+        $advice = ServerWords::noLinks($driver);
+
+        return '<b>⛔️ ساخته نمی‌شود</b>' . ($advice !== null && !str_contains((string) $reason, $advice) ? ' — ' . Fmt::e($advice) : '');
     }
 
     /**

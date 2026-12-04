@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { StatusCard } from '@/components/servers/status-card'
 import type { DriverDescription, ServerRow } from '@/lib/api-types'
@@ -123,6 +123,17 @@ describe('a server’s connection', () => {
     expect(detail.tagName).toBe('BDI')
     expect(detail.getAttribute('dir')).toBe('ltr')
     expect(screen.getByText(/^پنل روی این آدرس و پورت پاسخ نمی‌دهد/).textContent).not.toContain('cURL')
+  })
+
+  it('says links are not made, with what to do in its connector’s words — once, not again under the reason that says it', async () => {
+    const advice = String(serverDriverRow().traits.no_links)
+    const off = facts(serverRow({ is_active: false, serves_subscriptions: false, unsellable_reason: 'سرور غیرفعال است.' }), serverDriverRow())
+    expect(await off('لینک اشتراک')).toBe(`ساخته نمی‌شود — ${advice}`)
+    cleanup()
+
+    const on = facts(serverRow({ serves_subscriptions: false, unsellable_reason: `سرور لینک اشتراک نمی‌دهد؛ ${advice}` }), serverDriverRow())
+    expect(await on('لینک اشتراک')).toBe('ساخته نمی‌شود')
+    expect(screen.getByText(/فعلا چیزی روی این سرور فروخته/).textContent).toContain(advice)
   })
 
   it('is not shown while this installation lacks its connector', async () => {

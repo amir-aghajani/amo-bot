@@ -10,6 +10,7 @@ use App\Modules\Catalog\Models\Plan;
 use App\Modules\Catalog\Services\PlanService;
 use App\Modules\Catalog\Services\ServerSelector;
 use App\Modules\Orders\Enums\OrderStatus;
+use App\Modules\Providers\DTO\Capabilities;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Models\ServerInbound;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
@@ -18,6 +19,7 @@ use App\Modules\Telegram\Texts\PremiumText;
 use App\Modules\Users\Models\User;
 use App\Support\Validation;
 use Illuminate\Database\Events\QueryExecuted;
+use Tests\Fakes\FakeProvider;
 use Tests\HttpTestCase;
 
 /**
@@ -532,7 +534,29 @@ final class AdminPlansApiTest extends HttpTestCase
 
         self::assertSame(['Berlin', 'Paris'], array_column($data['servers'], 'name'));
         self::assertSame('3X-UI', $data['servers'][0]['driver_label']);
+        self::assertSame([false, false], array_column($data['servers'], 'sold_whole'), "3X-UI's panels have inbounds");
         self::assertSame([443, 8443, 2083], array_column($data['servers'][0]['inbounds'], 'port'));
         self::assertFalse($data['servers'][0]['inbounds'][2]['enabled']);
+    }
+
+    public function testOptionsSayWhichServersAreSoldWhole(): void
+    {
+        $this->fakePanel();
+        FakeProvider::$capabilities = new Capabilities(inbounds: false);
+        $this->panelServer('Hiddify', ['driver' => FakeProvider::driver(), 'serves_subscriptions' => true]);
+        $this->panelServer('Retired', ['driver' => 'retired-connector']);
+
+        $servers = array_column($this->decode($this->get('/api/admin/plans/options'))['servers'], null, 'name');
+
+        self::assertTrue($servers['Hiddify']['sold_whole'], 'its panel has no inbounds: a plan on it sells the whole server');
+        self::assertSame([], $servers['Hiddify']['inbounds']);
+        self::assertNull($servers['Hiddify']['unsellable_reason'], 'no inbound to mark for sale, and nothing wanting');
+        self::assertFalse($servers['Paris']['sold_whole'], 'a panel with inbounds, none of them marked yet, is not sold whole');
+        self::assertFalse($servers['Retired']['sold_whole'], 'a connector this install lacks says nothing of inbounds: what an entry picked stands');
+
+        $plan = Plan::query()->create(['name' => 'یک‌ماهه', 'price' => '100000.00', 'duration_hours' => 720, 'traffic_gb' => 30]);
+        $plan->servers()->create(['server_id' => $servers['Hiddify']['id'], 'all_inbounds' => true]);
+        $entry = array_column($this->decode($this->get('/api/admin/plans'))['plans'], null, 'id')[$plan->id]['servers'][0];
+        self::assertSame([true, true, [], null], [$entry['sold_whole'], $entry['all_inbounds'], $entry['inbounds'], $entry['unsellable_reason']], "a plan's entry on it says so too");
     }
 }

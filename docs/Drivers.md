@@ -10,7 +10,7 @@ description, with no code of their own but where a family says so below.
 
 | Family | The interface | Registry (`bootstrap/container.php`) | Lives in | Today | Panel code for a new one |
 |---|---|---|---|---|---|
-| VPN panels | `Providers\Contracts\PanelDriver` (and its client, `ProviderInterface`) | `panel.drivers` | `app/Modules/Providers/Drivers/<Name>/` | `3x-ui`, `pasarguard`, `hmpanel`, `marzban`, `rebecca`, `remnawave` | none |
+| VPN panels | `Providers\Contracts\PanelDriver` (and its client, `ProviderInterface`) | `panel.drivers` | `app/Modules/Providers/Drivers/<Name>/` | `3x-ui`, `pasarguard`, `hmpanel`, `marzban`, `rebecca`, `remnawave`, `nxpanel`, `hiddify`, `s-ui` | none |
 | Payment gateways | `Payments\Contracts\GatewayDriver` (and its gateway, `GatewayInterface`) | `payment.drivers` | `app/Modules/Payments/Drivers/<Name>/` | `wallet`, `outside` (paid outside the shop), `manual` (card to card), `cubepay`, `zarinpal`, `atlaspay`, `abangateway`, `plisio`, `aqayepardakht`, `variza`, `bluepal`, `rialit`, `rikhtam` | an icon |
 | Databases | `Core\Database\Drivers\DatabaseDriver` | `database.drivers` | `app/Core/Database/Drivers/` | `mysql`, `sqlite` | none |
 | Mail | `Core\Mail\MailDriver` | `mail.drivers` | `app/Core/Mail/Drivers/` | `smtp`, `native`, `resend` | none |
@@ -100,8 +100,16 @@ folder but its registration and its request shape.
      sold whole), `linkRotation` (a client's credentials, and so its link, can be renewed — else no «تغییر لینک») and
      `ipLimit` (the panel holds a client to `ClientSpec::$ipLimit` — else no «کاربر اضافه» is sold on it), and `names`
      (a `DTO\ClientNameRule`: the length, characters and separators the panel takes in a client's name — any by default;
-     the shop makes its own names fit it and refuses a typed one it would not take). What a connector does not claim,
-     the shop does not offer;
+     the shop makes its own names fit it and refuses a typed one it would not take), `oneInbound` (a client lives in one
+     inbound only, as Rebecca's in one service: a server sells from one at a time), `wholeDayTerms` (the panel keeps a
+     term waiting for the first connection in whole days, rounded up, its deadlines exact — S-UI's) and `wholeDays` (it
+     keeps deadlines in whole days too — Hiddify's; implies `wholeDayTerms`): an update whose answer never came counts as
+     taken when the panel shows the term waiting up to a day longer, or started meanwhile its whole days from a moment
+     while the call was out (up to a day later still with `wholeDays`, counted from the first connection's day), and with
+     `wholeDays` the end it was sent less than a day later (`ProvisioningService::tookTerm()`). A connector whose
+     `servesSubscriptions()` can answer false sets `noLinks`: why its panel serves none and what the owner does then, one
+     sentence the shop says wherever it says so — the server's reason, a refused sale, a check, the bot (3X-UI's, Hiddify's;
+     the description's `no_links` trait). What a connector does not claim, the shop does not offer;
    - `connect(Server, PanelHttp)` — the client of one server's panel, built on `PanelConnection::of($server)` and
      `PanelCredentials::of($server)`. `ProviderRegistry::forServer()` keeps it five minutes while the server's connection
      stays the same, so a session or token it signed in for serves the calls that follow.
@@ -146,7 +154,9 @@ folder but its registration and its request shape.
    (`createClient()`, `updateClient()`, `rotateClientCredentials()`) and fails *after* the panel took it — the read of
    the client that follows fails — throws its failure marked `->afterWrite()` (`ProviderException::afterWrite()`): its
    `mayHaveBeenDone()` is then true, so the shop asks the panel how the client stands instead of taking the write for
-   one never made and making it again.
+   one never made and making it again. The other way round, a read your `createClient()` makes *before* its write (a
+   name check, the panel's link path) that times out is no write that may have landed: throw it marked
+   `->beforeWrite()`, so the shop looks for no client — one of that name already on the panel is not the shop's.
 4. **Register it** in `bootstrap/container.php`: add `$c->get(<Name>Driver::class)` to `panel.drivers`.
 5. **Describe its requests** in `resources/api/openapi.yaml`: a `Server<Name>Request` in `ServerRequest`'s `oneOf` —
    `driver` with your key as its one value, `<<: *serverFormProperties`, and your own fields, each secret with its
@@ -167,7 +177,7 @@ folder but its registration and its request shape.
 8. **Try it** on a real panel from a shell: `php bin/console panel:probe <key> <url> -t <token>`
    ([Console commands](Console-Commands.md)).
 
-The six that exist:
+The nine that exist:
 
 - **3X-UI** (`Drivers/ThreeXui`) targets the v3 panel API: `ThreeXuiClient` (an API token as a bearer, or a cookie
   login — the CSRF token replayed, a TOTP code when a secret is kept — signed in again once on a refusal), `ThreeXuiApi`
@@ -319,6 +329,150 @@ The six that exist:
   window); status is `/api/system/stats` — memory and uptime, no CPU load (`PanelStatus::$cpuPercent` null) or disk,
   the core `Unknown`. The address refuses `/api`, `/auth` and `/dashboard`; a portal's secret sign-in path does not
   belong in it. A username is 3 to 36 `A-Za-z0-9_-`.
+- **NX-Panel** (`Drivers/NxPanel`, 0.1.0+ — Nexora before it): `NxPanelClient` (its API's frozen contract under
+  `/api/v1`, at the panel's address with its secret path; an API token made in the panel as the bearer, the one way in
+  — its own sign-in wants a browser and a second factor, so `PanelCredentials::fields()` has no `loginHint`) and
+  `NxPanelProvider`. A token acts as its admin, within its scopes: a reseller's sees its own users and gets a 404 for
+  another's, never a 403, so `hidesAnothersClient()` is false (a 403 is a role or a scope it lacks).
+  `testConnection()` reads `/me` and names whichever of `users:read`, `users:write` and `templates:read` its scopes
+  lack (none at all is unrestricted within its role; a `:write` covers its `:read`), then holds `/panel/info`'s version
+  to 0.1.0 — a token that may not read it is let through unchecked, and its `status()` is then unsupported (memory,
+  disk and uptime; a load average, so no CPU load; the core `Unknown`). Its failures are typed: 401 a token refused, a
+  403 that names a scope `insufficientScope()`, a 404 of `/users/{id}` the `NotFoundException` (of any other route, a
+  wrong address), a name taken a 409 whichever version said it (0.1's unique-constraint 400 among them), a 409 with
+  `inProgress` an `Idempotency-Key` whose first request still runs (maybe done, never a name taken), 402 the licence's
+  or a reseller's cap of users with its hint, 429 the token's calls a minute (120 unless made with more) — `unavailable()`,
+  as is a panel before the floor —, a 5xx to a write `mayHaveBeenDone()`, as is a 2xx to a write that is no JSON (an
+  answer cut short: an `UnexpectedResponseException` `afterWrite()`); the token, a lookup's `q` and a rotation's
+  new credentials are masked in whatever a failure quotes. A client is a user by `name`, its routes taking the panel's
+  integer id: found by a search (`q`, read sorted by name until the exact name or a name it begins, three pages at
+  most — every page, 50 at most, when the first page's `total` shows they end within them: a short name matches most
+  users' notes), kept while the client lives, read again before each write and held to the name. The inbounds are its **templates** (keyed by id, tagged with their
+  inbounds' tags; one without an inbound or endpoint disabled), named on create (`allTemplates: false`,
+  `templateIds`: left out, NX-Panel would put the user on all of them), several per user, kept by an update. Create is
+  one `POST /users` under a fresh `Idempotency-Key`; an update reads the user and sends one `PATCH` — never a `PUT`,
+  which wipes what it leaves out — of the switch, `volume`, `ipLimit` (the `ipLimit` capability: source addresses at
+  once, across nodes), the term, `desc` (the comment; `remark` would go before every config's name) and
+  `contact.telegram_id` beside the user's other contacts (dropped for a customer without one). The term is a deadline
+  (`expiry`, unix seconds), a length from the first connection (`duration`, while `activatedAt` is 0), or neither; a
+  waiting term sent to a user that had started is re-armed with `activatedAt: 0`. "Enabled" is anything but a person's
+  off: NX-Panel switches a user off itself (`enable` false with a `disabledReason` of its own — expiry, volume,
+  resale…) and back on when a write puts it within its limits, so that off reads as on, and a user kept off that the
+  panel had switched off itself is switched on first, so the off is `manual`; an update keeping a user on leaves the
+  switch out for one the panel switched off itself that the new quota and term still leave outside its limits (a
+  reseller's allowance run out, `resale-…`, always does), so a change that is no switch never turns it on. Rotation sets a new `subId` and holds
+  the link the panel answers to it — one that does not carry it puts the old id back and throws
+  `UnsupportedOperationException` —, then new credentials (a UUID, a password, Shadowsocks 2022 keys of 16 and 32
+  bytes, and a WireGuard private key, from which the panel derives the peer's public key) over the rest of the user's
+  `config`, its flow and method kept — refused (no `mayHaveBeenDone()`, the user still there), the old id is put back
+  too, so the refusal changed nothing. A traffic reset is the bulk
+  reset on that user alone (the current cycle; `matched` 0 is a user gone); delete is for good. The link is `subUrl` —
+  one written as a path made absolute on the address's scheme, host and port, never its secret path — or the server's
+  prefix before the `subId`. A link claimed searches up to four of its parts (`q`, which matches subscription ids),
+  each answer held to the user's own `subId` or `subToken` (`ClientLink::hasToken()`); a config's credentials alone are
+  matched against the UUID, password and Shadowsocks keys of the first three pages of users (3,000) — a web link of any
+  site has parts shaped like a token, and a listing of the whole panel for each would spend the token's calls (a value
+  that is the user's own name matches nothing). A 429 within `findClientByLink()` is rethrown as a plain
+  `ProviderException`, not `unavailable()`: customers' claims put no server in backoff. The listing is 1,000 a page by offset, 50 pages at most (beyond,
+  `UnsupportedOperationException`); presence is `onlineAt` within 90 seconds. A name is 3 to 64 `A-Za-z0-9_.@-`, a
+  shorter one padded with zeros. Its contract test holds every request and answer to
+  `tests/Fixtures/nxpanel-openapi.json`.
+- **Hiddify Manager** (`Drivers/Hiddify`, 10.50+): `HiddifyClient` (its Flask API v2 under the admin path — the
+  server's address: the admin API at `/api/v2/admin`, the panel's version at `/api/v2/panel` —, every route ending in a
+  slash; an admin's UUID as `Hiddify-API-Key`, sent in lower case, the one way in, so `PanelCredentials::fields()` has
+  no `loginHint`; every call says `User-Agent: Amo-Connector/<version>`, since Hiddify refuses with a 400 «invalid» an
+  agent its bot list knows, the shop's own «AmoBot/…» among them) and `HiddifyProvider`, with `HiddifyTerm` and
+  `HiddifyKeys`. The address keeps the admin path (any other reaches Hiddify's decoy site behind its HAProxy: a page,
+  not JSON) and stops before the admin's UUID. Its failures: a 401 (14.x) or a 403 «Unathorized» (sic, before 14) a key
+  refused; any other 403 another admin's user (`hidesAnothersClient()`); only Hiddify's «User not found» a
+  `NotFoundException`; a route it lacks (11.x answers one with a 500 quoting Werkzeug's 404) a wrong address; a 400
+  «invalid request» (a path not the admin's) or «invalid» (the User-Agent) `unavailable()`, as are a 14.x child node's
+  403s (users are managed on the parent panel, with a hint to give it) and a panel before 10.50;
+  «The user exists», or the database's duplicate key, a clash that made nothing; an admin's limit reached with its
+  hint; a 5xx to any other write `mayHaveBeenDone()`, its words kept only when they are a short sentence of Hiddify's
+  own (no statement, values or trace). No answer's body enters a failure — a listing carries every user's private keys
+  —, and a UUID in a path or a message is masked: it is the customer's credential. There are no inbounds
+  (`listInbounds()` is empty, so a server is sold whole) and no IP limit. A client is made under a fresh random UUID
+  every time (`HiddifyKeys::uuid4()`), so a name freed and made again never brings back an earlier client's link (13 and
+  later drop a deleted user kept aside when its UUID is sent again) and no link is worked out from a name; and only
+  while no user of the key's admin has its name — Hiddify takes any number by one name —: one that has it is refused
+  before anything is sent, with the 409 the shop reads as a name taken (`HiddifyApiException::nameTaken()`). The UUID
+  is kept from before the POST, so a create that got no answer is found at it, and only there: a user of its name in the
+  list is not it (the name was free before the POST), so neither a look nor a take-back reaches one; a read before the
+  POST that fails sent nothing (`beforeWrite()`). The list keeps the UUID of every name on it, so the next names cost
+  one GET each. The client by a name is the user at the
+  UUID kept for it while it has that name, else the one by that name in the key's admin's list — of several, the oldest
+  by id (made before any other by that name: the shop's own), never one whose UUID is not a UUID's shape (it goes into
+  the path of every call by that name). The quota is GiB
+  as a float, Hiddify's cap of 1,000,000 GiB standing for none, `mode: no_reset`; usage is one total, as download. The
+  term is whole days on the panel's calendar (`HiddifyTerm`): `package_days` from `start_date` (null until the first
+  traffic), the user active through `start_date + package_days`, "today" the date in the server's
+  `meta.panel_timezone` («ساعت سرور پنل»: `Asia/Tehran` by default, `UTC`, `Europe/Moscow` or `Asia/Shanghai`); a
+  deadline is rounded up to the end of its day and reads back as the midnight after it — written again, the same day,
+  so a renewal on it stays exact —, a term from the first connection is whole days rounded up, counted from the end
+  of the day of the first traffic (the `start_date` Hiddify sets then: a term of a day or less runs 24 to 48 hours),
+  "never" 10,000 days from today, and both fields always go together (before 13, `start_date` applies only with `package_days`). A last
+  traffic over a minute ahead of now is a zone set otherwise: unknown. Rotation is a fresh random UUID with fresh
+  WireGuard keys (`wg_pk`, `wg_pub`, `wg_psk`) and SSH keys (`ed25519_private_key` in OpenSSH's container,
+  `ed25519_public_key`), minted as Hiddify mints them (`HiddifyKeys`, with PHP's sodium extension): Hiddify makes those
+  only as a user is first stored, so without them the old WireGuard and SSH configs would keep working; without
+  sodium, `linkRotation` is off. The comment and the Telegram id go each when there is one (Hiddify keeps what is
+  absent, and cannot empty it). A traffic reset is `current_usage_GB: 0`; delete is Hiddify's own (13 and later keep the
+  user aside, its UUID taken). The link is `<domain>/<user path>/<UUID>/`: the server's prefix before the UUID, else
+  the address's origin with the user path the panel tells — 14.x on its users page to any admin (its first link
+  domain's path), earlier ones a super admin in all-configs (`proxy_path_client`) —, answers that carry every user, so
+  the path is kept a day across requests (`HiddifyPaths`: a file under `storage/cache/panel-tokens`, named by a keyed
+  hash of the server, the address and the key; `testConnection()` asks afresh), and one of those pages that did not
+  come in time (a timeout, a connection cut, a 5xx) is kept five minutes, so the sales meanwhile do not each wait for
+  it: the path told before is served till then if it was told within a week past its day, else the failure is thrown as
+  it came and the sales find no link at once; a panel that tells neither has
+  `servesSubscriptions()` false until the server's prefix is set, and a new link (rotation) is refused before anything
+  changes while no link is known. A link claimed is the UUIDs its parts
+  carry — a subscription path, a config's id or password, a Shadowsocks 2022 key (base64 of the 16 bytes or of the 32
+  hex digits) —, four at most, each read as a user; another admin's is passed by, and one found counts only when it is
+  the user its name finds (`named()`), since every later call by that name would reach that one. The listing is one GET of the
+  admin's branch (Hiddify does not page); presence is `last_online` within two minutes; status is `/server_status/`
+  (the CPU share multiplied back by the cores Hiddify divided it by; the core `Unknown`). A name is 1 to 64
+  `A-Za-z0-9_.@-`. Its contract test holds every request to the routes and fields both 10.50's and 14's schemas
+  describe.
+- **S-UI** (`Drivers/Sui`, 1.6.8+, alireza0's sing-box panel): `SuiClient` (under the panel's web base path:
+  `/apiv2/<action>` with an API token in the `Token` header, or the same actions at `/api/<action>` on the session an
+  admin's username and password open — `POST /api/login`, cookie `s-ui`, signed in again once when it expired —; every
+  request marked XHR, with no Origin or Referer, as S-UI's same-origin guard wants; reads are GETs with a query, writes
+  POSTs of a `save` form) and `SuiProvider`, with `SuiConfig` and `SuiName`. Every answer is the envelope
+  `{success, msg, obj}` with HTTP 200, a refused token's too («invalid token»): a name in use is a `SuiApiException`
+  with 409 (a name taken), «record not found» the `NotFoundException`, an empty 403 the panel's domain setting, an
+  empty 404 a path outside its base path; no answer's rows reach a message or the log. `testConnection()` holds
+  `status?r=sys`'s `appVersion` to 1.6.8 (before it, a client saved on several inbounds failed) and refuses a panel that
+  does not say it. The inbounds are S-UI's by id, tagged with their tag: those it lists `users` on (an empty list too), so not a
+  tun, direct or cloudflared one, a shadowtls before version 3 nor a managed Shadowsocks; a create asks them first, and
+  one not among them is `SuiApiException::missingInbound()` before anything is sent (S-UI would save the client on it
+  all the same, with an empty subscription). **A client's S-UI name is the shop's name with a secret tail** (`SuiName`: a `~` and
+  12 lower-case letters and digits, some 62 bits — no name of the shop's has a `~`, so the tail is never mistaken): S-UI's name is also its subscription id and its sing-box user, so the
+  tail keeps links unguessable and a new tail is a new link; every answer reports the shop's name, the tail dropped.
+  Calls take S-UI's numeric id, found in the client list — the tailed one, else the shop's name as it is (an older or
+  claimed client), then the newest — and kept while the client lives, held to the name at every read. S-UI makes no
+  credentials: a new client is sent all 15 sets (`SuiConfig`, as its own page makes them). A save writes the whole row
+  — a column left out is zeroed —, so every change reads the full row and sends it back with only what it changes,
+  never both counters 0 but for a reset; S-UI answers a save its database failed to commit as done, so the client is
+  read back after every write and held to what was sent (`SuiApiException::notKept()`). `apiv2/resetTraffic` is never
+  called — it resets and switches on every client —: a traffic reset is the row sent back with `up` and `down` 0 (S-UI
+  1.6.3+). A deadline is `expiry` (unix seconds); a term from the first connection is `delayStart` with `resetDays`, whole
+  days rounded up (its deadlines exact, it claims no `wholeDays`), which S-UI's minute job turns into a deadline at the
+  first traffic, keeping its days (a read-back takes a term started so only with the days sent); the client list
+  leaves both out, so a client without a deadline is read in full (100 rows a request). No IP limit. Rotation is a new
+  tail and new secrets in every set (`SuiConfig::renewed()`: what an admin set beside them, a flow cleared say, stays)
+  in one save, read back, then `closeSessions` for the old name — one that fails is only logged, since the save already
+  drops the old name from the inbounds. The comment is `desc`;
+  `remark` and `group` stay the admin's. The link is the server's prefix, else S-UI's `subURI`, else the scheme (https
+  once the subscription server has a certificate), its subscription domain or the panel's host, its port and path,
+  before the client's S-UI name; `servesSubscriptions()` is always true. A link claimed finds a client by its tailed S-UI
+  name among the link's parts (when the subscription folder is 8 characters or more, the folder must be there too) — an
+  untailed name, a client made by hand, is no secret, so such a client is found by a config alone —, else matches a
+  config's credentials against the first 2,000 clients'; the client found counts only when it is the one its shop's name
+  stands for, since every later call by that name would reach that one (else the link claims nothing). Presence is S-UI's `onlines`; status is CPU, memory,
+  disk, uptime since boot and sing-box's state and version. A name is 1 to 51 `A-Za-z0-9._-` (with its tail, S-UI's
+  64). Its contract test holds every request to what S-UI 1.6.9's source takes.
 
 ## A payment gateway
 

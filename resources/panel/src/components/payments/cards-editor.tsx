@@ -8,11 +8,11 @@ import { OrderControls } from '@/components/order-controls'
 import { newCard, onlyForGroups, type CardDraft } from '@/components/payments/cards'
 import { TO_SUPPORT } from '@/components/payments/method-summary'
 import { Switch } from '@/components/switch'
-import { TextLink } from '@/components/text-link'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import type { NamedRef } from '@/lib/api-types'
+import { NewGroup } from '@/components/users/new-group'
+import type { CustomerGroupRow, NamedRef } from '@/lib/api-types'
 import { digitsOnly, formatCardNumber, formatMoney, formatNumber } from '@/lib/format'
 import { PAYMENT_CARDS } from '@/lib/limits'
 import { cn } from '@/lib/utils'
@@ -47,16 +47,19 @@ interface CardsEditorProps {
  * customer groups it is shown to («نمایش به»; none for everyone), moved up or down — the list's order is theirs —, then
  * an add button that is held, not disabled, once the list is full (AddRow). A card payments were made to keeps its
  * number and is switched off, never removed. Each payment is shown one of the cards switched on at random, among those
- * whose cap leaves room for it today — a group's member their groups' first. With no group in the shop there is nothing
- * to pick, only a word on where groups are made; the groups' read pending or failed is said once, above the cards. Every
- * card switched on limited to groups is warned of as it comes to be (a live region) — not while card payments go to
- * support's chat (`toSupport`), where the method is offered to everyone and no card is shown: that is said instead. The
- * focus never falls to the document as cards come and go (useRowFocus): a new card's number takes it.
+ * whose cap leaves room for it today — a group's member their groups' first. Once the shop's groups are read, each card's
+ * «نمایش به» makes a group there and then too («گروه تازه») — with none in the shop yet, all it offers —, ticked for that
+ * card alone; the groups' read pending or failed is said once, above the cards. Every card switched on limited to groups
+ * is warned of as it comes to be (a live region) — not while card payments go to support's chat (`toSupport`), where the
+ * method is offered to everyone and no card is shown: that is said instead. The focus never falls to the document as
+ * cards come and go (useRowFocus): a new card's number takes it.
  */
 export function CardsEditor({ cards, onChange, errors, idPrefix, groups, groupsRead, toSupport = false }: CardsEditorProps) {
   const { block, added, removed } = useRowFocus((card: CardDraft) => card.key)
   // A card limited to groups shows them whatever the shop's list holds: its groups are only ever unticked on purpose.
   const picking = (groups?.length ?? 0) > 0 || cards.some((card) => card.group_ids.length > 0)
+  // Each card's «نمایش به»: groups to pick, or — the shop's read — one to make there.
+  const choosing = picking || groups !== undefined
   // The groups not read: a failure is said whatever the cards hold (it is why there is nothing to pick), the read under
   // way only where there is.
   const unread = groups === undefined ? (groupsRead?.failure ?? (picking ? (groupsRead?.pending ?? 'در حال خواندن گروه‌ها…') : undefined)) : undefined
@@ -81,24 +84,7 @@ export function CardsEditor({ cards, onChange, errors, idPrefix, groups, groupsR
 
   return (
     <div ref={block}>
-      <FieldGroup
-        label="کارت‌ها"
-        description={picking ? `${PICKED} ${FOR_GROUPS}` : PICKED}
-        error={errors && errors.length > 0 ? errors : undefined}
-        hint={
-          groups !== undefined &&
-          !picking && (
-            <>
-              برای نشان دادن کارتی فقط به گروهی از مشتری‌ها، اول در بخش{' '}
-              <TextLink to="/users/groups" inline>
-                «گروه‌ها»
-              </TextLink>{' '}
-              گروه بسازید.
-            </>
-          )
-        }
-        className="gap-2"
-      >
+      <FieldGroup label="کارت‌ها" description={picking ? `${PICKED} ${FOR_GROUPS}` : PICKED} error={errors && errors.length > 0 ? errors : undefined} className="gap-2">
         {unread !== undefined && <p className={cn('text-footnote', groupsRead?.failure ? 'text-danger' : 'text-muted-foreground')}>{unread}</p>}
 
         {cards.length > 0 && (
@@ -155,7 +141,7 @@ export function CardsEditor({ cards, onChange, errors, idPrefix, groups, groupsR
                       says={(money) => (card.today === null ? `= ${money}` : `= ${money}؛ امروز ${formatMoney(card.today)} از این سقف پر شده.`)}
                       hint={card.today === null ? 'خالی یعنی بدون سقف.' : `امروز ${formatMoney(card.today)}؛ خالی یعنی بدون سقف.`}
                     />
-                    {picking && <CardGroups id={id} value={card.group_ids} opened={card.opened} groups={groups} onChange={(ids) => edit(index, 'group_ids', ids)} />}
+                    {choosing && <CardGroups id={id} value={card.group_ids} opened={card.opened} groups={groups} onChange={(ids) => edit(index, 'group_ids', ids)} />}
                   </div>
                 </li>
               )
@@ -198,8 +184,8 @@ interface CardGroupsProps {
  * A card's «نمایش به»: a tick box a customer group — the boxes named with the card, «کارت ۱ نمایش به» —, none ticked
  * for everyone, said under them. A group of the card's the shop's list no longer holds (deleted meanwhile) stays ticked
  * under its name and that it is gone («VIP (حذف‌شده)»), to be unticked on purpose — the server refuses it. While the
- * shop's groups are not read there are no boxes, only the line, naming the card's groups as it opened. The ticked come
- * back in the boxes' order.
+ * shop's groups are not read there are no boxes, only the line, naming the card's groups as it opened; once read, «گروه
+ * تازه» comes first, the group it makes ticked for this card at once. The ticked come back in the boxes' order.
  */
 function CardGroups({ id, value, opened, groups, onChange }: CardGroupsProps) {
   const known = groups ?? []
@@ -217,12 +203,19 @@ function CardGroups({ id, value, opened, groups, onChange }: CardGroupsProps) {
             }),
         ]
   const toggle = (option: number, on: boolean) => onChange(options.map((candidate) => candidate.value).filter((candidate) => (candidate === option ? on : value.includes(candidate))))
+  // Made: ticked, in the boxes' order — last of the shop's (the list's order puts a new group there), before any gone.
+  const made = (group: CustomerGroupRow) => {
+    const shop = [...known.map((candidate) => candidate.id).filter((candidate) => candidate !== group.id), group.id]
+    onChange([...shop.filter((candidate) => candidate === group.id || value.includes(candidate)), ...value.filter((ticked) => !shop.includes(ticked))])
+  }
   const labels = value.map((ticked) => (groups === undefined ? openedName(ticked) : options.find((option) => option.value === ticked)?.label))
   // The groups by name where there is one (or no box names them), else counted — «این» while the boxes show them.
   const named = labels.every((label) => label !== undefined) && (value.length === 1 || groups === undefined)
   const line =
     value.length === 0
-      ? 'همه؛ با انتخاب گروه، فقط مشتری‌های آن گروه‌ها این کارت را می‌بینند.'
+      ? options.length === 0 && groups !== undefined
+        ? 'همه؛ برای نشان دادن این کارت فقط به گروهی از مشتری‌ها، با «گروه تازه» یک گروه بسازید.'
+        : 'همه؛ با انتخاب گروه، فقط مشتری‌های آن گروه‌ها این کارت را می‌بینند.'
       : named
         ? `فقط مشتری‌های ${value.length === 1 ? 'گروه' : 'گروه‌های'} ${labels.map((label) => `«${label}»`).join('، ')} این کارت را می‌بینند.`
         : value.length === 1
@@ -234,7 +227,8 @@ function CardGroups({ id, value, opened, groups, onChange }: CardGroupsProps) {
       <span id={`${id}_groups`} className="text-body font-medium">
         نمایش به
       </span>
-      {groups !== undefined && (
+      {groups !== undefined && <NewGroup onCreated={made} />}
+      {options.length > 0 && (
         <div className="flex flex-wrap gap-x-5 gap-y-2">
           {options.map((option) => (
             <div key={option.value} className="flex items-center gap-2">

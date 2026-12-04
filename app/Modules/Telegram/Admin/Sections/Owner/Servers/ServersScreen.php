@@ -18,8 +18,9 @@ use App\Modules\Telegram\Admin\Ui\Words;
 /**
  * «🖥 سرورها» (the owner's, the panel's «سرورها»): the panels the shop sells on, in the owner's order — a button each to
  * its page (ServerScreen), the button the row: its state as a chip (🟢 connected, 🔴 an error, 🟡 not checked yet, ⏸ off),
- * its name, its active services against its capacity and its inbounds for sale —; over them how many there are and, for
- * a server nothing is sold on now, why; «➕ افزودن سرور». The panel lists them whole: the pages here are cut from that.
+ * its name, its active services against its capacity and its inbounds for sale, or «کل سرور» on a panel without them —;
+ * over them how many there are and, for a server nothing is sold on now, why; «➕ افزودن سرور». The panel lists them
+ * whole: the pages here are cut from that.
  *
  * Actions: `page` (n).
  */
@@ -53,8 +54,9 @@ final class ServersScreen extends BaseScreen
                 $view->line('⚠️ <b>' . Fmt::e((string) ($server['name'] ?? '')) . '</b>: ' . Fmt::e($server['unsellable_reason']));
             }
         }
+        $drivers = $shown === [] ? [] : ServerWords::drivers($admin);
         foreach ($shown as $server) {
-            $view->row(Button::to(self::label($server), ServerScreen::ID, 'show', (int) ($server['id'] ?? 0)));
+            $view->row(Button::to(self::label($server, $drivers[(string) ($server['driver'] ?? '')] ?? null), ServerScreen::ID, 'show', (int) ($server['id'] ?? 0)));
         }
         $view->row(Button::to(Words::add('سرور'), ServerDriversScreen::ID)->success())
             ->pager($page, $pages, self::ID, 'page');
@@ -74,15 +76,20 @@ final class ServersScreen extends BaseScreen
     }
 
     /**
-     * A server's row: its chip, its name, its active services (of its capacity) and its inbounds for sale.
+     * A server's row: its chip, its name, its active services (of its capacity) and its inbounds for sale — «کل سرور» for
+     * one whose panel has none (`$driver`: ServerWords::soldWhole()).
      *
      * @param array<string, mixed> $server
+     * @param array<string, mixed>|null $driver
      */
-    private static function label(array $server): string
+    private static function label(array $server, ?array $driver): string
     {
         $counts = Json::part($server, 'counts');
         $active = Fmt::plain(Fmt::number((int) ($counts['active_subscriptions'] ?? 0))) . (is_int($server['capacity'] ?? null) ? '/' . Fmt::plain(Fmt::number($server['capacity'])) : '');
+        $sold = ServerWords::soldWhole($driver)
+            ? ServerWords::WHOLE
+            : Fmt::plain(Fmt::number((int) ($counts['selectable_inbounds'] ?? 0))) . '/' . Fmt::plain(Fmt::number((int) ($counts['inbounds'] ?? 0))) . ' اینباند';
 
-        return ServerWords::dot($server) . ' ' . Fmt::cut((string) ($server['name'] ?? ''), 20) . ' · ' . $active . ' سرویس · ' . Fmt::plain(Fmt::number((int) ($counts['selectable_inbounds'] ?? 0))) . '/' . Fmt::plain(Fmt::number((int) ($counts['inbounds'] ?? 0))) . ' اینباند';
+        return ServerWords::dot($server) . ' ' . Fmt::cut((string) ($server['name'] ?? ''), 20) . ' · ' . $active . ' سرویس · ' . $sold;
     }
 }

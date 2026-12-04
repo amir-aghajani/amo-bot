@@ -12,7 +12,7 @@ use App\Support\Validation;
 /**
  * The owner's choices, checked against the import's survey and the shop's servers: every panel with services named, a
  * server only of the panel's own connector, an addition only of a panel the shop can add, a panel no connector speaks to
- * only skipped, switches that are booleans (the defaults for those left out) — every refusal at once, under its field.
+ * only skipped (refused with the reason the survey gave), switches that are booleans (the defaults for those left out) — every refusal at once, under its field.
  */
 final class ChoicesTest extends ImportTestCase
 {
@@ -40,7 +40,7 @@ final class ChoicesTest extends ImportTestCase
         self::assertSame([
             'choices.panels.fake-1' => ['برای سرویس‌های این پنل انتخاب کنید: یکی از سرورهای فروشگاه، افزودن به‌عنوان سرور تازه، یا منتقل نشود.'],
             'choices.panels.fake-2' => ['این پنل را نمی‌شود به‌عنوان سرور تازه اضافه کرد؛ یکی از سرورهای فروشگاه را انتخاب کنید یا «منتقل نشود».'],
-            'choices.panels.wg' => ['فروشگاه کانکتوری برای این پنل ندارد؛ سرویس‌هایش فقط منتقل نمی‌شود.'],
+            'choices.panels.wg' => ['این نوع پنل در فروشگاه کانکتوری ندارد.'],
             'choices.panels.nobody' => ['این پنل در داده‌های ربات قبلی نیست؛ صفحه را دوباره باز کنید.'],
             'choices.balances' => [Validation::NOT_A_SWITCH],
         ], $errors);

@@ -185,8 +185,8 @@ none: nothing drops it.
 
 A card's «نمایش به» limits it to some of the shop's customer groups ([Customers](Customers.md#groups)): a card for your
 VIP group, another for your colleagues, the rest for everyone. Tick one group or more; with none ticked, everyone sees
-it. The line under the boxes says who does («فقط مشتری‌های گروه «VIP» این کارت را می‌بینند.»). The boxes are there once
-the shop has a group; until then the form says where groups are made («گروه‌ها»).
+it. The line under the boxes says who does («فقط مشتری‌های گروه «VIP» این کارت را می‌بینند.»). «گروه تازه» above the boxes
+makes a group by its name without leaving the form, ticked for that card ([Customers](Customers.md#groups)).
 
 - **A customer in one of a card's groups** is shown one of their groups' cards — switched on, with room for the amount
   today, at random among those as above. Only when none of those has room — all full, or all switched off — are they

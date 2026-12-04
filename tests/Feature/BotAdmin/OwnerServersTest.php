@@ -6,10 +6,13 @@ namespace Tests\Feature\BotAdmin;
 
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Models\ServerInbound;
+use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Subscriptions\Models\GrantPart;
 use App\Modules\Subscriptions\Models\MigrationLeftover;
 use App\Modules\Subscriptions\Models\ServerMigration;
+use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerWords;
+use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Users\Enums\UserRole;
@@ -393,6 +396,68 @@ final class OwnerServersTest extends BotTestCase
         self::assertNull(Server::query()->find($idle->id));
     }
 
+    public function testAServerWhosePanelHasNoInboundsIsSaidToBeSoldWholeWithNothingToReadOrPick(): void
+    {
+        $server = $this->hiddifyServer('HD', ['serves_subscriptions' => true]);
+
+        $this->send($this->tap(Nav::to('sv'), chat: self::OWNER));
+        $row = implode(' ', $this->buttonLabels(0));
+        self::assertStringContainsString('HD · ۰ سرویس · کل سرور', $row, 'its row says it is sold whole');
+        self::assertStringNotContainsString('اینباند', $row, 'no inbounds to count');
+
+        $this->send($this->tap(Nav::to('svv', 'show', $server->id), chat: self::OWNER));
+        self::assertStringContainsString(ServerWords::SOLD_WHOLE, $this->said()[0], 'the inbounds card\'s sentence');
+        self::assertStringNotContainsString('اینباندهای فروش', $this->said()[0], 'no «۰ از ۰»');
+        self::assertNotContains(Nav::to('svv', 'sync', $server->id), $this->callbacks(0), 'nothing to read from the panel');
+        self::assertNotContains(Nav::to('svi', 'show', $server->id), $this->callbacks(0), 'nothing to pick');
+        self::assertContains(Nav::to('svf', 'edit', $server->id), $this->callbacks(0), 'its connection still edited');
+
+        // An older window's buttons: its inbounds page and its reads say so, and ask the panel nothing.
+        $this->send($this->tap(Nav::to('svi', 'show', $server->id), chat: self::OWNER));
+        self::assertStringContainsString(ServerWords::SOLD_WHOLE, $this->said()[0]);
+        self::assertStringNotContainsString('خواندن دوباره از پنل', $this->said()[0], 'never offered to read inbounds that are not there');
+        self::assertNotContains(Nav::to('svi', 'sync', $server->id), $this->callbacks(0));
+        $this->send($this->tap(Nav::to('svi', 'sync', $server->id), chat: self::OWNER));
+        self::assertStringContainsString(ServerWords::SOLD_WHOLE, $this->said()[0]);
+        $this->send($this->tap(Nav::to('svv', 'sync', $server->id), chat: self::OWNER));
+        self::assertSame(ServerWords::SOLD_WHOLE, $this->popup());
+        self::assertNull($server->refresh()->last_checked_at, 'its panel never asked');
+
+        // A check's verdict: the server sold whole, not «۰ اینباند (۰ فعال)».
+        $probe = ['ok' => true, 'status' => null, 'inbounds' => [], 'serves_subscriptions' => true, 'subscription_probed' => true];
+        self::assertSame('✅ <b>اتصال برقرار شد</b> · کل سرور فروخته می‌شود', ServerWords::probe($probe, $this->described('hiddify'))[0]);
+        self::assertSame('✅ <b>اتصال برقرار شد</b> · ۰ اینباند (۰ فعال)', ServerWords::probe($probe, $this->described('3x-ui'))[0]);
+    }
+
+    public function testAPanelThatServesNoLinksIsToldWhatToDoInItsConnectorsWords(): void
+    {
+        $threeXui = $this->panelServer('XU', ['serves_subscriptions' => false, 'is_active' => true]);
+        $hiddify = $this->hiddifyServer('HD', ['serves_subscriptions' => false, 'is_active' => false]);
+        $turnOn = (string) ServerWords::noLinks($this->described('3x-ui'));
+        $fillIn = (string) ServerWords::noLinks($this->described('hiddify'));
+        self::assertStringContainsString('روشن کنید', $turnOn, '3x-ui: its subscription service switched on');
+        self::assertStringNotContainsString('آدرس اشتراک', $turnOn, 'a prefix never makes a 3x-ui panel serve links');
+        self::assertStringContainsString('«آدرس اشتراک»', $fillIn, 'Hiddify: the prefix filled in');
+        self::assertStringNotContainsString('روشن کنید', $fillIn, 'Hiddify has no subscription service to switch on');
+        self::assertNull(ServerWords::noLinks($this->described('marzban')), 'a panel that always serves links says nothing');
+
+        $this->send($this->tap(Nav::to('svv', 'show', $threeXui->id), chat: self::OWNER));
+        $page = $this->said()[0];
+        self::assertStringContainsString('سرور لینک اشتراک نمی‌دهد؛ ' . Fmt::e($turnOn), $page, 'why nothing is sold on it (ServerReadiness)');
+        self::assertStringContainsString('لینک اشتراک: <b>⛔️ ساخته نمی‌شود</b>', $page);
+        self::assertSame(1, substr_count($page, Fmt::e($turnOn)), 'said once: the reason over the card carries it');
+
+        // Switched off, the reason is that: the card says what to do about its links.
+        $this->send($this->tap(Nav::to('svv', 'show', $hiddify->id), chat: self::OWNER));
+        self::assertStringContainsString('سرور غیرفعال است.', $this->said()[0]);
+        self::assertStringContainsString('لینک اشتراک: <b>⛔️ ساخته نمی‌شود</b> — ' . Fmt::e($fillIn), $this->said()[0]);
+
+        $probe = ['ok' => true, 'status' => null, 'inbounds' => [], 'serves_subscriptions' => false, 'subscription_probed' => true];
+        self::assertSame('⚠️ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست. ' . Fmt::e($fillIn), ServerWords::probe($probe, $this->described('hiddify'))[1]);
+        self::assertSame('⚠️ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست. ' . Fmt::e($turnOn), ServerWords::probe($probe, $this->described('3x-ui'))[1]);
+        self::assertSame('⚠️ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست.', ServerWords::probe($probe)[1], 'no connector described: no advice of another\'s');
+    }
+
     public function testAShopsAdminWorksTheServersAsTheOwnerDoes(): void
     {
         $this->fakePanel();
@@ -406,5 +471,33 @@ final class OwnerServersTest extends BotTestCase
         self::assertContains(Nav::to('svv', 'gone', $server->id), $this->callbacks(0), 'asked first, not the home');
         $this->send($this->tap(Nav::to('svv', 'gone', $server->id), chat: 7100));
         self::assertNull(Server::query()->find($server->id), 'deleted through the panel\'s route');
+    }
+
+    /**
+     * A Hiddify Manager server — a panel without inbounds, sold whole —, as the owner added it.
+     *
+     * @param array<string, mixed> $overrides
+     */
+    private function hiddifyServer(string $name, array $overrides = []): Server
+    {
+        return Server::query()->create($overrides + [
+            'name' => $name,
+            'driver' => 'hiddify',
+            'base_url' => 'https://hd.example/AdminPath',
+            'api_token' => '0f1e2d3c-4b5a-4968-8776-655443322110',
+        ]);
+    }
+
+    /**
+     * Connector `$key` as GET /servers/drivers describes it to the bot (decoded JSON).
+     *
+     * @return array<string, mixed>
+     */
+    private function described(string $key): array
+    {
+        $driver = $this->service(ProviderRegistry::class)->find($key);
+        self::assertNotNull($driver, "the connector {$key}");
+
+        return (array) json_decode((string) json_encode($driver->describe()->toArray()), true);
     }
 }

@@ -78,7 +78,7 @@
     "prefer-stable": true,
     "suggest": {
         "ext-gd": "Draws the QR card a delivered service comes with; without it the bot sends the link as text",
-        "ext-sodium": "Checks the signature of a new release, so the owner's panel updates the shop itself; without it the shop is updated by hand",
+        "ext-sodium": "Checks the signature of a new release, so the owner's panel updates the shop itself (without it the shop is updated by hand), and mints the WireGuard and SSH keys a Hiddify service's renewed link needs (without it Hiddify servers offer no «تغییر لینک»)",
         "ext-zip": "Unpacks a new release, so the owner's panel updates the shop itself; without it the shop is updated by hand"
     },
     "require-dev": {

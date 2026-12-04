@@ -22,8 +22,8 @@ const GOLD = planRow()
 const OPTIONS: PlanOptions = {
   categories: [],
   servers: [
-    { id: 1, name: 'آلمان', is_active: true, serves_subscriptions: true, driver_label: '3x-ui', inbounds: [], unsellable_reason: null },
-    { id: 4, name: 'فنلاند', is_active: false, serves_subscriptions: true, driver_label: '3x-ui', inbounds: [], unsellable_reason: 'سرور خاموش است.' },
+    { id: 1, name: 'آلمان', is_active: true, serves_subscriptions: true, driver_label: '3x-ui', sold_whole: false, inbounds: [], unsellable_reason: null },
+    { id: 4, name: 'فنلاند', is_active: false, serves_subscriptions: true, driver_label: '3x-ui', sold_whole: false, inbounds: [], unsellable_reason: 'سرور خاموش است.' },
   ],
 }
 const MADE: ManualOrderResponse = {

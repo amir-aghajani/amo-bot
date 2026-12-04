@@ -2,7 +2,7 @@ import { TriangleAlert } from 'lucide-react'
 import { Callout } from '@/components/callout'
 import { isSecretState } from '@/components/driver-form/draft'
 import { Fact, FactList } from '@/components/fact-list'
-import { ProbeResult } from '@/components/servers/probe-result'
+import { noLinksAdvice, ProbeResult } from '@/components/servers/probe-result'
 import { LastError, ServerStatus } from '@/components/servers/server-status'
 import { TextLink } from '@/components/text-link'
 import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
@@ -51,6 +51,7 @@ export function StatusCard({ server, probe, driver }: { server: ServerRow; probe
   // None while this installation has not its connector: nothing of its connection to say.
   const connection = server.form && connectionOf(server.form)
   const token = wayIn(driver, 'token')
+  const advice = noLinksAdvice(driver)
 
   return (
     <Card>
@@ -64,7 +65,7 @@ export function StatusCard({ server, probe, driver }: { server: ServerRow; probe
         <ServerStatus server={server} />
         {/* A fresh check says it all; until then, what the last one left. */}
         {probe ? (
-          <ProbeResult probe={probe} />
+          <ProbeResult probe={probe} driver={driver} />
         ) : (
           server.last_error && (
             <Callout tone="danger" className="text-footnote">
@@ -107,7 +108,11 @@ export function StatusCard({ server, probe, driver }: { server: ServerRow; probe
                 'از تنظیمات پنل'
               )
             ) : server.serves_subscriptions === false ? (
-              <span className="text-danger">در پنل فعال نیست</span>
+              <span>
+                <span className="text-danger">ساخته نمی‌شود</span>
+                {/* What to do, in the connector's words — said once: not again when the reason above carries it already. */}
+                {advice && !server.unsellable_reason?.includes(advice) && ` — ${advice}`}
+              </span>
             ) : (
               <span className="text-warning">نامشخص — سرور را بررسی کنید</span>
             )}

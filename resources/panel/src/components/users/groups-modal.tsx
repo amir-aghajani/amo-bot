@@ -10,6 +10,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Skeleton } from '@/components/ui/skeleton'
 import { userLabel } from '@/components/user-identity'
 import { WithReferralsMark } from '@/components/users/group-form'
+import { NewGroup } from '@/components/users/new-group'
 import { api } from '@/lib/api'
 import type { UserRow } from '@/lib/api-types'
 import { formatNumber } from '@/lib/format'
@@ -29,8 +30,8 @@ interface GroupsModalProps {
 }
 
 /**
- * Which groups a customer is in, saved as a whole; a group their referrals would join with them is marked so. With no
- * group yet it says where groups are made.
+ * Which groups a customer is in, saved as a whole; a group their referrals would join with them is marked so. A group
+ * is made there and then too («گروه تازه»), ticked for the customer at once; with no group yet it says so.
  */
 export function GroupsModal({ user, invalidates, onClose, onSaved }: GroupsModalProps) {
   return (
@@ -66,28 +67,34 @@ function GroupsForm({ user, invalidates, onCancel, onSaved }: { user: UserRow; i
         <ErrorState what="گروه‌ها" error={failure.error} onRetry={() => void groups.refetch()} retrying={failure.retrying} />
       ) : !data ? (
         <Skeleton className="h-24 w-full" />
-      ) : data.groups.length === 0 ? (
-        <p className="text-body text-muted-foreground">
-          هنوز گروهی نساخته‌اید؛ اول در بخش{' '}
-          <TextLink to="/users/groups" inline>
-            «گروه‌ها»
-          </TextLink>{' '}
-          یک گروه بسازید، بعد مشتری را در آن بگذارید.
-        </p>
       ) : (
-        <ul className="-mx-2 grid gap-px" aria-label="گروه‌ها">
-          {data.groups.map((group) => (
-            // A group its members' referrals join is marked — a button, so beside the label, not in it.
-            <li key={group.id} className="flex items-center gap-2 rounded-lg px-2 transition-colors hover:bg-fill">
-              <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2">
-                <Checkbox checked={values.group_ids.includes(group.id)} onCheckedChange={(checked) => toggle(group.id, checked === true)} aria-label={group.name} />
-                <span className="min-w-0 flex-1 wrap-anywhere">{group.name}</span>
-              </label>
-              {group.with_referrals && <WithReferralsMark />}
-              <span className="text-footnote text-faint tabular">{formatNumber(group.counts.users)} نفر</span>
-            </li>
-          ))}
-        </ul>
+        // The new group's control first, in one place whatever the list holds: made, it is ticked at once.
+        <div className="grid gap-2">
+          <NewGroup onCreated={(group) => toggle(group.id, true)} />
+          {data.groups.length === 0 ? (
+            <p className="text-body text-muted-foreground">
+              هنوز گروهی نساخته‌اید؛ همین‌جا یا در بخش{' '}
+              <TextLink to="/users/groups" inline>
+                «گروه‌ها»
+              </TextLink>{' '}
+              یکی بسازید، بعد مشتری را در آن بگذارید.
+            </p>
+          ) : (
+            <ul className="-mx-2 grid gap-px" aria-label="گروه‌ها">
+              {data.groups.map((group) => (
+                // A group its members' referrals join is marked — a button, so beside the label, not in it.
+                <li key={group.id} className="flex items-center gap-2 rounded-lg px-2 transition-colors hover:bg-fill">
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2">
+                    <Checkbox checked={values.group_ids.includes(group.id)} onCheckedChange={(checked) => toggle(group.id, checked === true)} aria-label={group.name} />
+                    <span className="min-w-0 flex-1 wrap-anywhere">{group.name}</span>
+                  </label>
+                  {group.with_referrals && <WithReferralsMark />}
+                  <span className="text-footnote text-faint tabular">{formatNumber(group.counts.users)} نفر</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
       {/* An unknown group (deleted meanwhile) is refused on the list as a whole. */}
       <FormActions error={error('group_ids') ?? formError} onCancel={onCancel} submitLabel="ذخیره گروه‌ها" busy={busy} disabled={!choosable} icon={Check} dirty={dirty} onRevert={revert} />

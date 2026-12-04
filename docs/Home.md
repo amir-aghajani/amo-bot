@@ -6,7 +6,8 @@ AmoBot is an open-source shop for selling VPN subscriptions. Customers buy, pay 
 Telegram bot; the owner runs the shop from a web panel (`/admin/`), and each agent — a reseller with a bot and a shop of
 their own — from theirs (`/agent/`); the shop's mini app brings the customer's side into Telegram itself, and a shop's
 own website can sell through the Store API. AmoBot makes each service on the VPN panels it connects to (3X-UI,
-PasarGuard, HMPanel, Marzban, Rebecca, Remnawave), and takes the payment methods the owner sets up.
+PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel, Hiddify Manager, S-UI), and takes the payment methods the
+owner sets up.
 
 It runs on shared hosting — cPanel, DirectAdmin and the like —, the one supported way: PHP answers a JSON API, the
 panels are static files, a web installer sets it all up from the browser, the host's cron runs its scheduler and

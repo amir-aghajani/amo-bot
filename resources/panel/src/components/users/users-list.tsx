@@ -1,24 +1,28 @@
 import { useState } from 'react'
 import { queryOptions, useQuery } from '@tanstack/react-query'
-import { MessageSquareText, Search, Tags, Users, Wallet } from 'lucide-react'
+import { MessageSquareText, Plus, Search, Tags, Users, Wallet } from 'lucide-react'
 import { Balance } from '@/components/balance'
 import { MessageDialog } from '@/components/customer/message-dialog'
 import { EmptyState } from '@/components/empty-state'
 import { FilterSelect } from '@/components/filter-select'
 import { InfoTip } from '@/components/info-tip'
 import { Dash, ListView, PhoneFacts, RowMenu, SortableHead } from '@/components/list-view'
+import { EditorModal, useEditor } from '@/components/row-editor'
 import { SearchBox } from '@/components/search-box'
 import { useSectionShown } from '@/components/sectioned-page'
 import { StatusBadge } from '@/components/status-badge'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { distinctUserLabel, TelegramChatLink, UserIdentity, userPage } from '@/components/user-identity'
 import { AccountChangeConfirm, AccountMenuItems, AdminMark, useAccountChange } from '@/components/users/account-actions'
+import { GroupForm } from '@/components/users/group-form'
 import { GroupsModal } from '@/components/users/groups-modal'
+import { GROUP_WRITES, useGroupAdded } from '@/components/users/new-group'
 import { WalletModal } from '@/components/users/wallet-modal'
 import { api } from '@/lib/api'
-import type { LoyaltyTiersResponse, UserRole, UserRow, UserSort, UsersResponse, UserStatus } from '@/lib/api-types'
+import type { CustomerGroupRow, LoyaltyTiersResponse, UserRole, UserRow, UserSort, UsersResponse, UserStatus } from '@/lib/api-types'
 import { appConfig, MAIN_SHOP } from '@/lib/config'
 import { formatNumber, timeAgo } from '@/lib/format'
 import { customerGroupsQuery } from '@/lib/queries'
@@ -47,8 +51,9 @@ const tierChoicesQuery = queryOptions({ queryKey: queryKeys.loyaltyTierChoices, 
 
 /**
  * Every customer of the bot or the website, searchable and filterable by status, role, group and loyalty tier — whose
- * column a shop with no tier has not, unless its list is narrowed by one. Each name opens the customer's page; the row
- * menu writes to them («ارسال پیام»), bans, gives the admin role, adjusts the wallet and sets the groups.
+ * column a shop with no tier has not, unless its list is narrowed by one. Beside the group's pill «گروه تازه» makes a
+ * group there and then — in the pill's choices at once, the list not narrowed by it. Each name opens the customer's page;
+ * the row menu writes to them («ارسال پیام»), bans, gives the admin role, adjusts the wallet and sets the groups.
  */
 export function UsersList() {
   const list = usePagedList({
@@ -69,6 +74,8 @@ export function UsersList() {
   const [wallet, setWallet] = useState<UserRow | null>(null)
   const [grouping, setGrouping] = useState<UserRow | null>(null)
   const [messaging, setMessaging] = useState<UserRow | null>(null)
+  const adding = useEditor<CustomerGroupRow>()
+  const added = useGroupAdded()
   // A row's dialog is the list's: the list's section going out of sight — a link inside one to «گروه‌ها» — closes it
   // (state adjusted during render), rather than leaving it open over the other section.
   const shown = useSectionShown()
@@ -79,6 +86,7 @@ export function UsersList() {
       setWallet(null)
       setGrouping(null)
       setMessaging(null)
+      adding.close()
     }
   }
   // What found nothing, to say what to change: the search, the filters, or both.
@@ -110,9 +118,15 @@ export function UsersList() {
           options={[{ value: '', label: 'همه' }, ...Object.entries(ROLES).map(([value, label]) => ({ value, label }))]}
           onChange={(value) => list.setParam('role', value)}
         />
-        {groups.data && groupOptions.length > 0 && (
-          <FilterSelect label="گروه" value={inGroup} options={[{ value: '', label: 'همه' }, ...groupOptions]} onChange={(value) => list.setParam('group', value)} />
-        )}
+        {/* The pill and «گروه تازه» wrap as one; the button shows with no group yet too, the pill coming with the first. */}
+        <span className="flex items-center gap-1">
+          {groups.data && groupOptions.length > 0 && (
+            <FilterSelect label="گروه" value={inGroup} options={[{ value: '', label: 'همه' }, ...groupOptions]} onChange={(value) => list.setParam('group', value)} />
+          )}
+          <Button variant="ghost" size="sm" icon={Plus} onClick={adding.create}>
+            گروه تازه
+          </Button>
+        </span>
         {tiers.data && (tierOptions.length > 0 || onTier !== '') && (
           <FilterSelect
             label="سطح وفاداری"
@@ -311,6 +325,21 @@ export function UsersList() {
           setGrouping(null)
         }}
       />
+
+      {/* The groups section's form; the group made is offered by the pill, nobody in it yet: the list stays as it is. */}
+      <EditorModal editor={adding} title={() => 'افزودن گروه'}>
+        {() => (
+          <GroupForm
+            group={null}
+            invalidates={GROUP_WRITES}
+            onCancel={adding.close}
+            onSaved={(group) => {
+              added(group)
+              adding.close()
+            }}
+          />
+        )}
+      </EditorModal>
 
       <AccountChangeConfirm account={account} />
     </>

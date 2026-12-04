@@ -354,12 +354,27 @@ final class FakeProvider implements ProviderInterface
         return self::$capabilities->ipLimit ? $spec->ipLimit : null;
     }
 
-    /** The term as the panel keeps it: one that cannot defer the clock (`$defersClock` false) starts it now. */
+    /**
+     * The term as the panel keeps it: one that keeps a term from the first connection in whole days
+     * (Capabilities::$wholeDayTerms, like S-UI, or $wholeDays) rounds it up to its days; one that cannot defer the clock
+     * (`$defersClock` false) starts it now; one that keeps whole days (Capabilities::$wholeDays, like Hiddify) rounds a
+     * deadline up to its day too — to the next midnight UTC.
+     */
     private static function kept(Expiry $expiry): Expiry
     {
         $pending = $expiry->pendingSeconds();
+        if ($pending !== null && (self::$capabilities->wholeDays || self::$capabilities->wholeDayTerms)) {
+            $pending = (int) ceil($pending / 86400) * 86400;
+            $expiry = Expiry::afterFirstUse($pending);
+        }
+        $kept = self::$defersClock || $pending === null ? $expiry : Expiry::at(now()->addSeconds($pending)->toDateTimeImmutable());
+        $deadline = $kept->deadline();
+        if (!self::$capabilities->wholeDays || $deadline === null) {
+            return $kept;
+        }
+        $midnight = $deadline->setTime(0, 0);
 
-        return self::$defersClock || $pending === null ? $expiry : Expiry::at(now()->addSeconds($pending)->toDateTimeImmutable());
+        return Expiry::at($midnight == $deadline ? $deadline : $midnight->modify('+1 day'));
     }
 
     /** The link this panel would serve: its subscription base plus the id it minted, none without either. */

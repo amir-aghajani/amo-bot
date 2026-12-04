@@ -58,6 +58,6 @@ final class HmPanelApiException extends PanelApiException
      */
     public function mayHaveBeenDone(): bool
     {
-        return parent::mayHaveBeenDone() || ($this->write && $this->httpStatus >= 500);
+        return !$this->sentNoWrite() && (parent::mayHaveBeenDone() || ($this->write && $this->httpStatus >= 500));
     }
 }

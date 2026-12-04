@@ -4,9 +4,12 @@ import { describe, expect, it } from 'vitest'
 import { cardsDraft, cardsPayload, type CardDraft } from '@/components/payments/cards'
 import { CardsEditor } from '@/components/payments/cards-editor'
 import { TO_SUPPORT } from '@/components/payments/method-summary'
+import type { CustomerGroupResponse, CustomerGroupsResponse } from '@/lib/api-types'
 import { PAYMENT_CARDS } from '@/lib/limits'
-import { providers } from '@/test/render'
-import { paymentCardRow } from '@/test/rows'
+import { queryKeys } from '@/lib/query-keys'
+import { providers, until } from '@/test/render'
+import { groupRow, paymentCardRow } from '@/test/rows'
+import { json, server } from '@/test/server'
 
 /*
  * CardsEditor (components/payments/cards-editor), a card method's cards: each named by its place, its number typed as
@@ -16,8 +19,9 @@ import { paymentCardRow } from '@/test/rows'
  * card with the customer groups it is shown to (none for everyone), a kept one only once its ticks are not those it
  * opened with, so a card limited elsewhere meanwhile keeps its groups —; a group gone meanwhile kept, named so, until
  * unticked; the groups' read pending or failed said once, above the cards; every card switched on limited to groups
- * warned of as it comes to be (announced), not while card payments go to support's chat — said instead —; and with no
- * group in the shop only a word on where groups are made.
+ * warned of as it comes to be (announced), not while card payments go to support's chat — said instead —; and each
+ * card's «گروه تازه» once the groups are read — with no group in the shop, all its «نمایش به» offers (the group made,
+ * ticked for that card alone: method-form's test) —, a card removed while its group is made staying gone.
  */
 
 /** A list that keeps what it is handed, as a form would — with the shop's groups when given. */
@@ -203,11 +207,51 @@ describe('the groups a card is shown to', () => {
     expect(screen.queryByText(READING)).toBeNull()
   })
 
-  it('have nothing to pick in a shop with no group: only where groups are made', () => {
+  it('have nothing to pick in a shop with no group: each card offers one made there — everyone meanwhile', () => {
     render(<Kept start={cardsDraft([paymentCardRow()])} groups={[]} />, { wrapper: providers().wrapper })
 
-    expect(screen.queryByRole('group', { name: 'کارت ۱ نمایش به' })).toBeNull()
-    expect(screen.getByRole('link', { name: '«گروه‌ها»' }).getAttribute('href')).toBe('/users/groups')
+    expect(shownTo('۱').queryByRole('checkbox')).toBeNull()
+    expect(shownTo('۱').getByRole('button', { name: 'گروه تازه' })).toBeTruthy()
+    expect(shownTo('۱').getByText('همه؛ برای نشان دادن این کارت فقط به گروهی از مشتری‌ها، با «گروه تازه» یک گروه بسازید.')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: '«گروه‌ها»' })).toBeNull()
+    expect(screen.queryByText(/کارت‌های بدون گروه فقط وقتی که آن‌ها پر یا خاموش باشند/)).toBeNull()
+    expect(sent()[0]).not.toHaveProperty('group_ids')
+  })
+
+  it('offer «گروه تازه» on each card, first in its «نمایش به» — not while the groups are not read', () => {
+    render(<Kept start={cardsDraft([paymentCardRow(), paymentCardRow({ id: 12, number: '5892101012345670' })])} groups={GROUPS} />)
+
+    for (const place of ['۱', '۲']) {
+      const control = shownTo(place).getByRole('button', { name: 'گروه تازه' })
+      // Before the boxes.
+      expect(control.compareDocumentPosition(shownTo(place).getAllByRole('checkbox')[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+    cleanup()
+
+    render(<Kept start={cardsDraft([paymentCardRow({ groups: [GROUPS[0]!] })])} groupsRead={{ failure: FAILED }} />)
+    expect(shownTo('۱').queryByRole('button', { name: 'گروه تازه' })).toBeNull()
+  })
+
+  it('made for a card removed before the answer, is listed — the card not brought back, nothing ticked elsewhere', async () => {
+    const family = groupRow({ id: 5, name: 'خانواده', sort: 2, counts: { users: 0 } })
+    const { client, wrapper } = providers()
+    client.setQueryData<CustomerGroupsResponse>(queryKeys.customerGroups, { groups: [groupRow({ id: 3, name: 'VIP' }), groupRow({ id: 4, name: 'همکاران', sort: 1 })] })
+    const made = server().hold('POST', '/api/admin/customer-groups')
+    render(<Kept start={cardsDraft([paymentCardRow(), paymentCardRow({ id: 12, number: '5892101012345670' })])} groups={GROUPS} />, { wrapper })
+
+    fireEvent.click(shownTo('۲').getByRole('button', { name: 'گروه تازه' }))
+    fireEvent.change(shownTo('۲').getByRole('textbox', { name: 'نام گروه تازه' }), { target: { value: 'خانواده' } })
+    fireEvent.click(shownTo('۲').getByRole('button', { name: 'افزودن' }))
+    await until(() => expect(made.waiting).toBe(1))
+    // The card's ✕ is not held by the request (the dialog's is): the card goes, its row with it.
+    fireEvent.click(screen.getByRole('button', { name: 'حذف کارت ۲' }))
+    // Edited after: kept.
+    fireEvent.change(screen.getByLabelText('نام صاحب کارت'), { target: { value: 'سارا احمدی' } })
+
+    made.answer(json({ group: family } satisfies CustomerGroupResponse, 201))
+    await until(() => expect(client.getQueryData<CustomerGroupsResponse>(queryKeys.customerGroups)?.groups.map((group) => group.id)).toEqual([3, 4, 5]))
+    expect(screen.queryByRole('group', { name: 'کارت ۲ نمایش به' })).toBeNull()
+    expect(sent()).toEqual([expect.objectContaining({ id: 11, holder: 'سارا احمدی' })])
     expect(sent()[0]).not.toHaveProperty('group_ids')
   })
 })

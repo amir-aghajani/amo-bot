@@ -6,8 +6,8 @@
 
 AmoBot is an open-source shop for selling VPN subscriptions. Customers buy, pay for and manage their services in a
 Telegram bot; the owner runs the shop from a web panel; and AmoBot makes each service on the owner's own VPN panels
-(3X-UI, PasarGuard, HMPanel, Marzban, Rebecca or Remnawave). It is a PHP application built for ordinary shared
-hosting: you upload a release zip and set it up in the browser, with no shell.
+(3X-UI, PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel, Hiddify Manager or S-UI). It is a PHP application
+built for ordinary shared hosting: you upload a release zip and set it up in the browser, with no shell.
 
 Everything a customer, an agent or a shop owner sees is Persian and right to left, by design: prices in Toman, dates in
 the Jalali calendar. The code is English; the documentation is English and Persian.
@@ -33,8 +33,9 @@ the Jalali calendar. The code is English; the documentation is English and Persi
 
 ## Who it is for
 
-- **Shop owners** who sell VPN services through Telegram, run their own 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca or
-  Remnawave servers, and want the shop on an ordinary shared host — those moving from another bot too.
+- **Shop owners** who sell VPN services through Telegram, run their own 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca,
+  Remnawave, NX-Panel, Hiddify Manager or S-UI servers, and want the shop on an ordinary shared host — those moving
+  from another bot too.
 - **Agents** — a shop's resellers. The owner approves them, and each gets a bot, a shop and a panel of their own on the
   same installation: they install nothing.
 - **Website developers** who build a shop's own website on the Store API.
@@ -148,10 +149,12 @@ its daily work there too, once the owner lets them in. Every operation is descri
 
 - **3X-UI** (v3 and later, MHSanaei's), **PasarGuard** (3.1 and later), **HMPanel** (2.5 and later, through its API
   key: the inbounds of the 3X-UI panels beneath it), **Marzban** (0.8 and later), **Rebecca** (1.0 and later, through
-  its API key: its services are what a plan sells) and **Remnawave** (2.1 and later, through its API token: its
-  internal squads are what a plan sells).
+  its API key: its services are what a plan sells), **Remnawave** (2.1 and later, through its API token: its internal
+  squads are what a plan sells), **NX-Panel** (0.1 and later, through its API token: its templates are what a plan
+  sells), **Hiddify Manager** (10.50 and later, through an admin's UUID: a server is sold whole) and **S-UI** (1.6.8
+  and later, alireza0's sing-box panel, through its API token or an admin's login).
 - Each VPN panel, payment gateway, database, mail service, captcha and bot to import from is a driver: a new one is a
-  class and its registration ([Drivers](docs/Drivers.md)). Other panels — Hiddify among them — are on the
+  class and its registration ([Drivers](docs/Drivers.md)). Other panels — WireGuard-based ones among them — are on the
   [Roadmap](docs/Roadmap.md).
 
 ### Built for shared hosting
@@ -169,7 +172,7 @@ To run a shop — [Installation](docs/Installation.md#what-you-need) has the det
 |---|---|
 | Hosting | Shared hosting with cPanel, DirectAdmin or the like — the one supported way to run a shop |
 | PHP | 8.3.36, 8.4.27 or 8.5.12, or a later release of the same branch, with `pdo_mysql`, `curl`, `mbstring`, `openssl`, `bcmath`, `fileinfo` and `zlib`, and a `memory_limit` of 64M or more |
-| Optional PHP extensions | `gd` for the QR card (without it, the bot sends the link as text); `zip` and `sodium` to update from the panel (without them, you update by hand) |
+| Optional PHP extensions | `gd` for the QR card (without it, the bot sends the link as text); `zip` and `sodium` to update from the panel (without them, you update by hand); `sodium` also for «تغییر لینک» on Hiddify Manager servers |
 | Database | MySQL 5.7.8+ or MariaDB 10.3+: an empty database, and a user with every privilege on it |
 | Domain | HTTPS — Telegram sends its webhooks only to `https://` addresses |
 | Uploads | 10 MB (`upload_max_filesize` 10M, `post_max_size` 12M), for receipts and pictures |

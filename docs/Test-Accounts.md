@@ -19,7 +19,7 @@ A server's page ([Servers](Servers.md#a-servers-page)) has the card «اکانت
 |---|---|
 | «اکانت تست روی این سرور» | Off at first. On, customers may take a test on this server while the shop's switch is on too; its hint links to «اکانت تست › تنظیمات», where that switch is |
 | «حجم (مگابایت)» | A test's traffic, 1 to 102400 MB; 500 by default |
-| «مدت (ساعت)» | A test's term, 1 to 720 hours; 24 by default |
+| «مدت (ساعت)» | A test's term, 1 to 720 hours; 24 by default. On a Hiddify Manager server it rounds up to the end of its last day — or, counted from the first connection, to the rest of the day it first connects and whole days after it —, and on an S-UI server a term counted from the first connection rounds up to whole days ([Servers](Servers.md#the-connectors)) |
 | «شروع از اولین اتصال» | On at first: the hours count from the customer's first connection. Off: from the moment the test is made — a fixed deadline, whether they connect or not |
 
 Servers belong to the installation, so **every shop's tests on a server get these terms**, an agent's too. An agent

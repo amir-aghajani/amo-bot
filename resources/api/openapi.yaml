@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: AmoBot API
-  version: 0.11.2
+  version: 0.11.3
   description: |
     AmoBot's HTTP API. Every answer is JSON; the panels are static files that render their own pages.
 
@@ -5418,7 +5418,7 @@ components:
         fields: { type: array, items: { $ref: '#/components/schemas/FieldDescription' } }
         traits:
           type: object
-          description: "Extra facts specific to the driver's family. A database driver: `installable` (the installer offers it). A mail driver: `sender` (which address it can send from, as text). A payment gateway: `kind` (`instant`, settling at once like the wallet; `manual`, a card transfer whose receipt a person approves; or `online`, paid on the gateway's own page and confirmed by the gateway) and `builtin` (part of every shop; never added or deleted). A panel connector: `mark` (the two letters on its card), `vendor`, `docs_url` (its project's address), `inbounds` (services are sold on inbounds the owner picks; without it a server is sold whole) and `link_rotation` («تغییر لینک»). A migrator (another bot an import reads): `mark` and `vendor` (its project's address). A captcha driver has none."
+          description: "Extra facts specific to the driver's family. A database driver: `installable` (the installer offers it). A mail driver: `sender` (which address it can send from, as text). A payment gateway: `kind` (`instant`, settling at once like the wallet; `manual`, a card transfer whose receipt a person approves; or `online`, paid on the gateway's own page and confirmed by the gateway) and `builtin` (part of every shop; never added or deleted). A panel connector: `mark` (the two letters on its card), `vendor`, `docs_url` (its project's address), `inbounds` (services are sold on inbounds the owner picks; without it a server is sold whole), `link_rotation` («تغییر لینک») and, only on a connector whose panels can serve no subscription links, `no_links` (why, and what the owner does then, as one sentence). A migrator (another bot an import reads): `mark` and `vendor` (its project's address). A captcha driver has none."
           additionalProperties:
             nullable: true
             oneOf:
@@ -6876,7 +6876,7 @@ components:
     # ---------------------------------------------------------------- servers
 
     ServerDriversResponse:
-      description: "The panel connectors a server can use, in order. Each has its description and required versions (`notes`), what the add-server picker shows (`traits`: `mark`, two letters; `vendor`; `docs_url`), what its panels support (`inbounds`, `link_rotation`), and the whole server form for it: the name, the connector's connection fields, then the server's own fields."
+      description: "The panel connectors a server can use, in order. Each has its description and required versions (`notes`), what the add-server picker shows (`traits`: `mark`, two letters; `vendor`; `docs_url`), what its panels support (`inbounds`, `link_rotation`), what to do when one serves no subscription links (`no_links`, on 3X-UI and Hiddify Manager alone), and the whole server form for it: the name, the connector's connection fields, then the server's own fields."
       type: object
       additionalProperties: false
       required: [drivers]
@@ -6953,7 +6953,7 @@ components:
         core_state: { type: string, enum: [running, stopped, error, unknown] }
         core_version: { type: string }
         core_error: { type: string }
-        cpu_percent: { type: number, nullable: true, description: 'Null when the panel reports no CPU load (Remnawave).' }
+        cpu_percent: { type: number, nullable: true, description: 'Null when the panel reports no CPU load (Remnawave, NX-Panel).' }
         memory_used: { type: integer }
         memory_total: { type: integer }
         disk_used: { type: integer, description: 'With disk_total, 0 when the panel reports no disk (Remnawave).' }
@@ -7030,6 +7030,9 @@ components:
         - $ref: '#/components/schemas/ServerMarzbanRequest'
         - $ref: '#/components/schemas/ServerRebeccaRequest'
         - $ref: '#/components/schemas/ServerRemnawaveRequest'
+        - $ref: '#/components/schemas/ServerNxPanelRequest'
+        - $ref: '#/components/schemas/ServerHiddifyRequest'
+        - $ref: '#/components/schemas/ServerSuiRequest'
 
     ServerThreeXuiRequest:
       description: "A server on a 3X-UI panel: its API token, or an admin's username and password plus the two-factor secret when the panel asks for a code."
@@ -7041,13 +7044,13 @@ components:
         <<: &serverFormProperties
           name: { type: string, description: "The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`." }
           emoji_id: { type: string, description: "The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none." }
-          base_url: { type: string, description: "The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard)." }
+          base_url: { type: string, description: "The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it." }
           auth_mode: { type: string, enum: [token, password], description: "How to sign in: an API token, or an admin's username and password." }
-          api_token: { type: string, description: "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots). Left out or blank: the stored token stays." }
+          api_token: { type: string, description: "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays." }
           clear_api_token: { type: boolean, description: 'True empties the stored token.' }
           verify_tls: { type: boolean, description: "Whether to verify the panel's TLS certificate; off for a self-signed one." }
           timeout: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'Request timeout in seconds, 5 to 120.' }
-          subscription_url: { type: string, description: "A base address to use before the token in subscription links instead of the panel's own: a full address without credentials, query or fragment. Blank: the panel's." }
+          subscription_url: { type: string, description: "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell." }
           proxy_enabled: { type: boolean, description: "Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied." }
           proxy_host: { type: string, description: "With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters." }
           proxy_port: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'With `proxy_enabled`: the proxy''s port, 1 to 65535.' }
@@ -7059,7 +7062,7 @@ components:
           is_active: { type: boolean, description: 'Off: no new service is placed on it.' }
           button_style: { type: string, enum: ['', primary, success, danger], description: "The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default." }
           button_row: { type: string, enum: ['1', '2', '3'], description: 'How many location buttons share its row in the bot. Left out: a row of its own.' }
-        # The password way in, which a panel whose API takes its token alone (HMPanel, Rebecca, Remnawave) does not offer.
+        # The password way in, which a panel whose API takes its token alone (HMPanel, Rebecca, Remnawave, NX-Panel, Hiddify) does not offer.
         username: &serverUsername { type: string, description: 'For `password`: a panel admin''s username.' }
         password: &serverPassword { type: string, description: 'For `password`. Left out or blank: the stored password stays.' }
         clear_password: &serverClearPassword { type: boolean, description: 'True empties the stored password.' }
@@ -7110,6 +7113,39 @@ components:
         gate_key: { type: string, description: "The gate key: for a panel behind an auth portal, the portal's key (Caddy's API key, or TinyAuth's whole `Basic …` value), sent as it is in `X-Api-Key` with every call; printable ASCII, at most 512 characters. Kept encrypted. Left out or blank: the stored key stays while the panel's address stays on the same host (after a host change it must be typed again)." }
         clear_gate_key: { type: boolean, description: 'True empties the stored gate key: a panel without a portal.' }
 
+    ServerNxPanelRequest:
+      description: "A server on an NX-Panel panel (0.1 and later): an API token made in the panel, the one way in."
+      type: object
+      additionalProperties: false
+      required: [driver, name, base_url, auth_mode, verify_tls, timeout, proxy_enabled, is_active]
+      properties: &serverNxPanelProperties
+        driver: { type: string, enum: [nxpanel] }
+        <<: *serverFormProperties
+        auth_mode: { type: string, enum: [token], description: 'How to sign in: an API token made in NX-Panel, the one way the shop takes.' }
+
+    ServerHiddifyRequest:
+      description: "A server on a Hiddify Manager panel (10.50 and later): its address is the admin link up to the admin's UUID (the host and the admin path), and that UUID is its API key, the one way in."
+      type: object
+      additionalProperties: false
+      required: [driver, name, base_url, auth_mode, verify_tls, timeout, proxy_enabled, is_active]
+      properties: &serverHiddifyProperties
+        driver: { type: string, enum: [hiddify] }
+        <<: *serverFormProperties
+        auth_mode: { type: string, enum: [token], description: 'How to sign in: an admin''s UUID (either case; sent in lower case), the API key Hiddify takes.' }
+        panel_timezone: { type: string, enum: ['', Asia/Tehran, UTC, Europe/Moscow, Asia/Shanghai], description: "The zone of the panel server's clock, which Hiddify's dates (a service's last day) and times (a user's last traffic) are in: Asia/Tehran on a usual install, Europe/Moscow or Asia/Shanghai on one for Russia or China, UTC in Docker. Blank or left out: Asia/Tehran." }
+
+    ServerSuiRequest:
+      description: "A server on an S-UI panel (1.6.8 and later): an API token made in the panel, or an admin's username and password."
+      type: object
+      additionalProperties: false
+      required: [driver, name, base_url, auth_mode, verify_tls, timeout, proxy_enabled, is_active]
+      properties: &serverSuiProperties
+        driver: { type: string, enum: [s-ui] }
+        <<: *serverFormProperties
+        username: *serverUsername
+        password: *serverPassword
+        clear_password: *serverClearPassword
+
     ServerMarzbanRequest:
       description: "A server on a Marzban panel (0.8 and later): an admin's username and password, the one way in — Marzban's API has no keys. The server form's fields without the token's."
       type: object
@@ -7148,6 +7184,9 @@ components:
         - $ref: '#/components/schemas/ServerMarzbanTestRequest'
         - $ref: '#/components/schemas/ServerRebeccaTestRequest'
         - $ref: '#/components/schemas/ServerRemnawaveTestRequest'
+        - $ref: '#/components/schemas/ServerNxPanelTestRequest'
+        - $ref: '#/components/schemas/ServerHiddifyTestRequest'
+        - $ref: '#/components/schemas/ServerSuiTestRequest'
 
     ServerThreeXuiTestRequest:
       description: "A 3X-UI server to test."
@@ -7175,6 +7214,33 @@ components:
       properties:
         id: { type: integer, description: *testedServerId }
         <<: *serverHmPanelProperties
+
+    ServerNxPanelTestRequest:
+      description: "An NX-Panel server to test."
+      type: object
+      additionalProperties: false
+      required: [driver, name, base_url, auth_mode, verify_tls, timeout, proxy_enabled, is_active]
+      properties:
+        id: { type: integer, description: *testedServerId }
+        <<: *serverNxPanelProperties
+
+    ServerHiddifyTestRequest:
+      description: "A Hiddify Manager server to test."
+      type: object
+      additionalProperties: false
+      required: [driver, name, base_url, auth_mode, verify_tls, timeout, proxy_enabled, is_active]
+      properties:
+        id: { type: integer, description: *testedServerId }
+        <<: *serverHiddifyProperties
+
+    ServerSuiTestRequest:
+      description: "An S-UI server to test."
+      type: object
+      additionalProperties: false
+      required: [driver, name, base_url, auth_mode, verify_tls, timeout, proxy_enabled, is_active]
+      properties:
+        id: { type: integer, description: *testedServerId }
+        <<: *serverSuiProperties
 
     ServerMarzbanTestRequest:
       description: "A Marzban server to test."
@@ -8076,10 +8142,11 @@ components:
       description: 'A server a plan is sold on. `inbounds` is what a purchase gets today (resolved for whole-server entries).'
       type: object
       additionalProperties: false
-      required: [server, all_inbounds, inbounds, unsellable_reason]
+      required: [server, all_inbounds, sold_whole, inbounds, unsellable_reason]
       properties:
         server: { $ref: '#/components/schemas/PlanServerRef' }
         all_inbounds: { type: boolean }
+        sold_whole: { type: boolean, description: "The server's panel has no inbounds (its connector's `inbounds` trait false): a purchase gets everything it serves, `inbounds` is empty and the entry is the whole server. False for a connector this install lacks." }
         inbounds: { type: array, items: { $ref: '#/components/schemas/PlanInboundRef' } }
         unsellable_reason: { type: string, nullable: true, description: "Why customers are not offered this entry now (the server is switched off, serves no subscription links, is full, has no sellable inbound…); null when they are." }
 
@@ -8155,10 +8222,11 @@ components:
     PlanOptionServer:
       type: object
       additionalProperties: false
-      required: [id, name, is_active, serves_subscriptions, driver_label, inbounds, unsellable_reason]
+      required: [id, name, is_active, serves_subscriptions, driver_label, sold_whole, inbounds, unsellable_reason]
       properties:
         <<: *planServerRefProperties
         driver_label: { type: string }
+        sold_whole: { type: boolean, description: "The server's panel has no inbounds (its connector's `inbounds` trait false): a sale gets everything it serves, and an entry on it takes `all_inbounds: true`. False for a connector this install lacks." }
         inbounds: { type: array, items: { $ref: '#/components/schemas/PlanInboundRef' } }
         unsellable_reason: { type: string, nullable: true, description: 'Why nothing can be sold on the server now (switched off, no subscription links, full…); null when it can.' }
 
@@ -8290,7 +8358,7 @@ components:
               problem: { type: string, nullable: true, description: 'Why the plan cannot take the change: a price below zero or above the maximum, or a first-purchase or agent price no longer below the price. Null when it can.' }
 
     PlanServerEntryInput:
-      description: "A server the plan is sold on: the whole server (every inbound marked sellable at purchase time) or the picked inbounds. A connector without inbounds always sells the whole server."
+      description: "A server the plan is sold on: the whole server (every inbound marked sellable at purchase time) or the picked inbounds. On a server whose `sold_whole` is true (its connector has no inbounds) an entry takes `all_inbounds: true`."
       type: object
       additionalProperties: false
       required: [server_id]

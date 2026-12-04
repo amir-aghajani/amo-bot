@@ -28,7 +28,15 @@ They send the link to the bot — anywhere the bot waits for nothing else —, o
 - a **config** — `vless://`, `vmess://`, `trojan://`, `ss://`, `hysteria2://` (`hy2://`) or `tuic://`: its id or
   password is what counts. On a Rebecca server only a VLESS or VMess config does: its Trojan and Shadowsocks passwords
   are hashes the panel looks nothing up by, so send the subscription link there. On a Remnawave server a VLESS, Trojan
-  or Shadowsocks config does ([Servers](Servers.md#the-connectors)).
+  or Shadowsocks config does. On an NX-Panel server a config counts by its UUID, password or Shadowsocks key, matched
+  against the panel's 3,000 oldest users; on a
+  Hiddify Manager server by the user's UUID, which every config carries as its id, its password or its Shadowsocks 2022
+  key; on an S-UI server by its UUID, password or key, matched against the panel's first 2,000 clients
+  ([Servers](Servers.md#the-connectors)).
+
+A subscription link names its client by a part the panel put in it: NX-Panel's user's subscription id,
+Hiddify's user's UUID, S-UI's client's name on the panel — for a client the shop made, which ends in a secret tail; a
+client made by hand on S-UI has no tail, so its name is no secret: it is found by a config alone.
 
 A message may hold the link among other words, or several of a service's configs: its links are read together, five
 at most, so an unrelated address beside them does no harm.

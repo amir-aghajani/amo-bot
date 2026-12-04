@@ -52,9 +52,13 @@ colleagues) — and the servers it can be bought on. «افزودن پلن» ope
 - «مدت اعتبار» — a number and, beside it, its unit: «روز» for a plan of days, «ساعت» for an hourly one (a one-hour test,
   a six-hour plan); at most 3650 days — 87600 hours —; `0` never ends. The term is kept in hours, so «۱ روز» and
   «۲۴ ساعت» are the same term: a plan of whole days opens in days, any other in hours. A purchase or a renewal that
-  would end its service after 17 January 2038 («۲۸ دی ۱۴۱۶») is refused ([Services](Services.md#watch-out-for)).
-- «تعداد کاربر» — how many devices may connect at the same time, 0 to 1000; `0` no limit. PasarGuard and Marzban panels
-  have no such limit, so it is not applied on their servers. It is where a service starts, and where every renewal on the
+  would end its service after 17 January 2038 («۲۸ دی ۱۴۱۶») is refused ([Services](Services.md#watch-out-for)). A
+  Hiddify Manager panel keeps terms in whole days, and S-UI a term from the first connection: on Hiddify Manager an
+  hourly term rounds up to the end of its last day — or, counted from the first connection, to the rest of the day it
+  first connects and whole days after it —, and on S-UI a term from the first connection rounds up to whole days
+  ([Servers](Servers.md#the-connectors)).
+- «تعداد کاربر» — how many devices may connect at the same time, 0 to 1000; `0` no limit. PasarGuard, Marzban, Hiddify
+  Manager and S-UI panels have no such limit, so it is not applied on their servers. It is where a service starts, and where every renewal on the
   plan brings it back: extra devices («کاربر اضافه») raise the service's limit for the period they are bought for only
   ([below](#devices-and-renewals)).
 
@@ -64,6 +68,9 @@ colleagues) — and the servers it can be bought on. «افزودن پلن» ope
   order is delivered: an inbound marked later is part of the plan from then on.
 - **«انتخاب اینباندها»** — the inbounds ticked, whatever the server's page says about them (they need only be switched
   on on the panel).
+
+A server whose panel has no inbounds (Hiddify Manager) offers no choice: its entry is the whole server, and each service
+gets every protocol the panel has switched on.
 
 An entry is changed by removing it (✕) and adding it again. The order of the entries is the order the customer's
 server buttons come in.

@@ -1,10 +1,10 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { UsersList } from '@/components/users/users-list'
-import type { CustomerGroupsResponse, LoyaltyTierRow, LoyaltyTiersResponse, UserRow, UsersResponse } from '@/lib/api-types'
+import type { CustomerGroupResponse, CustomerGroupsResponse, LoyaltyTierRow, LoyaltyTiersResponse, UserRow, UsersResponse } from '@/lib/api-types'
 import { UsersPage } from '@/pages/users'
 import { AGENT_SHOP, signedIn, until } from '@/test/render'
-import { botSettingsResponse, botSettingsRow, userRow } from '@/test/rows'
+import { botSettingsResponse, botSettingsRow, groupRow, userRow } from '@/test/rows'
 import { json, server } from '@/test/server'
 
 /*
@@ -15,7 +15,8 @@ import { json, server } from '@/test/server'
  * each customer's loyalty tier in a column — who is on none while «همکارها فقط با قیمت همکاری بخرند» is on behind its ⓘ —,
  * and a pill that narrows the list to a tier — in threshold order — or to those on none, kept in the address, a tier
  * deleted since said so (in a shop with no tier, neither column nor pill, unless the list is narrowed by one);
- * and a row's dialog goes with the list when its section goes out of sight.
+ * «گروه تازه» beside the group's pill — with no group yet too — opening the groups' form, the group made offered by the
+ * pill at once, the list not narrowed by it; and a row's dialog goes with the list when its section goes out of sight.
  */
 
 const META = { page: 1, per_page: 25, sort: 'joined', dir: 'desc' } as const
@@ -144,6 +145,35 @@ describe('a list that found nobody', () => {
     open('/users?status=banned&search=amir', [])
 
     await until(() => expect(screen.getByText('با این جستجو و فیلتر کسی نیست. عبارت را کوتاه‌تر کنید یا فیلترها را بردارید.')).toBeTruthy())
+  })
+})
+
+describe('a group made from the list', () => {
+  it('opens the groups’ form — with no group yet too —, and the group’s pill offers it at once, the list not narrowed by it', async () => {
+    open('/users')
+    await screen.findByText('#10')
+    expect(screen.queryByRole('combobox', { name: /^گروه / })).toBeNull()
+    const family = groupRow({ id: 5, name: 'خانواده', counts: { users: 0 } })
+    server()
+      .on('POST', '/api/admin/customer-groups', json({ group: family } satisfies CustomerGroupResponse, 201))
+      .on('GET', '/api/admin/customer-groups', json({ groups: [family] } satisfies CustomerGroupsResponse))
+
+    fireEvent.click(screen.getByRole('button', { name: 'گروه تازه' }))
+    const dialog = (await screen.findByRole('dialog', { name: 'افزودن گروه' })) as HTMLDialogElement
+    expect(within(dialog).getByRole('switch', { name: 'همکار' }).getAttribute('aria-checked')).toBe('false')
+    fireEvent.change(within(dialog).getByLabelText('نام گروه'), { target: { value: 'خانواده' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'افزودن گروه' }))
+
+    await until(() => expect(dialog.open).toBe(false))
+    expect(server().sent('POST', '/api/admin/customer-groups')[0]?.body).toEqual({ name: 'خانواده', agent_pricing: false, with_referrals: false })
+    const pill = await screen.findByRole('combobox', { name: 'گروه همه' })
+    fireEvent.keyDown(pill, { key: 'Enter' })
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual(['همه', 'خانواده'])
+    expect(
+      server()
+        .sent('GET', '/api/admin/users')
+        .map((request) => request.query.get('group')),
+    ).not.toContain('5')
   })
 })
 

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { describe, expect, it, vi } from 'vitest'
 import { MethodForm } from '@/components/payments/gateways/method-form'
 import { TO_SUPPORT } from '@/components/payments/method-summary'
-import type { CustomerGroupsResponse, DriverDescription, PaymentMethodSavedResponse, PaymentMethodsResponse } from '@/lib/api-types'
+import type { CustomerGroupResponse, CustomerGroupsResponse, DriverDescription, PaymentMethodSavedResponse, PaymentMethodsResponse } from '@/lib/api-types'
 import { queryKeys } from '@/lib/query-keys'
 import { providers, until } from '@/test/render'
 import { cardDriverRow, cardMethodRow, cubePayDriverRow, cubePayMethodRow, groupRow, paymentCardRow } from '@/test/rows'
@@ -14,7 +14,7 @@ import { json, server } from '@/test/server'
  * change —, and an online gateway's form says what its driver says of setting it up — the address it is to call among
  * it, left to right — where a card method's says none. A card method's warns of cards all limited to groups, but not
  * while card payments go to support's chat (its own word, or a new one's from the methods read), and sends a kept card's
- * groups only once they are ticked otherwise.
+ * groups only once they are ticked otherwise; a group made from a card's «نمایش به» is ticked for that card alone.
  */
 
 const ONLY_GROUPS = 'همه کارت‌های روشن فقط برای گروه‌اند؛ به مشتری‌ای که در هیچ‌کدام از این گروه‌ها نیست کارت به کارت پیشنهاد نمی‌شود.'
@@ -99,6 +99,38 @@ describe('a method’s form', () => {
     fireEvent.click(save())
     await until(() => expect(server().sent('PUT', '/api/admin/payment-methods/5')).toHaveLength(2))
     expect(sentCard(1)).toEqual(expect.objectContaining({ id: 11, group_ids: [3, 4] }))
+  })
+
+  it('makes a group from a card’s «نمایش به» — not the method’s save —, ticked for that card alone, offered to the others', async () => {
+    const vip = groupRow({ id: 3, name: 'VIP' })
+    const family = groupRow({ id: 5, name: 'خانواده', sort: 2, counts: { users: 0 } })
+    server()
+      .on('GET', '/api/admin/customer-groups', json({ groups: [vip] } satisfies CustomerGroupsResponse))
+      .on('PUT', '/api/admin/payment-methods/5', json({ method: cardMethodRow(), webhook: null } satisfies PaymentMethodSavedResponse))
+    const cards = [paymentCardRow(), paymentCardRow({ id: 12, number: '5892101012345670' })]
+    render(<MethodForm driver={cardDriverRow()} method={cardMethodRow({ cards })} onSaved={vi.fn()} onCancel={vi.fn()} />, { wrapper: providers().wrapper })
+    const second = within(await screen.findByRole('group', { name: 'کارت ۲ نمایش به' }))
+    await second.findByRole('checkbox', { name: 'VIP' })
+    server()
+      .on('POST', '/api/admin/customer-groups', json({ group: family } satisfies CustomerGroupResponse, 201))
+      .on('GET', '/api/admin/customer-groups', json({ groups: [vip, family] } satisfies CustomerGroupsResponse))
+
+    fireEvent.click(second.getByRole('button', { name: 'گروه تازه' }))
+    const name = second.getByRole('textbox', { name: 'نام گروه تازه' })
+    fireEvent.change(name, { target: { value: 'خانواده' } })
+    expect(fireEvent.keyDown(name, { key: 'Enter' })).toBe(false)
+
+    await until(() => expect(second.getByRole('checkbox', { name: 'خانواده' }).getAttribute('aria-checked')).toBe('true'))
+    expect(document.activeElement).toBe(second.getByRole('button', { name: 'گروه تازه' }))
+    const first = within(screen.getByRole('group', { name: 'کارت ۱ نمایش به' }))
+    expect(first.getByRole('checkbox', { name: 'خانواده' }).getAttribute('aria-checked')).toBe('false')
+    expect(server().sent('PUT', '/api/admin/payment-methods/5')).toEqual([])
+
+    fireEvent.click(save())
+    await until(() => expect(server().sent('PUT', '/api/admin/payment-methods/5')).toHaveLength(1))
+    const sent = (server().sent('PUT', '/api/admin/payment-methods/5')[0]?.body as { cards: Record<string, unknown>[] } | undefined)?.cards
+    expect(sent?.[0]).not.toHaveProperty('group_ids')
+    expect(sent?.[1]).toEqual(expect.objectContaining({ id: 12, group_ids: [5] }))
   })
 
   it('gives its name field an example of its own kind: a bank beside a card method’s, a gateway’s own name else', () => {

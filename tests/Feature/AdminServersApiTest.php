@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Providers\Drivers\ThreeXui\ThreeXuiDriver;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Models\ServerInbound;
+use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Services\ServerReadiness;
 use App\Modules\Providers\Services\ServerService;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
@@ -40,10 +42,10 @@ final class AdminServersApiTest extends HttpTestCase
     {
         $data = $this->decode($this->get('/api/admin/servers/drivers'));
 
-        self::assertSame(['3x-ui', 'pasarguard', 'hmpanel', 'marzban', 'rebecca', 'remnawave'], array_column($data['drivers'], 'key'), 'in the order they are registered');
+        self::assertSame(['3x-ui', 'pasarguard', 'hmpanel', 'marzban', 'rebecca', 'remnawave', 'nxpanel', 'hiddify', 's-ui'], array_column($data['drivers'], 'key'), 'in the order they are registered');
         $driver = $data['drivers'][0];
         self::assertSame(['key' => '3x-ui', 'label' => '3X-UI'], ['key' => $driver['key'], 'label' => $driver['label']]);
-        self::assertSame(['mark' => '3X', 'vendor' => 'MHSanaei', 'docs_url' => 'https://github.com/MHSanaei/3x-ui', 'inbounds' => true, 'link_rotation' => true], $driver['traits'], 'what the picker draws it by, and what its panels can do');
+        self::assertSame(['mark' => '3X', 'vendor' => 'MHSanaei', 'docs_url' => 'https://github.com/MHSanaei/3x-ui', 'inbounds' => true, 'link_rotation' => true, 'no_links' => (new ThreeXuiDriver())->capabilities()->noLinks], $driver['traits'], 'what the picker draws it by, what its panels can do, and what to do when one serves no links');
         self::assertNotEmpty(array_filter($driver['notes'], static fn(string $note): bool => str_contains($note, 'نسخه 3')), 'the versions it needs');
         self::assertSame(
             ['name', 'emoji_id', 'base_url', 'auth_mode', 'api_token', 'username', 'password', 'totp_secret', 'verify_tls', 'timeout', 'subscription_url', 'proxy_enabled', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'capacity', 'notes', 'is_active', 'button_style', 'button_row'],
@@ -411,12 +413,17 @@ final class AdminServersApiTest extends HttpTestCase
         $this->panelServer('Off', ['serves_subscriptions' => true, 'is_active' => false]);
         $this->panelServer('Full', ['serves_subscriptions' => true, 'capacity' => 0]);
         $this->panelServer('Gone', ['serves_subscriptions' => true, 'driver' => 'nopanel']);
+        $this->panelServer('HiddifyNoLinks', ['serves_subscriptions' => false, 'driver' => 'hiddify', 'base_url' => 'https://hd.example/AdminPath']);
+        $this->panelServer('MarzbanNoLinks', ['serves_subscriptions' => false, 'driver' => 'marzban', 'base_url' => 'https://mz.example:8000']);
 
         $reasons = array_column($this->decode($this->get('/api/admin/servers'))['servers'], 'unsellable_reason', 'name');
 
         self::assertNull($reasons['Ready']);
         self::assertStringContainsString('بررسی نشده', (string) $reasons['Unchecked'], 'never checked: not known to serve links');
-        self::assertStringContainsString('لینک اشتراک نمی‌دهد', (string) $reasons['NoLinks']);
+        // What to do is the connector's own: 3x-ui's subscription service switched on, Hiddify's «آدرس اشتراک» filled in.
+        self::assertSame('سرور لینک اشتراک نمی‌دهد؛ ' . (new ThreeXuiDriver())->capabilities()->noLinks, $reasons['NoLinks']);
+        self::assertSame('سرور لینک اشتراک نمی‌دهد؛ ' . $this->service(ProviderRegistry::class)->capabilities('hiddify')->noLinks, $reasons['HiddifyNoLinks']);
+        self::assertSame('سرور لینک اشتراک نمی‌دهد؛ سرور را دوباره بررسی کنید.', $reasons['MarzbanNoLinks'], 'a connector that says nothing: no advice of another\'s');
         self::assertStringContainsString('غیرفعال', (string) $reasons['Off']);
         self::assertStringContainsString('ظرفیت', (string) $reasons['Full']);
         self::assertStringContainsString('کانکتور', (string) $reasons['Gone'], 'its connector is not in this installation');

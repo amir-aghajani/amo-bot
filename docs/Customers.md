@@ -174,6 +174,13 @@ most, unique in the shop), a place in the order (▲▼) and two switches, «ه�
 «ویرایش» and «حذف» in its menu. A customer's groups are ticked from their row's «گروه‌ها», or from the «گروه‌ها» card of
 their page.
 
+**A group is made where one is picked, too** — «گروه تازه» at the top of a customer's «گروه‌ها», of a card's «نمایش به»
+([Payment methods](Payment-Methods.md#cards-for-some-customer-groups)) and under a cashback rule's «گروه مشتری» asks a
+name and adds the group at once, ticked or picked there; its two switches start off, for «گروه‌ها» to turn on. While a
+name typed there is not added, the form around it does not save (unless it is on a tab not shown): «افزودن» or «انصراف» comes first. Beside the users
+list's «گروه» filter, «گروه تازه» opens the whole group form; the new group joins the filter's choices without
+narrowing the list to it.
+
 **«همکار»** — the group's customers pay the plans' agent prices, as your agents do: resellers who are no agents of the
 shop, a partner's staff ([Plans](Plans.md#agent-price)). The list marks such a group «همکار». A customer who leaves it
 pays the plans' prices from then on.

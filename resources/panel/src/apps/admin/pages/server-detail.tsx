@@ -46,7 +46,8 @@ function ServerDetail({ id }: { id: number }) {
   const page = useServer(id, created)
   const { detail, check } = page
   const failed = useReadFailure(detail)
-  // The connectors as they describe themselves: the connection's form, and the words the status card says of it.
+  // The connectors as they describe themselves: the connection's form, the words the status card says of it, and
+  // whether the server's panel has inbounds at all.
   const drivers = useQuery(serverDriversQuery)
   useTitleSubject(detail.data?.server.name)
 
@@ -116,7 +117,7 @@ function ServerDetail({ id }: { id: number }) {
 
       <div className="grid gap-4 xl:grid-cols-3">
         <div className="grid min-w-0 content-start gap-4 xl:col-span-2">
-          <InboundsCard page={page} inbounds={inbounds} />
+          <InboundsCard page={page} inbounds={inbounds} driver={driver} />
           <TestAccountCard serverId={server.id} />
           <ConnectionCard page={page} server={server} drivers={drivers} driver={driver} />
         </div>

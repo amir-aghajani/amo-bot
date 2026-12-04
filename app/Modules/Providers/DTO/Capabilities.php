@@ -21,15 +21,32 @@ final class Capabilities
         public readonly ClientNameRule $names = new ClientNameRule(),
         /** A client lives in one inbound only (Rebecca's services): a server sells from one at a time. */
         public readonly bool $oneInbound = false,
+        /**
+         * The panel keeps a term in whole days, rounded up (Hiddify): a deadline
+         * comes back up to a day later than sent, a term waiting for the first connection up to a day longer.
+         */
+        public readonly bool $wholeDays = false,
+        /**
+         * Only a term waiting for the first connection is kept in whole days, rounded up (S-UI): it comes back up to a
+         * day longer, and once started ends up to a day later; deadlines stay exact. Implied by $wholeDays.
+         */
+        public readonly bool $wholeDayTerms = false,
+        /**
+         * The panel can serve no subscription links (ProviderInterface::servesSubscriptions() false): why, and what the
+         * owner does then — one sentence, said wherever the shop says so (Services\ServerReadiness::noLinks(), the bot,
+         * the panel). Null for a panel that always serves them.
+         */
+        public readonly ?string $noLinks = null,
     ) {}
 
     /**
-     * What the connector's description says of them (Core\Drivers\Descriptor::$traits).
+     * What the connector's description says of them (Core\Drivers\Descriptor::$traits): `no_links` only for a panel that
+     * can serve none.
      *
-     * @return array{inbounds: bool, link_rotation: bool}
+     * @return array{inbounds: bool, link_rotation: bool, no_links?: string}
      */
     public function traits(): array
     {
-        return ['inbounds' => $this->inbounds, 'link_rotation' => $this->linkRotation];
+        return ['inbounds' => $this->inbounds, 'link_rotation' => $this->linkRotation] + ($this->noLinks !== null ? ['no_links' => $this->noLinks] : []);
     }
 }

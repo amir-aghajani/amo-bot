@@ -19,9 +19,10 @@ final class Panels
     use LinePanels;
 
     /**
-     * The connector each kind is added through (PanelDriver::key()); null for a kind none speaks to yet — among them the
-     * kinds MirzaBot dropped (alireza_single, s_ui), which an old database may still have. Rebecca is signed in to with the
-     * `rk_…` API key MirzaBot kept in `password_panel`.
+     * The connector each kind is added through (PanelDriver::key()); null for a kind none speaks to yet, or whose services
+     * an import does not bring yet (LinePanels::NOT_BROUGHT_KINDS) — among them the kinds MirzaBot dropped (alireza_single,
+     * s_ui), which an old database may still have. Rebecca is signed in to with the `rk_…` API key MirzaBot kept in
+     * `password_panel`.
      */
     private const DRIVERS = [
         'marzban' => 'marzban',

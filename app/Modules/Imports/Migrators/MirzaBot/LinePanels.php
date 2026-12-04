@@ -31,6 +31,17 @@ trait LinePanels
 
     private const NO_CONNECTOR = 'این فروشگاه هنوز کانکتوری برای این نوع پنل ندارد.';
 
+    /**
+     * Kinds the shop has a connector for whose services an import does not bring over yet (Hiddify, S-UI, and Nexora —
+     * NX-Panel since its 0.1.0).
+     */
+    private const NOT_BROUGHT_KINDS = ['hiddify', 's_ui', 'nexora'];
+
+    private const NOT_BROUGHT = 'این فروشگاه کانکتور این نوع پنل را دارد، ولی انتقال از ربات قبلی هنوز آن را پشتیبانی نمی‌کند؛ سرور را خودتان در «سرورها» اضافه کنید.';
+
+    /** Nexora is NX-Panel from 0.1.0, the first version its connector speaks to: the server is added by that name, then. */
+    private const NOT_BROUGHT_NEXORA = "این فروشگاه کانکتور \u{2068}NX-Panel\u{2069} را دارد، پنلی که پیش از نسخه 0.1.0 نامش \u{2068}Nexora\u{2069} بود، ولی انتقال از ربات قبلی هنوز آن را پشتیبانی نمی‌کند؛ وقتی پنل نسخه 0.1.0 یا بالاتر است، سرور را خودتان در «سرورها» با نوع «\u{2068}NX-Panel\u{2069}» اضافه کنید.";
+
     /** Whether `$name` is a panel with clients on it (not a «فروش دستی» one, nor one the bot no longer has). */
     public function isPanel(?string $name): bool
     {
@@ -106,7 +117,7 @@ trait LinePanels
                 type: trim((string) ($row['type'] ?? '')),
                 url: Cell::text($row['url_panel'] ?? null),
                 driver: $driver,
-                unsupported: $driver === null ? self::NO_CONNECTOR : null,
+                unsupported: $driver === null ? self::staysBehind(trim((string) ($row['type'] ?? ''))) : null,
                 connection: $driver === null ? [] : $this->connection($driver, $row),
                 services: $services[$name] ?? 0,
                 active: self::open($row),
@@ -115,6 +126,16 @@ trait LinePanels
         }
 
         return $panels;
+    }
+
+    /** Why the services of a panel of the kind `$type`, which no connector here adds, stay behind. */
+    private static function staysBehind(string $type): string
+    {
+        return match (true) {
+            $type === 'nexora' => self::NOT_BROUGHT_NEXORA,
+            in_array($type, self::NOT_BROUGHT_KINDS, true) => self::NOT_BROUGHT,
+            default => self::NO_CONNECTOR,
+        };
     }
 
     /**

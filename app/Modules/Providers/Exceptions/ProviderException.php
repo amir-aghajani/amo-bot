@@ -13,6 +13,28 @@ class ProviderException extends \RuntimeException
     /** Set by afterWrite(). */
     private bool $afterWrite = false;
 
+    /** Set by beforeWrite(). */
+    private bool $beforeWrite = false;
+
+    /** Set by quiet(). */
+    private bool $quiet = false;
+
+    /**
+     * This failure says nothing of the panel's health either way — a customer's link claim the token's calls a minute
+     * refused —: ServerHealth records neither the server down nor back up for it.
+     */
+    public function quiet(): static
+    {
+        $this->quiet = true;
+
+        return $this;
+    }
+
+    public function saysNothing(): bool
+    {
+        return $this->quiet;
+    }
+
     /**
      * This failure came once the panel had taken the write it followed — the read of what the write left failed —: what
      * a connector throws then, so a caller asks the panel how it stands (mayHaveBeenDone()) rather than taking the write
@@ -23,6 +45,23 @@ class ProviderException extends \RuntimeException
         $this->afterWrite = true;
 
         return $this;
+    }
+
+    /**
+     * This failure came before the write it was for was sent — a read the connector makes first failed —: a timeout or
+     * a proxy's 5xx page then says the write was not made (mayHaveBeenDone() false), so a caller looks for none.
+     */
+    public function beforeWrite(): static
+    {
+        $this->beforeWrite = true;
+
+        return $this;
+    }
+
+    /** Whether beforeWrite() marked this failure: no write was sent. */
+    protected function sentNoWrite(): bool
+    {
+        return $this->beforeWrite;
     }
 
     /**
@@ -40,11 +79,11 @@ class ProviderException extends \RuntimeException
      * timed out or was cut once the request was on its way (ConnectionException), or something in front of the panel
      * answered for it with an HTTP 5xx page (UnexpectedResponseException) — a proxy that gave up waiting, the panel maybe
      * still at it —; or any failure of the read after a write the panel took (afterWrite()). Otherwise never a refusal in
-     * the panel's own words, nor a connection never made: such a write did not happen. A caller asks the panel before
-     * doing it again, or counts it as not to be done twice.
+     * the panel's own words, nor a connection never made, nor a failure before the write was sent (beforeWrite()): such
+     * a write did not happen. A caller asks the panel before doing it again, or counts it as not to be done twice.
      */
     public function mayHaveBeenDone(): bool
     {
-        return $this->afterWrite;
+        return $this->afterWrite && !$this->beforeWrite;
     }
 }

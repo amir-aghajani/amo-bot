@@ -9,15 +9,16 @@ import { json, refusal, server } from '@/test/server'
 
 /*
  * A plan's form (plan-form, server-entries, plan-extras): its four tabs and where a refusal lands, the servers section
- * when there is nothing to pick, the term in days or hours, the first-purchase and agent prices, the extras' price
- * list, the checkout note, the bot button and the badge — and `dirty` reading every field as the server would.
+ * when there is nothing to pick and a server sold whole (a panel without inbounds), the term in days or hours, the
+ * first-purchase and agent prices, the extras' price list, the checkout note, the bot button and the badge — and `dirty`
+ * reading every field as the server would.
  */
 
 const OPTIONS: PlanOptions = {
   categories: [],
   servers: [
-    { id: 1, name: 'آلمان', is_active: true, serves_subscriptions: true, driver_label: '3X-UI', inbounds: [], unsellable_reason: null },
-    { id: 2, name: 'هلند', is_active: false, serves_subscriptions: true, driver_label: '3X-UI', inbounds: [], unsellable_reason: 'سرور غیرفعال است.' },
+    { id: 1, name: 'آلمان', is_active: true, serves_subscriptions: true, driver_label: '3X-UI', sold_whole: false, inbounds: [], unsellable_reason: null },
+    { id: 2, name: 'هلند', is_active: false, serves_subscriptions: true, driver_label: '3X-UI', sold_whole: false, inbounds: [], unsellable_reason: 'سرور غیرفعال است.' },
   ],
 }
 
@@ -153,7 +154,7 @@ describe('adding a server', () => {
 })
 
 describe('a server’s inbounds', () => {
-  const plan = planRow({ servers: [{ server: { id: 1, name: 'آلمان', is_active: true, serves_subscriptions: true }, all_inbounds: true, inbounds: [], unsellable_reason: null }] })
+  const plan = planRow({ servers: [{ server: { id: 1, name: 'آلمان', is_active: true, serves_subscriptions: true }, all_inbounds: true, sold_whole: false, inbounds: [], unsellable_reason: null }] })
 
   it('are marked for sale on the server’s page, in the owner’s panel', async () => {
     server().on('GET', '/api/admin/plans/options', json(OPTIONS))
@@ -170,6 +171,69 @@ describe('a server’s inbounds', () => {
 
     expect(await screen.findByText(/از پشتیبانی بخواهید اینباندهایش را برای فروش علامت بزند/)).toBeTruthy()
     expect(screen.queryByText(/صفحه سرور/)).toBeNull()
+  })
+})
+
+describe('a server whose panel has no inbounds (Hiddify’s)', () => {
+  const WHOLE: PlanOptions['servers'][number] = {
+    id: 3,
+    name: 'فرانسه',
+    is_active: true,
+    serves_subscriptions: true,
+    driver_label: 'Hiddify Manager',
+    sold_whole: true,
+    inbounds: [],
+    unsellable_reason: null,
+  }
+  const SAYS = 'این پنل اینباند ندارد و هر سرویس همه پروتکل‌های روشن پنل را می‌گیرد.'
+  const WITH_WHOLE: PlanOptions = { ...OPTIONS, servers: [...OPTIONS.servers, WHOLE] }
+
+  it('is offered whole in the picker, its hint no count of inbounds — but why it cannot sell, while it cannot', async () => {
+    showForm({ ...OPTIONS, servers: [...OPTIONS.servers, WHOLE, { ...WHOLE, id: 4, name: 'سوئد', unsellable_reason: 'سرور غیرفعال است.' }] })
+    await openServers()
+    fireEvent.keyDown(await screen.findByRole('combobox', { name: 'سرور' }), { key: 'Enter' })
+
+    expect((await screen.findByRole('option', { name: /فرانسه/ })).textContent).toContain(`کل سرور؛ ${SAYS}`)
+    expect(screen.getByRole('option', { name: /سوئد/ }).textContent).toContain('سرور غیرفعال است. تا درست نشود، مشتری این پلن را روی آن نمی‌بیند.')
+    expect(screen.getByRole('option', { name: /آلمان/ }).textContent).toContain('۰ اینباند قابل فروش')
+  })
+
+  it('is added whole, with no inbounds to pick — even after «انتخاب اینباندها» was chosen', async () => {
+    server().on('POST', '/api/admin/plans', refusal(422, 'Refused.', { price: ['قیمت را وارد کنید.'] }))
+    showForm(WITH_WHOLE)
+    await openServers()
+    fireEvent.click(await screen.findByRole('radio', { name: 'انتخاب اینباندها' }))
+    await pick('فرانسه')
+
+    expect(screen.queryByRole('radiogroup', { name: 'نحوه افزودن' })).toBeNull()
+    expect(screen.getByText(`کل سرور؛ ${SAYS}`)).toBeTruthy()
+    expect(screen.queryByText(/هنوز اینباندی ندارد/)).toBeNull()
+    const add = screen.getByRole('button', { name: 'افزودن به پلن' })
+    expect(add.getAttribute('aria-disabled')).not.toBe('true')
+    fireEvent.click(add)
+
+    const row = (await screen.findByText(SAYS)).closest('li')?.textContent
+    expect(row).toContain('کل سرور')
+    expect(row).not.toContain('اینباند قابل فروش')
+    expect(screen.queryByText(/فعلا اینباند قابل فروشی/)).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'افزودن پلن' }))
+    await until(() => expect(server().sent('POST', '/api/admin/plans')).toHaveLength(1))
+    expect(server().sent('POST', '/api/admin/plans')[0]?.body).toMatchObject({ servers: [{ server_id: 3, all_inbounds: true, inbound_ids: [] }] })
+  })
+
+  it('stands on a plan as «کل سرور», with no amber word of marking inbounds for sale', async () => {
+    server().on('GET', '/api/admin/plans/options', json(WITH_WHOLE))
+    const plan = planRow({
+      servers: [{ server: { id: 3, name: 'فرانسه', is_active: true, serves_subscriptions: true }, all_inbounds: true, sold_whole: false, inbounds: [], unsellable_reason: null }],
+    })
+    render(<PlanForm plan={plan} addServers="/servers" onSaved={vi.fn()} onCancel={vi.fn()} />, { wrapper: signedIn().wrapper })
+    await openServers()
+
+    const row = (await screen.findByText(SAYS)).closest('li')?.textContent
+    expect(row).toContain('کل سرور')
+    expect(row).not.toContain('اینباند قابل فروش')
+    expect(screen.queryByText(/علامت بزنید/)).toBeNull()
   })
 })
 
@@ -203,7 +267,9 @@ describe('its servers section', () => {
 
   it('says why an entry’s server cannot sell, in one sentence', async () => {
     server().on('GET', '/api/admin/plans/options', json(OPTIONS))
-    const plan = planRow({ servers: [{ server: { id: 2, name: 'هلند', is_active: false, serves_subscriptions: true }, all_inbounds: true, inbounds: [], unsellable_reason: 'سرور غیرفعال است.' }] })
+    const plan = planRow({
+      servers: [{ server: { id: 2, name: 'هلند', is_active: false, serves_subscriptions: true }, all_inbounds: true, sold_whole: false, inbounds: [], unsellable_reason: 'سرور غیرفعال است.' }],
+    })
     render(<PlanForm plan={plan} onSaved={vi.fn()} onCancel={vi.fn()} />, { wrapper: signedIn().wrapper })
     await openServers()
 

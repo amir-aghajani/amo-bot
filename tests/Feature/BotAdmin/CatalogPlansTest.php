@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Tests\Feature\BotAdmin;
 
 use App\Modules\Catalog\Models\Plan;
+use App\Modules\Providers\DTO\Capabilities;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Update\ReceivedUpdates;
 use App\Modules\Users\Enums\UserRole;
 use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
+use Tests\Fakes\FakeProvider;
 
 /**
  * «📦 پلن‌ها» in the bot's management (Telegram\Admin\Sections\Catalog): the list by category, a plan's page and what its
@@ -152,6 +154,52 @@ final class CatalogPlansTest extends BotTestCase
         self::assertContains(Nav::to('pls', 't', $last->id), $this->callbacks(0), 'ticked, still on its page');
         $this->tapAs(Nav::to('pls', 'ok'));
         self::assertStringContainsString('آلمان · ۱ اینباند انتخاب‌شده', $this->said()[0], 'the inbound of the second page on the plan');
+    }
+
+    public function testAServerWhosePanelHasNoInboundsIsOnlyAddedWhole(): void
+    {
+        $this->owner();
+        $this->fakePanel();
+        FakeProvider::$capabilities = new Capabilities(inbounds: false);
+        $hiddify = $this->fakeServer('هیدیفای');
+        $paris = $this->panelServer('پاریس', ['serves_subscriptions' => true]);
+        $this->inbound($paris, '1');
+        $plan = $this->plan([], [$paris, $hiddify]);
+        $before = $plan->servers()->where('server_id', $hiddify->id)->value('id');
+
+        $this->tapAs(Nav::to('ple', 'edit', $plan->id));
+        $this->tapAs(Nav::to('ple', 'f', 'servers'));
+        $page = $this->said()[0];
+        self::assertStringContainsString('• هیدیفای · کل سرور', $page);
+        self::assertStringNotContainsString('هیدیفای · کل سرور ·', $page, 'no inbound count');
+        self::assertStringContainsString('این پنل اینباند ندارد و هر سرویس همه پروتکل‌های روشن پنل را می‌گیرد.', $page);
+        self::assertStringNotContainsString('فعلا اینباند قابل فروشی', $page, 'nothing to mark for sale on such a panel');
+        self::assertStringContainsString('• پاریس · کل سرور · ۱ اینباند قابل فروش', $page, 'a panel with inbounds as before');
+
+        $this->tapAs(Nav::to('pls', 'del', $hiddify->id));
+        $this->tapAs(Nav::to('pls', 'add'));
+        self::assertContains('🟢 هیدیفای · کل سرور', $this->buttonLabels(0), 'its button says whole, not how many inbounds');
+
+        $this->tapAs(Nav::to('pls', 'pick', $hiddify->id));
+        self::assertStringContainsString('کل سرور؛ این پنل اینباند ندارد', $this->said()[0]);
+        self::assertStringNotContainsString('انتخاب اینباندها', $this->said()[0]);
+        self::assertContains(Nav::to('pls', 'all', $hiddify->id), $this->callbacks(0));
+        self::assertNotContains(Nav::to('pls', 'in', $hiddify->id), $this->callbacks(0), 'no inbounds to pick');
+
+        $this->tapAs(Nav::to('pls', 'in', $hiddify->id));
+        self::assertNotContains(Nav::to('pls', 'ok'), $this->callbacks(0), 'a button to pick its inbounds opens no picker');
+        self::assertContains(Nav::to('pls', 'all', $hiddify->id), $this->callbacks(0));
+
+        $this->tapAs(Nav::to('pls', 'all', $hiddify->id));
+        self::assertStringContainsString('• هیدیفای · کل سرور', $this->said()[0]);
+        $this->tapAs(Nav::to('ple', 'save'));
+        $entry = $plan->servers()->where('server_id', $hiddify->id)->sole();
+        self::assertNotSame($before, $entry->id, 'the save wrote the entries again');
+        self::assertTrue($entry->all_inbounds, 'saved whole');
+
+        $this->tapAs(Nav::to('plv', 'show', $plan->id));
+        self::assertStringContainsString('• هیدیفای · کل سرور', $this->said()[0], "the plan's page says it whole");
+        self::assertStringNotContainsString('(الان ۰ اینباند)', $this->said()[0]);
     }
 
     public function testAnEditChangesWhatWasEditedAndKeepsTheRest(): void

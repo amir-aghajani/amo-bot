@@ -20,7 +20,8 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * پنل». Each switch answers the whole list as the API then has it; a panel that builds a user in one inbound only
  * (Rebecca) takes one for sale at a time, and the API's refusal of a second says so. Each button names the server it
  * shows — an older window's acts on its own server, whichever server's page was opened since —; one without it (an
- * older version's) acts on the server last opened.
+ * older version's) acts on the server last opened. A server whose panel has no inbounds (ServerWords::soldWhole(),
+ * reached by an older button: its page offers none) is said to be sold whole, with nothing to read or switch.
  *
  * Actions: `sell` (inbound id, 0/1, server id), `sync` (server id), `page` (server id, n — an older one n alone).
  */
@@ -65,6 +66,10 @@ final class ServerInboundsScreen extends BaseScreen
             return $admin->open(ServersScreen::ID);
         }
         ServerWords::opened($admin, $id);
+        if (in_array($action, ['sell', 'sync'], true) && ServerWords::soldWhole(ServerWords::driver($admin, (string) (Json::part($admin->api->get("/servers/{$id}"), 'server')['driver'] ?? '')))) {
+            // An older window's button on a panel without inbounds: nothing to read or switch — the page says so.
+            return $this->show($admin, [(string) $id]);
+        }
         switch ($action) {
             case 'sell':
                 $inbounds = (array) ($admin->api->patch("/servers/{$id}/inbounds/" . self::id($args), ['is_selectable' => self::id($args, 1) === 1])['inbounds'] ?? []);
@@ -96,6 +101,11 @@ final class ServerInboundsScreen extends BaseScreen
         [$shown, $page, $pages] = View::slice($inbounds, (int) ($admin->state(self::ID)['page'] ?? 1), self::PER_PAGE);
 
         $view = View::make(self::TITLE, Words::ROOT, Fmt::bare(ServersScreen::TITLE), (string) ($server['name'] ?? ''));
+        if (ServerWords::soldWhole(ServerWords::driver($admin, (string) ($server['driver'] ?? '')))) {
+            return $view->line(ServerWords::SOLD_WHOLE)
+                ->back(ServerScreen::ID, 'show', $id)
+                ->refresh(self::ID, 'show', $id);
+        }
         if ($inbounds === []) {
             $view->line('<b>اینباندی ثبت نشده است.</b> با «🔄 خواندن دوباره از پنل» فهرست اینباندها را بگیرید و آن‌هایی را که می‌خواهید بفروشید روشن کنید.');
         } else {

@@ -1,0 +1,2092 @@
+{
+    "openapi": "3.0.3",
+    "info": {
+        "title": "NX Panel API",
+        "version": "1.0.0"
+    },
+    "x-trimmed-from": "nx-panel/nx-panel.github.io src/public/openapi.yaml at 77c6829a (NX-Panel 0.1.x), trimmed to the operations the connector calls; served at /api/v1/… as well as /api/…, lists in {items, total, limit, offset} there",
+    "security": [
+        {
+            "cookieAuth": []
+        },
+        {
+            "bearerAuth": []
+        }
+    ],
+    "paths": {
+        "/api/me": {
+            "get": {
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Current admin session",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Me"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/panel/info": {
+            "get": {
+                "tags": [
+                    "settings"
+                ],
+                "summary": "Panel host + runtime metrics (the panel's own counterpart of /api/nodes/{id}/info)",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PanelInfo"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/templates": {
+            "get": {
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1000
+                        }
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "updated_since",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0
+                        }
+                    }
+                ],
+                "tags": [
+                    "templates"
+                ],
+                "summary": "List templates",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/Template"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/users": {
+            "get": {
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1000
+                        }
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "updated_since",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "online",
+                        "in": "query",
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    },
+                    {
+                        "name": "group",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "admin_id",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^(me|[0-9]+)$"
+                        }
+                    },
+                    {
+                        "name": "template_id",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "node_id",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "inbound_id",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "endpoint_id",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "protocol",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "expires_after",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "expires_before",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "expiry",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "never"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "pending",
+                        "in": "query",
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    },
+                    {
+                        "name": "used_min",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "used_max",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "auto_reset",
+                        "in": "query",
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    },
+                    {
+                        "name": "sub_fetched",
+                        "in": "query",
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    },
+                    {
+                        "name": "contact_telegram_id",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "contact_email",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "contact_phone",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "contact_bale_id",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "contact_soroush_id",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "contact_rubika_id",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "sort",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "id",
+                                "name",
+                                "usage",
+                                "remaining",
+                                "expiry",
+                                "online_at",
+                                "sub_fetched_at",
+                                "sub_seen_at",
+                                "created_at",
+                                "updated_at"
+                            ],
+                            "default": "id"
+                        }
+                    },
+                    {
+                        "name": "order",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "asc",
+                                "desc"
+                            ],
+                            "default": "asc"
+                        }
+                    }
+                ],
+                "tags": [
+                    "users"
+                ],
+                "summary": "List users",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/User"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "parameters": [
+                    {
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "schema": {
+                            "type": "string",
+                            "maxLength": 255
+                        }
+                    }
+                ],
+                "tags": [
+                    "users"
+                ],
+                "summary": "Create a user",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/User"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/User"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "402": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/users/{id}": {
+            "get": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Read one user",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/User"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ]
+            },
+            "patch": {
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "schema": {
+                            "type": "string",
+                            "maxLength": 255
+                        }
+                    }
+                ],
+                "tags": [
+                    "users"
+                ],
+                "summary": "Change some fields of a user",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/UserPatch"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/User"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "402": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "error",
+                                        "version"
+                                    ],
+                                    "properties": {
+                                        "error": {
+                                            "type": "string"
+                                        },
+                                        "version": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "schema": {
+                            "type": "string",
+                            "maxLength": 255
+                        }
+                    }
+                ],
+                "tags": [
+                    "users"
+                ],
+                "summary": "Delete a user",
+                "responses": {
+                    "200": []
+                }
+            }
+        },
+        "/api/users/bulk/{op}": {
+            "post": {
+                "parameters": [
+                    {
+                        "name": "op",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "enable",
+                                "disable",
+                                "reset-traffic",
+                                "reset-devices",
+                                "delete",
+                                "add-days",
+                                "add-months",
+                                "add-traffic",
+                                "limits",
+                                "owner",
+                                "config-filter"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "schema": {
+                            "type": "string",
+                            "maxLength": 255
+                        }
+                    },
+                    {
+                        "name": "all",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "true"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "online",
+                        "in": "query",
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    },
+                    {
+                        "name": "group",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "admin_id",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^(me|[0-9]+)$"
+                        }
+                    },
+                    {
+                        "name": "template_id",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "node_id",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "inbound_id",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "endpoint_id",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "protocol",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "expires_after",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "expires_before",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "expiry",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "never"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "pending",
+                        "in": "query",
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    },
+                    {
+                        "name": "used_min",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "used_max",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "auto_reset",
+                        "in": "query",
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    },
+                    {
+                        "name": "sub_fetched",
+                        "in": "query",
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    },
+                    {
+                        "name": "contact_telegram_id",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "contact_email",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "contact_phone",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "contact_bale_id",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "contact_soroush_id",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "contact_rubika_id",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "updated_since",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1000
+                        }
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "sort",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "id",
+                                "name",
+                                "usage",
+                                "remaining",
+                                "expiry",
+                                "online_at",
+                                "sub_fetched_at",
+                                "sub_seen_at",
+                                "created_at",
+                                "updated_at"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "order",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "asc",
+                                "desc"
+                            ]
+                        }
+                    }
+                ],
+                "tags": [
+                    "users"
+                ],
+                "summary": "Run one operation over a whole selection",
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "ids": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "integer",
+                                            "minimum": 1
+                                        }
+                                    },
+                                    "months": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "fromNow": {
+                                        "type": "boolean"
+                                    },
+                                    "calendar": {
+                                        "type": "string",
+                                        "enum": [
+                                            "",
+                                            "jalali"
+                                        ]
+                                    },
+                                    "days": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "bytes": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "volume": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "expiry": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "speedLimit": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "ipLimit": {
+                                        "type": "integer"
+                                    },
+                                    "deviceLimit": {
+                                        "type": "integer"
+                                    },
+                                    "autoReset": {
+                                        "type": "boolean"
+                                    },
+                                    "resetDays": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 3650
+                                    },
+                                    "resetPeriod": {
+                                        "type": "string",
+                                        "enum": [
+                                            "",
+                                            "weekly",
+                                            "monthly",
+                                            "yearly"
+                                        ]
+                                    },
+                                    "resetStartDay": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 31
+                                    },
+                                    "resetStartMonth": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 12
+                                    },
+                                    "resetCalendar": {
+                                        "type": "string",
+                                        "enum": [
+                                            "",
+                                            "jalali"
+                                        ]
+                                    },
+                                    "adminId": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                    },
+                                    "configFilter": {
+                                        "allOf": [
+                                            {
+                                                "$ref": "#/components/schemas/ConfigFilter"
+                                            }
+                                        ],
+                                        "nullable": true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "op": {
+                                            "type": "string"
+                                        },
+                                        "matched": {
+                                            "type": "integer"
+                                        },
+                                        "affected": {
+                                            "type": "integer"
+                                        },
+                                        "blocked": {
+                                            "type": "integer"
+                                        },
+                                        "failed": {
+                                            "type": "integer"
+                                        },
+                                        "appliedThrough": {
+                                            "type": "integer"
+                                        },
+                                        "error": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "402": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "components": {
+        "schemas": {
+            "AdminRole": {
+                "type": "string",
+                "enum": [
+                    "sudo",
+                    "admin",
+                    "resale"
+                ]
+            },
+            "ConfigFilter": {
+                "type": "object",
+                "properties": {
+                    "inbounds": {
+                        "type": "array",
+                        "maxItems": 32,
+                        "items": {
+                            "$ref": "#/components/schemas/ConfigRule"
+                        }
+                    },
+                    "endpoints": {
+                        "type": "array",
+                        "maxItems": 32,
+                        "items": {
+                            "$ref": "#/components/schemas/ConfigRule"
+                        }
+                    }
+                }
+            },
+            "ConfigRule": {
+                "type": "object",
+                "required": [
+                    "field",
+                    "op"
+                ],
+                "properties": {
+                    "field": {
+                        "type": "string",
+                        "enum": [
+                            "protocol",
+                            "tag",
+                            "security",
+                            "transport"
+                        ]
+                    },
+                    "op": {
+                        "type": "string",
+                        "enum": [
+                            "eq",
+                            "neq",
+                            "in",
+                            "notIn",
+                            "prefix",
+                            "suffix",
+                            "contains"
+                        ]
+                    },
+                    "value": {
+                        "type": "string",
+                        "maxLength": 256
+                    },
+                    "values": {
+                        "type": "array",
+                        "maxItems": 64,
+                        "items": {
+                            "type": "string",
+                            "maxLength": 256
+                        }
+                    }
+                }
+            },
+            "Endpoint": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "tag": {
+                        "type": "string"
+                    },
+                    "type": {
+                        "type": "string"
+                    },
+                    "config": {
+                        "$ref": "#/components/schemas/JSON"
+                    },
+                    "useNodeCert": {
+                        "type": "boolean"
+                    },
+                    "certificateId": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "createdAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    },
+                    "updatedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    }
+                }
+            },
+            "Error": {
+                "type": "object",
+                "properties": {
+                    "error": {
+                        "type": "string"
+                    },
+                    "inProgress": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "Inbound": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "tag": {
+                        "type": "string"
+                    },
+                    "type": {
+                        "type": "string"
+                    },
+                    "config": {
+                        "$ref": "#/components/schemas/JSON"
+                    },
+                    "remark": {
+                        "type": "string"
+                    },
+                    "useNodeCert": {
+                        "type": "boolean"
+                    },
+                    "certificateId": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "clientConfig": {
+                        "$ref": "#/components/schemas/JSON"
+                    },
+                    "frontedOnly": {
+                        "type": "boolean"
+                    },
+                    "createdAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    },
+                    "updatedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    }
+                }
+            },
+            "JSON": {
+                "nullable": true
+            },
+            "ListEnvelope": {
+                "type": "object",
+                "properties": {
+                    "items": {
+                        "type": "array",
+                        "items": []
+                    },
+                    "total": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "limit": {
+                        "type": "integer"
+                    },
+                    "offset": {
+                        "type": "integer"
+                    }
+                }
+            },
+            "Me": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "username": {
+                        "type": "string"
+                    },
+                    "role": {
+                        "type": "string"
+                    },
+                    "base": {
+                        "$ref": "#/components/schemas/AdminRole"
+                    },
+                    "owner": {
+                        "type": "boolean",
+                        "readOnly": true
+                    },
+                    "token": {
+                        "type": "boolean",
+                        "readOnly": true
+                    },
+                    "totpEnabled": {
+                        "type": "boolean",
+                        "readOnly": true
+                    },
+                    "scopes": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "readOnly": true
+                    },
+                    "dashboardTiles": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "timezone": {
+                        "type": "string"
+                    },
+                    "listenPinned": {
+                        "type": "boolean",
+                        "readOnly": true
+                    },
+                    "volume": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "used": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "period": {
+                        "$ref": "#/components/schemas/ResalePeriod"
+                    },
+                    "periodDay": {
+                        "type": "integer"
+                    },
+                    "periodStart": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "expiry": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "userLimit": {
+                        "type": "integer"
+                    },
+                    "users": {
+                        "type": "integer"
+                    },
+                    "blocked": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "Outbound": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "tag": {
+                        "type": "string"
+                    },
+                    "type": {
+                        "type": "string"
+                    },
+                    "config": {
+                        "$ref": "#/components/schemas/JSON"
+                    },
+                    "createdAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    },
+                    "updatedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    }
+                }
+            },
+            "PanelInfo": {
+                "type": "object",
+                "properties": {
+                    "version": {
+                        "type": "string"
+                    },
+                    "go_version": {
+                        "type": "string"
+                    },
+                    "uptime": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "arch": {
+                        "type": "string"
+                    },
+                    "setup": {
+                        "type": "string"
+                    },
+                    "num_cpu": {
+                        "type": "integer"
+                    },
+                    "num_goroutine": {
+                        "type": "integer"
+                    },
+                    "mem_alloc": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "mem_sys": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "sys_mem_total": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "sys_mem_used": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "load_avg_1": {
+                        "type": "number"
+                    },
+                    "disk_total": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "disk_used": {
+                        "type": "integer",
+                        "format": "int64",
+                        "counting root-reserved blocks (as df does)": null
+                    },
+                    "db_driver": {
+                        "type": "string"
+                    },
+                    "db_size": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "db_usage_rows": {
+                        "type": "integer",
+                        "format": "int64",
+                        "the table that grows with traffic accounting": null
+                    },
+                    "backup_last_at": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "backup_count": {
+                        "type": "integer"
+                    },
+                    "backup_enabled": {
+                        "type": "boolean"
+                    },
+                    "backup_interval_hours": {
+                        "type": "integer"
+                    },
+                    "update": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/PanelUpdateStatus"
+                            }
+                        ]
+                    }
+                }
+            },
+            "PanelUpdateStatus": {
+                "type": "object",
+                "properties": {
+                    "current": {
+                        "type": "string"
+                    },
+                    "latest": {
+                        "type": "string"
+                    },
+                    "notes": {
+                        "type": "string"
+                    },
+                    "checkedAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "available": {
+                        "type": "boolean"
+                    },
+                    "checkEnabled": {
+                        "type": "boolean"
+                    },
+                    "error": {
+                        "type": "string"
+                    },
+                    "method": {
+                        "type": "string",
+                        "enum": [
+                            "systemd",
+                            "container",
+                            "manual"
+                        ]
+                    },
+                    "runtime": {
+                        "type": "string"
+                    },
+                    "unit": {
+                        "type": "string"
+                    },
+                    "binary": {
+                        "type": "string",
+                        "which is the file an update replaces": null
+                    },
+                    "reason": {
+                        "type": "string"
+                    },
+                    "canUpdate": {
+                        "type": "boolean"
+                    },
+                    "addonUpdates": {
+                        "type": "integer"
+                    },
+                    "nodeLatest": {
+                        "type": "string"
+                    },
+                    "nodeNotes": {
+                        "type": "string"
+                    },
+                    "nodeError": {
+                        "type": "string"
+                    },
+                    "nodesBehind": {
+                        "type": "integer"
+                    },
+                    "nodeCache": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "arch": {
+                                    "type": "string"
+                                },
+                                "version": {
+                                    "type": "string"
+                                },
+                                "current": {
+                                    "type": "boolean"
+                                }
+                            }
+                        }
+                    },
+                    "nodeCacheCurrent": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "ResalePeriod": {
+                "type": "string",
+                "enum": [
+                    "",
+                    "weekly",
+                    "monthly",
+                    "yearly"
+                ]
+            },
+            "RuleSet": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "tag": {
+                        "type": "string"
+                    },
+                    "url": {
+                        "type": "string"
+                    },
+                    "updateIntervalHours": {
+                        "type": "integer"
+                    },
+                    "format": {
+                        "type": "string",
+                        "enum": [
+                            "binary",
+                            "source"
+                        ],
+                        "readOnly": true
+                    },
+                    "available": {
+                        "type": "boolean",
+                        "readOnly": true
+                    },
+                    "size": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    },
+                    "ruleCount": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "contentHash": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "lastFetchedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    },
+                    "lastAttemptAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    },
+                    "lastError": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "createdAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    },
+                    "updatedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    }
+                }
+            },
+            "Template": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "remark": {
+                        "type": "string"
+                    },
+                    "route": {
+                        "$ref": "#/components/schemas/JSON"
+                    },
+                    "core": {
+                        "$ref": "#/components/schemas/JSON"
+                    },
+                    "inbounds": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Inbound"
+                        },
+                        "readOnly": true
+                    },
+                    "outbounds": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Outbound"
+                        },
+                        "readOnly": true
+                    },
+                    "endpoints": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Endpoint"
+                        },
+                        "readOnly": true
+                    },
+                    "ruleSets": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/RuleSet"
+                        },
+                        "readOnly": true
+                    },
+                    "inboundIds": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        },
+                        "writeOnly": true
+                    },
+                    "outboundIds": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        },
+                        "writeOnly": true
+                    },
+                    "endpointIds": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        },
+                        "writeOnly": true
+                    },
+                    "ruleSetIds": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        },
+                        "writeOnly": true
+                    },
+                    "createdAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    },
+                    "updatedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    }
+                }
+            },
+            "User": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "enable": {
+                        "type": "boolean"
+                    },
+                    "disabledReason": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "config": {
+                        "$ref": "#/components/schemas/JSON"
+                    },
+                    "desc": {
+                        "type": "string"
+                    },
+                    "contact": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string"
+                        }
+                    },
+                    "subToken": {
+                        "type": "string"
+                    },
+                    "subId": {
+                        "type": "string"
+                    },
+                    "remark": {
+                        "type": "string"
+                    },
+                    "volume": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "speedLimit": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "ipLimit": {
+                        "type": "integer"
+                    },
+                    "deviceLimit": {
+                        "type": "integer"
+                    },
+                    "expiry": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "duration": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "activatedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    },
+                    "up": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "down": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "onlineAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    },
+                    "subFetchedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    },
+                    "subSeenAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    },
+                    "subClient": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "subFetchIp": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "lastInbound": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "autoReset": {
+                        "type": "boolean"
+                    },
+                    "resetDays": {
+                        "type": "integer"
+                    },
+                    "resetPeriod": {
+                        "type": "string",
+                        "enum": [
+                            "",
+                            "weekly",
+                            "monthly",
+                            "yearly"
+                        ]
+                    },
+                    "resetStartDay": {
+                        "type": "integer"
+                    },
+                    "resetStartMonth": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 12
+                    },
+                    "resetCalendar": {
+                        "type": "string",
+                        "enum": [
+                            "",
+                            "jalali"
+                        ]
+                    },
+                    "nextReset": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "totalUp": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "totalDown": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "group": {
+                        "type": "string"
+                    },
+                    "adminId": {
+                        "type": "integer"
+                    },
+                    "ownerName": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "allTemplates": {
+                        "type": "boolean"
+                    },
+                    "ownerTemplates": {
+                        "type": "boolean"
+                    },
+                    "templateIds": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        }
+                    },
+                    "configFilter": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ConfigFilter"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "subUrl": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "licensed": {
+                        "type": "boolean",
+                        "readOnly": true
+                    },
+                    "planId": {
+                        "type": "integer",
+                        "writeOnly": true
+                    },
+                    "createdAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    },
+                    "updatedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "readOnly": true
+                    }
+                }
+            },
+            "UserPatch": {
+                "type": "object",
+                "minProperties": 1,
+                "properties": {
+                    "version": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "enable": {
+                        "type": "boolean"
+                    },
+                    "config": {
+                        "$ref": "#/components/schemas/JSON"
+                    },
+                    "desc": {
+                        "type": "string"
+                    },
+                    "group": {
+                        "type": "string"
+                    },
+                    "contact": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string"
+                        }
+                    },
+                    "adminId": {
+                        "type": "integer"
+                    },
+                    "subId": {
+                        "type": "string"
+                    },
+                    "remark": {
+                        "type": "string"
+                    },
+                    "volume": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "expiry": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "duration": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "activatedAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "nextReset": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "speedLimit": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "ipLimit": {
+                        "type": "integer"
+                    },
+                    "deviceLimit": {
+                        "type": "integer"
+                    },
+                    "autoReset": {
+                        "type": "boolean"
+                    },
+                    "resetDays": {
+                        "type": "integer"
+                    },
+                    "resetPeriod": {
+                        "type": "string"
+                    },
+                    "resetStartDay": {
+                        "type": "integer"
+                    },
+                    "resetStartMonth": {
+                        "type": "integer"
+                    },
+                    "resetCalendar": {
+                        "type": "string"
+                    },
+                    "allTemplates": {
+                        "type": "boolean"
+                    },
+                    "ownerTemplates": {
+                        "type": "boolean"
+                    },
+                    "templateIds": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        }
+                    },
+                    "configFilter": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ConfigFilter"
+                            }
+                        ],
+                        "nullable": true
+                    }
+                },
+                "additionalProperties": false
+            }
+        },
+        "securitySchemes": {
+            "cookieAuth": {
+                "type": "apiKey",
+                "in": "cookie",
+                "name": "nx_session",
+                "description": "Session cookie set by POST /api/login."
+            },
+            "bearerAuth": {
+                "type": "http",
+                "scheme": "bearer",
+                "description": "A third-party API token (see POST /api/tokens), or an admin session token from POST /api/login. Tokens are additionally limited by their owner, role and scopes, and are rate limited per token.\n"
+            }
+        }
+    }
+}

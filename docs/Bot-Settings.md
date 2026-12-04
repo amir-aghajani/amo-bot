@@ -107,13 +107,20 @@ How names are given:
   the move) fails for you to retry. One another admin's user holds, on a panel where the shop's admin sees only its own
   users (Marzban's admins but sudo, Rebecca's standard and reseller ones, PasarGuard's limited to their own), is taken
   too, and gives way to the next — also when the panel refuses it as taken but will not show that user (PasarGuard 5).
+  Hiddify Manager lets two users share a name, so a pattern's name a hand-made client has there is not skipped: the
+  shop's client by that name is the one it made, told apart by its own UUID.
 - **A name fits its panel.** A username too long for the 64 characters a name may have is shortened, never the part
   that tells the names apart. On PasarGuard, two of `_ - . @` side by side become the first alone, and a name under 3
   characters gets leading zeros (`{n}` gives `001`). On Marzban a name is 3 to 32 letters, digits and `_`: `-`, `.` and
   `@` are dropped, a long username gives way within 32 characters, and a name under 3 gets leading zeros. On Rebecca a
   name is 3 to 32 letters, digits and `_ . @ -`: a long username gives way within 32 characters, and a name under 3 gets
   leading zeros. On Remnawave a name is 3 to 36 letters, digits, `_` and `-`: `.` and `@` are dropped, a long username
-  gives way within 36 characters, and a name under 3 gets leading zeros.
+  gives way within 36 characters, and a name under 3 gets leading zeros. On NX-Panel a name is 3 to 64 letters, digits
+  and `_ . @ -`, and a name under 3 gets leading zeros. On Hiddify Manager a name is 1 to 64 letters, digits and
+  `_ . @ -`: the shop's names go as they are. On S-UI a name is 1 to 51 letters, digits and
+  `. _ -`: `@` is dropped and a long username gives way within 51 characters — on the panel each client also carries a
+  secret tail after its name, which is its subscription link; the shop, the bot and the customer see the name without
+  it ([Servers](Servers.md#the-connectors)).
 - **`{n}` is each shop's own count**, so two shops selling on the same servers with one pattern of `{n}` would name
   alike, the one behind skipping the other's names: give each its own letters (`a{n}`, `b{n}`).
 - **A name is never changed.** A new pattern names new services; those made before keep their names. So does a service
@@ -341,7 +348,7 @@ What counts as a change is what the save would keep: an empty row, the rows' ord
 Traffic is offered for a service with a quota, days for one with a term — neither for one switched off by support, nor
 for one ended on both counts, which a renewal is for, nor for a free test ([Test accounts](Test-Accounts.md)). Devices
 are offered for a service with a device limit (an unlimited one takes none) whose time and traffic have not run out (a
-renewal of one ended would replace their period at once), on a server whose panel enforces the limit — 3X-UI, HMPanel and Rebecca do, and Remnawave by its HWID device limit; PasarGuard and Marzban have no IP limit, so their services are offered none. In an
+renewal of one ended would replace their period at once), on a server whose panel enforces the limit — 3X-UI, HMPanel, Rebecca and NX-Panel do, and Remnawave by its HWID device limit; PasarGuard, Marzban, Hiddify Manager and S-UI have no IP limit, so their services are offered none. In an
 agent's shop the extra traffic its customers buy comes out of the agent's traffic, and no more is offered than is left
 ([Agency](Agency.md)); extra days and devices cost it nothing.
 

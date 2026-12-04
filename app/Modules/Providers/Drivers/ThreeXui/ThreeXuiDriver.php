@@ -83,7 +83,8 @@ final class ThreeXuiDriver implements PanelDriver
 
     public function capabilities(): Capabilities
     {
-        return new Capabilities(inbounds: true, linkRotation: true, ipLimit: true);
+        // Its links are served only while the panel's subscription service is on (`subEnable`): «آدرس اشتراک» changes where they point, not whether there are any.
+        return new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, noLinks: "سرور اشتراک (\u{2068}Subscription\u{2069}) پنل خاموش است: آن را در تنظیمات پنل روشن کنید و سرور را دوباره بررسی کنید.");
     }
 
     public function connect(Server $server, PanelHttp $http): ProviderInterface

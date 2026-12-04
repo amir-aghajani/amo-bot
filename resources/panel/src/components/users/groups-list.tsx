@@ -9,11 +9,11 @@ import { ActionsHead, EditMenu, OrderCell, OrderHead, RemoveConfirm } from '@/co
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { AGENT_PRICING_HINT, GroupForm, WithReferralsMark } from '@/components/users/group-form'
+import { GROUP_WRITES } from '@/components/users/new-group'
 import { api } from '@/lib/api'
 import type { CustomerGroupRow } from '@/lib/api-types'
 import { formatNumber } from '@/lib/format'
 import { customerGroupsQuery } from '@/lib/queries'
-import { queryKeys } from '@/lib/query-keys'
 import { useRows } from '@/lib/use-rows'
 
 /** What a group's delete does to the card-to-card cards shown to it (CustomerGroups::delete()), said in its dialog whatever the cards. */
@@ -35,7 +35,7 @@ export function GroupsList() {
     list: 'groups',
     reorder: (ids) => api.post('/customer-groups/reorder', { ids }),
     remove: (group) => api.delete(`/customer-groups/${group.id}`),
-    invalidates: [queryKeys.users, queryKeys.paymentMethods, queryKeys.loyaltyTiers],
+    invalidates: GROUP_WRITES,
   })
 
   const add = (variant: 'default' | 'secondary') => (

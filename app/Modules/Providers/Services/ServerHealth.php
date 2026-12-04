@@ -32,10 +32,13 @@ final class ServerHealth
     /**
      * Record any other contact (a customer's screen, a renewal, a grant), writing only what changes the picture: a panel
      * that could not be worked with (ProviderException::unavailable()), or one that answers again. A failure about the
-     * one thing asked means the panel answered.
+     * one thing asked means the panel answered; one that says nothing of its health (ProviderException::quiet()) is left.
      */
     public function contacted(Server $server, ?ProviderException $failure): void
     {
+        if ($failure !== null && $failure->saysNothing()) {
+            return;
+        }
         if ($failure !== null && $failure->unavailable()) {
             $this->failed($server, ProviderErrorPresenter::describe($failure));
         } elseif ($server->last_error !== null) {

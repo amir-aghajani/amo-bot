@@ -44,10 +44,13 @@ final class ConnectionException extends ProviderException
         return true;
     }
 
-    /** A timeout or a connection cut off, not one never made (ConnectionFailure::beforeRequest()) — or after a write. */
+    /**
+     * A timeout or a connection cut off, not one never made (ConnectionFailure::beforeRequest()) — or after a write —; never
+     * a read before the write was sent (beforeWrite()).
+     */
     public function mayHaveBeenDone(): bool
     {
-        return parent::mayHaveBeenDone() || !$this->failure->beforeRequest();
+        return !$this->sentNoWrite() && (parent::mayHaveBeenDone() || !$this->failure->beforeRequest());
     }
 
     /**

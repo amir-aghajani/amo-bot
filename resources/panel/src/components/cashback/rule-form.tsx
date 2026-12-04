@@ -5,6 +5,7 @@ import { Field } from '@/components/field'
 import { FormActions } from '@/components/form-footer'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { NewGroup } from '@/components/users/new-group'
 import { api } from '@/lib/api'
 import type { CashbackRuleRow, OwnOrderType } from '@/lib/api-types'
 import { customerGroupsQuery, paymentMethodsQuery } from '@/lib/queries'
@@ -28,7 +29,10 @@ interface RuleFormProps {
   onCancel: () => void
 }
 
-/** Create/edit form for one cashback rule: its percent, its order kinds (at least one), a customer group and a way to pay. */
+/**
+ * Create/edit form for one cashback rule: its percent, its order kinds (at least one), a customer group — one made there
+ * and then too («گروه تازه», under the select: a select's list takes no button), picked at once — and a way to pay.
+ */
 export function RuleForm({ rule, invalidates, onSaved, onCancel }: RuleFormProps) {
   const groups = useQuery(customerGroupsQuery)
   const methods = useQuery(paymentMethodsQuery)
@@ -73,21 +77,24 @@ export function RuleForm({ rule, invalidates, onSaved, onCancel }: RuleFormProps
       />
 
       <div className="grid gap-5 sm:grid-cols-2">
-        <Field id="rule_group" label="گروه مشتری" error={error('customer_group_id')} hint="فقط مشتری‌های این گروه؛ گروه‌ها در صفحه کاربران ساخته می‌شوند.">
+        <Field id="rule_group" label="گروه مشتری" error={error('customer_group_id')} hint="فقط مشتری‌های این گروه.">
           {(control) => (
-            <Select value={values.customer_group_id} onValueChange={(value) => set('customer_group_id', value)}>
-              <SelectTrigger {...control} className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ANY}>همه مشتری‌ها</SelectItem>
-                {(groups.data?.groups ?? []).map((group) => (
-                  <SelectItem key={group.id} value={String(group.id)}>
-                    {group.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <>
+              <Select value={values.customer_group_id} onValueChange={(value) => set('customer_group_id', value)}>
+                <SelectTrigger {...control} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ANY}>همه مشتری‌ها</SelectItem>
+                  {(groups.data?.groups ?? []).map((group) => (
+                    <SelectItem key={group.id} value={String(group.id)}>
+                      {group.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {groups.data && <NewGroup onCreated={(group) => set('customer_group_id', String(group.id))} />}
+            </>
           )}
         </Field>
         <Field id="rule_method" label="روش پرداخت" error={error('payment_method_id')} hint="روشی که سفارش با آن پرداخت شده است.">

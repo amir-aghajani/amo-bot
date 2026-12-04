@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Providers\Services;
 
+use App\Modules\Providers\DTO\Capabilities;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\ProviderRegistry;
 
@@ -27,9 +28,18 @@ final class ServerReadiness
             !$this->providers->has($server->driver) => self::NO_CONNECTOR,
             !$server->is_active => 'سرور غیرفعال است.',
             $server->serves_subscriptions === null => 'سرور هنوز بررسی نشده است؛ تا معلوم نشود لینک اشتراک می‌دهد، به مشتری نشان داده نمی‌شود.',
-            !$server->servesSubscriptions() => 'سرور لینک اشتراک نمی‌دهد؛ سرور اشتراک پنل را روشن کنید و سرور را دوباره بررسی کنید.',
+            !$server->servesSubscriptions() => 'سرور لینک اشتراک نمی‌دهد؛ ' . self::noLinks($this->providers->capabilities($server->driver)),
             !$server->hasCapacity() => 'ظرفیت سرور پر است.',
             default => null,
         };
+    }
+
+    /**
+     * What to do about a panel that serves no subscription links, in its connector's words (Capabilities::$noLinks) — a
+     * connector whose panels always serve them says nothing but to check the server again.
+     */
+    public static function noLinks(Capabilities $panel): string
+    {
+        return $panel->noLinks ?? 'سرور را دوباره بررسی کنید.';
     }
 }

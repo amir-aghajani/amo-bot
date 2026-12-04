@@ -267,7 +267,7 @@ final class PlanService
 
     /**
      * What the form needs: every server with its inbounds and whether it can sell now — but the servers the owner keeps
-     * from this shop —, and the categories to file the plan under.
+     * from this shop —, and the categories to file the plan under. A server whose panel has no inbounds is `sold_whole`.
      *
      * @return array<string, mixed>
      */
@@ -279,6 +279,7 @@ final class PlanService
             'categories' => PlanCategory::query()->oldest('sort')->oldest('id')->get()->map(static fn(PlanCategory $c): array => ['id' => $c->id, 'name' => $c->name, 'is_active' => $c->is_active])->values()->all(),
             'servers' => $servers->map(fn(Server $server): array => self::presentServer($server) + [
                 'driver_label' => $this->providers->has($server->driver) ? $this->providers->label($server->driver) : $server->driver,
+                'sold_whole' => $this->soldWhole($server),
                 'inbounds' => $server->inbounds->map(self::presentInbound(...))->values()->all(),
                 'unsellable_reason' => $this->selector->problem($server),
             ])->values()->all(),
@@ -916,7 +917,8 @@ final class PlanService
     }
 
     /**
-     * One server entry as the screen shows it: the inbounds a purchase gets today, and why customers are not offered it.
+     * One server entry as the screen shows it: the inbounds a purchase gets today (none on a panel without them, `sold_whole`),
+     * and why customers are not offered it.
      *
      * @return array<string, mixed>
      */
@@ -927,9 +929,19 @@ final class PlanService
         return [
             'server' => self::presentServer($entry->server),
             'all_inbounds' => $entry->all_inbounds,
+            'sold_whole' => $this->soldWhole($entry->server),
             'inbounds' => $inbounds->map(self::presentInbound(...))->values()->all(),
             'unsellable_reason' => $this->selector->problem($entry->server, $entry),
         ];
+    }
+
+    /**
+     * Whether the server is sold whole: its connector's panels have no inbounds. One whose connector this install lacks is
+     * not — what its entry picked stands as picked.
+     */
+    private function soldWhole(Server $server): bool
+    {
+        return $this->providers->has($server->driver) && !$this->providers->capabilities($server->driver)->inbounds;
     }
 
     /**

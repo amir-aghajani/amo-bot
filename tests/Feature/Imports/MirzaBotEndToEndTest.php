@@ -175,7 +175,7 @@ final class MirzaBotEndToEndTest extends HttpTestCase
             ['آلمان-مرزبان', 'marzban', 'marzban', true, 2, $this->germany->id, null],
             ['هلند-ثنایی', 'x-ui_single', '3x-ui', true, 2, $this->netherlands->id, null],
             ['PasarGuard-FI', 'marzban', 'pasarguard', true, 2, $this->finland->id, null],
-            ['Hiddify-UK', 'hiddify', null, false, 1, null, 'این فروشگاه هنوز کانکتوری برای این نوع پنل ندارد.'],
+            ['Hiddify-UK', 'hiddify', null, false, 1, null, 'این فروشگاه کانکتور این نوع پنل را دارد، ولی انتقال از ربات قبلی هنوز آن را پشتیبانی نمی‌کند؛ سرور را خودتان در «سرورها» اضافه کنید.'],
             ['سوئد-ثنایی', 'x-ui_single', '3x-ui', true, 1, $this->sweden->id, null],
             ['Rebecca-TR', 'rebecca', 'rebecca', true, 1, $this->turkey->id, null],
         ], self::panelRows($survey), 'no panel of manual sales; a Marzban one of «نسخه پنل» 1 is PasarGuard; Rebecca on its connector; each suggested on the shop\'s server at its address');
@@ -211,7 +211,7 @@ final class MirzaBotEndToEndTest extends HttpTestCase
             ['آلمان-مرزبان', 'marzban', 'marzban', true, 2, $this->germany->id, null],
             ['هلند-ثنایی', 'x-ui_single', '3x-ui', true, 2, $this->netherlands->id, null],
             ['PasarGuard-FI', 'marzban', 'marzban', true, 2, null, null],
-            ['Hiddify-UK', 'hiddify', null, false, 1, null, 'این فروشگاه هنوز کانکتوری برای این نوع پنل ندارد.'],
+            ['Hiddify-UK', 'hiddify', null, false, 1, null, 'این فروشگاه کانکتور این نوع پنل را دارد، ولی انتقال از ربات قبلی هنوز آن را پشتیبانی نمی‌کند؛ سرور را خودتان در «سرورها» اضافه کنید.'],
             ['سوئد-ثنایی', 'x-ui_single', '3x-ui', true, 1, $this->sweden->id, null],
         ], self::panelRows($survey), 'before «نسخه پنل» a PasarGuard panel was a Marzban one: no PasarGuard server suggested for it');
         self::assertSame(
