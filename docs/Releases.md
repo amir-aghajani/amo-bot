@@ -95,12 +95,16 @@ While a version is being made its changes collect under **Unreleased**; releasin
 
 ### Fixed
 
-- **Things of the other bot whose names differ only by an emoji or a letter's case each come** — an import remembered
-  them as one (the database's comparison of text takes them for the same), so the second was taken for brought already
-  and left out: plans «🔥 VIP» and «💎 VIP», codes «SALE» and «sale». Now each is remembered apart; what earlier
-  versions remembered is still found ([Importing](Importing.md#running-it-again)).
+- **Things of the other bot whose names differ only by an emoji or a letter's case are no longer taken for one** — an
+  import remembered them as one (the database's comparison of text takes them for the same), so the second was taken
+  for brought already and left out without a word: plans «🔥 VIP» and «💎 VIP», codes «SALE» and «sale». Now each is
+  remembered apart: the second comes, or the report says why (a code the shop has already in the other case, say); what
+  earlier versions remembered is still found ([Importing](Importing.md#running-it-again)).
 - **An import of a very large backup no longer stands still** — a step whose reading took all of its time wrote nothing,
   step after step; each step now writes one thing at least.
+- **Reading a backup with large rows no longer stops on a database server that takes small statements** — the rows were
+  kept in pieces of up to 4 MB, more than MySQL 5.7 takes in one by default (`max_allowed_packet`); now a piece is a
+  quarter of a megabyte at most.
 
 ### Upgrading
 - **Update from «تنظیمات پنل › به‌روزرسانی»**: nothing else to do, and the database does not change. NOWPayments is in

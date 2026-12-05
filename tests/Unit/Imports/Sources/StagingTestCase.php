@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Imports\Sources;
 
+use App\Core\Application;
 use App\Core\Security\Encrypter;
 use App\Modules\Imports\Budget;
 use App\Modules\Imports\Enums\ImportPhase;
 use App\Modules\Imports\Enums\ImportSource;
 use App\Modules\Imports\Models\Import;
 use App\Modules\Imports\Sources\BackupFile;
+use App\Modules\Imports\Sources\RowWriter;
 use App\Modules\Imports\Sources\Stager;
 use Psr\Log\LoggerInterface;
 use Slim\Psr7\Factory\StreamFactory;
@@ -77,6 +79,8 @@ abstract class StagingTestCase extends DatabaseTestCase
             $steps++;
             self::assertLessThan(10_000, $steps, 'The reading goes on for ever.');
         } while (!$this->stager($unpackedMost)->stage($import, $migrator ?? TablesMigrator::bot(), Budget::checks($checks)));
+        // Kept by every step: a reading without it is taken for one an earlier version began (Imports::read()).
+        self::assertSame(Application::VERSION, Import::query()->findOrFail($import->id)->reading[RowWriter::BY] ?? null, 'the version that began the reading');
 
         return $steps;
     }

@@ -23,9 +23,10 @@ final class RowWriter
 
     /**
      * The staged bytes past which a batch is full however few its rows: large rows never outgrow a host's memory_limit,
-     * nor one insert MySQL's max_allowed_packet.
+     * nor one insert MySQL's max_allowed_packet — escaped, under 1 MB, the least a host sets it to (4 MB by MySQL 5.7's
+     * default; XAMPP's 1 MB).
      */
-    public const BATCH_BYTES = 4 * 1024 * 1024;
+    public const BATCH_BYTES = 256 * 1024;
 
     /** Where the import's reading keeps how many rows it has staged in all. */
     public const STAGED = 'staged';

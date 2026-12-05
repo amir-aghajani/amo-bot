@@ -73,4 +73,17 @@ final class LinksTest extends ImportTestCase
         $links->drop($import, Links::SERVER, 'germany');
         self::assertSame([true, false], [$links->brought($import, Links::SERVER, 'Germany'), $links->brought($import, Links::SERVER, 'germany')]);
     }
+
+    /** Added beside an earlier version's 'Germany' (one key to MySQL's unique index): 'germany' is kept, each found apart. */
+    public function testAPlainKeyAddedBesideAnEarlierVersionsKeyTheCollationTakesForItIsKept(): void
+    {
+        $links = $this->service(Links::class);
+        $import = $this->reviewed();
+        ImportLink::query()->create(['bot_id' => $import->bot_id, 'migrator' => $import->migrator, 'kind' => Links::SERVER, 'source_key' => 'Germany', 'target_id' => 8, 'import_id' => $import->id]);
+
+        $links->add($import, Links::SERVER, 'germany', 9);
+
+        self::assertSame([8, 9], [$links->target($import, Links::SERVER, 'Germany'), $links->target($import, Links::SERVER, 'germany')]);
+        self::assertSame(['Germany' => 8, 'germany' => 9], $links->targets($import, Links::SERVER, ['Germany', 'germany']));
+    }
 }
