@@ -88,6 +88,7 @@ address: every shop has its own, each agent's too, and the panel shows it as a c
   | Bluepal (0.10.0 and later) | Any Iranian bank card, on the bank's page |
   | Rialit (0.10.0 and later) | On Rialit's page, its fee passed on to the customer if you wish |
   | Rikhtam (0.10.0 and later) | Crypto — Gram, Tether on TON or TRON, TRX — straight to your own wallet |
+  | NOWPayments (0.11.4 and later) | A coin of the customer's choice (or yours), the order priced in US dollars at your rate, confirmed by a signed notice |
 
 - Every method — the wallet too — has a least and a most amount. An online payment that does not match its order is
   held for support, never settled by itself.
@@ -109,8 +110,8 @@ address: every shop has its own, each agent's too, and the panel shows it as a c
   owner's panel, an agent's own shop in theirs —, and a daily backup sent to the report group.
 - **«زمان‌بندی کارها»**: how often each scheduled task runs, and the times they decide by.
 - **Moving from another bot** («انتقال از ربات دیگر»): its customers, wallet balances and services — still on the same
-  VPN panels, the same links —, its plans, codes, channels and cards brought into the shop from its backup or its
-  database, reviewed before anything is written, with nothing changed on the panels and nobody told; from Faoxima or
+  VPN panels, the same links —, its plans, codes, channels and cards, its payment methods, settings, guides and tickets
+  brought into the shop from its backup or its database, reviewed before anything is written, with nothing changed on the panels and nobody told; from Faoxima or
   MirzaBot ([Importing from another bot](docs/Importing.md)).
 - **A report group**: sales, receipts with approve and reject buttons, failed deliveries, free tests, deleted services,
   agency requests, support tickets and the daily backup, each in its topic of a Telegram group, acted on from there —

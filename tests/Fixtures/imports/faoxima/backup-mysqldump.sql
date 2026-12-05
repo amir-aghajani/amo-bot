@@ -76,6 +76,63 @@ INSERT INTO `botsaz` VALUES (1,'5012345672','7012345678:AAFakeResellerTokenForFi
 UNLOCK TABLES;
 
 --
+-- Table structure for table `affiliates`
+--
+
+DROP TABLE IF EXISTS `affiliates`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `affiliates` (
+  `description` text,
+  `status_commission` varchar(200) DEFAULT NULL,
+  `Discount` varchar(200) DEFAULT NULL,
+  `price_Discount` varchar(200) DEFAULT NULL,
+  `porsant_one_buy` varchar(100) DEFAULT NULL,
+  `id_media` varchar(300) DEFAULT NULL,
+  `banner_text` text,
+  `require_phone_verified` varchar(50) DEFAULT NULL,
+  `min_account_age_hours` int DEFAULT '0',
+  `daily_referral_cap` int DEFAULT '0',
+  `monthly_referral_cap` int DEFAULT '0',
+  `menu_keyboard_mode` varchar(50) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Dumping data for table `affiliates`
+--
+
+LOCK TABLES `affiliates` WRITE;
+/*!40000 ALTER TABLE `affiliates` DISABLE KEYS */;
+INSERT INTO `affiliates` VALUES ('none','oncommission','offDiscountaffiliates','0','off_buy_porsant','none',NULL,'off_require_phone',0,0,30,'reply_menu');
+/*!40000 ALTER TABLE `affiliates` ENABLE KEYS */;
+UNLOCK TABLES;
+
+--
+-- Table structure for table `shopSetting`
+--
+
+DROP TABLE IF EXISTS `shopSetting`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `shopSetting` (
+  `Namevalue` varchar(500) NOT NULL,
+  `value` text NOT NULL,
+  PRIMARY KEY (`Namevalue`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Dumping data for table `shopSetting`
+--
+
+LOCK TABLES `shopSetting` WRITE;
+/*!40000 ALTER TABLE `shopSetting` DISABLE KEYS */;
+INSERT INTO `shopSetting` VALUES ('statusextra','onextra'),('statustimeextra','offtimeextraa');
+/*!40000 ALTER TABLE `shopSetting` ENABLE KEYS */;
+UNLOCK TABLES;
+
+--
 -- Table structure for table `card_number`
 --
 
@@ -278,6 +335,7 @@ CREATE TABLE `help` (
 
 LOCK TABLES `help` WRITE;
 /*!40000 ALTER TABLE `help` DISABLE KEYS */;
+INSERT INTO `help` VALUES (1,'اندروید','BAACAgQAAxkBAAIBR2dFakeVideoIdForFixturesOnly','video','','برنامه را نصب کنید و لینک اشتراک را وارد کنید.','v2rayNG','https://play.google.com/store/apps/details?id=com.v2ray.ang'),(2,'آیفون','','','','Streisand را از App Store نصب کنید.',NULL,NULL);
 /*!40000 ALTER TABLE `help` ENABLE KEYS */;
 UNLOCK TABLES;
 
@@ -328,7 +386,7 @@ CREATE TABLE `invoice` (
 
 LOCK TABLES `invoice` WRITE;
 /*!40000 ALTER TABLE `invoice` DISABLE KEYS */;
-INSERT INTO `invoice` VALUES ('a1b2c3d4','5012345671','5012345671_rz1','آلمان-مرزبان','1730500000','یک ماهه ۵۰ گیگ','180000','50','GB','30',NULL,'گوشی خودم',NULL,NULL,'0',NULL,'{\"volume\":false,\"time\":false}','active','0','0',NULL,'0','0',NULL,NULL,'0',NULL,''),('b2c3d4e5','5012345672','sara_x1','هلند-ثنایی','1730500000','یک ماهه ۵۰ گیگ (نماینده)','140000','50','GB','30',NULL,NULL,NULL,NULL,'0',NULL,'{\"volume\":false,\"time\":false}','end_of_time','0','0',NULL,'0','0',NULL,NULL,'0',NULL,NULL),('c3d4e5f6','5012345675','mina_test','PasarGuard-FI','1730500000','سرویس تست','0','100','MB','1',NULL,NULL,NULL,NULL,'0',NULL,'{\"volume\":false,\"time\":false}','active','0','0',NULL,'0','0',NULL,NULL,'0',NULL,NULL),('d4e5f6a7','5012345671','rz_stock','آلمان-مرزبان','1730500000','یک ماهه ۵۰ گیگ','180000','50','GB','30',NULL,NULL,'vless://11111111-2222-3333-4444-555555555555@ir.vpnshop.example:443?type=tcp#rz_stock\nhttps://ir.vpnshop.example/sub/rz_stock',NULL,'0',NULL,'{\"volume\":false,\"time\":false}','active','0','0',NULL,'0','0',NULL,NULL,'0',NULL,'a7f3'),('e5f6a7b8','5012345671','rz_old','آلمان-مرزبان','1730500000','یک ماهه ۵۰ گیگ','180000','50','GB','30',NULL,NULL,NULL,NULL,'0',NULL,'{\"volume\":false,\"time\":false}','removebyuser','0','0',NULL,'0','0',NULL,NULL,'0',NULL,NULL),('f6a7b8c9','5012345673','agent2_9','PasarGuard-FI','1730500000','نامحدود یک ماهه','350000','0','GB','30',NULL,'کار \"دفتر\"',NULL,NULL,'0',NULL,'{\"volume\":false,\"time\":false}','sendedwarn','0','0',NULL,'0','0',NULL,NULL,'0',NULL,NULL),('a7b8c9d0','5012345676','res_1','هلند-ثنایی','1730500000','سه ماهه ۱۵۰ گیگ','450000','150','GB','90',NULL,NULL,NULL,'7012345678:AAFakeResellerTokenForFixturesOnly','0',NULL,'{\"volume\":false,\"time\":false}','active','0','0',NULL,'0','0',NULL,NULL,'0',NULL,NULL),('b8c9d0e1','5012345671','rz_uk','Rebecca-UK','1730500000','یک ماهه ۵۰ گیگ','180000','50','GB','30',NULL,NULL,NULL,NULL,'0',NULL,'{\"volume\":false,\"time\":false}','active','0','0',NULL,'0','0',NULL,NULL,'0',NULL,NULL),('c9d0e1f2','5012345672','manual_cfg','فروش دستی','1730500000','یک ماهه ۵۰ گیگ','180000','50','GB','30',NULL,NULL,'vmess://eyJhZGQiOiJtYW51YWwuZXhhbXBsZSJ9',NULL,'0',NULL,'{\"volume\":false,\"time\":false}','active','0','0',NULL,'0','0',NULL,NULL,'0',NULL,NULL),('d0e1f2a3','5012345671','rz_unpaid','آلمان-مرزبان','1730500000','سه ماهه ۱۵۰ گیگ','180000','50','GB','30',NULL,NULL,NULL,NULL,'0',NULL,'{\"volume\":false,\"time\":false}','unpaid','0','0',NULL,'0','0',NULL,NULL,'0',NULL,NULL),('e1f2a3b4','5012345677','loyal_1','آلمان-مرزبان','1730700000','یک ماهه ۵۰ گیگ','180000','50','GB','30',NULL,NULL,NULL,NULL,'0',NULL,'{\"volume\":false,\"time\":false}','active','0','0',NULL,'0','0',NULL,NULL,'0',NULL,NULL);
+INSERT INTO `invoice` VALUES ('a1b2c3d4','5012345671','5012345671_rz1','آلمان-مرزبان','1730500000','یک ماهه ۵۰ گیگ','180000','50','GB','30',NULL,'گوشی خودم',NULL,NULL,'0',NULL,'{\"volume\":false,\"time\":false}','active','0','0',NULL,'0','0',NULL,NULL,'0',NULL,''),('b2c3d4e5','5012345672','sara_x1','هلند-ثنایی','1730500000','یک ماهه ۵۰ گیگ (نماینده)','140000','50','GB','30',NULL,NULL,NULL,NULL,'0',NULL,'{\"volume\":false,\"time\":false}','end_of_time','0','0',NULL,'0','0',NULL,NULL,'0',NULL,NULL),('c3d4e5f6','5012345675','mina_test','PasarGuard-FI','1730500000','سرویس تست','0','100','MB','1',NULL,NULL,NULL,NULL,'0',NULL,'{\"volume\":false,\"time\":false}','active','0','0',NULL,'0','0',NULL,NULL,'0',NULL,NULL),('d4e5f6a7','5012345671','rz_stock','آلمان-مرزبان','1730500000','یک ماهه ۵۰ گیگ','180000','50','GB','30',NULL,NULL,'vless://11111111-2222-3333-4444-555555555555@ir.vpnshop.example:443?type=tcp#rz_stock\nhttps://ir.vpnshop.example/sub/rz_stock',NULL,'0',NULL,'{\"volume\":false,\"time\":false}','active','0','0',NULL,'0','0',NULL,NULL,'0',NULL,'a7f3'),('e5f6a7b8','5012345671','rz_old','آلمان-مرزبان','1730500000','یک ماهه ۵۰ گیگ','180000','50','GB','30',NULL,NULL,NULL,NULL,'0',NULL,'{\"volume\":false,\"time\":false}','removebyuser','0','0',NULL,'0','0',NULL,NULL,'0',NULL,NULL),('f6a7b8c9','5012345673','agent2_9','PasarGuard-FI','1730500000','نامحدود یک ماهه','350000','0','GB','30',NULL,'کار \"دفتر\"',NULL,NULL,'0',NULL,'{\"volume\":false,\"time\":false}','sendedwarn','0','0',NULL,'0','0',NULL,NULL,'0',NULL,NULL),('a7b8c9d0','5012345676','res_1','هلند-ثنایی','1730500000','سه ماهه ۱۵۰ گیگ','450000','150','GB','90',NULL,NULL,NULL,'7012345678:AAFakeResellerTokenForFixturesOnly','0',NULL,'{\"volume\":false,\"time\":false}','active','0','0',NULL,'0','0',NULL,NULL,'0',NULL,NULL),('b8c9d0e1','5012345671','rz_uk','Rebecca-UK','1730500000','یک ماهه ۵۰ گیگ','180000','50','GB','30',NULL,NULL,NULL,NULL,'0',NULL,'{\"volume\":true,\"time\":false}','active','0','0',NULL,'0','0',NULL,NULL,'0',NULL,NULL),('c9d0e1f2','5012345672','manual_cfg','فروش دستی','1730500000','یک ماهه ۵۰ گیگ','180000','50','GB','30',NULL,NULL,'vmess://eyJhZGQiOiJtYW51YWwuZXhhbXBsZSJ9',NULL,'0',NULL,'{\"volume\":false,\"time\":false}','active','0','0',NULL,'0','0',NULL,NULL,'0',NULL,NULL),('d0e1f2a3','5012345671','rz_unpaid','آلمان-مرزبان','1730500000','سه ماهه ۱۵۰ گیگ','180000','50','GB','30',NULL,NULL,NULL,NULL,'0',NULL,'{\"volume\":false,\"time\":false}','unpaid','0','0',NULL,'0','0',NULL,NULL,'0',NULL,NULL),('e1f2a3b4','5012345677','loyal_1','آلمان-مرزبان','1730700000','یک ماهه ۵۰ گیگ','180000','50','GB','30',NULL,NULL,NULL,NULL,'0',NULL,'{\"volume\":false,\"time\":false}','active','0','0',NULL,'0','0',NULL,NULL,'0',NULL,NULL);
 /*!40000 ALTER TABLE `invoice` ENABLE KEYS */;
 UNLOCK TABLES;
 
@@ -465,6 +523,59 @@ INSERT INTO `Payment_report` VALUES (1,'5012345671','ord_7f3a','1404/08/10 18:20
 UNLOCK TABLES;
 
 --
+-- Table structure for table `premium_emojis`
+--
+
+DROP TABLE IF EXISTS `premium_emojis`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `premium_emojis` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `emoji` varchar(50) NOT NULL,
+  `custom_emoji_id` varchar(100) NOT NULL,
+  `label` varchar(255) DEFAULT NULL,
+  `created_at` int unsigned NOT NULL DEFAULT '0',
+  `updated_at` int unsigned NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uniq_emoji_cid` (`emoji`,`custom_emoji_id`)
+) ENGINE=InnoDB AUTO_INCREMENT=5 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Dumping data for table `premium_emojis`
+--
+
+LOCK TABLES `premium_emojis` WRITE;
+/*!40000 ALTER TABLE `premium_emojis` DISABLE KEYS */;
+INSERT INTO `premium_emojis` VALUES (1,'❤️','5368324170671202286','قلب',1730000000,1730000000),(2,'🛒','',NULL,1730000000,1730000000),(3,'🔥','5368324170671202301',NULL,1730000000,1730000000),(4,'❤️','5368324170671202299','قلب قدیمی',1729990000,1729990000);
+/*!40000 ALTER TABLE `premium_emojis` ENABLE KEYS */;
+UNLOCK TABLES;
+
+--
+-- Table structure for table `PaySetting`
+--
+
+DROP TABLE IF EXISTS `PaySetting`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `PaySetting` (
+  `NamePay` varchar(500) NOT NULL,
+  `ValuePay` text NOT NULL,
+  PRIMARY KEY (`NamePay`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Dumping data for table `PaySetting`
+--
+
+LOCK TABLES `PaySetting` WRITE;
+/*!40000 ALTER TABLE `PaySetting` DISABLE KEYS */;
+INSERT INTO `PaySetting` VALUES ('Cartstatus','oncard'),('minbalancecart','20000'),('maxbalancecart','1000000'),('helpcart','2'),('checkpaycartfirst','onpayverify'),('chashbackcart','3'),('chashbackcart_target','firstpurchase'),('statusatlaspay','onatlaspay'),('apiatlaspay','atlas_fixture_key_0001'),('minbalanceatlaspay','50000'),('maxbalanceatlaspay','2000000'),('chashbackatlaspay','4'),('chashbackatlaspay_target','all'),('chashbackatlaspay_scope','purchase,extend,topup'),('statusnowpayment','1'),('api_nowpayment','NOWP-FIXTURE-KEY-0001'),('nowpayment_ipn_secret','ipn-fixture-secret'),('statustarnado','onternado'),('apiternado','tronado-fixture-key'),('statuscubepay','offcubepay'),('apicubepay','');
+/*!40000 ALTER TABLE `PaySetting` ENABLE KEYS */;
+UNLOCK TABLES;
+
+--
 -- Table structure for table `product`
 --
 
@@ -565,7 +676,11 @@ CREATE TABLE `setting` (
   `statuscopycart` varchar(45) NOT NULL,
   `timeauto_not_verify` varchar(20) NOT NULL,
   `cron_status` text NOT NULL,
-  `limitnumber` varchar(200) DEFAULT NULL
+  `limitnumber` varchar(200) DEFAULT NULL,
+  `daywarn` varchar(45) DEFAULT NULL,
+  `volumewarn` varchar(200) DEFAULT NULL,
+  `statusnewuser` varchar(600) DEFAULT NULL,
+  `premium_emoji_status` varchar(20) DEFAULT '0'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
@@ -575,7 +690,7 @@ CREATE TABLE `setting` (
 
 LOCK TABLES `setting` WRITE;
 /*!40000 ALTER TABLE `setting` DISABLE KEYS */;
-INSERT INTO `setting` VALUES ('botstatuson','rolleon','offAuthenticationphone','offAuthenticationiran','offnotuser','-1009876543210','1','onaffiliates','10','1','offverify','0','{\"one\":\"0\",\"tow\":\"0\",\"theree\":\"0\"}','0','0','{\"keyboard\":[[{\"text\":\"text_sell\"},{\"text\":\"text_extend\"}],[{\"text\":\"text_usertest\"},{\"text\":\"text_wheel_luck\"}],[{\"text\":\"text_Purchased_services\"},{\"text\":\"accountwallet\"}],[{\"text\":\"text_affiliates\"},{\"text\":\"text_Tariff_list\"}],[{\"text\":\"text_support\"},{\"text\":\"text_help\"}]]}','1','0','4','{\"day\":true,\"volume\":true,\"remove\":false,\"remove_volume\":false,\"test\":false,\"on_hold\":false,\"uptime_node\":false,\"uptime_panel\":false}','{\"free\":100,\"all\":100}');
+INSERT INTO `setting` VALUES ('botstatuson','rolleon','offAuthenticationphone','onAuthenticationiran','offnotuser','-1009876543210','1','onaffiliates','10','1','offverify','0','{\"one\":\"0\",\"tow\":\"0\",\"theree\":\"0\"}','0','0','{\"keyboard\":[[{\"text\":\"text_sell\"},{\"text\":\"text_extend\"}],[{\"text\":\"text_usertest\"},{\"text\":\"text_wheel_luck\"}],[{\"text\":\"text_Purchased_services\"},{\"text\":\"accountwallet\"}],[{\"text\":\"text_affiliates\"},{\"text\":\"text_Tariff_list\"}],[{\"text\":\"text_support\"},{\"text\":\"text_help\"}]]}','1','0','4','{\"day\":true,\"volume\":true,\"remove\":false,\"remove_volume\":false,\"test\":false,\"on_hold\":false,\"uptime_node\":false,\"uptime_panel\":false}','{\"free\":100,\"all\":100}','2','5','onnewuser','1');
 /*!40000 ALTER TABLE `setting` ENABLE KEYS */;
 UNLOCK TABLES;
 
@@ -609,7 +724,7 @@ CREATE TABLE `support_message` (
 
 LOCK TABLES `support_message` WRITE;
 /*!40000 ALTER TABLE `support_message` DISABLE KEYS */;
-INSERT INTO `support_message` VALUES (1,'483920','1000000001','5012345671','☎️ بخش عمومی','سلام\nسرویس من وصل نمی‌شود','لطفا برنامه را به‌روز کنید.','1404/08/13 10:00:00','Answered',1,1,NULL),(2,'483920','1000000001','5012345671','☎️ بخش عمومی','درست شد، ممنون','0','1404/08/13 11:30:00','close',1,1,1),(3,'590114','1000000001','5012345675','☎️ بخش عمومی','کد تخفیف عمل نمی‌کند','0','1404/08/14 16:45:00','Unseen',0,0,NULL);
+INSERT INTO `support_message` VALUES (1,'483920','1000000001','5012345671','☎️ بخش عمومی','سلام\nسرویس من وصل نمی‌شود','لطفا برنامه را به‌روز کنید.','2025/11/05 10:00:00','Answered',1,1,NULL),(2,'483920','1000000001','5012345671','☎️ بخش عمومی','درست شد، ممنون','0','2025/11/05 11:30:00','close',1,1,1),(3,'590114','1000000001','5012345675','☎️ بخش عمومی','کد تخفیف عمل نمی‌کند','0','2025/11/06 16:45:00','Unseen',0,0,NULL),(4,'7c2e9a10','1000000001','5012345672','☎️ بخش عمومی','[[subj:سرعت کم]]\nسرعت سرویس آلمان کم است\n[[photo:AgACAgQAAxkBAAIBS2dFakePhotoIdForFixturesOnly]]','user','2025/11/07 09:00:00','Answered',1,1,NULL),(5,'7c2e9a10','1000000001','5012345672','☎️ بخش عمومی','سرور جایگزین اضافه شد؛ دوباره وصل شوید.','admin','2025/11/07 10:15:00','Answered',0,1,4);
 /*!40000 ALTER TABLE `support_message` ENABLE KEYS */;
 UNLOCK TABLES;
 
@@ -704,8 +819,36 @@ CREATE TABLE `user` (
 
 LOCK TABLES `user` WRITE;
 /*!40000 ALTER TABLE `user` DISABLE KEYS */;
-INSERT INTO `user` VALUES ('1000000001',1,1,'shop_owner','0','none','none','0','home',NULL,'none',0,'Active',1,'0','0','f','0','0','none','100','1725000000','1','1','9a1b2c3d4e5f','0','0','0','0','0',NULL,0,'0','1',NULL,NULL,'0','0','0','0','[]',0,NULL,NULL,'home','0','0',NULL,NULL),('5012345671',1,1,'reza_mohammadi','0','none','none','0','home',NULL,'989121112233',85000,'Active',1,'0','0','f','1','0','none','100','1730000000','1','1','1f2e3d4c5b6a','0','0','0','0','0',NULL,0,'0','1',NULL,NULL,'0','0','0','0','[]',0,NULL,NULL,'home','0','0',NULL,NULL),('5012345672',1,1,'sara_agent','0','none','none','0','home',NULL,'+989351234567',420000,'Active',1,'0','0','n','0','0','none','100','1730100000','1','1','2a3b4c5d6e7f','0','0','0','0','0',NULL,0,'0','1',NULL,NULL,'0','0','0','0','[]',0,NULL,NULL,'home','0','0',NULL,NULL),('5012345673',1,1,'NOT_USERNAME','0','none','none','0','home',NULL,'confrim number by admin',-125000,'Active',1,'0','0','n2','0','0','none','100','1730200000','1','1','3b4c5d6e7f80','0','0','300000','0','0','0',0,'0','1',NULL,NULL,'0','0','0','0','[]',0,NULL,NULL,'home','0','0',NULL,NULL),('5012345674',1,1,'blocked_user','0','none','none','0','home','اسپم','none',0,'block',1,'0','0','f','0','0','none','100','1730300000','1','1','4c5d6e7f8091','0','0','0','0','0',NULL,0,'0','1',NULL,NULL,'0','0','0','0','[]',0,NULL,NULL,'home','0','0',NULL,NULL),('5012345675',1,1,'mina_ref','0','none','none','0','home',NULL,'none',12000,'Active',1,'0','0','f','0','5012345671','none','100','none','1','1','5d6e7f8091a2','15','0','0','0','0',NULL,0,'0','1',NULL,NULL,'0','0','0','0','[]',0,NULL,NULL,'home','0','0',NULL,NULL),('5012345676',1,1,'reseller_buyer','0','none','none','0','home',NULL,'none',0,'Active',1,'0','0','f','0','0','none','100','1730600000','1','1','6e7f8091a2b3','0','0','0','0','0','7012345678:AAFakeResellerTokenForFixturesOnly',0,'0','1',NULL,NULL,'0','0','0','0','[]',0,NULL,NULL,'home','0','0',NULL,NULL),('5012345677',1,1,'loyal_visitor','0','none','none','0','home',NULL,'none',45000,'Active',1,'0','0','f','0','0','none','100','1730700000','1','1','7f8091a2b3c4','0','0','0','0','0','7012345678:AAFakeResellerTokenForFixturesOnly',0,'0','1',NULL,NULL,'0','0','0','0','[]',0,NULL,NULL,'home','0','0',NULL,NULL);
+INSERT INTO `user` VALUES ('1000000001',1,1,'shop_owner','0','none','none','0','home',NULL,'none',0,'Active',1,'0','0','f','0','0','none','100','1725000000','1','1','9a1b2c3d4e5f','0','0','0','0','0',NULL,0,'0','1',NULL,NULL,'0','0','0','0','[]',0,NULL,NULL,'home','0','0',NULL,NULL),('5012345671',1,1,'reza_mohammadi','0','none','none','0','home',NULL,'989121112233',85000,'Active',1,'0','0','f','1','0','none','100','1730000000','1','1','1f2e3d4c5b6a','0','0','0','0','0',NULL,0,'0','1',NULL,NULL,'0','0','0','0','[]',0,NULL,NULL,'home','0','0',NULL,NULL),('5012345672',1,1,'sara_agent','0','none','none','0','home',NULL,'+989351234567',420000,'Active',1,'0','0','n','0','0','none','100','1730100000','1','1','2a3b4c5d6e7f','0','0','0','0','0',NULL,0,'0','1',NULL,NULL,'0','0','0','0','[]',0,NULL,NULL,'home','0','0',NULL,NULL),('5012345673',1,1,'NOT_USERNAME','0','none','none','0','home',NULL,'confrim number by admin',-125000,'Active',1,'0','0','n2','0','0','none','100','1730200000','1','1','3b4c5d6e7f80','0','0','300000','0','0','0',0,'0','1',NULL,NULL,'0','0','0','0','[]',0,NULL,NULL,'home','0','0',NULL,NULL),('5012345674',1,1,'blocked_user','0','none','none','0','home','اسپم','none',0,'block',1,'0','0','f','0','0','none','100','1730300000','1','1','4c5d6e7f8091','0','0','0','0','0',NULL,0,'0','1',NULL,NULL,'0','0','0','0','[]',0,NULL,NULL,'home','0','0',NULL,NULL),('5012345675',0,1,'mina_ref','0','none','none','0','home',NULL,'none',12000,'Active',1,'0','0','f','0','5012345671','none','100','none','1','1','5d6e7f8091a2','15','0','0','0','0',NULL,0,'0','1',NULL,NULL,'0','0','0','0','[]',0,NULL,NULL,'home','0','0',NULL,NULL),('5012345676',1,1,'reseller_buyer','0','none','none','0','home',NULL,'none',0,'Active',1,'0','0','f','0','0','none','100','1730600000','1','1','6e7f8091a2b3','0','0','0','0','0','7012345678:AAFakeResellerTokenForFixturesOnly',0,'0','1',NULL,NULL,'0','0','0','0','[]',0,NULL,NULL,'home','0','0',NULL,NULL),('5012345677',1,1,'loyal_visitor','0','none','none','0','home',NULL,'none',45000,'Active',1,'0','0','f','0','0','none','100','1730700000','1','1','7f8091a2b3c4','0','0','0','0','0','7012345678:AAFakeResellerTokenForFixturesOnly',0,'0','1',NULL,NULL,'0','0','0','0','[]',0,NULL,NULL,'home','0','0',NULL,NULL);
 /*!40000 ALTER TABLE `user` ENABLE KEYS */;
+UNLOCK TABLES;
+
+--
+-- Table structure for table `user_card_block`
+--
+
+DROP TABLE IF EXISTS `user_card_block`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `user_card_block` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `user_id` bigint NOT NULL,
+  `card_id` int NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `unique_user_card` (`user_id`,`card_id`),
+  KEY `idx_ucb_user` (`user_id`),
+  KEY `idx_ucb_card` (`card_id`)
+) ENGINE=InnoDB AUTO_INCREMENT=4 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Dumping data for table `user_card_block`
+--
+
+LOCK TABLES `user_card_block` WRITE;
+/*!40000 ALTER TABLE `user_card_block` DISABLE KEYS */;
+INSERT INTO `user_card_block` VALUES (1,5012345674,1),(2,5012345674,2),(3,5012345675,2);
+/*!40000 ALTER TABLE `user_card_block` ENABLE KEYS */;
 UNLOCK TABLES;
 
 --

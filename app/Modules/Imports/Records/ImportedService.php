@@ -28,5 +28,14 @@ final class ImportedService
         public readonly bool $test = false,
         /** The other bot's reseller bot it was sold by (its name); null for the bot itself. */
         public readonly ?string $reseller = null,
+        /**
+         * The other bot believed its client gone from the panel, and may have been wrong: found there, it comes as any
+         * service does; not found, it is gone — counted, never a problem to look into.
+         */
+        public readonly bool $maybeGone = false,
+        /** The other bot reminded its customer of its end for the term it is in: no reminder of it again. */
+        public readonly bool $expiryReminded = false,
+        /** The other bot reminded its customer of its traffic running low for the term it is in: no reminder of it again. */
+        public readonly bool $trafficReminded = false,
     ) {}
 }

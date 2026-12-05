@@ -32,8 +32,8 @@ A new shop sells once it has a bot, a server, a plan and a way to pay. In order:
 4. **A way to pay** — the wallet is built in; for card-to-card payments add your card in «فروشگاه › روش‌های پرداخت»
    (confirmed by the bank's SMS with no receipt, if you wish, through ForApp or Rikhtam:
    [«تایید خودکار واریز»](Payment-Methods.md#confirmed-by-the-banks-sms)), and for payments confirmed without a receipt
-   an online gateway — CubePay, Zarinpal, AtlasPay, AbanGateway, Plisio, AqayePardakht, Variza, Bluepal, Rialit or
-   Rikhtam's crypto payments ([Payment methods](Payment-Methods.md)).
+   an online gateway — CubePay, Zarinpal, AtlasPay, AbanGateway, Plisio, AqayePardakht, Variza, Bluepal, Rialit,
+   Rikhtam's crypto payments or NOWPayments ([Payment methods](Payment-Methods.md)).
 5. **The bot's rules and words** — the support contact, required channels, top-ups, renewals, the prices of extra
    traffic and time, reminders and the removal of ended services in «تنظیمات ربات» ([Bot settings](Bot-Settings.md));
    the welcome, the texts and the menu in «ربات › متن‌های ربات» and «ربات › کیبوردها»
@@ -50,9 +50,11 @@ A new shop sells once it has a bot, a server, a plan and a way to pay. In order:
    [website](Website.md) of the shop's own.
 
 **Moving from another bot?** Add its panels as servers (step 2), then bring its customers, their wallets and services,
-its plans, codes, channels and cards over in «تنظیمات پنل › انتقال از ربات دیگر» — nothing changes on the panels, and
-customers are told nothing ([Importing from another bot](Importing.md)); for the import you keep, stop the other bot
-before taking its backup. Then check the plans and cards it brought, and go on from step 4.
+its plans, codes, channels and cards — and its payment methods, settings, guides and tickets — over in «تنظیمات پنل ›
+انتقال از ربات دیگر» — nothing changes on the panels, and customers are told nothing
+([Importing from another bot](Importing.md)); for the import you keep, stop the other bot before taking its backup.
+Then check the plans, cards and payment methods it brought, switch on what came off once you have looked, and go on
+from step 4.
 
 Try it as a customer before telling anyone: `/start` the bot, buy the cheapest plan with a card, send a receipt, and
 approve it in the panel.
@@ -107,6 +109,6 @@ live: there is no need to reload.
 | [Website](Website.md) | A shop's own website: its address, sign-ins, captcha, reviews, and the bot's admins working the shop from it |
 | [Mini app](Mini-App.md) | The shop inside Telegram: what customers do in it, switching it on, its look, the bot's buttons that open it |
 | [Panel settings](Panel-Settings.md) | The installation's own settings, the owner's login, the look, the backups ([Backups](Backups.md)), the task schedule, AmoBot's update |
-| [Importing from another bot](Importing.md) | Another bot's customers, wallets, services, plans, codes, channels and cards, brought into the main shop |
+| [Importing from another bot](Importing.md) | Another bot's customers, wallets, services, plans, codes, channels, cards, payment methods, settings, guides and tickets, brought into the main shop |
 
 The customer's side of every screen — what the bot shows and says — is the [Bot guide](Bot-Guide.md).

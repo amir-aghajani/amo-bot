@@ -74,7 +74,7 @@ final class DumpSource
         }
 
         $import->file_name = self::fileName((string) $file->getClientFilename());
-        $import->reading = ['kind' => $kind, 'entry' => $entry, 'offset' => 0, 'skip' => 0, 'size' => $kind === BackupFile::SQL ? (int) filesize($dump) : null];
+        $import->reading = ['kind' => $kind, 'entry' => $entry, 'offset' => 0, 'skip' => 0, 'size' => $kind === BackupFile::SQL ? (int) filesize($dump) : null] + RowWriter::begun();
         $import->save();
     }
 

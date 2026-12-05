@@ -8,12 +8,19 @@ use App\Core\Drivers\Descriptor;
 use App\Core\Forms\Form;
 use App\Modules\Imports\Contracts\Migrator;
 use App\Modules\Imports\Migrators\MirzaBot\Cell;
+use App\Modules\Imports\Migrators\MirzaBot\Config;
 use App\Modules\Imports\Migrators\MirzaBot\Line;
 use App\Modules\Imports\Migrators\MirzaBot\Notes;
+use App\Modules\Imports\Migrators\MirzaBot\Payments;
 use App\Modules\Imports\Migrators\MirzaBot\People;
+use App\Modules\Imports\Migrators\MirzaBot\ShopSettings;
+use App\Modules\Imports\Migrators\MirzaBot\Tickets;
+use App\Modules\Imports\Migrators\MirzaBot\Tutorials;
 use App\Modules\Imports\Records\ImportedDiscountCode;
 use App\Modules\Imports\Records\ImportedGiftCode;
 use App\Modules\Imports\Records\ImportedService;
+use App\Modules\Imports\Records\ImportedTest;
+use App\Modules\Imports\Records\ImportedTestUse;
 use App\Modules\Imports\Staging\Schema;
 use App\Modules\Imports\Staging\Staged;
 use App\Modules\Imports\Staging\Table;
@@ -52,8 +59,31 @@ final class FaoximaMigrator implements Migrator
     /** A test account whose time is up: Faoxima's test cron took its client off the panel (cronbot/configtest.php). */
     private const ENDED_TEST = 'disabled';
 
-    /** A card payment awaiting an admin's approval (`Payment_report.payment_Status`). */
-    private const AWAITING = ['waiting', 'pending'];
+    /**
+     * A service Faoxima marked gone from its panel when the panel said «User not found» (ServiceDetail.php L249, its
+     * optimizer's scan) — on a lookup that sends the client's name unencoded (Drivers/Marzban.php L250, PasarGuard.php
+     * L363), as MirzaBot's did when it set the same wrongly: looked for, and gone only when not there.
+     */
+    private const MAYBE_GONE = 'disabledn';
+
+    /** A stock config whose customer asked for their money back, the request still waiting (`invoice.Status`). */
+    private const REFUND_PENDING = 'nm_refund_pending';
+
+    /** A test Faoxima made that failed, its quota given back (`invoice.Status`), or one never paid. */
+    private const NO_TEST = ['unsuccessful', 'unpaid'];
+
+    /** A test's traffic as Faoxima keeps it (`invoice.Volume`, MB) in bytes. */
+    private const MEGABYTE = 1048576;
+
+    /**
+     * A payment of the customer's that has not reached their wallet yet (`Payment_report.payment_Status`, in lower case): a
+     * card receipt awaiting an admin, a crypto hash being checked, a receipt being applied or reconciled, or held for a
+     * person to review (Checkout.php L174's open payments; Recovery.php).
+     */
+    private const AWAITING = ['waiting', 'pending', 'awaitinghash', 'processing', 'reconciling', 'manual_review'];
+
+    /** A renewal paid for and queued, not applied yet (`queued_renewal.status`, ReservationStore::unresolvedStatuses()). */
+    private const QUEUED = ['pending', 'processing', 'retry', 'reconciling'];
 
     /** The product name Faoxima gives a free test account. */
     private const TEST = 'سرویس تست';
@@ -81,6 +111,7 @@ final class FaoximaMigrator implements Migrator
     private const PERSONAL = '%s مشتری تخفیف شخصی دارند؛ ربات قبلی کد تخفیف را از آن‌ها نمی‌پذیرفت، ولی اینجا کدهای تخفیف برایشان هم کار می‌کند.';
     private const PLANLESS = '%s سرویس به هیچ پلنی وصل نشد (محصولش در ربات قبلی تغییر نام داده یا حذف شده بود)؛ بدون پلن می‌آید و با تمدید، پلن می‌گیرد.';
     private const LIMITED_CARDS = '%s کارت در ربات قبلی فقط به مشتری‌های انتخاب‌شده نشان داده می‌شد؛ اینجا هر کارت روشن به همه نشان داده می‌شود، پس پیش از روشن کردنشان دقت کنید.';
+    private const QUEUED_RENEWALS = '%s تمدید رزروشده در ربات قبلی پولش پرداخت شده ولی هنوز روی سرویس اعمال نشده؛ رزروها منتقل نمی‌شوند: پیش از انتقال نهایی بگذارید آنجا اعمال شوند یا مبلغشان را به کیف پول مشتری برگردانید، و بعد پشتیبان تازه بگیرید.';
 
     public function key(): string
     {
@@ -92,13 +123,13 @@ final class FaoximaMigrator implements Migrator
         return new Descriptor(
             key: self::KEY,
             label: 'Faoxima',
-            description: 'ربات فروش VPN تلگرامی از نسل MirzaBot. مشتری‌ها با موجودی کیف پول و سطح نمایندگی، سرویس‌هایشان روی همان پنل‌ها، پلن‌ها با قیمت نمایندگی، کدهای تخفیف و هدیه، کانال‌های اجباری و کارت‌های بانکی منتقل می‌شوند.',
+            description: 'ربات فروش VPN تلگرامی از نسل MirzaBot. مشتری‌ها با موجودی کیف پول و سطح نمایندگی، سرویس‌هایشان روی همان پنل‌ها، پلن‌ها با قیمت نمایندگی، کدهای تخفیف و هدیه، کانال‌های اجباری، کارت‌ها و درگاه‌های پرداخت، تنظیمات، آموزش‌ها، تیکت‌ها و ایموجی‌های پرمیوم منتقل می‌شوند.',
             form: new Form(self::KEY, []),
             notes: [
                 'نسخه 1 به بعد Faoxima خوانده می‌شود؛ Faoxima نسخه‌اش را در دیتابیس نگه نمی‌دارد.',
                 'فایل پشتیبان همان backup.zip است که ربات قبلی هر چند ساعت به کانال گزارشش می‌فرستد؛ خروجی phpMyAdmin هم پذیرفته می‌شود.',
-                "سرویس‌های پنل‌های \u{2068}Marzban\u{2069}، \u{2068}PasarGuard\u{2069}، \u{2068}3X-UI\u{2069}، \u{2068}Rebecca\u{2069} و \u{2068}Remnawave\u{2069} منتقل می‌شوند؛ \u{2068}Guard\u{2069} و \u{2068}WGDashboard\u{2069} هنوز نه.",
-                'تاریخچه پرداخت‌ها و کیف پول، تیکت‌ها، ربات‌های نمایندگی و تنظیمات و متن‌های ربات منتقل نمی‌شوند.',
+                "سرویس‌های پنل‌های \u{2068}Marzban\u{2069}، \u{2068}PasarGuard\u{2069}، \u{2068}3X-UI\u{2069}، \u{2068}Rebecca\u{2069} و \u{2068}Remnawave\u{2069} منتقل می‌شوند؛ \u{2068}Guard\u{2069}، \u{2068}WGDashboard\u{2069} و \u{2068}JovadPanel\u{2069} هنوز نه.",
+                'آنچه پول جابه‌جا می‌کند یا دسترسی می‌دهد خاموش می‌آید؛ تاریخچه پرداخت‌ها و کیف پول، ربات‌های نمایندگی، متن‌های ربات و تنظیماتی که اینجا معادلی ندارند منتقل نمی‌شوند.',
             ],
             traits: [self::MARK => 'FX', self::VENDOR => 'https://github.com/Mmd-Amir/Faoxima'],
         );
@@ -111,28 +142,42 @@ final class FaoximaMigrator implements Migrator
     public function tables(): array
     {
         return [
-            'user' => new Table(['id', 'username', 'number', 'Balance', 'User_Status', 'agent', 'affiliates', 'register', 'pricediscount', 'bottype', 'maxbuyagent', 'expire'], secrets: ['bottype']),
-            'invoice' => new Table(['id_invoice', 'id_user', 'username', 'Service_location', 'name_product', 'price_product', 'Volume', 'Service_time', 'Status', 'note', 'bottype', 'source_panel_code'], secrets: ['bottype']),
+            'user' => new Table(['id', 'username', 'number', 'Balance', 'User_Status', 'agent', 'affiliates', 'register', 'pricediscount', 'bottype', 'maxbuyagent', 'expire', 'joinchannel', 'cardpayment', 'card_verify_bypass', 'limit_usertest', 'score'], secrets: ['bottype']),
+            'invoice' => new Table(['id_invoice', 'id_user', 'username', 'Service_location', 'time_sell', 'name_product', 'price_product', 'Volume', 'Service_time', 'Status', 'notifctions', 'note', 'bottype', 'source_panel_code'], secrets: ['bottype']),
             'marzban_panel' => new Table(
                 [
                     'name_panel', 'code_panel', 'type', 'status', 'url_panel', 'username_panel', 'password_panel', 'api_key', 'pasarguard_auth_mode', 'xui_api_token', 'xui_api_mode',
                     'remna_api_token', 'linksubx', 'version_panel', 'subvip', 'limit_panel', 'priceextravolume', 'priceextratime', 'pricecustomvolume', 'pricecustomtime',
+                    'agent', 'hide_user', 'fx_pricing_config', 'test_settings', 'shop_features', 'rebecca_service_id', 'TestAccount', 'val_usertest', 'time_usertest', 'on_hold_test', 'Methodextend',
+                    'MethodUsername', 'namecustom', 'customvolume', 'mainvolume', 'maxvolume', 'maintime', 'maxtime', 'status_extend', 'changeloc', 'priceChangeloc',
+                    'custom_duration_pricing', 'inboundid',
                 ],
-                secrets: ['password_panel', 'api_key', 'xui_api_token', 'remna_api_token'],
+                secrets: ['url_panel', 'password_panel', 'api_key', 'xui_api_token', 'remna_api_token', 'linksubx'],
             ),
-            'product' => new Table(['id', 'code_product', 'name_product', 'price_product', 'Volume_constraint', 'Service_time', 'Location', 'agent', 'category', 'note', 'ip_limit', 'position', 'hwid_limit', 'one_buy_status', 'data_limit_reset']),
+            'product' => new Table(['id', 'code_product', 'name_product', 'price_product', 'Volume_constraint', 'Service_time', 'Location', 'agent', 'category', 'note', 'ip_limit', 'position', 'hwid_limit', 'one_buy_status', 'data_limit_reset', 'hide_panel']),
+            'category' => new Table(['id', 'remark', 'position']),
             'admin' => new Table(['id_admin', 'rule']),
             'DiscountSell' => new Table(['id', 'codeDiscount', 'price', 'limitDiscount', 'usedDiscount', 'agent', 'usefirst', 'useuser', 'code_product', 'code_panel', 'time', 'type', 'section', 'value_type', 'target_user', 'status', 'targeting_mode', 'code_category']),
             'Discount' => new Table(['id', 'code', 'price', 'limituse', 'limitused', 'expire_at', 'status', 'target_user']),
             'channels' => new Table(['id', 'link', 'remark', 'linkjoin']),
-            'card_number' => new Table(['id', 'cardnumber', 'namecard']),
-            'card_whitelist' => new Table(['card_id']),
+            'card_number' => new Table(['id', 'cardnumber', 'namecard', 'is_active']),
+            'card_whitelist' => new Table(['card_id', 'user_id']),
+            'user_card_block' => new Table(['user_id', 'card_id']),
+            'test_account_usage' => new Table(['user_id', 'code_panel', 'used_count', 'quota_generation', 'created_at', 'updated_at']),
+            'test_account_user_override' => new Table(['user_id', 'remaining_limit', 'active']),
             'botsaz' => new Table(['id', 'id_user', 'username', 'bot_token'], secrets: ['bot_token']),
-            'Payment_report' => new Table(['id', 'payment_Status', 'bottype'], secrets: ['bottype']),
-            'support_message' => new Table(['id', 'Tracking']),
+            'Payment_report' => new Table(['id', 'id_user', 'payment_Status', 'bottype'], secrets: ['bottype']),
+            'support_message' => new Table(['id', 'Tracking', 'idsupport', 'iduser', 'name_departman', 'text', 'result', 'time', 'status']),
+            'departman' => new Table(['id', 'idsupport', 'name_departman']),
+            'help' => new Table(['id', 'name_os', 'Media_os', 'type_Media_os', 'category', 'Description_os', 'app_title', 'app_link']),
+            'premium_emojis' => new Table(['id', 'emoji', 'custom_emoji_id', 'label', 'updated_at']),
+            'affiliates' => new Table(['description', 'status_commission', 'Discount', 'price_Discount', 'porsant_one_buy', 'id_media', 'require_phone_verified', 'min_account_age_hours', 'daily_referral_cap', 'monthly_referral_cap']),
+            'queued_renewal' => new Table(['id', 'status', 'state']),
+            'cancel_service' => new Table(['id', 'id_user', 'username', 'description', 'status']),
             'wallet_ledger' => new Table(['id']),
             'service_other' => new Table(['id']),
             'Giftcodeconsumed' => new Table(['id']),
+            ...Config::tables(['webhook_secret_token']),
         ];
     }
 
@@ -173,8 +218,11 @@ final class FaoximaMigrator implements Migrator
         $gone = 0;
         $stranded = 0;
         $planless = 0;
-        foreach ($staged->rows('invoice') as $row) {
+        $refunds = 0;
+        $clients = null;
+        foreach ($staged->rows('invoice') as $seq => $row) {
             $standing = self::standing($row, $panels);
+            $refunds += self::status($row) === self::REFUND_PENDING ? 1 : 0;
             if ($standing === self::STOCK) {
                 $stock++;
             } elseif ($standing === self::GONE) {
@@ -185,6 +233,11 @@ final class FaoximaMigrator implements Migrator
                 $onPanels[$service->panelKey] = ($onPanels[$service->panelKey] ?? 0) + 1;
                 $stranded += $panels->hasConnector($service->panelKey) ? 0 : 1;
                 $planless += !$service->test && $service->planKey === null ? 1 : 0;
+            } elseif (self::status($row) === self::MAYBE_GONE && self::maybeGone($row, $seq, $panels, $clients ??= self::clients($staged, $panels))) {
+                // Looked for on its panel as the services stage yields it: counted with the panel's, so it is mapped.
+                $service = self::service($row, $catalog, $people, maybeGone: true);
+                $counts[$service->test ? 'tests' : 'services']++;
+                $onPanels[$service->panelKey] = ($onPanels[$service->panelKey] ?? 0) + 1;
             }
         }
         // The bot's own payments awaiting approval: a reseller bot's (`bottype`) credit the wallets in its files.
@@ -199,6 +252,18 @@ final class FaoximaMigrator implements Migrator
         $counts['gift_codes'] = iterator_count($this->giftCodes($staged));
         $counts['channels'] = iterator_count($this->channels($staged));
         $counts['cards'] = iterator_count($this->cards($staged));
+        $counts['test_usage'] = iterator_count($this->testUsage($staged));
+        $payments = Payments::faoxima($staged);
+        $counts = array_replace($counts, $payments->counts());
+        $shop = ShopSettings::of($staged, ShopSettings::FAOXIMA);
+        $counts['settings'] = $shop->count();
+        $counts['tutorials'] = iterator_count($this->tutorials($staged));
+        $counts['tickets'] = Tickets::count($staged, marked: true);
+        $counts['emojis'] = iterator_count($this->emojis($staged));
+        $queued = 0;
+        foreach ($staged->rows('queued_renewal') as $row) {
+            $queued += in_array(strtolower(trim((string) ($row['status'] ?? ''))), self::QUEUED, true) ? 1 : 0;
+        }
 
         $imported = $panels->imported($onPanels);
         // Only advanced agents buy on credit, down to `maxbuyagent` below zero; a limit is what does not come.
@@ -215,9 +280,20 @@ final class FaoximaMigrator implements Migrator
                 $catalog->seniorPrices ? Notes::SENIOR_PRICES : null,
                 $planless > 0 ? sprintf(self::PLANLESS, Persian::number($planless)) : null,
                 Notes::awaiting($awaiting),
+                Notes::refunds($staged, $refunds),
+                $queued > 0 ? sprintf(self::QUEUED_RENEWALS, Persian::number($queued)) : null,
+                $panels->dollarPrices(),
             ]),
-            ...Notes::panels($panels->linkedThroughBot(), $panels->oldThreeXui(), $imported),
+            ...$payments->warnings(),
+            ...Notes::panels($panels->linkedThroughBot(), $panels->oldThreeXui(), $imported, $panels->adminKeyInLinks()),
+            ...$panels->rebeccaServices($imported),
+            ...array_filter([$panels->unfitTests($imported)]),
+            ...$panels->hiding(),
             ...($limited > 0 ? [sprintf(self::LIMITED_CARDS, Persian::number($limited))] : []),
+            ...$shop->warnings(),
+            ...Tutorials::warnings($staged, $counts['tutorials']),
+            ...Tickets::warnings($staged, marked: true),
+            ...PremiumEmojis::warnings($staged, $counts['emojis']),
         ];
 
         return new Survey(
@@ -231,7 +307,7 @@ final class FaoximaMigrator implements Migrator
             admins: $census->admins,
             left: array_values(array_filter([
                 new LeftBehind('تاریخچه پرداخت‌ها', $staged->count('Payment_report')),
-                new LeftBehind('تیکت‌های پشتیبانی', Notes::threads($staged)),
+                new LeftBehind('فایل‌های آموزش‌ها (عکس، ویدیو و فایلی که فقط ربات قبلی می‌توانست بفرستد)', Tutorials::withFiles($staged)),
                 new LeftBehind('تاریخچه کیف پول', $staged->count('wallet_ledger')),
                 new LeftBehind('تاریخچه تمدیدها و خریدهای اضافه سرویس‌ها', $staged->count('service_other')),
                 new LeftBehind('ربات‌های نمایندگی', $staged->count('botsaz')),
@@ -239,12 +315,91 @@ final class FaoximaMigrator implements Migrator
                 new LeftBehind('کانفیگ‌های انبار و فروش دستی', $stock),
                 new LeftBehind('سرویس‌های پنل‌هایی که این فروشگاه کانکتورشان را ندارد', $stranded),
                 new LeftBehind('سرویس‌های پنل‌هایی که در ربات قبلی حذف شده بودند', $gone),
-                new LeftBehind('قیمت‌های حجم و زمان اضافه و سرویس دلخواه پنل‌ها', $panels->withExtraPrices()),
-                new LeftBehind('تنظیمات محصول‌ها (محدودیت دستگاه، خرید یک‌باره، ریست دوره‌ای حجم)', $catalog->withOptions),
+                new LeftBehind(Notes::EXTRAS_LEFT, $catalog->extrasLeft),
+                new LeftBehind('تنظیمات محصول‌ها (محدودیت دستگاهی که پنل‌هایش جدا داشتند یا اینجا فرستاده نمی‌شود، خرید یک‌باره، ریست دوره‌ای حجم)', $catalog->withOptions),
                 new LeftBehind('تاریخچه استفاده از کدهای تخفیف و هدیه (سقف استفاده هر مشتری از نو شمرده می‌شود)', $staged->count('Giftcodeconsumed')),
+                ...$payments->left(),
+                ...$shop->left(),
             ], static fn(LeftBehind $left): bool => $left->count > 0)),
             warnings: $warnings,
         );
+    }
+
+    /**
+     * Each customer who had spent tests of a quota Faoxima still held them to (TestAccountPolicy): of the shop's — its
+     * allowance (`limit_usertest_all`) less what they have left (`user.limit_usertest`), while a panel gives tests on the
+     * old terms that count against it — and of each panel's own (`test_account_usage`, Panels::testsCounted()), unless an
+     * admin gave them tests of their own still left (`test_account_user_override`), which Faoxima takes first — with their
+     * tests Faoxima still keeps the invoices of, the newest first.
+     */
+    public function testUsage(Staged $staged, int $after = 0): iterable
+    {
+        $panels = Panels::of($staged);
+        $allowance = $panels->testsOnShopQuota() ? Config::of($staged)->int(Config::SETTING, 'limit_usertest_all') : null;
+        $counted = [];
+        foreach ($staged->rows('test_account_usage') as $row) {
+            $key = trim((string) ($row['user_id'] ?? ''));
+            $counted[$key] = ($counted[$key] ?? 0) + $panels->testsCounted((string) Cell::text($row['code_panel'] ?? null), $row['quota_generation'] ?? null, $row['used_count'] ?? null);
+        }
+        foreach ($staged->rows('test_account_user_override') as $row) {
+            if (Cell::whole($row['active'] ?? null) === 1 && Cell::whole($row['remaining_limit'] ?? null) > 0) {
+                unset($counted[trim((string) ($row['user_id'] ?? ''))]);
+            }
+        }
+        $people = People::of($staged);
+        $tests = null;
+        foreach ($staged->rows('user', $after) as $seq => $row) {
+            $key = trim((string) ($row['id'] ?? ''));
+            $left = Cell::number($row['limit_usertest'] ?? null);
+            // Never more than the allowance: an admin takes tests past it, their count going below zero.
+            $used = ($allowance !== null && $left !== null ? max(0, min($allowance, $allowance - (int) $left)) : 0) + ($counted[$key] ?? 0);
+            if ($key !== '' && $used > 0) {
+                $tests ??= self::testsTaken($staged, $panels);
+                yield $seq => new ImportedTestUse($key, $key, $used, array_slice($tests[$key] ?? [], 0, $used), $people->customer($row)->reseller);
+            }
+        }
+    }
+
+    /** The gateways Faoxima kept on with their keys, and its card-to-card settings (Payments). */
+    public function paymentMethods(Staged $staged, int $after = 0): iterable
+    {
+        return Payments::faoxima($staged)->methods($after);
+    }
+
+    /** Who Faoxima kept from its cards, or alone showed them (Payments). */
+    public function methodRules(Staged $staged, int $after = 0): iterable
+    {
+        return Payments::faoxima($staged)->rules($after);
+    }
+
+    /** Its gateways' cashback, and its agents' on renewals (Payments). */
+    public function cashbackRules(Staged $staged, int $after = 0): iterable
+    {
+        return Payments::faoxima($staged)->cashback($after);
+    }
+
+    /** Its shop-wide settings the shop has a home for (ShopSettings), a group at a time. */
+    public function settings(Staged $staged, int $after = 0): iterable
+    {
+        return ShopSettings::settings($staged, $after, ShopSettings::FAOXIMA);
+    }
+
+    /** Its guides (`help`) with their install links, without their files (Tutorials). */
+    public function tutorials(Staged $staged, int $after = 0): iterable
+    {
+        return Tutorials::tutorials($staged, $after, apps: false);
+    }
+
+    /** Its support conversations, one a customer's tracking code, its own marks read (Tickets). */
+    public function tickets(Staged $staged, int $after = 0): iterable
+    {
+        return Tickets::tickets($staged, $after, marked: true);
+    }
+
+    /** Its premium emoji map (PremiumEmojis). */
+    public function emojis(Staged $staged, int $after = 0): iterable
+    {
+        return PremiumEmojis::emojis($staged, $after);
     }
 
     public function customers(Staged $staged, int $after = 0): iterable
@@ -258,15 +413,22 @@ final class FaoximaMigrator implements Migrator
         return Catalog::of($staged, Panels::of($staged))->plans($after);
     }
 
-    /** Live services whose clients are on a panel — a config from stock or sold by hand is none. */
+    /**
+     * Live services whose clients are on a panel — a config from stock or sold by hand is none —, and those Faoxima believed
+     * gone from it (MAYBE_GONE), looked for there unless a live one has their client's name — of several of one name, the
+     * newest.
+     */
     public function services(Staged $staged, int $after = 0): iterable
     {
         $panels = Panels::of($staged);
         $catalog = Catalog::of($staged, $panels);
         $people = People::of($staged);
+        $clients = null;
         foreach ($staged->rows('invoice', $after) as $seq => $row) {
             if (self::standing($row, $panels) === self::ON_PANEL) {
                 yield $seq => self::service($row, $catalog, $people);
+            } elseif (self::status($row) === self::MAYBE_GONE && self::maybeGone($row, $seq, $panels, $clients ??= self::clients($staged, $panels))) {
+                yield $seq => self::service($row, $catalog, $people, maybeGone: true);
             }
         }
     }
@@ -357,15 +519,16 @@ final class FaoximaMigrator implements Migrator
     /**
      * A live service on a panel (standing() ON_PANEL): its client's name there is the invoice's `username` (3x-ui's
      * client email), its plan the one it was sold under (Sold::planOf()) — none for a test —, its label the customer's own
-     * note.
+     * note, the reminders Faoxima sent for its term (Line::reminded()).
      *
      * @param array<string, ?string> $row
      */
-    private static function service(array $row, Catalog $catalog, People $people): ImportedService
+    private static function service(array $row, Catalog $catalog, People $people, bool $maybeGone = false): ImportedService
     {
         $product = Cell::text($row['name_product'] ?? null);
         $test = $product === self::TEST;
         $panel = (string) Cell::text($row['Service_location'] ?? null);
+        $reminded = Line::reminded($row['notifctions'] ?? null);
 
         return new ImportedService(
             key: trim((string) ($row['id_invoice'] ?? '')),
@@ -376,12 +539,100 @@ final class FaoximaMigrator implements Migrator
             label: Cell::text($row['note'] ?? null),
             test: $test,
             reseller: $people->reseller($row['bottype'] ?? null),
+            maybeGone: $maybeGone,
+            expiryReminded: $reminded['time'],
+            trafficReminded: $reminded['volume'],
         );
     }
 
     /**
-     * A purchase code. Faoxima scopes it by product and panel (targeting `none`), by panels, or by categories (the
-     * plans in them); what this shop's codes cannot say comes in its note, the code switched off when it would reach
+     * Whether an invoice (row `$seq`) is a service Faoxima believed gone from its panel (MAYBE_GONE) — no stock config —
+     * on a panel it has, whose client's name no live service there carries, and the newest of those of that name there
+     * (`$clients`, clients()): the client of that name on the panel now is the last one Faoxima made.
+     *
+     * @param array<string, ?string> $row
+     * @param array{live: array<string, true>, newest: array<string, array{int, int}>} $clients
+     */
+    private static function maybeGone(array $row, int $seq, Panels $panels, array $clients): bool
+    {
+        $panel = Cell::text($row['Service_location'] ?? null);
+        $name = Cell::text($row['username'] ?? null);
+        $client = "{$panel}\0{$name}";
+
+        return self::status($row) === self::MAYBE_GONE && $name !== null && Cell::text($row['source_panel_code'] ?? null) === null
+            && $panels->isPanel($panel) && !isset($clients['live'][$client]) && ($clients['newest'][$client][1] ?? null) === $seq;
+    }
+
+    /**
+     * The clients of the live services on a panel, each as its panel and name (`live`), and of the invoices Faoxima
+     * believed gone (MAYBE_GONE; a stock config none) the newest of each client — by `time_sell`, then the order they
+     * were kept in — as its moment and row (`newest`).
+     *
+     * @return array{live: array<string, true>, newest: array<string, array{int, int}>}
+     */
+    private static function clients(Staged $staged, Panels $panels): array
+    {
+        $live = [];
+        $newest = [];
+        foreach ($staged->rows('invoice') as $seq => $row) {
+            $client = Cell::text($row['Service_location'] ?? null) . "\0" . Cell::text($row['username'] ?? null);
+            if (self::standing($row, $panels) === self::ON_PANEL) {
+                $live[$client] = true;
+            } elseif (self::status($row) === self::MAYBE_GONE && Cell::text($row['source_panel_code'] ?? null) === null) {
+                $newest[$client] = max($newest[$client] ?? [PHP_INT_MIN, PHP_INT_MIN], [Cell::moment($row['time_sell'] ?? null)?->getTimestamp() ?? 0, $seq]);
+            }
+        }
+
+        return ['live' => $live, 'newest' => $newest];
+    }
+
+    /**
+     * An invoice's state (`Status`), in lower case.
+     *
+     * @param array<string, ?string> $row
+     */
+    private static function status(array $row): string
+    {
+        return strtolower(trim((string) ($row['Status'] ?? '')));
+    }
+
+    /**
+     * The free tests Faoxima made of each customer, by their key, the newest first — one still live before any ended, then
+     * by `time_sell`, else the order they were kept in —: each on its panel with the terms it got there (`Volume` MB,
+     * `Service_time` hours) and, while it lives, its service — not one whose making failed, its quota given back.
+     *
+     * @return array<string, list<ImportedTest>>
+     */
+    private static function testsTaken(Staged $staged, Panels $panels): array
+    {
+        $taken = [];
+        foreach ($staged->rows('invoice') as $seq => $row) {
+            $key = trim((string) ($row['id_user'] ?? ''));
+            if ($key === '' || Cell::text($row['name_product'] ?? null) !== self::TEST || in_array(strtolower(trim((string) ($row['Status'] ?? ''))), self::NO_TEST, true)) {
+                continue;
+            }
+            $panel = Cell::text($row['Service_location'] ?? null);
+            $taken[$key][] = [self::standing($row, $panels) === self::ON_PANEL, Cell::moment($row['time_sell'] ?? null)?->getTimestamp() ?? 0, $seq, new ImportedTest(
+                takenAt: Cell::moment($row['time_sell'] ?? null),
+                panelKey: $panels->isPanel($panel) ? $panel : null,
+                serviceKey: trim((string) ($row['id_invoice'] ?? '')),
+                trafficBytes: max(0, Cell::whole($row['Volume'] ?? null)) * self::MEGABYTE,
+                durationHours: max(0, Cell::whole($row['Service_time'] ?? null)),
+                onHold: $panels->testsOnHold((string) $panel),
+            )];
+        }
+
+        return array_map(static function (array $tests): array {
+            usort($tests, static fn(array $a, array $b): int => [$b[0], $b[1], $b[2]] <=> [$a[0], $a[1], $a[2]]);
+
+            return array_column($tests, 3);
+        }, $taken);
+    }
+
+    /**
+     * A purchase code. Faoxima scopes it by product and panel (targeting `none`), by panels, or by categories (those
+     * categories, and the plans listed under them beside the first they are filed under here); what this shop's codes
+     * cannot say comes in its note, the code switched off when it would reach
      * more customers here than there (one for some audiences — customers alone, agents alone —, or for one customer).
      *
      * @param array<string, ?string> $row
@@ -419,10 +670,10 @@ final class FaoximaMigrator implements Migrator
             'free' => 'free',
             default => 'percent',
         };
-        [$planKeys, $panelKeys] = match (strtolower(trim((string) ($row['targeting_mode'] ?? '')))) {
-            'panel' => [null, self::panelsOf($row['code_panel'] ?? null, $panels)],
-            'category' => [self::categoryPlans($row['code_category'] ?? null, $catalog), null],
-            default => [self::productPlans($row['code_product'] ?? null, $catalog), self::panelsOf($row['code_panel'] ?? null, $panels)],
+        [$planKeys, $panelKeys, $categoryKeys] = match (strtolower(trim((string) ($row['targeting_mode'] ?? '')))) {
+            'panel' => [null, self::panelsOf($row['code_panel'] ?? null, $panels), null],
+            'category' => self::categoryScope($row['code_category'] ?? null, $catalog),
+            default => [self::productPlans($row['code_product'] ?? null, $catalog), self::panelsOf($row['code_panel'] ?? null, $panels), null],
         };
         $uses = Cell::whole($row['limitDiscount'] ?? null);
         $perUser = Cell::whole($row['useuser'] ?? null);
@@ -441,6 +692,7 @@ final class FaoximaMigrator implements Migrator
             panelKeys: $panelKeys,
             enabled: $enabled,
             note: $notes === [] ? null : implode(' ', $notes),
+            categoryKeys: $categoryKeys,
         );
     }
 
@@ -461,15 +713,21 @@ final class FaoximaMigrator implements Migrator
     }
 
     /**
-     * The plans in the categories a discount code names (`code_category`, or «all»); null for every one.
+     * What a code of categories holds for (`code_category`: their names, or «all» — DiscountRules::targetingClause()): the
+     * plans listed under them beside their first category, on every panel, and the categories, as the plans file under
+     * them; nulls for every plan.
      *
-     * @return list<string>|null
+     * @return array{list<string>|null, null, list<string>|null} Its plans, panels and categories
      */
-    private static function categoryPlans(?string $value, Catalog $catalog): ?array
+    private static function categoryScope(?string $value, Catalog $catalog): array
     {
-        $categories = Cell::list($value);
+        $named = Cell::list($value);
+        if ($named === [] || in_array('all', array_map(strtolower(...), $named), true)) {
+            return [null, null, null];
+        }
+        $categories = $catalog->categoriesNamed($named);
 
-        return $categories === [] || in_array('all', $categories, true) ? null : $catalog->plansIn($categories);
+        return [$catalog->alsoIn($categories), null, $categories];
     }
 
     /**

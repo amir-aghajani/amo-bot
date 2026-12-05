@@ -378,14 +378,15 @@ was pressed; and after the gateway's key was changed at Rikhtam, the new one was
 
 ## Every online gateway
 
-The online gateways are CubePay, Zarinpal, AtlasPay, AbanGateway, Plisio, AqayePardakht, Variza, Bluepal, Rialit and
-Rikhtam's crypto payments — each below. The customer pays on the gateway's page (or to the card it gives to show), the
+The online gateways are CubePay, Zarinpal, AtlasPay, AbanGateway, Plisio, AqayePardakht, Variza, Bluepal, Rialit,
+Rikhtam's crypto payments and NOWPayments — each below. The customer pays on the gateway's page (or to the card it gives to show), the
 gateway confirms it, and the order is delivered with no receipt and nobody to approve it. What follows holds for each of
 them.
 
 **Its notes.** The method's form lists the gateway's notes under its fields — when you add the method and when you edit
 it: what the gateway needs of the shop (an address on `https://`, a domain registered with it), how long its page takes
-money, its least and most amount, and, for Variza and Rialit, the webhook address to give it.
+money, its least and most amount, and, for Variza and Rialit, the webhook address to give it (NOWPayments' address, which
+the shop gives it with each invoice, too).
 
 **Its secret** — the token, code or key — is kept encrypted and never shown again: a blank field keeps it, a new one
 replaces it, and it is never cleared. One that can no longer be read (the shop's `APP_KEY` changed) reads as none:
@@ -407,7 +408,9 @@ opens; otherwise a new payment opens a new page.
 never takes the call as proof: it asks the gateway itself, then delivers the order and tells the customer — once,
 however many times it is told. Calls about one payment make it ask six times a minute at most; a call past that is
 answered with what the shop already knows. Rialit's webhook, which nothing signs, and Rikhtam's word that a crypto
-invoice was paid are such calls too: each only names a payment for the shop to ask about. The shop also asks:
+invoice was paid are such calls too: each only names a payment for the shop to ask about. NOWPayments' notice is believed
+only signed with your IPN secret, and only that far: it names which of NOWPayments' payments the shop asks about
+([below](#nowpayments)). The shop also asks:
 
 - when the customer taps «🔄 بررسی پرداخت» (a website can ask too);
 - when support presses «استعلام از درگاه» on the payments screen;
@@ -434,7 +437,8 @@ follows the setting alone.
 
 **Money in, not settled yet.** A gateway may say money came in on a payment it has not settled yet: AtlasPay with a
 receipt in review, or an underpayment whose rest the customer said they would pay; AbanGateway with an invoice split
-into parts and paid in part; Plisio with a coin seen on its chain and awaiting its confirmations. The shop does not give
+into parts and paid in part; Plisio with a coin seen on its chain and awaiting its confirmations; NOWPayments with a coin
+being confirmed, or on its way to you. The shop does not give
 up on such a payment: it asks every quarter of an hour until 48 hours after its page closed (by default), and settles it
 as soon as the gateway does. Meanwhile its order never expires — not by a discount code's hold nor by the unpaid limit
 —, so a payment settled late delivers it. Still unsettled then, the payment is [held for you](#a-payment-held-for-you).
@@ -453,7 +457,7 @@ checkout. The customer reads «درگاه پرداخت الان در دسترس 
 log says what the gateway said. A gateway that cannot be asked about a payment changes nothing: the customer is told to
 try again a little later («الان نمی‌شود از درگاه پرسید؛ …»), and the scheduler asks again.
 
-**The page a customer comes back to.** Zarinpal, AbanGateway, Plisio, AqayePardakht, Variza and Bluepal — and
+**The page a customer comes back to.** Zarinpal, AbanGateway, Plisio, AqayePardakht, Variza, Bluepal and NOWPayments — and
 Rikhtam's crypto payments, on a shop whose address begins with `https://` — send the customer's browser back to the
 shop's address, by a link or by a form their page posts (Rialit sends no one back: the customer returns to the bot or
 the website themselves). That visit, too, only makes the shop ask the gateway (or, for Variza, read what its webhook said). The browser is shown a small page of
@@ -996,6 +1000,86 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
 - A wrong key, a Rikhtam account or gateway disabled there, its fees unpaid, an order Rikhtam says was paid already, or
   a coin it would not take refuses the checkout; the log says what Rikhtam said and what it means.
 
+## NOWPayments
+
+«افزودن روش پرداخت» › «NOWPayments»: an [online gateway](#every-online-gateway) of crypto payments. The customer picks
+a coin on NOWPayments' page — Tether, TRON, Bitcoin and the others you switch on at NOWPayments —, or pays in the one
+coin you set, and sends it; once NOWPayments confirms it on its chain, the order is delivered with no receipt and
+nobody to approve it. The coins go where you set them to go at NOWPayments.
+
+Setting it up:
+
+1. Open an account at nowpayments.io, set up where your coins go, and switch on the coins you take.
+2. In its dashboard, Settings › Payments: make an API key, and make the IPN secret — the dashboard shows it whole only
+   when it is made, so copy it then.
+3. Here: «افزودن روش پرداخت» › «NOWPayments», a label, the API key, the IPN secret, the dollar's rate and, if you wish,
+   one coin.
+
+The shop's address («آدرس سایت», `APP_URL`, [Panel settings](Panel-Settings.md#the-app)) must start with `https://`:
+NOWPayments tells the shop of each payment by a notice (IPN) it signs with your IPN secret, sent to
+`https://<the shop's address>/payments/webhooks/nowpayments`. The shop gives NOWPayments that address with each invoice,
+so there is nothing to paste; the method's form shows it in its notes. If a firewall or Cloudflare stands in front of
+the site, let NOWPayments' requests to that address through.
+
+| Field | What it is |
+|---|---|
+| «نام روش» | What the checkout's button says |
+| «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)); each coin has a least NOWPayments takes — set a least amount, so no customer is refused on its page |
+| «کلید API» | Your API key from NOWPayments' dashboard, Settings › Payments |
+| «کلید IPN (IPN secret)» | The secret NOWPayments signs each notice with, from Settings › Payments › Instant payment notifications: the shop believes only a notice signed with it |
+| «نرخ هر دلار (تومان)» | How many Toman a US dollar is: each order is asked of NOWPayments in dollars at this rate, a cent rounded up (a 123,456-Toman order at 100,000 is $1.24), and NOWPayments turns the dollars into the coin the customer picks. Keep it up with the market; the list shows it («هر دلار ۱۰۰٬۰۰۰ تومان») |
+| «رمزارز» | Optional: one coin, by NOWPayments' ticker (`usdttrc20` for Tether on TRON, `btc`…, any case), the only one its page asks for; blank for the customer to pick among the coins switched on at NOWPayments. The list shows it |
+| «فعال» | Whether the checkout offers it |
+
+How a payment goes ([every online gateway](#every-online-gateway) has the rest):
+
+- «💳 پرداخت» opens NOWPayments' invoice page, which the shop keeps for 60 minutes (NOWPayments gives an invoice no end
+  of its own). The customer picks a coin, sees its amount and address, and sends it; the bot and the website show the
+  order's price in Toman, the coin's amount is on NOWPayments' page. Their browser comes back to the shop afterwards
+  ([above](#every-online-gateway)).
+- The API key can ask NOWPayments about a payment only by the id NOWPayments gives it once the customer picks a coin,
+  and that id reaches the shop only in NOWPayments' notice. The shop believes a notice only when it is signed with the
+  IPN secret of one of its NOWPayments methods, keeps the payment's id it names, and then asks NOWPayments itself about
+  that payment — never taking the notice's word for what happened. A notice no method signs is refused and changes
+  nothing, the log saying so: an IPN secret mistyped here shows up there. One the shop could not keep just then (other
+  notices of the same payment arriving at the same moment, each time it tried, or one about a payment already paid
+  that NOWPayments could not be asked about) is answered with an error (503), the log saying so too, for NOWPayments to
+  send it again: its documentation says it sends a notice again after an error, as many times as its dashboard's
+  Settings › Payments › Instant payment notifications says («Number of recurrent notifications») — keep that above
+  zero.
+- Until a notice comes there is nothing to ask about: «🔄 بررسی پرداخت», the customer's return and the scheduler wait
+  while the page is open, and the payment closes after. A notice that comes later still settles it (or, its order
+  closed by then, credits the customer's wallet).
+- Once a notice named it, the shop asks about the payment as about any gateway's: a coin seen on its chain, being
+  confirmed or on its way to you is [money in, not settled yet](#every-online-gateway); finished — the coin's amount in
+  full — is paid, once, however many notices come, and the order is credited at its own price. The payment then shows
+  NOWPayments' id of that payment.
+- Each payment a notice named is asked about by itself: one NOWPayments cannot answer about just then (out of reach, or
+  no longer known under the key) keeps none of the others from counting — the one paid still pays the order —, and is
+  asked about again. Still unanswered when the shop would close the payment (two hours after its page closed, by
+  default: [every online gateway](#every-online-gateway)), it stays open and is asked about again at each late check —
+  a moment's outage holds nothing —; still unanswered at «مهلت پول تسویه‌نشده» (48 hours after its page closed, by
+  default), it is [held for you](#a-payment-held-for-you), never closed as if nothing came.
+- A customer who goes back and picks another coin makes NOWPayments open another payment of the same invoice: its
+  notice names it too, and the one paid pays the order.
+- Paid short (NOWPayments' «partially paid»), marked finished though less of the coin came (or none at all), a deposit
+  sent again to the same address or in the wrong coin or network — as NOWPayments' answer or any of its notices marks
+  it, once it is more than waiting or being confirmed; NOWPayments itself advises never to deliver one by itself —, a payment that failed or expired with money on it, one
+  in a state NOWPayments has that the shop does not know with money on it, and an answer naming another invoice, order,
+  currency or fewer dollars are [held for you](#a-payment-held-for-you). Money on it is any amount paid but nothing — an
+  amount the shop cannot read included. So is an invoice whose notices name more than ten of NOWPayments' payments: the
+  one past them may be the one paid (a hold the customer is not told of: no money may have come at all). One that failed or expired with nothing on it, or was refunded, waits while the
+  page is open — the customer may pick another coin — and closes after; a state the shop does not know with nothing on
+  it is asked about again.
+- Money NOWPayments has on the invoice besides what paid the order — another of its payments paid in full too, paid
+  short or with money in when the order was settled, or one paid or held after it (its notice still finds the payment) —
+  is never settled by the shop nor held: the report group's «خطاها» says so, and the log, for you to check at
+  NOWPayments and give the customer what is theirs by hand (the wallet, or a manual order); the customer is told nothing.
+  Money still being confirmed on one after is only said in the log: its last word (paid, held) is told when it comes.
+- NOWPayments' fee comes out of what reaches you.
+- A key NOWPayments does not take, a sum below a coin's least, a coin it does not know, a method saved without a rate
+  or IPN secret, or a shop not on `https://` refuses the checkout, the log saying what NOWPayments said.
+
 ## The list
 
 - **▲▼** — the order of the checkout's buttons.
@@ -1048,6 +1132,6 @@ different amount, and its receipt is told apart at a glance.
 - **A daily cap is a guard, not a bank's limit**: it counts what the shop asked for on the card today — by the day each
   payment was made, so one made before midnight and paid after it counts for the day before —, not what the bank
   received.
-- **CubePay, Zarinpal, AtlasPay, AbanGateway, Plisio, AqayePardakht, Variza, Bluepal, Rialit and Rikhtam's crypto
-  payments are the online gateways so far** ([Roadmap](Roadmap.md)); another way to pay is a driver
+- **CubePay, Zarinpal, AtlasPay, AbanGateway, Plisio, AqayePardakht, Variza, Bluepal, Rialit, Rikhtam's crypto
+  payments and NOWPayments are the online gateways so far** ([Roadmap](Roadmap.md)); another way to pay is a driver
   ([Drivers](Drivers.md#a-payment-gateway)).

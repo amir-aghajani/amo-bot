@@ -115,7 +115,8 @@ final class OnlinePaymentsTask implements Task
     /**
      * Asks about one payment. One still unpaid long after its page closed is closed, whatever the gateway says — unless
      * its gateway holds money on it unsettled: that one is held for support once the shop's review hours have passed
-     * (ScheduleSettings::reviewHours(), «زمان‌بندی کارها»). Its page's end is read after the ask: a gateway may have moved
+     * (ScheduleSettings::reviewHours(), «زمان‌بندی کارها») — as is one with things its gateway's webhooks named on it the
+     * gateway cannot say what came of (OnlinePayments::close()). Its page's end is read after the ask: a gateway may have moved
      * it later (Rikhtam's coin picked late, Drivers\Rikhtam\RikhtamGateway).
      */
     private function ask(Payment $payment): void
@@ -142,7 +143,7 @@ final class OnlinePaymentsTask implements Task
             return;
         }
         if ($payment->status === PaymentStatus::Pending) {
-            $this->payments->close($payment);
+            $this->payments->close($payment, $this->schedule->reviewHours());
         }
     }
 }

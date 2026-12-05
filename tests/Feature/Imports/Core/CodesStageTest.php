@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Imports\Core;
 
+use App\Modules\Catalog\Models\Plan;
+use App\Modules\Catalog\Models\PlanCategory;
 use App\Modules\Discounts\Enums\DiscountType;
 use App\Modules\Discounts\Models\DiscountCode;
 use App\Modules\Imports\Choices;
@@ -19,8 +21,8 @@ use Illuminate\Support\Carbon;
 use Tests\Fakes\FakeMigrator;
 
 /**
- * The codes' stages: a discount code made through the codes' form with the uses it has left, the plans and servers it was
- * for — switched off when all of them stayed behind —, and what does not come (used up, ended, taken); a gift code with
+ * The codes' stages: a discount code made through the codes' form with the uses it has left, the plans, categories and
+ * servers it was for — not made while all of them stayed behind —, and what does not come (used up, ended, taken); a gift code with
  * one redemption left made one of the shop's wallet codes, and what does not (used up, past, off, more than one use left,
  * a shape or amount the shop's codes cannot be, taken).
  */
@@ -51,23 +53,52 @@ final class CodesStageTest extends ImportTestCase
         self::assertSame(['created' => 1, 'linked' => 0, 'skipped' => 0], self::counts($import)['discount_codes']);
     }
 
-    public function testADiscountCodeWhoseScopeStayedBehindComesSwitchedOff(): void
+    public function testADiscountCodeWhoseScopeStayedBehindIsNotMadeUntilItComes(): void
     {
         $this->migrator->panels = [self::fakePanelOf('p-de')];
         $this->migrator->discountCodes = [
             new ImportedDiscountCode('d1', 'PANEL', 'fixed', '15000', panelKeys: ['p-de']),
             new ImportedDiscountCode('d2', 'PLANS', 'percent', '10', planKeys: ['nothing']),
             new ImportedDiscountCode('d3', 'TOPUP', 'percent', '10', orderTypes: [OrderType::WalletTopUp]),
+            new ImportedDiscountCode('d4', 'SHELF', 'percent', '10', planKeys: [], categoryKeys: ['nothing']),
         ];
 
         $import = $this->importAll();
 
-        foreach (DiscountCode::query()->orderBy('id')->get() as $code) {
-            self::assertFalse($code->enabled, "{$code->code} never holds for everything instead");
-            self::assertSame([null, null, null], [$code->plan_ids, $code->server_ids, $code->order_types]);
-        }
-        self::assertSame(['scope_lost', 'scope_lost', 'scope_lost'], array_column(self::problemRows($import), 'reason'));
-        self::assertSame('15000.00', DiscountCode::query()->where('code', 'PANEL')->value('value'));
+        self::assertSame(0, DiscountCode::query()->count(), 'the codes\' form cannot hold «none»: made, any of them would hold for the whole shop once switched on');
+        self::assertSame([['d1', 'scope_lost', 'PANEL'], ['d2', 'scope_lost', 'PLANS'], ['d3', 'scope_lost', 'TOPUP'], ['d4', 'scope_lost', 'SHELF']], array_map(static fn(array $row): array => [$row['key'], $row['reason'], trim((string) $row['detail'], "\u{2068}\u{2069}")], self::problemRows($import)));
+        self::assertSame(['created' => 0, 'linked' => 0, 'skipped' => 4], self::counts($import)['discount_codes']);
+
+        // What it was for comes with a later import: so does the code, never linked before.
+        $this->fakePanel();
+        $de = $this->fakeServer('آلمان');
+        $again = $this->importAll(['panels' => ['p-de' => ['action' => Choices::SERVER, 'server_id' => $de->id]]]);
+        self::assertSame([[$de->id], null, true], [DiscountCode::query()->where('code', 'PANEL')->value('server_ids'), DiscountCode::query()->where('code', 'PANEL')->value('plan_ids'), DiscountCode::query()->where('code', 'PANEL')->value('enabled')]);
+        self::assertSame(['created' => 1, 'linked' => 0, 'skipped' => 3], self::counts($again)['discount_codes']);
+    }
+
+    public function testACodeOfCategoriesHoldsForTheCategoriesItsPlansFileUnder(): void
+    {
+        $this->migrator->plans = [
+            new ImportedPlan('pl', 'یک‌ماهه', 'ماهانه', '100000', null, '30', 30),
+            new ImportedPlan('p2', 'دوماهه', 'دوماهه', '180000', null, '60', 60),
+        ];
+        $this->migrator->discountCodes = [
+            new ImportedDiscountCode('d1', 'MONTHLY', 'percent', '10', planKeys: ['p2'], categoryKeys: ['ماهانه']),
+            new ImportedDiscountCode('d2', 'GONE', 'percent', '10', planKeys: [], categoryKeys: ['ماهانه', 'رفته']),
+        ];
+
+        $this->importAll();
+
+        $monthly = DiscountCode::query()->where('code', 'MONTHLY')->sole();
+        $categories = PlanCategory::query()->pluck('id', 'name')->all();
+        self::assertSame([[$categories['ماهانه']], 1], [$monthly->category_ids, count((array) $monthly->plan_ids)], 'its category, and a plan filed under another that it was listed under too');
+        self::assertSame([[$categories['ماهانه']], null], [DiscountCode::query()->where('code', 'GONE')->value('category_ids'), DiscountCode::query()->where('code', 'GONE')->value('plan_ids')], 'the categories that came');
+
+        // As a customer's order meets it: its categories' plans, never another's.
+        $gone = DiscountCode::query()->where('code', 'GONE')->sole();
+        $takes = Plan::query()->get()->mapWithKeys(static fn(Plan $plan): array => [$plan->name => $gone->takesPlan($plan->id, $plan->category_id)])->all();
+        self::assertSame(['یک‌ماهه' => true, 'دوماهه' => false], $takes, 'a code of categories alone holds for nothing else');
     }
 
     public function testDiscountCodesUsedUpEndedOrTakenStayBehind(): void

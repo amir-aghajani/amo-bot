@@ -27,10 +27,18 @@ const STAGE_LABELS: Record<ImportStage, string> = {
   referrals: 'معرفی‌ها',
   plans: 'پلن‌ها',
   services: 'سرویس‌ها',
+  test_usage: 'تست‌های گرفته‌شده',
   discount_codes: 'کدهای تخفیف',
   gift_codes: 'کدهای هدیه',
   channels: 'کانال‌های اجباری',
   cards: 'کارت‌های بانکی',
+  payment_methods: 'روش‌های پرداخت',
+  method_rules: 'دسترسی به روش‌های پرداخت',
+  cashback: 'کش‌بک',
+  settings: 'تنظیمات ربات',
+  tutorials: 'آموزش‌ها',
+  tickets: 'تیکت‌ها',
+  emojis: 'ایموجی‌های پرمیوم',
 }
 
 export const STAGES = Object.entries(STAGE_LABELS).map(([stage, label]) => ({ stage, label }))
@@ -48,6 +56,14 @@ export const COUNT_KINDS: { kind: string; label: string }[] = [
   { kind: 'gift_codes', label: 'کدهای هدیه' },
   { kind: 'channels', label: 'کانال‌های اجباری' },
   { kind: 'cards', label: 'کارت‌های بانکی' },
+  { kind: 'test_usage', label: 'تست‌های گرفته‌شده' },
+  { kind: 'payment_methods', label: 'روش‌های پرداخت' },
+  { kind: 'method_rules', label: 'دسترسی به روش‌های پرداخت' },
+  { kind: 'cashback', label: 'کش‌بک' },
+  { kind: 'settings', label: 'تنظیمات ربات' },
+  { kind: 'tutorials', label: 'آموزش‌ها' },
+  { kind: 'tickets', label: 'تیکت‌ها' },
+  { kind: 'emojis', label: 'ایموجی‌های پرمیوم' },
 ]
 
 /** A thing of the other bot's, by the kind a problem names it (the kinds `counts` has) — the kind as it is when the panel has no word for it. */
@@ -63,6 +79,14 @@ const THING: Record<string, string> = {
   gift_codes: 'کد هدیه',
   channels: 'کانال',
   cards: 'کارت',
+  test_usage: 'تست',
+  payment_methods: 'روش پرداخت',
+  method_rules: 'دسترسی',
+  cashback: 'کش‌بک',
+  settings: 'تنظیم',
+  tutorials: 'آموزش',
+  tickets: 'تیکت',
+  emojis: 'ایموجی',
 }
 
 export function thingOf(kind: string): string {
@@ -70,4 +94,15 @@ export function thingOf(kind: string): string {
 }
 
 /** The reasons only counted (ProblemReason::counted()): the owner's own choice, or nothing to act on — no row to list. */
-export const COUNTED_REASONS: ReadonlySet<ImportProblemReason> = new Set(['reseller', 'panel_skipped', 'not_chosen', 'used_up', 'expired', 'ended', 'removed'])
+export const COUNTED_REASONS: ReadonlySet<ImportProblemReason> = new Set([
+  'reseller',
+  'panel_skipped',
+  'not_chosen',
+  'used_up',
+  'expired',
+  'ended',
+  'removed',
+  'set_already',
+  'method_gone',
+  'allow_withheld',
+])

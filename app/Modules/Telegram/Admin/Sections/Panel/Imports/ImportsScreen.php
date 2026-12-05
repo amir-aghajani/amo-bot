@@ -21,8 +21,8 @@ use App\Modules\Telegram\Admin\Ui\Words as Vocabulary;
  * «انتقال از ربات دیگر» (the owner's, in the main shop): another bot's data brought into the shop. With none under way,
  * a new import (ImportStartScreen) and the earlier ones, each with its report (ImportReportScreen). The one under way is
  * read, reviewed and written in turn: read and written a step a tap — about fifteen seconds of the server's work each,
- * as the panel asks for one after another while it is open —, reviewed on its own screens (its panels, what to bring)
- * and started on a yes; cancelled, asked first.
+ * as the panel asks for one after another while it is open —, reviewed on its own screens (its panels, what to bring,
+ * its warnings and what never comes: ImportNotesScreen) and started on a yes; cancelled, asked first.
  *
  * Actions: `step`, `start` (asks), `go` (the choices saved as they stand, then started), `cancel` (asks), `cancelled`.
  */
@@ -204,7 +204,8 @@ final class ImportsScreen extends BaseScreen
 
     /**
      * The review, before anything is written: what the other bot holds, where its panels' services go, what to bring,
-     * what never comes and the warnings; then «شروع انتقال».
+     * the warnings and what never comes — each list counted on its button, read on a screen of its own —; then «شروع
+     * انتقال».
      *
      * @param array<string, mixed> $import
      */
@@ -225,20 +226,21 @@ final class ImportsScreen extends BaseScreen
                 'کدهای هدیه' => $count('gift_codes'),
                 'کانال‌های اجباری' => $count('channels'),
                 'کارت‌های بانکی' => $count('cards'),
-            ]);
-        $left = array_values(array_filter(Json::part($survey, 'left'), is_array(...)));
-        if ($left !== []) {
-            $view->section('🚫 آنچه منتقل نمی‌شود')->line('این‌ها در ربات قبلی می‌مانند؛ اگر لازمشان دارید، پیش از کنار گذاشتن ربات قبلی از آن‌ها نسخه بگیرید.');
-            foreach ($left as $each) {
-                $view->line('• ' . Fmt::e((string) ($each['what'] ?? '')) . ': ' . Fmt::number((int) ($each['count'] ?? 0)));
-            }
-        }
-        $warnings = array_filter(Json::part($survey, 'warnings'), is_string(...));
-        if ($warnings !== []) {
-            $view->line()->line('⚠️ <b>پیش از شروع بدانید:</b>');
-            foreach ($warnings as $warning) {
-                $view->line('• ' . Fmt::e($warning));
-            }
+            ] + array_map($count, array_filter([
+                'روش‌های پرداخت' => 'payment_methods',
+                'کش‌بک‌ها' => 'cashback',
+                'تنظیمات ربات' => 'settings',
+                'آموزش‌ها' => 'tutorials',
+                'تیکت‌ها' => 'tickets',
+                'ایموجی‌های پرمیوم' => 'emojis',
+            ], static fn(string $kind): bool => (int) ($counts[$kind] ?? 0) > 0)));
+        // The warnings and what stays behind, each on its own screen (ImportNotesScreen): a full MirzaBot's warnings alone
+        // run past a message, and the review would be cut before its end.
+        $left = Words::left($survey);
+        $warnings = Words::warnings($survey);
+        $read = array_filter([$warnings !== [] ? '«' . Words::WARNINGS . '»' : null, $left !== [] ? '«' . Words::LEFT . '»' : null]);
+        if ($read !== []) {
+            $view->line()->line('پیش از شروع انتقال، ' . implode(' و ', $read) . ' را ببینید.');
         }
         $view->line()->line('<i>' . (($import['source'] ?? '') === 'database'
             ? 'اگر این انتقال نهایی است، ربات قبلی باید پیش از خوانده شدن دیتابیسش خاموش شده باشد'
@@ -250,6 +252,8 @@ final class ImportsScreen extends BaseScreen
         }
 
         return $view->row(Button::to('✅ چه چیزهایی منتقل شود', ImportChoicesScreen::ID))
+            ->row($warnings !== [] ? Button::to(Words::WARNINGS . Fmt::badge(count($warnings)), ImportNotesScreen::ID, 'w') : null)
+            ->row($left !== [] ? Button::to(Words::LEFT . Fmt::badge(count($left)), ImportNotesScreen::ID, 'l') : null)
             ->row(Button::to('▶️ شروع انتقال', self::ID, 'start')->primary(), Button::to('⏹ لغو انتقال', self::ID, 'cancel')->danger())
             ->back(PanelSettingsScreen::ID);
     }

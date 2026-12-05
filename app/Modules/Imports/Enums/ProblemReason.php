@@ -20,6 +20,12 @@ enum ProblemReason: string
     case Ended = 'ended';
     /** Brought by an earlier import and deleted from the shop since: the owner's to remove, never brought back. */
     case Removed = 'removed';
+    /** A setting the owner has set in the shop already: theirs, never overwritten. */
+    case SetAlready = 'set_already';
+    /** A customer's rule or cashback rule whose payment method is not in the shop: it did not come (its own row says why), or was deleted since. */
+    case MethodGone = 'method_gone';
+    /** An allow on a card method the import did not make, or while card payments go to support's private chat: never opened by an import. */
+    case AllowWithheld = 'allow_withheld';
 
     // A note on what came: counted, never a problem (noted()).
     /**
@@ -44,6 +50,8 @@ enum ProblemReason: string
     case MultiUseGift = 'multi_use_gift';
     case ChannelRefused = 'channel_refused';
     case CardInvalid = 'card_invalid';
+    /** The card-to-card settings, while the shop has no card method for them. */
+    case NoMethod = 'no_method';
     /** A gift code the other bot kept for one customer: the shop's are anyone's who has them. */
     case OneCustomer = 'one_customer';
     /** The shop's own check of it refused it (a plan's form, a code's), in `detail`. */
@@ -54,7 +62,7 @@ enum ProblemReason: string
     /** Only counted, never a row of its own. */
     public function counted(): bool
     {
-        return in_array($this, [self::Reseller, self::PanelSkipped, self::NotChosen, self::UsedUp, self::Expired, self::Ended, self::Removed], true);
+        return in_array($this, [self::Reseller, self::PanelSkipped, self::NotChosen, self::UsedUp, self::Expired, self::Ended, self::Removed, self::SetAlready, self::MethodGone, self::AllowWithheld], true);
     }
 
     /** A note on what came, not a problem: only counted, said apart in the report (`problems.notes`), never in its total. */
@@ -74,6 +82,9 @@ enum ProblemReason: string
             self::Expired => 'مهلتش گذشته بود',
             self::Ended => 'تمام شده بود',
             self::Removed => 'بعد از انتقال قبلی از فروشگاه حذف شده بود؛ دوباره آورده نشد',
+            self::SetAlready => 'در فروشگاه از قبل تنظیم شده بود؛ عوض نشد',
+            self::MethodGone => 'روش پرداختش در فروشگاه نیست (نیامد، یا بعد از انتقال حذف شد)',
+            self::AllowWithheld => 'فقط روی روش کارت به کارتی که انتقال ساخته می‌آید، و نه وقتی کارت به کارت به پیوی پشتیبانی می‌رود',
             self::NoJoinDate => 'مشتری بدون تاریخ عضویت در منبع؛ عمر حسابشان (برای «حداقل عمر حساب» روش‌های پرداخت) از روز انتقال شمرده می‌شود',
             self::Unreadable => 'خوانده نشد',
             self::NotATelegramAccount => 'شناسه تلگرام معتبر ندارد',
@@ -86,10 +97,11 @@ enum ProblemReason: string
             self::PlanWithoutServer => 'هیچ‌کدام از پنل‌هایش منتقل نشد؛ پلن بدون سرور آمد',
             self::AgentsOnlyPlan => 'فقط برای نماینده‌ها بود؛ خاموش آمد',
             self::CodeTaken => 'کدی با همین نام از قبل در فروشگاه هست',
-            self::ScopeLost => 'پلن‌ها یا پنل‌هایی که برایشان بود منتقل نشد؛ خاموش آمد',
+            self::ScopeLost => 'هیچ‌کدام از پلن‌ها، دسته‌ها، پنل‌ها یا نوع سفارش‌هایی که برایشان بود منتقل نشد؛ نیامد',
             self::MultiUseGift => 'کد هدیه چندبارمصرف است و کدهای هدیه اینجا یک‌بارمصرف‌اند',
             self::ChannelRefused => 'کانال اضافه نشد',
             self::CardInvalid => 'شماره کارت معتبر نیست',
+            self::NoMethod => 'روش پرداختش منتقل نشد',
             self::OneCustomer => 'فقط برای یک مشتری بود و کدهای هدیه اینجا مال هر کسی است که کد را دارد',
             self::Refused => 'فروشگاه آن را نپذیرفت',
             self::Failed => 'نوشتنش ناموفق بود؛ جزئیات در لاگ برنامه است',

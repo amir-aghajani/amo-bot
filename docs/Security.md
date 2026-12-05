@@ -163,6 +163,11 @@ logged with who asked it.
   raw body with the method's webhook secret (kept encrypted), compared in constant time. A webhook no method signs is
   refused and changes nothing; one signed for another sum than the payment's is held for support. The webhook's address
   answers `404` for a gateway that takes no webhook.
+- NOWPayments' notice (IPN) is believed only signed — an HMAC-SHA512 of the notice, its keys sorted, with the method's
+  IPN secret (kept encrypted), compared in constant time —, and only that far: it names which of NOWPayments' payments
+  the shop then asks NOWPayments about with its API key. The answer settles the payment only for the shop's own invoice
+  and order, in dollars at least the ones asked and the coin's amount in full; paid short, a deposit sent again or in
+  the wrong coin, or an answer that does not fit is held for support.
 - A gateway whose webhook nothing signs (Rialit) is never believed at all: its webhook only names a payment, by the
   gateway's id for it, and makes the shop ask the gateway — only about an unpaid payment of one of that driver's
   methods, six times a minute at most for one payment, so a flood of forged webhooks asks the gateway nothing. A body

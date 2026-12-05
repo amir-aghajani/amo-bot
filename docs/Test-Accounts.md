@@ -114,7 +114,8 @@ had; «سروری برای اکانت تست نیست» only when no server is l
 - **Two taps at once** never take more than the quota: the test is judged and counted before the panel is asked. A
   panel that fails gives it back.
 - **Every test given counts**, a removed one too: the clean-up and a delete take the service away, never the record.
-  Two accounts of one customer merged on the website keep both accounts' tests.
+  Two accounts of one customer merged on the website keep both accounts' tests, and the tests a customer had spent in
+  the bot the shop came from, which an import brings, count as theirs ([Importing from another bot](Importing.md#free-tests-spent)).
 
 ## What a test is
 

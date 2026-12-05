@@ -12,8 +12,12 @@ use App\Modules\Imports\Records\ImportedCustomer;
 use App\Modules\Imports\Records\ImportedPanel;
 use App\Modules\Imports\Records\ImportedService;
 use App\Modules\Imports\Sources\Stager;
+use App\Modules\Imports\Survey\LeftBehind;
+use App\Modules\Imports\Survey\Survey;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Telegram\Admin\Sections\Panel\Imports\Words as ImportWords;
+use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Users\Models\User;
@@ -28,7 +32,8 @@ use Tests\Unit\Imports\Sources\SqliteDialect;
  * «🔀 انتقال از ربات دیگر» in the bot (Telegram\Admin\Sections\Panel\Imports), on the imports' fake bot as their API
  * tests run it: its backup sent here as a file and read a step a tap to its review, a panel's services sent to a server
  * and a switch flipped — each saved at once —, started on a yes and written a step a tap to its report, which is then
- * deleted on a yes. The owner's alone.
+ * deleted on a yes; its warnings and what stays behind each on a screen of its own, a page at a time, the review whole.
+ * The owner's alone.
  */
 final class PanelImportsTest extends BotTestCase
 {
@@ -57,6 +62,8 @@ final class PanelImportsTest extends BotTestCase
         $berlin = $this->reviewed();
         $id = Import::query()->sole()->id;
         self::assertContains(Nav::to('ppip'), $this->window());
+        self::assertNotContains(Nav::to('ppin', 'w'), $this->window(), 'no warnings, no button for them');
+        self::assertNotContains(Nav::to('ppin', 'l'), $this->window());
 
         $this->tapAs(Nav::to('ppip', 'p', 0));
         self::assertContains(Nav::to('ppip', 's', 0, $berlin->id), $this->callbacks(0), 'a server on the same connector');
@@ -120,6 +127,72 @@ final class PanelImportsTest extends BotTestCase
         self::assertContains(Words::PICKED . 'سرور «Node 99»', $this->buttonLabels(0));
     }
 
+    public function testTheWarningsAndWhatStaysBehindOpenFromTheReviewEachWhole(): void
+    {
+        // Longer than a full MirzaBot's (24 warnings, about 4,400 characters; 15 things left behind): one long, one with
+        // HTML's own characters.
+        $warnings = [];
+        for ($n = 1; $n <= 24; $n++) {
+            $warnings[] = "هشدار {$n}: " . trim(str_repeat('این نکته را پیش از شروع انتقال بخوانید و در ربات قبلی بررسی کنید. ', $n === 7 ? 10 : 3));
+        }
+        $warnings[11] .= ' پنل «<DE> & "TR"» هم.';
+        $left = [];
+        for ($n = 1; $n <= 15; $n++) {
+            $left[] = new LeftBehind("چیز {$n} که در ربات قبلی می‌ماند", $n);
+        }
+        $this->reviewed($left, $warnings);
+
+        $this->tapAs(Nav::to('ppi'));
+        $review = $this->lastSaid();
+        self::assertLessThanOrEqual(4000, mb_strlen($review));
+        self::assertStringContainsString('اگر این انتقال نهایی است', $review, 'the review whole, to its last note');
+        self::assertStringEndsNotWith('…', $review, 'nothing cut');
+        self::assertStringNotContainsString('هشدار 1:', $review, 'the warnings on a screen of their own');
+        self::assertStringNotContainsString('چیز 1 ', $review, 'and what stays behind');
+        self::assertContains(ImportWords::WARNINGS . Fmt::badge(24), $this->buttonLabels($this->windowCall()), 'counted on its button');
+        self::assertContains(ImportWords::LEFT . Fmt::badge(15), $this->buttonLabels($this->windowCall()));
+        self::assertContains(Nav::to('ppin', 'w'), $this->window());
+        self::assertContains(Nav::to('ppin', 'l'), $this->window());
+
+        // The warnings a page at a time, each whole on one of them.
+        $this->tapAs(Nav::to('ppin', 'w'));
+        $first = $this->lastSaid();
+        self::assertStringContainsString(Fmt::number(24) . ' نکته', $first);
+        self::assertStringNotContainsString(Fmt::e($warnings[23]), $first);
+        self::assertContains(Nav::to('ppin', 'w', 2), $this->window(), 'the next page');
+        self::assertContains(Nav::to('ppi'), $this->window(), 'back to the review');
+        $this->tapAs(Nav::to('ppin', 'w', 2));
+        $second = $this->lastSaid();
+        self::assertStringContainsString(Fmt::e($warnings[23]), $second, 'the last one on the last page');
+        self::assertContains(Nav::to('ppin', 'w', 1), $this->window(), 'the page before');
+        self::assertNotContains(Nav::to('ppin', 'w', 3), $this->window(), 'two pages');
+        self::assertContains(Nav::to('ppi'), $this->window());
+        foreach ([$first, $second] as $page) {
+            self::assertLessThanOrEqual(4000, mb_strlen($page));
+            self::assertStringEndsNotWith('…', $page, 'a page never cut');
+        }
+        foreach ($warnings as $warning) {
+            self::assertSame(1, substr_count($first . "\n" . $second, Fmt::e($warning)), "every warning whole, once: {$warning}");
+        }
+
+        $this->tapAs(Nav::to('ppi'));
+        self::assertStringContainsString('آنچه در ربات قبلی پیدا شد', $this->lastSaid(), 'back on the review');
+
+        // What stays behind fits one page: no pages' row.
+        $this->tapAs(Nav::to('ppin', 'l'));
+        $list = $this->lastSaid();
+        foreach ($left as $each) {
+            self::assertStringContainsString('• ' . Fmt::e($each->what) . ': ' . Fmt::number($each->count), $list);
+        }
+        self::assertNotContains(Nav::to('ppin', 'l', 2), $this->window());
+        self::assertContains(Nav::to('ppi'), $this->window(), 'back to the review');
+
+        // A tap of before, once the review is over: the imports.
+        $this->tapAs(Nav::to('ppi', 'cancelled'));
+        $this->tapAs(Nav::to('ppin', 'w', 2));
+        self::assertContains(Nav::to('ppis'), $this->window(), 'a new import offered');
+    }
+
     public function testImportsAreTheOwnersAlone(): void
     {
         $bot = $this->agentBot();
@@ -129,9 +202,13 @@ final class PanelImportsTest extends BotTestCase
 
     /**
      * The other bot's backup — one panel, «DE» on the fake connector, its customer and service — sent here and read to
-     * its review; the shop's server on the same connector and address returned.
+     * its review, with what stays behind and the warnings `$left` and `$warnings` (none, the fake bot's own survey); the
+     * shop's server on the same connector and address returned.
+     *
+     * @param list<LeftBehind> $left
+     * @param list<string> $warnings
      */
-    private function reviewed(): Server
+    private function reviewed(array $left = [], array $warnings = []): Server
     {
         $this->fakePanel();
         $berlin = $this->sellingServer('Berlin', ['base_url' => 'https://berlin.test']);
@@ -139,6 +216,9 @@ final class PanelImportsTest extends BotTestCase
         $this->migrator->panels = [new ImportedPanel('de', 'DE', 'x-ui_single', 'https://berlin.test', FakeProvider::driver(), null, ['base_url' => 'https://berlin.test', 'api_token' => 't'], 1)];
         $this->migrator->customers = [new ImportedCustomer('1', 501, 'ali', balance: '25000')];
         $this->migrator->services = [new ImportedService('s1', '1', 'de', 'ali_1')];
+        if ($left !== [] || $warnings !== []) {
+            $this->migrator->survey = new Survey(null, ['customers' => 1, 'balances' => 1, 'services' => 1], '25000', $this->migrator->panels, left: $left, warnings: $warnings);
+        }
 
         $this->tapAs(Nav::to('ppi'));
         self::assertStringContainsString('هنوز انتقالی انجام نشده است', $this->said()[0]);

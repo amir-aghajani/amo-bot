@@ -25,7 +25,7 @@ import { queryKeys } from '@/lib/query-keys'
 
 /** The page's words over the section: what an import brings, and what it never touches. */
 export const IMPORTS_DESCRIPTION =
-  'مشتری‌ها، موجودی کیف پول‌ها، سرویس‌ها، پلن‌ها، کدهای تخفیف و هدیه، کانال‌ها و کارت‌های ربات قبلی‌تان را به فروشگاه اصلی بیاورید. روی پنل‌های VPN و ربات قبلی چیزی تغییر نمی‌کند.'
+  'مشتری‌ها، موجودی کیف پول‌ها، سرویس‌ها، پلن‌ها، کدهای تخفیف و هدیه، کانال‌ها، کارت‌ها و روش‌های پرداخت، تنظیمات، آموزش‌ها و تیکت‌های ربات قبلی‌تان را به فروشگاه اصلی بیاورید. روی پنل‌های VPN و ربات قبلی چیزی تغییر نمی‌کند.'
 
 /** The imports with `state` in its place: the one under way while it is open, else the newest of the history. */
 function placed(data: ImportsResponse, state: ImportState): ImportsResponse {

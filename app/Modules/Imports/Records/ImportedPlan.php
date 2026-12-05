@@ -7,7 +7,8 @@ namespace App\Modules\Imports\Records;
 /**
  * A plan the other bot sold. Imported switched off unless the owner says otherwise, sold on the servers its panels map
  * to (every inbound each marks selectable), in a category made by its name when the shop has none so named. Plans come
- * after the shop's own, in the order the migrator yields them.
+ * after the shop's own, in the order the migrator yields them — and the categories made for them in the order their
+ * first plans come.
  */
 final class ImportedPlan
 {
@@ -34,5 +35,10 @@ final class ImportedPlan
         public readonly bool $agentsOnly = false,
         /** The other bot still sold it: one it had stopped selling («ناموجود») comes switched off whatever the owner says. */
         public readonly bool $selling = true,
+        /**
+         * The other bot asked its customers for a category first: a category made for the plan is switched on with it.
+         * Else it comes switched off, and its plans are listed with the rest, as the other bot listed them.
+         */
+        public readonly bool $categoryShown = true,
     ) {}
 }

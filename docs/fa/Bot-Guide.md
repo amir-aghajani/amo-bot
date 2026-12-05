@@ -153,8 +153,8 @@
 [AtlasPay](Payment-Methods.md#درگاه-atlaspay)، [AbanGateway](Payment-Methods.md#درگاه-abangateway)،
 [Plisio](Payment-Methods.md#درگاه-plisio)، [AqayePardakht](Payment-Methods.md#درگاه-aqayepardakht)،
 [Variza](Payment-Methods.md#درگاه-variza)، [Bluepal](Payment-Methods.md#درگاه-bluepal)،
-[Rialit](Payment-Methods.md#درگاه-rialit)، [رمزارز ریختم](Payment-Methods.md#پرداخت-رمزارزی-ریختم)) صفحه خودش را به جای
-پیش‌فاکتور نشان می‌دهد:
+[Rialit](Payment-Methods.md#درگاه-rialit)، [رمزارز ریختم](Payment-Methods.md#پرداخت-رمزارزی-ریختم)،
+[NOWPayments](Payment-Methods.md#درگاه-nowpayments)) صفحه خودش را به جای پیش‌فاکتور نشان می‌دهد:
 
 - **«💳 پرداخت آنلاین سفارش #…»**: مبلغ دقیقی که صفحه درگاه می‌خواهد (درگاه ممکن است چند تومان به مبلغ سفارش اضافه
   کند تا انتقال‌ها را از هم تشخیص دهد؛ کارمزدی که به کاربر منتقل می‌کنید جدا گفته می‌شود: «(شامل … کارمزد درگاه)»)،
@@ -168,8 +168,9 @@
 
 **رسیدی فرستاده نمی‌شود و رسیدی هم پذیرفته نمی‌شود.** سفارش همین که درگاه بگوید پرداخت شده تحویل داده می‌شود: وقتی
 درگاه خودش به فروشگاه خبر می‌دهد، وقتی کاربر «🔄 بررسی پرداخت» را می‌زند، یا وقتی فروشگاه به‌طور پیش‌فرض هر چند دقیقه یک بار از درگاه
-می‌پرسد؛ خبر Variza با Webhookی می‌رسد که خودش امضا می‌کند. کاربر تحویل را مثل اعلان هر پرداخت تاییدشده‌ای می‌گیرد.
-درگاه‌های Zarinpal، AbanGateway، Plisio، AqayePardakht، Variza و Bluepal — و پرداخت رمزارزی ریختم، در فروشگاهی با آدرس
+می‌پرسد؛ خبر Variza با Webhookی می‌رسد که خودش امضا می‌کند، و اعلان امضاشده NOWPayments می‌گوید فروشگاه درباره کدام پرداخت
+از آن بپرسد. کاربر تحویل را مثل اعلان هر پرداخت تاییدشده‌ای می‌گیرد.
+درگاه‌های Zarinpal، AbanGateway، Plisio، AqayePardakht، Variza، Bluepal و NOWPayments — و پرداخت رمزارزی ریختم، در فروشگاهی با آدرس
 <code dir="ltr">https://</code> — مرورگر کاربر را به صفحه‌ای از فروشگاه برمی‌گردانند که نتیجه را می‌گوید، با «بازگشت به
 ربات»؛ کاربر از صفحه Rialit خودش به ربات برمی‌گردد.
 

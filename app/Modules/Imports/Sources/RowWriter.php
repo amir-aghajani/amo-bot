@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Imports\Sources;
 
+use App\Core\Application;
 use App\Core\Security\Encrypter;
 use App\Modules\Imports\Models\Import;
 use App\Modules\Imports\Staging\Table;
@@ -28,6 +29,12 @@ final class RowWriter
 
     /** Where the import's reading keeps how many rows it has staged in all. */
     public const STAGED = 'staged';
+
+    /**
+     * Where the import's reading keeps the version that began it (begun()): a reading an earlier one began staged what
+     * that version read (Imports::read()).
+     */
+    public const BY = 'by';
 
     /** @var list<array{import_id: int, table_name: string, data: string}> */
     private array $pending = [];
@@ -77,6 +84,16 @@ final class RowWriter
     public function full(): bool
     {
         return count($this->pending) >= self::BATCH || $this->bytes >= self::BATCH_BYTES;
+    }
+
+    /**
+     * What a reading begins with: the version beginning it (BY).
+     *
+     * @return array{by: string}
+     */
+    public static function begun(): array
+    {
+        return [self::BY => Application::VERSION];
     }
 
     /**

@@ -86,6 +86,18 @@ final class ResumingTest extends ImportTestCase
         self::assertSame(2, $import->cursor, 'the cursor of the last thing saved while importing');
     }
 
+    /** A step whose time went on reading before its first thing still writes that one: the import never stands still. */
+    public function testAStepWhoseTimeWentBeforeItsFirstThingStillWritesIt(): void
+    {
+        $this->migrator->customers = array_map(static fn(int $i): ImportedCustomer => new ImportedCustomer((string) $i, 1000 + $i), range(1, 3));
+        $import = $this->started();
+
+        $import = $this->step($import, Budget::seconds(0));
+        self::assertSame([ImportPhase::Importing, 1], [$import->phase, User::query()->count()]);
+        $import = $this->step($import, Budget::seconds(0));
+        self::assertSame(2, User::query()->count(), 'one more a step');
+    }
+
     public function testAThingThatFailsToWriteIsItsOwnProblemAndTheImportGoesOn(): void
     {
         $this->migrator->customers = [new ImportedCustomer('1', 1001, balance: '5000'), new ImportedCustomer('2', 1002)];

@@ -11,11 +11,27 @@ use App\Modules\Imports\Enums\ImportPhase;
 use App\Modules\Imports\Imports;
 use App\Modules\Imports\Models\Import;
 use App\Modules\Imports\Models\ImportRow;
+use App\Modules\Payments\GatewayRegistry;
+use App\Modules\Payments\MethodSettings;
 use App\Modules\Payments\Models\PaymentCard;
+use App\Modules\Payments\Models\PaymentMethod;
+use App\Modules\Payments\Models\PaymentMethodUser;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Referrals\Services\ReferralSettings;
+use App\Modules\Rewards\Models\CashbackRule;
 use App\Modules\Rewards\Models\GiftCode;
+use App\Modules\Settings\Models\Setting;
+use App\Modules\Settings\Services\Settings;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Models\TestAccount;
+use App\Modules\Support\Enums\TicketStatus;
+use App\Modules\Support\Models\Ticket;
+use App\Modules\Telegram\Emoji\EmojiMap;
 use App\Modules\Telegram\Models\BotChannel;
+use App\Modules\Telegram\Models\CustomEmoji;
+use App\Modules\Tutorials\Models\TutorialGuide;
+use App\Modules\Tutorials\Models\TutorialMedia;
+use App\Modules\Tutorials\Models\TutorialPlatform;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Models\WalletTransaction;
 use GuzzleHttp\HandlerStack;
@@ -33,8 +49,10 @@ use Tests\Support\FakeTelegram;
  * the Faoxima migrator, the core writing — from tests/Fixtures/imports/faoxima: Faoxima's own backup (backup.zip, its
  * backup.sql beside its vpnbot/ folder) and a mysqldump export of the same data read to the same survey; its panels
  * mapped to the shop's Marzban, 3x-ui, PasarGuard and Rebecca servers, whose panels only list (and Rebecca read) their
- * clients; everything it brings in the shop as Faoxima had it, quietly, nothing written to a panel; the same import
- * again bringing nothing twice; and the same shop when every step stops a few rows in.
+ * clients; everything it brings in the shop as Faoxima had it — its ways of paying and their rules and cashback, its
+ * settings, guides, conversations and premium emoji among them, each switched off for the owner to check —, quietly,
+ * nothing written to a panel; the same import again bringing nothing twice; and the same shop when every step stops a
+ * few rows in.
  */
 final class FaoximaEndToEndTest extends HttpTestCase
 {
@@ -64,6 +82,39 @@ final class FaoximaEndToEndTest extends HttpTestCase
 
     /** The required channel as Telegram answers for it. */
     private const CHANNEL = ['id' => -1001234500001, 'type' => 'channel', 'title' => 'کانال اطلاع‌رسانی', 'username' => 'vpnshop_news'];
+
+    /**
+     * What Faoxima's ways of paying tell the owner, after its agents' prices: the customer kept from every card a block on
+     * the card method, the cards it hid until a first payment, the cashback that comes only for what is paid with its
+     * method.
+     */
+    private const PAYMENTS = [
+        '۱ مشتری در ربات قبلی کارت به کارت را نمی‌دیدند؛ با «روش‌های پرداخت» و «کارت‌های بانکی» در «لیست سیاه» روش کارت به کارت می‌آیند، وگرنه هر کارت روشن به آن‌ها هم نشان داده می‌شود.',
+        'در ربات قبلی کارت به کارت تا اولین پرداخت موفق هر مشتری پنهان بود؛ اینجا چنین شرطی نیست، و اگر لازم است برای روش کارت به کارت «حداقل عمر حساب» بگذارید.',
+        'ربات قبلی کش‌بک هر روش پرداخت را روی هر پرداخت با آن می‌داد؛ اینجا فقط خرید، تمدید یا حجم و زمان اضافه‌ای که مستقیم با همان روش پرداخت شود کش‌بک می‌گیرد، نه شارژ کیف پول و نه خرید از کیف پول. کش‌بک‌ها خاموش می‌آیند.',
+    ];
+
+    /**
+     * After its panels', the shop's settings (ShopSettings): what came switched off for the owner to check, the phone asked
+     * as the bot asked it, the traffic reminder that comes switched off, the report group to connect again.
+     */
+    private const SHOP_SETTINGS = [
+        'این‌ها از ربات قبلی آمد ولی خاموش است تا اول بررسی‌شان کنید و بعد روشنشان کنید: «اکانت تست» (۱ تست برای هر مشتری؛ شرایط تست هر سرور را هم ببینید)؛ «زیرمجموعه‌گیری» (پورسانت ۱۰ درصد از خرید).',
+        'ربات قبلی شماره موبایل مشتری را موقع خرید، اکانت تست و شارژ کیف پول می‌خواست، فقط شماره ایران. «تایید شماره موبایل» با «فقط موقع این کارها» (خرید، اکانت تست و پرداخت کارت به کارت) آماده آمد ولی خاموش است: اینجا در وب‌سایت و مینی‌اپ هم پرسیده می‌شود، و مشتری‌ای که شماره‌اش نیامده (شماره غیرایرانی، یا «شماره موبایل‌ها» خاموش) باید دوباره آن را بفرستد. بعد از بررسی، آن را در «تنظیمات ربات › عمومی» روشن کنید.',
+        'یادآوری حجم در ربات قبلی وقتی می‌آمد که ۵ گیگابایت از سرویس مانده بود؛ اینجا با درصد مصرف‌شده است و خاموش آمد تا سرویس‌های منتقل‌شده یک‌باره پیام نگیرند: «بعد از مصرف چند درصد حجم» را در «یادآوری» تنظیم کنید و بعد آن را روشن کنید.',
+        'گروه گزارش‌های ربات قبلی منتقل نمی‌شود: این ربات را به همان گروه (یا گروهی تازه) اضافه کنید و آن را از «تنظیمات ربات › گروه گزارش‌ها» وصل کنید.',
+    ];
+
+    /**
+     * Last: the guides that come switched off, the one whose video stays behind, the conversation still waiting on support
+     * that comes closed, the premium emoji that join the map with its switch off.
+     */
+    private const CONTENT = [
+        '۲ آموزش خاموش می‌آید تا اول در «ربات › آموزش‌ها» بررسی‌شان کنید و بعد روشنشان کنید؛ آموزشی که هم‌نامش در همان دستگاه فروشگاه هست، همان‌طور که هست می‌ماند.',
+        '۱ آموزش در ربات قبلی عکس، ویدیو یا فایل داشت که فقط خود آن ربات می‌توانست بفرستد (هر ربات فایل‌های تلگرام خودش را دارد)؛ متن و لینک‌هایشان می‌آید، فایلشان را بعد از انتقال در «ربات › آموزش‌ها» دوباره بگذارید.',
+        '۱ تیکت در ربات قبلی هنوز منتظر جواب پشتیبانی بود؛ اینجا بسته می‌آید تا در صف پشتیبانی ننشیند، و به کسی خبری داده نمی‌شود. اگر هنوز جوابی لازم است، در «پشتیبانی» با «باز کردن دوباره» بازش کنید.',
+        'ربات قبلی ایموجی پرمیوم متن‌ها را روشن داشت؛ ایموجی‌هایش به «ایموجی پرمیوم متن‌ها» اضافه می‌شود، ولی روشن کردنش با خودتان است (وقتی ربات بتواند ایموجی پرمیوم بفرستد). ایموجی‌ای که در فروشگاه ایموجی پرمیوم دیگری دارد همان‌طور که هست می‌ماند.',
+    ];
 
     /** @var list<string> Every request the panels got, "METHOD host/path" */
     private array $panelCalls = [];
@@ -101,7 +152,7 @@ final class FaoximaEndToEndTest extends HttpTestCase
         self::assertSame(['review', 'backup.zip', null], [$zip['phase'], $zip['file_name'], $zip['version']]);
 
         $survey = $zip['survey'];
-        self::assertSame(['customers' => 8, 'balances' => 5, 'services' => 6, 'tests' => 1, 'plans' => 4, 'discount_codes' => 4, 'gift_codes' => 4, 'channels' => 1, 'cards' => 2, 'resellers' => 1], $survey['counts'], "the customer who last opened Sara's reseller bot, with a wallet and a purchase here, the bot's own");
+        self::assertSame(['customers' => 8, 'balances' => 5, 'services' => 6, 'tests' => 1, 'plans' => 4, 'discount_codes' => 4, 'gift_codes' => 4, 'channels' => 1, 'cards' => 2, 'resellers' => 1, 'test_usage' => 1, 'payment_methods' => 2, 'method_rules' => 1, 'cashback' => 1, 'settings' => 8, 'tutorials' => 2, 'tickets' => 3, 'emojis' => 2], $survey['counts'], "the customer who last opened Sara's reseller bot, with a wallet and a purchase here, the bot's own; the card method and AtlasPay, NOWPayments and Tronado not; a block for the customer kept from every card; AtlasPay's cashback; the settings of eight cards; two guides, three conversations; two premium emoji, a third of a sign taken twice and one with no id not");
         self::assertSame('437000.00', $survey['balance_total'], "85,000 + 420,000 − 125,000 + 12,000 + 45,000: the reseller bot's own customer (no wallet here) left out");
         self::assertSame([
             ['آلمان-مرزبان', 'marzban', 'marzban', true, 2, $this->germany->id, null],
@@ -115,20 +166,28 @@ final class FaoximaEndToEndTest extends HttpTestCase
         ], $survey['admins']);
         self::assertSame([
             'تاریخچه پرداخت‌ها' => 3,
-            'تیکت‌های پشتیبانی' => 2,
+            'فایل‌های آموزش‌ها (عکس، ویدیو و فایلی که فقط ربات قبلی می‌توانست بفرستد)' => 1,
             'تاریخچه کیف پول' => 3,
             'تاریخچه تمدیدها و خریدهای اضافه سرویس‌ها' => 2,
             'ربات‌های نمایندگی' => 1,
             'کیف پول مشتری‌های ربات‌های نمایندگی (در فایل‌های ربات قبلی است، نه دیتابیسش)' => 1,
             'کانفیگ‌های انبار و فروش دستی' => 2,
-            'قیمت‌های حجم و زمان اضافه و سرویس دلخواه پنل‌ها' => 4,
             'تاریخچه استفاده از کدهای تخفیف و هدیه (سقف استفاده هر مشتری از نو شمرده می‌شود)' => 2,
-        ], array_column($survey['left'], 'count', 'what'), 'three messages in two tickets; the reseller bot\'s own customer\'s wallet, in its files; a stock config and a manual sale; each panel\'s prices for extras; a gift code used twice — every panel\'s services come');
-        self::assertCount(7, $survey['warnings']);
+            "درگاه \u{2068}NOWPayments\u{2069}؛ نرخ هر دلار آن در ربات قبلی نبود، خودتان در «روش‌های پرداخت» بسازیدش" => 1,
+            "درگاه \u{2068}Tronado\u{2069}؛ این فروشگاه چنین درگاهی ندارد" => 1,
+            'کش‌بک شارژ کیف پول (کش‌بک اینجا فقط برای خرید، تمدید و حجم و زمان اضافه است)' => 1,
+            'کش‌بک‌هایی که فقط برای اولین پرداخت یا مشتری‌های تازه بود' => 1,
+            'منع مشتری‌ها از بعضی کارت‌ها (اینجا هر کارت برای همه است)' => 1,
+            'تنظیمات روشن ربات قبلی که اینجا معادلی ندارند: پذیرش قوانین پیش از استفاده، محدودیت‌های زیرمجموعه‌گیری (شماره تاییدشده، عمر حساب، سقف روزانه و ماهانه)' => 2,
+        ], array_column($survey['left'], 'count', 'what'), 'the video of a guide, which only Faoxima could send; the reseller bot\'s own customer\'s wallet, in its files; a stock config and a manual sale; no extras\' prices lost, as Faoxima sold none of traffic (`statusextra` on, its panels\' prices unset) and its time ones were off; a gift code used twice — every panel\'s services come; the ways of paying the shop cannot take and the cashback it pays no one; a customer kept from one card of two; the switches with nothing here to match');
+        self::assertCount(19, $survey['warnings']);
+        self::assertSame("پنل «\u{2068}Rebecca-UK\u{2069}» در ربات قبلی کاربرهای تازه را در اولین سرویس پنل \u{2068}Rebecca\u{2069} می‌ساخت؛ اینجا هر سرویس \u{2068}Rebecca\u{2069} یک اینباند است و پلن‌ها و اکانت‌های تست روی همه اینباندهای «فروش» ساخته می‌شوند: بعد از انتقال فقط همان سرویس را برای فروش علامت بزنید.", $survey['warnings'][10], 'its service «auto», Faoxima\'s default: the panel\'s first');
         self::assertSame('۱ مشتری در ربات قبلی بدهکار بودند (جمعا ۱۲۵٬۰۰۰ تومان)؛ کیف پولشان اینجا هم منفی می‌آید.', $survey['warnings'][0]);
         self::assertSame('۱ نفر از ادمین‌های ربات قبلی پشتیبان یا فروشنده بودند؛ در فهرست هستند ولی اینجا ادمین نمی‌شوند.', $survey['warnings'][1]);
         self::assertSame('۱ مشتری تخفیف شخصی دارند؛ ربات قبلی کد تخفیف را از آن‌ها نمی‌پذیرفت، ولی اینجا کدهای تخفیف برایشان هم کار می‌کند.', $survey['warnings'][3], 'mina_ref\'s 15%, with codes coming');
-        self::assertStringContainsString("«\u{2068}هلند-ثنایی\u{2069}»", $survey['warnings'][5], 'its links went through the old bot (subvip)');
+        self::assertSame(self::PAYMENTS, array_slice($survey['warnings'], 5, 3), 'after the customers\' and agents\' words, the ways of paying\'');
+        self::assertStringContainsString("«\u{2068}هلند-ثنایی\u{2069}»", $survey['warnings'][8], 'its links went through the old bot (subvip)');
+        self::assertSame([...self::SHOP_SETTINGS, ...self::CONTENT], array_slice($survey['warnings'], 11), 'after the panels\', the shop\'s settings, then the guides, the conversations and the emoji');
         self::assertSame(['آلمان-مرزبان' => 'server', 'هلند-ثنایی' => 'server', 'PasarGuard-FI' => 'server', 'Rebecca-UK' => 'server'], array_map(static fn(array $choice): string => $choice['action'], $zip['proposed']['panels']));
         self::assertSame([], $this->panelCalls, 'reading asks no panel');
 
@@ -174,7 +233,7 @@ final class FaoximaEndToEndTest extends HttpTestCase
         self::assertNotSame($first['id'], $again['id']);
         self::assertSame($shop, $this->shop(), 'not a customer, a balance, a plan, a service, a code or a card brought twice');
         self::assertSame(5, WalletTransaction::query()->count(), 'each balance credited once');
-        self::assertSame(['customers' => 7, 'groups' => 2, 'plans' => 4, 'services' => 6, 'discount_codes' => 3, 'gift_codes' => 1, 'cards' => 1], array_filter(array_map(static fn(array $count): int => $count['linked'], $again['counts'])), 'what the first brought, recognised');
+        self::assertSame(['customers' => 7, 'groups' => 2, 'plans' => 4, 'services' => 6, 'test_usage' => 1, 'discount_codes' => 3, 'gift_codes' => 1, 'cards' => 1, 'payment_methods' => 2, 'method_rules' => 1, 'cashback' => 1, 'settings' => 23, 'tutorials' => 2, 'tickets' => 3, 'emojis' => 2], array_filter(array_map(static fn(array $count): int => $count['linked'], $again['counts'])), 'what the first brought, recognised; the settings the first wrote, not written over');
         self::assertSame(0, array_sum(array_column($again['counts'], 'created')));
         self::assertSame([], $this->panelCalls, 'every service recognised by what it became: no panel asked again');
     }
@@ -242,9 +301,9 @@ final class FaoximaEndToEndTest extends HttpTestCase
             // [category, price, agent price, hours, GB, devices, note, on, servers]
             'یک ماهه ۵۰ گیگ' => ['ماهانه', '180000.00', '140000.00', 720, 50.0, 2, 'مناسب استفاده روزمره', false, ['آلمان', 'هلند', 'فنلاند', 'انگلیس']],
             'سه ماهه ۱۵۰ گیگ' => ['سه ماهه', '450000.00', null, 2160, 150.0, 0, null, false, ['آلمان', 'هلند']],
-            'نامحدود یک ماهه' => ['ماهانه', '350000.00', null, 720, 0.0, 1, "بدون محدودیت حجم\nفقط یک کاربر \"همزمان\" - مناسب 'خانواده'", false, ['فنلاند']],
+            'نامحدود یک ماهه' => ['ماهانه', '350000.00', null, 720, 0.0, 0, "بدون محدودیت حجم\nفقط یک کاربر \"همزمان\" - مناسب 'خانواده'", false, ['فنلاند']],
             'پلن ویژه همکاران' => ['ماهانه', '90000.00', null, 720, 40.0, 0, null, false, ['فنلاند']],
-        ], $shop['plans'], 'off for the owner to check; the plain agents\' twin its plan\'s agent price, the advanced one\'s left; sold on the servers their panels map to');
+        ], $shop['plans'], 'off for the owner to check; the plain agents\' twin its plan\'s agent price, the advanced one\'s left; sold on the servers their panels map to; the device limit Faoxima held its 3x-ui and Rebecca clients to (`ip_limit`) — none on PasarGuard alone, where it never sent one');
 
         self::assertSame([
             // [customer, server, plan, test, label, link, traffic limit, end, claimed]
@@ -256,6 +315,16 @@ final class FaoximaEndToEndTest extends HttpTestCase
             'loyal_1' => [5012345677, 'آلمان', 'یک ماهه ۵۰ گیگ', false, null, 'https://de.vpnshop.example:8000/sub/bG95YWw', 53687091200, '2030-01-01 00:00:00', false],
         ], $shop['services'], 'adopted as the panels have them; bought under the agents\' twin, its plan; the test with none; Rebecca\'s by its token link, made whole on the panel\'s address; not the stock config, the removed, the unpaid, the manual sale or the one bought in the reseller bot');
         self::assertSame(2, Subscription::query()->where('remote_name', 'rz_uk')->value('ip_limit'), "its device limit, which Rebecca's listing leaves out: the user read on its own");
+        self::assertSame(
+            ['rz_uk' => [false, true]],
+            Subscription::query()->whereNotNull('expiry_reminded_at')->orWhereNotNull('traffic_reminded_at')->get()->mapWithKeys(static fn(Subscription $service): array => [$service->remote_name => [$service->expiry_reminded_at !== null, $service->traffic_reminded_at !== null]])->all(),
+            'the reminder of its traffic Faoxima had sent for its term (`notifctions`) counted as sent, never sent again; the rest none',
+        );
+        self::assertSame(
+            [[5012345675, 'فنلاند', 'mina_test', 104857600, 1, true]],
+            TestAccount::query()->with(['user', 'server', 'subscription'])->get()->map(static fn(TestAccount $test): array => [$test->user->telegram_id, $test->server?->name, $test->subscription?->remote_name, (int) $test->traffic_bytes, (int) $test->duration_hours, (bool) $test->on_hold])->all(),
+            "the one test mina spent of Faoxima's allowance (1, on the old terms), on its panel's server, its service, its terms",
+        );
 
         self::assertSame([
             // [type, value, uses, per customer, orders, plans, servers, first purchase, ends, on, note]
@@ -266,6 +335,47 @@ final class FaoximaEndToEndTest extends HttpTestCase
         self::assertSame(['GIFTWELCOME' => '20000.00'], $shop['gift_codes'], 'the one single-use code still good, kept as the shop keeps a code');
         self::assertSame([['کارت به کارت', false, '6037997700001119', 'رضا محمدی - بانک ملی', false]], $shop['cards'], 'on a card-to-card method made switched off, the card off too, for the owner to check and switch on');
         self::assertSame([[self::CHANNEL['id'], 'کانال اطلاع‌رسانی', 'vpnshop_news']], $shop['channels']);
+        self::assertSame(0, Plan::query()->whereNotNull('extras')->count(), "no plan has a price list of its own: each sells the extras at the shop's prices");
+        self::assertSame(['extras.enabled' => 'true', 'extras.traffic_price' => '"4000.00"'], Setting::query()->whereIn('key', ['extras.enabled', 'extras.traffic_price', 'extras.time_price'])->orderBy('key')->pluck('value', 'key')->all(), "its panels' one price of a GB the shop's; none of a day, which Faoxima had switched off (`statustimeextra`)");
+        self::assertSame([
+            // [label, driver, on, least, most]
+            ['کیف پول', 'wallet', true, null, null],
+            ['خارج از فروشگاه', 'outside', true, null, null],
+            ['کارت به کارت', 'manual', false, '20000.00', '1000000.00'],
+            ['اطلس‌پی', 'atlaspay', false, '50000.00', '2000000.00'],
+        ], $shop['payment_methods'], "the card method the cards stage made given Faoxima's bounds; AtlasPay made switched off, for the owner to check first (NOWPayments' left with no rate, Tronado's with no driver, CubePay's off with no key)");
+        $atlas = PaymentMethod::query()->where('driver', 'atlaspay')->sole();
+        $driver = $this->service(GatewayRegistry::class)->find('atlaspay') ?? throw new \LogicException('no AtlasPay driver');
+        self::assertSame(
+            [true, 'atlas_fixture_key_0001', ''],
+            [str_starts_with((string) $atlas->config['api_key'], 'encrypted:'), $this->service(MethodSettings::class)->read($driver, $atlas->config)['api_key'], PaymentMethod::query()->where('driver', 'manual')->sole()->config['instructions'] ?? null],
+            'its key kept encrypted in the row, the form reading it back; no help for the card method (`helpcart` «2»: none)',
+        );
+        self::assertSame([['کارت به کارت', 5012345674, 'block', "در \u{2068}Faoxima\u{2069} این روش پرداخت به او نشان داده نمی‌شد"]], $shop['method_rules'], 'the customer Faoxima kept from every card kept from the card method, with why; the one kept from one card of two not (it stays behind)');
+        self::assertSame([['اطلس‌پی', 4, ['purchase', 'renewal'], null, false]], $shop['cashback'], "AtlasPay's for a purchase and a renewal paid with it — its top-ups' stay behind —, switched off; the card's, for a first payment alone, behind too");
+        self::assertSame(['🤖 اندروید', '🍏 آیفون و آیپد', '💻 ویندوز', '🍎 مک'], array_slice(array_keys($shop['tutorials']), 0, 4), 'the shop\'s own devices first, as they were');
+        self::assertSame(['📚 آموزش‌ها' => [true, [['اندروید', false, 0], ['آیفون', false, 0]]]], array_slice($shop['tutorials'], 4), 'one device for its guides, which Faoxima listed without categories, on; each guide switched off for the owner to check first');
+        $android = TutorialGuide::query()->where('title', 'اندروید')->sole();
+        self::assertSame(
+            ['برنامه را نصب کنید و لینک اشتراک را وارد کنید.', [['label' => 'v2rayNG', 'url' => 'https://play.google.com/store/apps/details?id=com.v2ray.ang']], 0],
+            [$android->body, $android->links, TutorialMedia::query()->count()],
+            'its words and its install link; its video, which only Faoxima could send, left behind',
+        );
+        self::assertSame([
+            // [customer, subject, status, messages, opened, closed]
+            [5012345671, 'سلام سرویس من وصل نمی‌شود', 'closed', 3, '2025-11-05 06:30:00', '2025-11-05 08:00:00'],
+            [5012345675, 'کد تخفیف عمل نمی‌کند', 'closed', 1, '2025-11-06 13:15:00', '2025-11-06 13:15:00'],
+            [5012345672, 'سرعت کم', 'answered', 2, '2025-11-07 05:30:00', null],
+        ], $shop['tickets'], "each conversation its customer's history at Faoxima's times (Tehran's, kept in UTC): its subject, else the customer's first words; answered where support wrote last, closed where it was still waiting — never in support's queue");
+        self::assertSame("سرعت سرویس آلمان کم است\n[تصویر]", Ticket::query()->where('subject', 'سرعت کم')->sole()->messages[0]->body, 'a picture of Faoxima\'s a word in its place');
+        self::assertSame(0, Ticket::query()->where('status', TicketStatus::Open->value)->count(), 'and the callers hold Telegram to the channel\'s look-up: nobody told');
+        self::assertSame([10, false, false], [$this->service(Settings::class)->get('referral.rate'), $this->service(Settings::class)->get('referral.first_only'), $this->service(ReferralSettings::class)->enabled()], 'the referrals\' terms written, the commission they pay switched off for the owner to check first');
+        self::assertSame(
+            ['enabled' => false, 'items' => [['emoji' => "\u{2764}\u{FE0F}", 'emoji_id' => '5368324170671202286'], ['emoji' => '🔥', 'emoji_id' => '5368324170671202301']]],
+            $shop['emojis'],
+            'its premium emoji in the map, a sign taken twice by the one changed last, one with no id none; the map\'s switch off though Faoxima had its own on — the owner switches it on once the bot can send them',
+        );
+        self::assertSame([null, null], [CustomEmoji::query()->where('emoji_id', '5368324170671202286')->value('format'), CustomEmoji::query()->where('emoji_id', '5368324170671202301')->value('format')], 'in the picker too, how Telegram draws them learnt later');
 
         self::assertSame([
             'customers' => ['created' => 7, 'linked' => 0, 'skipped' => 1],
@@ -275,11 +385,19 @@ final class FaoximaEndToEndTest extends HttpTestCase
             'plans' => ['created' => 4, 'linked' => 0, 'skipped' => 0],
             'categories' => ['created' => 2, 'linked' => 0, 'skipped' => 0],
             'services' => ['created' => 6, 'linked' => 0, 'skipped' => 1],
+            'test_usage' => ['created' => 1, 'linked' => 0, 'skipped' => 0],
             'discount_codes' => ['created' => 3, 'linked' => 0, 'skipped' => 1],
             'gift_codes' => ['created' => 1, 'linked' => 0, 'skipped' => 3],
             'channels' => ['created' => 1, 'linked' => 0, 'skipped' => 0],
             'cards' => ['created' => 1, 'linked' => 0, 'skipped' => 1],
-        ], $import['counts']);
+            'payment_methods' => ['created' => 2, 'linked' => 0, 'skipped' => 0],
+            'method_rules' => ['created' => 1, 'linked' => 0, 'skipped' => 0],
+            'cashback' => ['created' => 1, 'linked' => 0, 'skipped' => 0],
+            'settings' => ['created' => 23, 'linked' => 0, 'skipped' => 0],
+            'tutorials' => ['created' => 2, 'linked' => 0, 'skipped' => 0],
+            'tickets' => ['created' => 3, 'linked' => 0, 'skipped' => 0],
+            'emojis' => ['created' => 2, 'linked' => 0, 'skipped' => 0],
+        ], $import['counts'], 'the card method the cards stage made given its bounds');
         self::assertSame([
             'reseller' => 2,
             'used_up' => 2,
@@ -291,8 +409,9 @@ final class FaoximaEndToEndTest extends HttpTestCase
     }
 
     /**
-     * The shop as an import leaves it, read back: customers, wallet lines, groups, plans, services, codes, cards and
-     * channels — each as the owner reads it, without ids or times of the run.
+     * The shop as an import leaves it, read back: customers, wallet lines, groups, plans, services, codes, cards, channels,
+     * payment methods, their rules and cashback, settings, devices and guides, tickets and the emoji map — each as the
+     * owner reads it, without ids or times of the run.
      *
      * @return array<string, array<array-key, mixed>>
      */
@@ -307,6 +426,8 @@ final class FaoximaEndToEndTest extends HttpTestCase
             $customers[$user->telegram_id] = [$user->username, $user->phone, $user->status->value, $user->role->value, $user->discount_percent, $user->referred_by === null ? null : $telegram[$user->referred_by], $user->groups->pluck('name')->all(), $user->balance()];
         }
         $wallet = WalletTransaction::query()->orderBy('id')->get()->map(static fn(WalletTransaction $line): array => [$telegram[$line->user_id], $line->type->value, $line->amount, $line->balance_after])->all();
+        $methods = PaymentMethod::query()->pluck('label', 'id')->all();
+        $groups = $this->db()->table('customer_groups')->pluck('name', 'id')->all();
         $planServers = [];
         foreach ($this->db()->table('plan_servers')->orderBy('sort')->get() as $row) {
             $planServers[$row->plan_id][] = $servers[$row->server_id];
@@ -335,6 +456,13 @@ final class FaoximaEndToEndTest extends HttpTestCase
             'gift_codes' => GiftCode::query()->orderBy('id')->pluck('amount', 'code')->all(),
             'cards' => PaymentCard::query()->with('method')->orderBy('id')->get()->map(static fn(PaymentCard $card): array => [$card->method?->label, $card->method?->enabled, $card->number, $card->holder, $card->enabled])->all(),
             'channels' => BotChannel::query()->orderBy('id')->get()->map(static fn(BotChannel $channel): array => [$channel->chat_id, $channel->title, $channel->username])->all(),
+            'payment_methods' => PaymentMethod::query()->orderBy('sort')->orderBy('id')->get()->map(static fn(PaymentMethod $method): array => [$method->label, $method->driver, $method->enabled, $method->min_amount, $method->max_amount])->all(),
+            'method_rules' => PaymentMethodUser::query()->orderBy('id')->get()->map(static fn(PaymentMethodUser $rule): array => [$methods[$rule->payment_method_id], $telegram[$rule->user_id], $rule->rule->value, $rule->note])->all(),
+            'cashback' => CashbackRule::query()->orderBy('id')->get()->map(static fn(CashbackRule $rule): array => [$rule->payment_method_id === null ? null : $methods[$rule->payment_method_id], $rule->percent, $rule->order_types, $rule->customer_group_id === null ? null : $groups[$rule->customer_group_id], $rule->enabled])->all(),
+            'settings' => Setting::query()->orderBy('bot_id')->orderBy('key')->get()->map(static fn(Setting $setting): array => [$setting->bot_id, $setting->key, $setting->value])->all(),
+            'tutorials' => TutorialPlatform::query()->with('guides.media')->orderBy('sort')->orderBy('id')->get()->mapWithKeys(static fn(TutorialPlatform $platform): array => [$platform->name => [$platform->is_active, $platform->guides->map(static fn(TutorialGuide $guide): array => [$guide->title, $guide->is_active, $guide->media->count()])->all()]])->all(),
+            'tickets' => Ticket::query()->with('messages')->orderBy('id')->get()->map(static fn(Ticket $ticket): array => [$telegram[$ticket->user_id], $ticket->subject, $ticket->status->value, $ticket->messages->count(), $ticket->created_at?->format('Y-m-d H:i:s'), $ticket->closed_at?->format('Y-m-d H:i:s')])->all(),
+            'emojis' => $this->service(EmojiMap::class)->stored(),
         ];
     }
 

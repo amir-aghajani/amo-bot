@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Archive, Info, Play, ServerOff, Tags, TriangleAlert, Users, X } from 'lucide-react'
+import { Archive, Info, Play, ServerOff, Settings2, Tags, TriangleAlert, Users, X } from 'lucide-react'
 import { Callout } from '@/components/callout'
 import { ConfirmModal } from '@/components/confirm-modal'
 import { ErrorState } from '@/components/error-state'
@@ -46,6 +46,11 @@ function fallback(survey: ImportSurvey): ImportChoices {
     gift_codes: true,
     channels: false,
     cards: true,
+    payment_methods: true,
+    settings: true,
+    tutorials: true,
+    tickets: true,
+    emojis: true,
   }
 }
 
@@ -174,6 +179,16 @@ export function Review({ state, onStarted, onCancel, cancelling }: ReviewProps) 
   )
 }
 
+/** The kinds the survey card counts only when the other bot has any. */
+const EXTRA_STATS: { kind: keyof ImportSurveyCounts; label: string }[] = [
+  { kind: 'payment_methods', label: 'روش‌های پرداخت' },
+  { kind: 'cashback', label: 'کش‌بک‌ها' },
+  { kind: 'settings', label: 'تنظیمات ربات' },
+  { kind: 'tutorials', label: 'آموزش‌ها' },
+  { kind: 'tickets', label: 'تیکت‌ها' },
+  { kind: 'emojis', label: 'ایموجی‌های پرمیوم' },
+]
+
 /** «آنچه در ربات قبلی پیدا شد»: how much of each kind, the customers' balances together, and the bot's version. */
 function SurveyCard({ state }: { state: ImportState & { survey: ImportSurvey } }) {
   const { survey } = state
@@ -209,6 +224,9 @@ function SurveyCard({ state }: { state: ImportState & { survey: ImportSurvey } }
           <StatCard label="کدهای هدیه" value={formatNumber(count('gift_codes'))} />
           <StatCard label="کانال‌های اجباری" value={formatNumber(count('channels'))} />
           <StatCard label="کارت‌های بانکی" value={formatNumber(count('cards'))} />
+          {EXTRA_STATS.filter(({ kind }) => count(kind) > 0).map(({ kind, label }) => (
+            <StatCard key={kind} label={label} value={formatNumber(count(kind))} />
+          ))}
         </StatGrid>
       </CardContent>
     </Card>
@@ -436,10 +454,32 @@ function partsOf(survey: ImportSurvey): { title: string; icon: typeof Users; abo
         { name: 'cards', label: 'کارت‌های بانکی', hint: `${count('cards')} کارت، به روش پرداخت کارت به کارت؛ خاموش می‌آیند تا بررسی‌شان کنید و خودتان روشن کنید.` },
       ],
     },
+    {
+      title: 'پرداخت، تنظیمات و محتوا',
+      icon: Settings2,
+      about: 'آنچه پول جابه‌جا می‌کند یا دسترسی می‌دهد خاموش می‌آید؛ تنظیمی که در این فروشگاه گذاشته‌اید عوض نمی‌شود.',
+      toggles: [
+        {
+          name: 'payment_methods',
+          label: 'روش‌های پرداخت',
+          hint: `${count('payment_methods')} روش پرداخت با کلیدهایش، خاموش؛ با مشتری‌هایی که ربات قبلی از روشی منع کرده یا فقط به آن‌ها اجازه داده بود، و کش‌بک‌ها، خاموش.`,
+          hidden: survey.counts.payment_methods === 0 && survey.counts.method_rules === 0 && survey.counts.cashback === 0,
+        },
+        {
+          name: 'settings',
+          label: 'تنظیمات ربات',
+          hint: `${count('settings')} بخش از تنظیمات ربات که این فروشگاه جایی برایش دارد؛ هر تنظیم فقط اگر اینجا هنوز تنظیم نشده باشد.`,
+          hidden: survey.counts.settings === 0,
+        },
+        { name: 'tutorials', label: 'آموزش‌ها', hint: `${count('tutorials')} آموزش، در «آموزش».`, hidden: survey.counts.tutorials === 0 },
+        { name: 'tickets', label: 'تیکت‌ها', hint: `${count('tickets')} گفت‌وگوی پشتیبانی، به‌عنوان تیکت.`, hidden: survey.counts.tickets === 0 },
+        { name: 'emojis', label: 'ایموجی‌های پرمیوم', hint: `${count('emojis')} ایموجی پرمیوم.`, hidden: survey.counts.emojis === 0 },
+      ],
+    },
   ]
 }
 
-/** «چه چیزهایی منتقل شود»: the switches, in three parts — the customers, the services and plans, the codes and the rest. */
+/** «چه چیزهایی منتقل شود»: the switches, in parts — the customers, the services and plans, the codes, payments and content —, a part with none to show left out. */
 function BringCard({ survey, choices, errors, onToggle }: { survey: ImportSurvey; choices: ImportChoices; errors: Partial<Record<Toggle, string>>; onToggle: (name: Toggle, on: boolean) => void }) {
   return (
     <Card>
@@ -450,12 +490,13 @@ function BringCard({ survey, choices, errors, onToggle }: { survey: ImportSurvey
         </CardHeading>
       </CardHeader>
       <CardContent className="grid gap-4">
-        {partsOf(survey).map((part) => (
-          <FormPart key={part.title} icon={part.icon} title={part.title} about={part.about}>
-            <div className="grid gap-2">
-              {part.toggles
-                .filter((spec) => !spec.hidden)
-                .map((spec) => {
+        {partsOf(survey)
+          .map((part) => ({ ...part, toggles: part.toggles.filter((spec) => !spec.hidden) }))
+          .filter((part) => part.toggles.length > 0)
+          .map((part) => (
+            <FormPart key={part.title} icon={part.icon} title={part.title} about={part.about}>
+              <div className="grid gap-2">
+                {part.toggles.map((spec) => {
                   const held = spec.needs !== undefined && !choices[spec.needs.name]
                   return (
                     <SwitchRow
@@ -469,9 +510,9 @@ function BringCard({ survey, choices, errors, onToggle }: { survey: ImportSurvey
                     />
                   )
                 })}
-            </div>
-          </FormPart>
-        ))}
+              </div>
+            </FormPart>
+          ))}
       </CardContent>
     </Card>
   )

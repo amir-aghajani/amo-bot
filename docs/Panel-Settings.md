@@ -175,8 +175,9 @@ the panels. What is in a backup, what is not, and moving to another host: [Backu
 ## Importing from another bot
 
 «انتقال از ربات دیگر», after «پشتیبان‌گیری» — in the main shop alone: with an agent's shop open, the list leaves it out.
-Another Telegram bot's customers, their wallets and services, its plans, codes, required channels and bank cards brought
-into the main shop, with nothing changed on the VPN panels or in the other bot:
+Another Telegram bot's customers, their wallets and services, its plans, codes, required channels and bank cards — and
+its payment methods, settings, guides and tickets — brought into the main shop, with nothing changed on the VPN panels
+or in the other bot:
 
 - **«انتقال تازه»** — the bot (today Faoxima or MirzaBot), then where its data is read from: «فایل پشتیبان» (its backup, or an export
   of its database — the largest file the host takes said under it) or «اتصال به دیتابیس». For the import you keep, stop

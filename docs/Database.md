@@ -140,7 +140,8 @@ measured on MySQL and MariaDB:
   tally (`counts`) and why it failed (`error`) —; `import_rows` — its staged copy of the other bot's rows, each a JSON
   object of strings and nulls, the rows' ids their order, deleted as the import ends —; `import_links` — what imports
   brought, each thing by its kind and the other bot's own key and the row it became (unique by shop, migrator, kind and
-  key), kept for good so a later import brings nothing twice —; and `import_problems` — what an import could not bring,
+  key; a key of anything but lower-case Latin letters, digits and a few marks, or too long, kept as `sha256:` and its
+  hash, so the collation never takes two keys for one), kept for good so a later import brings nothing twice —; and `import_problems` — what an import could not bring,
   and why, for its report. An import's database connection (`connection`) and its panels' (`panels`) are encrypted with
   `APP_KEY` by the import itself (`Core\Security\Encrypter`): the connection until its reading ends, the panels' — and
   the secrets of its staged rows — until it ends. A customer an import learned had bought in the other bot carries

@@ -6,19 +6,25 @@ namespace Tests\Unit\Imports\MirzaBot;
 
 use App\Core\Exceptions\ValidationException;
 use App\Modules\Imports\Migrators\Faoxima\FaoximaMigrator;
+use App\Modules\Imports\Migrators\MirzaBot\Config;
 use App\Modules\Imports\Migrators\MirzaBot\MirzaBotMigrator;
+use App\Modules\Imports\Migrators\MirzaBot\Panels;
 use App\Modules\Imports\Records\ImportedCard;
 use App\Modules\Imports\Records\ImportedChannel;
 use App\Modules\Imports\Records\ImportedCustomer;
 use App\Modules\Imports\Records\ImportedDiscountCode;
 use App\Modules\Imports\Records\ImportedGiftCode;
+use App\Modules\Imports\Records\ImportedMethodRule;
 use App\Modules\Imports\Records\ImportedPanel;
 use App\Modules\Imports\Records\ImportedPlan;
 use App\Modules\Imports\Records\ImportedService;
+use App\Modules\Imports\Records\ImportedTest;
+use App\Modules\Imports\Records\ImportedTestUse;
 use App\Modules\Imports\Staging\Schema;
 use App\Modules\Imports\Survey\LeftBehind;
 use App\Modules\Imports\Survey\SurveyAdmin;
 use App\Modules\Imports\Survey\SurveyGroup;
+use App\Modules\Imports\Writers\Run;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Providers\ProviderRegistry;
 use Tests\Fakes\ArrayStaged;
@@ -44,6 +50,9 @@ final class MirzaBotMigratorTest extends TestCase
     private const OLD_THREE_XUI = "پنل %s با روش قدیمی (نام کاربری و رمز) به ربات قبلی وصل بود؛ کانکتور \u{2068}3X-UI\u{2069} این فروشگاه نسخه 3 به بعد را می‌خواهد و سرویس‌های پنل قدیمی‌تر منتقل نمی‌شوند.";
     private const UNCHECKED_TLS = 'ربات قبلی گواهی TLS پنل‌ها را بررسی نمی‌کرد، ولی این فروشگاه بررسی می‌کند: پنلی با گواهی خودامضا یا منقضی به‌عنوان سرور تازه اضافه نمی‌شود؛ آن را در «سرورها» با «بررسی گواهی TLS» خاموش اضافه کنید و همان را برایش انتخاب کنید.';
     private const RESELLER_WALLETS = 'کیف پول مشتری‌های ربات‌های نمایندگی (در فایل‌های ربات قبلی است، نه دیتابیسش)';
+    private const OPTIONS = 'تنظیمات محصول‌ها (محدودیت دستگاهی که پنل‌هایش جدا داشتند، فقط برای مشتری تازه، ریست دوره‌ای حجم)';
+    private const UNFIT_TESTS = 'پنل %s در ربات قبلی اکانت تست با حجم یا زمان نامحدود، یا بیش از ۳۰ روز یا ۱۰۰ گیگ می‌داد که اینجا ممکن نیست؛ سرور تازه‌اش با حجم و زمان پیش‌فرض اکانت تست اضافه می‌شود: پیش از روشن کردن اکانت تستش، حجم و زمانش را خودتان بدهید.';
+    private const EXTRAS_LEFT = 'قیمت‌های حجم و زمان اضافه پنل‌ها که به قیمت فروشگاه نرسید (پنل‌هایی با قیمت‌های متفاوت، یا قیمت جدای نماینده‌ها)';
 
     public function testItsCardNamesTheBotAndAsksNothing(): void
     {
@@ -56,10 +65,11 @@ final class MirzaBotMigratorTest extends TestCase
         $panels = array_values(array_filter($card['notes'], static fn(string $note): bool => str_contains($note, 'منتقل می‌شوند؛')));
         self::assertCount(1, $panels, 'which panels\' services come');
         [$come, $notYet] = explode('؛', $panels[0], 2);
-        foreach (['Marzban', 'PasarGuard', '3X-UI', 'Rebecca'] as $kind) {
+        foreach (['Marzban', 'PasarGuard', '3X-UI', 'Rebecca', 'Hiddify', 'Nexora', 'NX-Panel', 'S-UI'] as $kind) {
             self::assertStringContainsString("\u{2068}{$kind}\u{2069}", $come, "{$kind}'s come");
         }
-        self::assertStringContainsString("\u{2068}Hiddify\u{2069}", $notYet, 'Hiddify\'s not yet');
+        self::assertStringContainsString("\u{2068}Marzneshin\u{2069}", $notYet, 'Marzneshin\'s not yet');
+        self::assertStringNotContainsString('Hiddify', $notYet);
         self::assertStringNotContainsString('Rebecca', $notYet);
         self::assertDoesNotMatchRegularExpression('/[\x{064B}-\x{0652}\x{0654}]/u', $card['description'] . implode('', $card['notes']), 'no diacritics');
     }
@@ -68,20 +78,21 @@ final class MirzaBotMigratorTest extends TestCase
     {
         $tables = (new MirzaBotMigrator())->tables();
 
-        self::assertSame(['password_panel'], $tables['marzban_panel']->secrets, 'a 3x-ui panel\'s API token is kept there too');
+        self::assertSame(['url_panel', 'password_panel', 'secret_code', 'linksubx'], $tables['marzban_panel']->secrets, 'a 3x-ui panel\'s API token is kept there too; a Hiddify panel\'s admin UUID in `secret_code`, or at the end of an address or links pasted whole');
         self::assertSame(
-            ['id', 'name_panel', 'code_panel', 'type', 'status', 'url_panel', 'username_panel', 'password_panel', 'linksubx', 'subvip', 'limit_panel', 'agent', 'hide_user', 'display_order', 'version_panel', 'priceextravolume', 'priceextratime', 'pricecustomvolume', 'pricecustomtime'],
+            ['id', 'name_panel', 'code_panel', 'type', 'status', 'url_panel', 'username_panel', 'password_panel', 'secret_code', 'linksubx', 'subvip', 'limit_panel', 'agent', 'hide_user', 'display_order', 'version_panel', 'priceextravolume', 'priceextratime', 'pricecustomvolume', 'pricecustomtime', 'TestAccount', 'val_usertest', 'time_usertest', 'on_hold_test', 'Methodextend', 'MethodUsername', 'namecustom', 'customvolume', 'mainvolume', 'maxvolume', 'maintime', 'maxtime', 'status_extend', 'changeloc', 'priceChangeloc', 'inboundid'],
             $tables['marzban_panel']->columns,
-            'who a panel was shown to, and hidden from',
+            'who a panel was shown to, and hidden from; its test terms, renewal method, client names and the custom and extra purchases it sold',
         );
         self::assertSame(['bottype'], $tables['user']->secrets, 'a reseller bot\'s token');
         self::assertSame([], array_diff(['joinchannel', 'cardpayment'], (array) $tables['user']->columns), 'who was excused from the channels, who saw the cards');
         self::assertSame(['bottype'], $tables['invoice']->secrets);
         self::assertSame(['bot_token'], $tables['botsaz']->secrets);
         self::assertSame(['id_admin', 'rule'], $tables['admin']->columns, 'never an admin\'s web password');
-        self::assertSame(['id', 'payment_Status', 'bottype'], $tables['payment_report']->columns, 'history is counted, not read: only whether a payment of the bot itself still awaits approval');
+        self::assertSame(['id', 'id_user', 'payment_Status', 'bottype'], $tables['payment_report']->columns, 'history is counted, not read: whose a payment was, and whether one of the bot itself still awaits approval');
         self::assertSame(['bottype'], $tables['payment_report']->secrets);
-        self::assertSame([['text_edit'], ['scope']], [$tables['setting']->columns, $tables['config']->columns], 'only how new the bot was');
+        self::assertSame([null, ['scope', 'name', 'value'], ['NamePay', 'ValuePay'], ['Namevalue', 'value']], [$tables['setting']->columns, $tables['config']->columns, $tables['paysetting']->columns, $tables['shopsetting']->columns], 'its settings, in either layout (Config)');
+        self::assertSame([['webhook_secret', 'api_token'], ['value'], ['ValuePay']], [$tables['setting']->secrets, $tables['config']->secrets, $tables['paysetting']->secrets], 'gateway keys and the bot\'s own secrets encrypted');
         self::assertSame([], array_diff(['hide_panel', 'status_product', 'display_order'], (array) $tables['product']->columns));
         self::assertSame(['discountsell', 'discount', 'giftcodeconsumed'], array_values(array_intersect(array_keys($tables), ['discountsell', 'discount', 'giftcodeconsumed'])), 'its names since 0.9.3, lower-case');
         self::assertArrayNotHasKey('textbot', $tables, 'its texts say nothing to the owner');
@@ -227,7 +238,8 @@ final class MirzaBotMigratorTest extends TestCase
             durationDays: 30,
             note: 'بدون محدودیت کاربر',
             panelKeys: null,
-        ), $plans['p1'], 'the plain agents\' price over the advanced ones\'');
+            categoryShown: false,
+        ), $plans['p1'], 'the plain agents\' price over the advanced ones\'; its category off, as MirzaBot asked for none first (its default)');
 
         self::assertSame([null, ['هلند']], [$plans['p2']->agentPrice, $plans['p2']->panelKeys], 'on its one panel; its twin went to another of the same category');
         self::assertSame(['350000.00', 'ویژه'], [$plans['p2b']->agentPrice, $plans['p2b']->category], 'the advanced agents\' twin of its own category');
@@ -297,15 +309,41 @@ final class MirzaBotMigratorTest extends TestCase
         self::assertSame(['c4', 'c1'], array_map(static fn(ImportedPlan $plan): string => $plan->key, array_values(iterator_to_array($migrator->plans($staged, 2)))));
     }
 
+    public function testOfInvoicesFoundGoneOfOneClientNameOnlyTheNewestIsLookedFor(): void
+    {
+        $invoice = static fn(string $key, string $customer, string $name, ?string $at, string $status = 'disabledn'): array => ['id_invoice' => $key, 'id_user' => $customer, 'username' => $name, 'Service_location' => 'p', 'name_product' => 'x', 'Status' => $status, 'time_sell' => $at];
+        $tables = [
+            'marzban_panel' => [self::panelRow('1', 'p', 'marzban')],
+            'user' => [['id' => '1001', 'Balance' => '0', 'User_Status' => 'Active', 'agent' => 'f'], ['id' => '1002', 'Balance' => '0', 'User_Status' => 'Active', 'agent' => 'f']],
+            'invoice' => [
+                $invoice('old_x', '1001', 'name 1', '1760000000'),
+                $invoice('new_y', '1002', 'name 1', '1700000000'),
+                $invoice('newer_y', '1002', 'name 1', '1760000000'),
+                $invoice('alone', '1001', 'name 2', null),
+                $invoice('live', '1001', 'name 3', null, 'active'),
+                $invoice('behind_live', '1002', 'name 3', '1790000000'),
+            ],
+        ];
+        $migrator = new MirzaBotMigrator();
+
+        self::assertSame(
+            [['newer_y', '1002', true], ['alone', '1001', true], ['live', '1001', false]],
+            array_map(static fn(ImportedService $service): array => [$service->key, $service->customerKey, $service->maybeGone], array_values(iterator_to_array($migrator->services(new ArrayStaged($tables))))),
+            'the client of a name on the panel now is the last one MirzaBot made — by `time_sell`, then the order kept —, so an older invoice of it never takes it; none behind a live service of its name',
+        );
+        self::assertSame([3, ['p' => 3]], [$migrator->survey(new ArrayStaged($tables))->counts['services'], array_column(array_map(static fn(ImportedPanel $panel): array => [$panel->key, $panel->services], $migrator->survey(new ArrayStaged($tables))->panels), 1, 0)], 'those looked for counted with the services and their panel\'s, as the services stage yields them');
+    }
+
     public function testServicesAreTheLiveClientsOnItsPanels(): void
     {
         $services = self::byKey((new MirzaBotMigrator())->services(self::staged()));
 
         self::assertSame(
-            ['inv1', 'inv2', 'inv3', 'inv4', 'inv5', 'inv10', 'inv13', 'inv14', 'inv15', 'inv16', 'inv17', 'inv18', 'inv23', 'inv24', 'inv25'],
+            ['inv1', 'inv2', 'inv3', 'inv4', 'inv5', 'inv10', 'inv13', 'inv14', 'inv15', 'inv16', 'inv17', 'inv18', 'inv20', 'inv23', 'inv24', 'inv25'],
             array_keys($services),
-            'not disabled (a test or paid alike), removed, sold by hand, on a panel MirzaBot no longer has, unpaid, unsuccessful, gone from its panel, or without a client name',
+            'not disabled (a test or paid alike), removed, sold by hand, on a panel MirzaBot no longer has, unpaid, unsuccessful, or without a client name',
         );
+        self::assertSame(['inv20'], array_keys(array_filter($services, static fn(ImportedService $service): bool => $service->maybeGone)), 'one MirzaBot found gone from its panel (disabledn) comes only if the panel still lists its client');
         self::assertEquals(new ImportedService(key: 'inv1', customerKey: '111111111', panelKey: 'آلمان ۱', remoteName: 'ali_1', planKey: 'p1', label: 'گوشی'), $services['inv1']);
         self::assertSame('p1', $services['inv2']->planKey, 'bought under the agents\' twin: its plan');
         self::assertSame(
@@ -444,7 +482,7 @@ final class MirzaBotMigratorTest extends TestCase
 
         self::assertNull($survey->version);
         self::assertSame(
-            ['customers' => 9, 'balances' => 3, 'services' => 12, 'tests' => 3, 'plans' => 8, 'discount_codes' => 14, 'gift_codes' => 4, 'channels' => 5, 'cards' => 3, 'resellers' => 2],
+            ['customers' => 9, 'balances' => 3, 'services' => 13, 'tests' => 3, 'plans' => 8, 'discount_codes' => 14, 'gift_codes' => 4, 'channels' => 5, 'cards' => 3, 'resellers' => 2, 'test_usage' => 0, 'payment_methods' => 1, 'method_rules' => 3, 'cashback' => 0, 'settings' => 2, 'tutorials' => 0, 'tickets' => 3, 'emojis' => 0],
             $survey->counts,
         );
         self::assertSame('21000.00', $survey->balanceTotal, 'a debt taken off; reseller bots\' customers left out');
@@ -456,17 +494,15 @@ final class MirzaBotMigratorTest extends TestCase
         );
         self::assertEquals([
             new LeftBehind('تاریخچه پرداخت‌ها', 6),
-            new LeftBehind('تیکت‌های پشتیبانی', 3),
             new LeftBehind('تاریخچه تمدیدها و خریدهای اضافه سرویس‌ها', 1),
             new LeftBehind('ربات‌های نمایندگی', 1),
             new LeftBehind(self::RESELLER_WALLETS, 2),
             new LeftBehind('کانفیگ‌های فروش دستی', 1),
             new LeftBehind('سرویس‌های پنل‌هایی که این فروشگاه کانکتورشان را ندارد', 1),
             new LeftBehind('سرویس‌های پنل‌هایی که در ربات قبلی حذف شده بودند', 1),
-            new LeftBehind('قیمت‌های حجم و زمان اضافه و سرویس دلخواه پنل‌ها', 2),
-            new LeftBehind('تنظیمات محصول‌ها (فقط برای مشتری تازه، ریست دوره‌ای حجم)', 2),
+            new LeftBehind('تنظیمات محصول‌ها (محدودیت دستگاهی که پنل‌هایش جدا داشتند، فقط برای مشتری تازه، ریست دوره‌ای حجم)', 2),
             new LeftBehind('تاریخچه استفاده از کدهای تخفیف و هدیه (سقف استفاده هر مشتری از نو شمرده می‌شود)', 2),
-        ], $survey->left, 'the reseller bots\' customers\' wallets, in its files; a hand-sold config no longer live is none; Marzneshin\'s service (Rebecca\'s comes); the extras\' prices of panels that sold any');
+        ], $survey->left, 'the reseller bots\' customers\' wallets, in its files; a hand-sold config no longer live is none; Marzneshin\'s service (Rebecca\'s comes); no extras\' prices lost while MirzaBot kept no settings to sell them by; a panel\'s pricing for custom builds is the settings\' stage\'s');
 
         self::assertSame([
             '۱ مشتری در ربات قبلی بدهکار بودند (جمعا ۳۰٬۰۰۰ تومان)؛ کیف پولشان اینجا هم منفی می‌آید.',
@@ -478,9 +514,11 @@ final class MirzaBotMigratorTest extends TestCase
             '۱ پلن در ربات قبلی «ناموجود» بود؛ خاموش می‌آید تا خودتان روشنش کنید.',
             '۲ پرداخت در ربات قبلی هنوز منتظر تایید است؛ اول آن‌ها را آنجا تایید کنید و بعد پشتیبان تازه بگیرید، وگرنه این مبلغ‌ها به کیف پول آن مشتری‌ها نمی‌رسد.',
             '۲ مشتری در ربات قبلی از عضویت در کانال‌های اجباری معاف بودند؛ اینجا معاف نیستند.',
-            '۲ مشتری در ربات قبلی کارت به کارت را نمی‌دیدند؛ اینجا هر کارت روشن به همه نشان داده می‌شود، پس پیش از روشن کردن کارت‌ها دقت کنید.',
+            '۲ مشتری در ربات قبلی کارت به کارت را نمی‌دیدند؛ با «روش‌های پرداخت» و «کارت‌های بانکی» در «لیست سیاه» روش کارت به کارت می‌آیند، وگرنه هر کارت روشن به آن‌ها هم نشان داده می‌شود.',
             "لینک اشتراک مشتری‌های پنل «\u{2068}فرانسه\u{2069}» از دامنه ربات قبلی می‌گذشت؛ با خاموش شدن آن ربات این لینک‌ها کار نمی‌کنند و مشتری‌ها باید لینک تازه را از این ربات بگیرند.",
             self::UNCHECKED_TLS,
+            "ربات قبلی ساعت سرور پنل «\u{2068}هیدیفای\u{2069}» را نگه نمی‌داشت؛ سرور تازه با «ساعت سرور پنل» تهران (نصب معمولی) اضافه می‌شود. اگر پنل با \u{2068}Docker\u{2069} یا برای روسیه یا چین نصب شده، بعد از انتقال آن را در تنظیمات پیشرفته سرور عوض کنید تا پایان سرویس‌ها درست خوانده شود.",
+            "پنل «\u{2068}بی‌رمز\u{2069}» در ربات قبلی نشانی یا کلید ورود (برای \u{2068}Hiddify\u{2069} کلید \u{2068}UUID\u{2069} ادمین، برای بقیه توکن یا نام کاربری و رمز) نداشت و به‌عنوان سرور تازه اضافه نمی‌شود؛ آن را در «سرورها» خودتان اضافه کنید و همان را برایش انتخاب کنید.",
             "پنل «\u{2068}PG\u{2069}»، «\u{2068}هیدیفای\u{2069}» در ربات قبلی فقط به بخشی از مشتری‌ها (کاربران عادی یا یکی از سطح‌های نمایندگی) نشان داده می‌شد؛ اینجا پلن‌های روی آن به همه فروخته می‌شوند، پس پیش از روشن کردنشان بررسی کنید.",
             "پنل «\u{2068}آلمان ۱\u{2069}» در ربات قبلی از چند مشتری انتخاب‌شده پنهان بود؛ اینجا از کسی پنهان نمی‌ماند.",
         ], $survey->warnings, 'every advanced agent buys on credit, with no cap too; a still-running agency; no word on personal discounts (MirzaBot adds them on top of a code, as this shop does); a custom build, an unknown product\'s and one of two plans; a sold-out plan; the bot\'s own payments waiting (not a reseller bot\'s, nor a rejected one); its own customers excused from channels or kept from cards (not a reseller bot\'s); links through the bot of a panel with services alone; no old 3x-ui in a later MirzaBot; panels for one audience, or hidden from some (a «فروش دستی» one, an emptied list, «all» or none are no word)');
@@ -488,7 +526,7 @@ final class MirzaBotMigratorTest extends TestCase
         self::assertArrayNotHasKey('connection', $survey->toArray()['panels'][0], 'no secret leaves the server');
     }
 
-    public function testExcusedCustomersAndHiddenCardsAreAWordOnlyWhenChannelsOrCardsCome(): void
+    public function testExcusedCustomersAreAWordWhenChannelsComeAndThoseKeptFromTheCardsARuleWhenACardDoes(): void
     {
         $tables = [
             'user' => [
@@ -501,15 +539,19 @@ final class MirzaBotMigratorTest extends TestCase
         ];
         $migrator = new MirzaBotMigrator();
         $about = static fn(array $warnings): array => array_values(array_filter($warnings, static fn(string $warning): bool => str_contains($warning, 'معاف') || str_contains($warning, 'کارت به کارت')));
+        $rules = static fn(array $tables): array => array_map(static fn(ImportedMethodRule $rule): array => [$rule->customerKey, $rule->allow], array_values(iterator_to_array($migrator->methodRules(new ArrayStaged($tables)))));
 
-        self::assertSame([], $about($migrator->survey(new ArrayStaged($tables))->warnings), 'no channel and no card that come');
+        $survey = $migrator->survey(new ArrayStaged($tables));
+        self::assertSame([[], 0, 0], [$about($survey->warnings), $survey->counts['payment_methods'], $survey->counts['method_rules']], 'no channel and no card that come: no card method, so none kept from it');
+        self::assertSame([], $rules($tables));
 
         $tables['channels'][] = ['link' => '@my_channel', 'remark' => 'کانال', 'linkjoin' => ''];
         $tables['card_number'][] = ['cardnumber' => '6037997700001119', 'namecard' => 'علی'];
         self::assertSame([
             '۱ مشتری در ربات قبلی از عضویت در کانال‌های اجباری معاف بودند؛ اینجا معاف نیستند.',
-            '۱ مشتری در ربات قبلی کارت به کارت را نمی‌دیدند؛ اینجا هر کارت روشن به همه نشان داده می‌شود، پس پیش از روشن کردن کارت‌ها دقت کنید.',
-        ], $about($migrator->survey(new ArrayStaged($tables))->warnings), 'a MirzaBot that kept no switch (an older one) hid no card');
+            '۱ مشتری در ربات قبلی کارت به کارت را نمی‌دیدند؛ با «روش‌های پرداخت» و «کارت‌های بانکی» در «لیست سیاه» روش کارت به کارت می‌آیند، وگرنه هر کارت روشن به آن‌ها هم نشان داده می‌شود.',
+        ], $about($migrator->survey(new ArrayStaged($tables))->warnings), 'the one excused; the one kept from the cards (a MirzaBot that kept no switch, an older one, kept no one else)');
+        self::assertSame([['1001', false]], $rules($tables), 'blocked on the card method');
     }
 
     public function testMirzaBotHasNoWordOnPersonalDiscounts(): void
@@ -531,12 +573,12 @@ final class MirzaBotMigratorTest extends TestCase
 
         self::assertSame(['مرزنشین', 'هلند', 'آلمان ۱', 'فرانسه', 'PG', 'ربکا', 'هیدیفای', 'بی‌رمز'], array_keys($panels), 'by display order (0 first), then id; no «فروش دستی» one');
         self::assertSame(
-            [null, '3x-ui', 'marzban', '3x-ui', 'pasarguard', 'rebecca', null, 'marzban'],
+            [null, '3x-ui', 'marzban', '3x-ui', 'pasarguard', 'rebecca', 'hiddify', 'marzban'],
             array_values(array_map(static fn(ImportedPanel $panel): ?string => $panel->driver, $panels)),
             'a Marzban panel whose version is 1 is PasarGuard',
         );
         self::assertSame(['marzneshin', 'x-ui_single', 'marzban', 'x-ui_single', 'marzban', 'rebecca', 'hiddify', 'marzban'], array_values(array_map(static fn(ImportedPanel $panel): string => $panel->type, $panels)), 'MirzaBot\'s word for its kind, as it is');
-        self::assertSame([1, 7, 3, 1, 2, 1, 0, 0], array_values(array_map(static fn(ImportedPanel $panel): int => $panel->services, $panels)), 'tests among them');
+        self::assertSame([1, 7, 4, 1, 2, 1, 0, 0], array_values(array_map(static fn(ImportedPanel $panel): int => $panel->services, $panels)), 'tests among them, and one MirzaBot found gone, looked for there');
         self::assertSame(['PG'], array_keys(array_filter($panels, static fn(ImportedPanel $panel): bool => !$panel->active)), 'closed to new sales in MirzaBot');
         self::assertSame(['هلند' => 150], array_filter(array_map(static fn(ImportedPanel $panel): ?int => $panel->capacity, $panels), static fn(?int $capacity): bool => $capacity !== null), 'its sales limit; «unlimited» and «unlimted» are none');
 
@@ -552,7 +594,11 @@ final class MirzaBotMigratorTest extends TestCase
 
         self::assertSame(['base_url' => 'https://rb.example.com', 'auth_mode' => 'token', 'api_token' => self::REBECCA_KEY] + $options, $panels['ربکا']->connection, 'Rebecca on the `rk_…` API key MirzaBot kept as its password');
 
-        self::assertSame([[], 'این فروشگاه کانکتور این نوع پنل را دارد، ولی انتقال از ربات قبلی هنوز آن را پشتیبانی نمی‌کند؛ سرور را خودتان در «سرورها» اضافه کنید.', false], [$panels['هیدیفای']->connection, $panels['هیدیفای']->unsupported, $panels['هیدیفای']->addable()], 'a connector here, its services not brought over yet');
+        self::assertSame(
+            ['base_url' => 'https://hd.example.com/Ad7Pq2Lm9Xc', 'auth_mode' => 'token', 'api_token' => 'b1f0c3d2-5e6f-4a7b-8c9d-0e1f2a3b4c5d', 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => 'https://sub.hd.example.com/Us3rP4th', 'proxy_enabled' => false],
+            $panels['هیدیفای']->connection,
+            'Hiddify on the admin\'s UUID MirzaBot kept in `secret_code`, at its admin path; the links MirzaBot gave',
+        );
         foreach (['مرزنشین'] as $name) {
             self::assertSame([[], 'این فروشگاه هنوز کانکتوری برای این نوع پنل ندارد.', false], [$panels[$name]->connection, $panels[$name]->unsupported, $panels[$name]->addable()], $name);
         }
@@ -582,6 +628,7 @@ final class MirzaBotMigratorTest extends TestCase
                 ['id' => '5', 'name_panel' => 'پاسارگارد', 'code_panel' => 'ij90', 'type' => 'marzban', 'status' => 'active', 'url_panel' => 'http://pg.example.com', 'username_panel' => 'root', 'password_panel' => 'pg', 'version_panel' => '1', 'subvip' => 'offsubvip'],
             ],
             'setting' => [['text_edit' => null]],
+            'shopsetting' => [['Namevalue' => 'statusextra', 'value' => 'onextra']],
             'user' => [['id' => '111111111', 'username' => 'ali', 'number' => 'none', 'Balance' => '0', 'User_Status' => 'Active', 'agent' => 'f']],
             'product' => [['id' => '1', 'code_product' => 'aa11', 'name_product' => 'یک ماهه', 'price_product' => '1000', 'Volume_constraint' => '10', 'Service_time' => '30', 'Location' => '/all', 'agent' => 'f']],
             'invoice' => [['id_invoice' => 'i1', 'id_user' => '111111111', 'username' => 'c1', 'Service_location' => 'قدیمی', 'name_product' => 'یک ماهه', 'price_product' => '1000', 'Status' => 'active']],
@@ -603,8 +650,119 @@ final class MirzaBotMigratorTest extends TestCase
         self::assertSame([
             sprintf(self::OLD_THREE_XUI, "«\u{2068}قدیمی\u{2069}»، «\u{2068}بی‌سرویس\u{2069}»"),
             self::UNCHECKED_TLS,
-        ], $survey->warnings, 'each 3x-ui panel on its admin\'s login, with services or not; a settings row with no edited texts is no later MirzaBot');
-        self::assertEquals([new LeftBehind('قیمت‌های حجم و زمان اضافه و سرویس دلخواه پنل‌ها', 1)], $survey->left, 'an extra priced as a bare number');
+            "قیمت هر گیگابایت حجم اضافه در پنل‌های ربات قبلی یکی نبود («\u{2068}قدیمی\u{2069}»: ۴٬۰۰۰ تومان؛ «\u{2068}مرز\u{2069}»، «\u{2068}بی‌سرویس\u{2069}»، «\u{2068}توکن\u{2069}»، «\u{2068}پاسارگارد\u{2069}»: نمی‌فروخت)؛ اینجا یک قیمت برای همه پلن‌هاست و منتقل نشد: آن را در «تنظیمات ربات › خرید اضافه» بگذارید.",
+        ], $survey->warnings, 'each 3x-ui panel on its admin\'s login, with services or not; a settings row with no edited texts is no later MirzaBot; an extra priced as a bare number on one panel, none on the others, which one price here would sell it on too');
+        self::assertEquals([new LeftBehind(self::EXTRAS_LEFT, 1)], $survey->left, 'that one panel\'s price');
+        self::assertNull($survey->panels[0]->test, 'no free tests switched on there');
+        self::assertSame(['قدیمی'], Panels::of($staged)->extrasLeft(Config::of($staged)));
+    }
+
+    public function testCategoriesComeInMirzaBotsOrderSwitchedOnWhileItAskedForOneFirst(): void
+    {
+        $product = static fn(string $id, string $category): array => ['id' => $id, 'code_product' => "c{$id}", 'name_product' => "پلن {$id}", 'price_product' => '1000', 'Volume_constraint' => $id, 'Service_time' => '30', 'Location' => '/all', 'agent' => 'f', 'category' => $category, 'hide_panel' => '{}', 'display_order' => $id];
+        $tables = [
+            'product' => [$product('1', 'ب'), $product('2', 'vip'), $product('3', 'الف'), $product('4', 'ب'), $product('5', 'بی‌ردیف')],
+            'category' => [['id' => '1', 'remark' => 'الف', 'display_order' => '2'], ['id' => '2', 'remark' => 'ب', 'display_order' => '3'], ['id' => '3', 'remark' => 'VIP', 'display_order' => '1']],
+        ];
+        $read = static fn(array $tables): array => array_map(static fn(ImportedPlan $plan): array => [$plan->key, $plan->category, $plan->categoryShown], array_values(iterator_to_array((new MirzaBotMigrator())->plans(new ArrayStaged($tables)))));
+
+        self::assertSame([['c1', 'ب', false], ['c2', 'VIP', false], ['c3', 'الف', false], ['c4', 'ب', false], ['c5', 'بی‌ردیف', false]], $read($tables), 'its default (`statuscategorygenral` off): the plans in its own order, their categories off; a category by the name MirzaBot keeps, whatever the case');
+        $tables['config'] = [['scope' => 'setting', 'name' => 'statuscategorygenral', 'value' => 'oncategorys']];
+        self::assertSame([['c2', 'VIP', true], ['c3', 'الف', true], ['c1', 'ب', true], ['c4', 'ب', true], ['c5', 'بی‌ردیف', true]], $read($tables), 'asked first: in its categories\' order (display_order), then theirs — one it keeps no row of last —, which the categories made take as their order');
+        $tables['config'][] = ['scope' => 'setting', 'name' => 'statuscategory', 'value' => 'oncategory'];
+        self::assertSame([false], array_values(array_unique(array_column($read($tables), 2))), 'while it asked for a duration first instead (`statuscategory` on), no category was asked for');
+    }
+
+    public function testAPlanKeepsTheDeviceLimitMirzaBotSentTo3xUiAlone(): void
+    {
+        $product = static fn(string $id, string $location, string $limit): array => ['id' => $id, 'code_product' => "c{$id}", 'name_product' => "پلن {$id}", 'price_product' => '1000', 'Volume_constraint' => $id, 'Service_time' => '30', 'Location' => $location, 'agent' => 'f', 'hide_panel' => '{}', 'display_order' => $id, 'limit_ip' => $limit];
+        $staged = new ArrayStaged([
+            'marzban_panel' => [self::panelRow('1', 'ثنایی', 'x-ui_single'), self::panelRow('2', 'مرزبان', 'marzban'), self::panelRow('3', 'ربکا', 'rebecca')],
+            'product' => [$product('1', 'ثنایی', '2'), $product('2', 'مرزبان', '3'), $product('3', '/all', '2'), $product('4', 'ربکا', '2'), $product('5', '/all', '0')],
+        ]);
+        $migrator = new MirzaBotMigrator();
+
+        self::assertSame(['c1' => 2, 'c2' => 0, 'c3' => 0, 'c4' => 0, 'c5' => 0], array_map(static fn(ImportedPlan $plan): int => $plan->ipLimit, self::byKey($migrator->plans($staged))), 'its limit on 3x-ui (`limitIp`); none where MirzaBot never sent one, as this shop\'s Rebecca connector would');
+        self::assertContainsEquals(new LeftBehind(self::OPTIONS, 1), $migrator->survey($staged)->left, 'one sold on 3x-ui and on a panel it held to none: one plan keeps one limit');
+    }
+
+    public function testThePricesOfTheExtrasPanelsChargedApartAndTheirAgentsOwnStayBehind(): void
+    {
+        $tables = [
+            'marzban_panel' => [
+                self::panelRow('1', 'الف', 'marzban', ['priceextravolume' => '{"f":"4000","n":"3000","n2":"4000"}', 'priceextratime' => '{"f":"2000","n":"2000","n2":"2000"}', 'status_extend' => 'on_extend']),
+                self::panelRow('2', 'ب', 'marzban', ['priceextravolume' => self::PRICED, 'status_extend' => 'off_extend']),
+                self::panelRow('3', 'ج', 'marzban', ['priceextravolume' => '{"f":"5000","n":"5000","n2":"5000"}']),
+                self::panelRow('4', 'د', 'marzneshin', ['priceextravolume' => '{"f":"6000","n":"6000","n2":"6000"}']),
+            ],
+            'config' => [['scope' => 'shop', 'name' => 'statusextra', 'value' => 'onextra'], ['scope' => 'shop', 'name' => 'statustimeextra', 'value' => 'offtimeextraa']],
+        ];
+        $left = static fn(array $tables): array => Panels::of(new ArrayStaged($tables))->extrasLeft(Config::of(new ArrayStaged($tables)));
+
+        self::assertSame(['الف', 'ج', 'د'], $left($tables), 'a GB at three prices, so none is the shop\'s (ShopSettings): each that sold it, one with no connector here too (الف\'s agents\' own besides); the one closed to extras (`status_extend`) sold none; the days switched off');
+        self::assertContainsEquals(new LeftBehind(self::EXTRAS_LEFT, 3), (new MirzaBotMigrator())->survey(new ArrayStaged($tables))->left);
+        self::assertSame(['الف'], $left(['marzban_panel' => [$tables['marzban_panel'][0]]] + $tables), 'its one price of a GB is the shop\'s; الف\'s agents paid their own');
+        self::assertSame([], $left(['marzban_panel' => [$tables['marzban_panel'][2]]] + $tables), 'one price, no agents\' own: nothing stays behind');
+        self::assertSame(['ج'], $left(['marzban_panel' => [$tables['marzban_panel'][1], $tables['marzban_panel'][2]]] + $tables), 'a panel with a connector here that sold none (closed to extras) disagrees, one price here selling it there too: the one that sold it');
+        self::assertSame([], $left(['marzban_panel' => [$tables['marzban_panel'][2], self::panelRow('5', 'ه', 'marzneshin')]] + $tables), 'one with no connector here that sold none takes no part: its services never come');
+        self::assertSame([], $left(['config' => [['scope' => 'shop', 'name' => 'statustimeextra', 'value' => 'offtimeextraa']]] + $tables), 'a switch MirzaBot never kept is its seed: extra traffic off (`offextra`)…');
+
+        $tables['marzban_panel'][2]['priceextratime'] = '{"f":"2500","n":"2500","n2":"2500"}';
+        $tables['config'] = [['scope' => 'shop', 'name' => 'statusextra', 'value' => 'offextra']];
+        self::assertSame(['الف', 'ج'], $left($tables), '…extra days on (`ontimeextraa`): a day at two prices');
+    }
+
+    public function testTestUsageIsWhatEachCustomerSpentOfMirzaBotsAllowance(): void
+    {
+        $user = static fn(string $id, ?string $left, ?string $bot = null): array => ['id' => $id, 'Balance' => '0', 'User_Status' => 'Active', 'agent' => 'f', 'limit_usertest' => $left, 'bottype' => $bot];
+        $test = static fn(string $key, string $status, string $at): array => ['id_invoice' => $key, 'id_user' => '1001', 'username' => "c{$key}", 'Service_location' => 'آلمان', 'name_product' => 'سرویس تست', 'price_product' => '0', 'Volume' => '100', 'Service_time' => '2', 'Status' => $status, 'time_sell' => $at];
+        $tables = [
+            'marzban_panel' => [self::panelRow('1', 'آلمان', 'marzban', ['on_hold_test' => '0'])],
+            'botsaz' => [['id' => '1', 'id_user' => '9', 'username' => 'agent_shop_bot', 'bot_token' => 'TOKEN']],
+            'user' => [$user('1001', '0'), $user('1002', '1'), $user('1003', '2'), $user('1004', null), $user('1005', '-1'), $user('1006', '1', 'TOKEN')],
+            'invoice' => [$test('t_old', 'disabled', '1700000100'), $test('t_live', 'active', '1700000050'), $test('t_fail', 'Unsuccessful', '1700000300'), $test('t_new', 'disabled', '1700000200')],
+        ];
+        $migrator = new MirzaBotMigrator();
+
+        self::assertSame([], iterator_to_array($migrator->testUsage(new ArrayStaged($tables))), 'no allowance kept: nothing tells what they spent');
+        $tables['config'] = [['scope' => 'setting', 'name' => 'limit_usertest_all', 'value' => '2']];
+        $uses = self::byKey($migrator->testUsage(new ArrayStaged($tables)));
+        self::assertSame([1001 => [2, null], 1002 => [1, null], 1005 => [2, null], 1006 => [1, '@agent_shop_bot']], array_map(static fn(ImportedTestUse $use): array => [$use->used, $use->reseller], $uses), 'the allowance less what they have left — never more than the allowance: below 0 is an admin\'s, whom MirzaBot let past it; none left unknown or none spent nothing told; a reseller bot\'s customer for the core to leave');
+        self::assertEquals([
+            new ImportedTest(new \DateTimeImmutable('@1700000050'), 'آلمان', 't_live', 100 * 1048576, 2, false),
+            new ImportedTest(new \DateTimeImmutable('@1700000200'), 'آلمان', 't_new', 100 * 1048576, 2, false),
+        ], $uses[1001]->tests, 'the live one first, which no ended one outlasts, then the newest; not one whose making failed (its quota given back); as many as spent; counted from its making on a panel whose `on_hold_test` was 0');
+        self::assertSame(4, $migrator->survey(new ArrayStaged($tables))->counts['test_usage']);
+    }
+
+    public function testAPanelsFreeTestsComeWithItsServerAsTheServersTestFormHoldsThem(): void
+    {
+        $survey = (new MirzaBotMigrator())->survey(new ArrayStaged([
+            'marzban_panel' => [
+                self::panelRow('1', 'آلمان', 'marzban', ['username_panel' => 'admin', 'TestAccount' => 'ONTestAccount', 'val_usertest' => '500', 'time_usertest' => '24', 'on_hold_test' => '1']),
+                self::panelRow('2', 'هلند', 'marzban', ['username_panel' => 'admin', 'TestAccount' => 'OFFTestAccount', 'val_usertest' => '100', 'time_usertest' => '1', 'on_hold_test' => '0']),
+                self::panelRow('3', 'فرانسه', 'marzban', ['username_panel' => 'admin', 'TestAccount' => 'ONTestAccount', 'val_usertest' => '0', 'time_usertest' => '1']),
+                self::panelRow('4', 'ترکیه', 'marzban', ['username_panel' => 'admin', 'TestAccount' => 'ONTestAccount', 'val_usertest' => '100', 'time_usertest' => '1000']),
+                self::panelRow('5', 'سوئد', 'marzban', ['username_panel' => 'admin', 'TestAccount' => 'OFFTestAccount', 'val_usertest' => '0', 'time_usertest' => '0']),
+                self::panelRow('6', 'مرزنشین', 'marzneshin', ['username_panel' => 'admin', 'TestAccount' => 'ONTestAccount', 'val_usertest' => '100', 'time_usertest' => '1']),
+            ],
+            'cancel_service' => [['id' => '1', 'status' => 'waiting'], ['id' => '2', 'status' => 'accept'], ['id' => '3', 'status' => 'reject'], ['id' => '4', 'status' => null]],
+        ]));
+
+        $tests = [];
+        foreach ($survey->panels as $panel) {
+            $tests[$panel->key] = $panel->test;
+        }
+        self::assertSame([
+            'آلمان' => ['test_enabled' => true, 'test_traffic_mb' => 500, 'test_duration_hours' => 24, 'test_on_hold' => true],
+            'هلند' => ['test_enabled' => false, 'test_traffic_mb' => 100, 'test_duration_hours' => 1, 'test_on_hold' => false],
+            'فرانسه' => null,
+            'ترکیه' => null,
+            'سوئد' => null,
+            'مرزنشین' => null,
+        ], $tests, 'switched on or off, its traffic and hours, counted from the first connection unless 0; none unlimited or past the servers\' bounds (they stay off); none of a panel no connector speaks to');
+        self::assertContains(sprintf(self::UNFIT_TESTS, "«\u{2068}فرانسه\u{2069}»، «\u{2068}ترکیه\u{2069}»"), $survey->warnings, 'switched on there on terms no server holds; one switched off is no word');
+        self::assertContains('۲ درخواست حذف سرویس یا بازگشت وجه در ربات قبلی هنوز بررسی نشده؛ این درخواست‌ها منتقل نمی‌شوند: پیش از انتقال نهایی آن‌ها را آنجا بررسی کنید و بعد پشتیبان تازه بگیرید.', $survey->warnings, 'neither accepted nor rejected');
     }
 
     public function testA3xUiPanelThatKeptItsUsernameIsOnItsTokenInAnyMirzaBotLaterThan019(): void
@@ -665,27 +823,119 @@ final class MirzaBotMigratorTest extends TestCase
             ],
         ]);
 
-        self::assertSame([], (new MirzaBotMigrator())->survey($staged)->warnings, 'http alone, and https on a panel never added; links through the bot of a panel without services');
+        self::assertSame(
+            ["پنل «\u{2068}هیدیفای\u{2069}» در ربات قبلی نشانی یا کلید ورود (برای \u{2068}Hiddify\u{2069} کلید \u{2068}UUID\u{2069} ادمین، برای بقیه توکن یا نام کاربری و رمز) نداشت و به‌عنوان سرور تازه اضافه نمی‌شود؛ آن را در «سرورها» خودتان اضافه کنید و همان را برایش انتخاب کنید."],
+            (new MirzaBotMigrator())->survey($staged)->warnings,
+            'no TLS word: http alone, and https on a panel never added (one kept with no key, which is said); links through the bot of a panel without services',
+        );
     }
 
-    public function testAKindWithAConnectorHereWhoseServicesStayBehindSaysSoAndNexoraIsNamedNxPanel(): void
+    /**
+     * Hiddify, Nexora and an old MirzaBot's S-UI, as MirzaBot keeps them (panels/Drivers, panels/Api; s_ui.php before it
+     * dropped S-UI): a Hiddify panel's admin path for an address and the admin's UUID in `secret_code` — or at the end of
+     * an address pasted whole —, its links at `linksubx`; Nexora's and S-UI's API token in `password_panel`, their
+     * username «null». Each comes added through its connector — Nexora as NX-Panel —, its connection what that
+     * connector's own form takes; one without its key is mapped to a server, never added. The review says what to check.
+     */
+    public function testHiddifyNexoraAndSuiComeThroughTheirConnectorsOnTheKeysMirzaBotKept(): void
     {
-        $panel = static fn(string $id, string $name, string $type): array => ['id' => $id, 'name_panel' => $name, 'type' => $type, 'url_panel' => "https://p{$id}.example.com", 'username_panel' => 'admin', 'password_panel' => 'pw', 'version_panel' => '0', 'display_order' => $id];
+        $uuid = '6f1c2a3b-4d5e-4f60-8a1b-2c3d4e5f6a7b';
+        $nxToken = 'nxp_Zr8Kq2Lm9Xc4Vb7Nn1Pp';
+        $suiToken = 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6';
+        $panel = static fn(array $row): array => $row + ['username_panel' => 'null', 'password_panel' => 'null', 'version_panel' => '0', 'status' => 'active', 'subvip' => 'offsubvip'];
         $survey = (new MirzaBotMigrator())->survey(new ArrayStaged([
-            'marzban_panel' => [$panel('1', 'هیدیفای', 'hiddify'), $panel('2', 'اس‌یوآی', 's_ui'), $panel('3', 'نکسورا', 'nexora'), $panel('4', 'وایرگارد', 'WGDashboard')],
+            'marzban_panel' => [
+                $panel(['id' => '1', 'name_panel' => 'هیدیفای', 'type' => 'hiddify', 'url_panel' => 'https://hd.example.com/Ad7Pq2Lm9Xc', 'secret_code' => strtoupper($uuid), 'linksubx' => 'https://sub.example.com/Us3rP4th', 'display_order' => '1']),
+                $panel(['id' => '2', 'name_panel' => 'هیدیفای کامل', 'type' => 'hiddify', 'url_panel' => "https://hd2.example.com/AdminPath/{$uuid}/", 'secret_code' => null, 'linksubx' => "https://hd2.example.com/AdminPath/{$uuid}", 'display_order' => '2']),
+                $panel(['id' => '3', 'name_panel' => 'هیدیفای بی‌کلید', 'type' => 'hiddify', 'url_panel' => 'https://hd3.example.com/AdminPath', 'secret_code' => '', 'display_order' => '3']),
+                $panel(['id' => '4', 'name_panel' => 'نکسورا', 'type' => 'nexora', 'url_panel' => 'https://nx.example.com:28431/secret-path/', 'password_panel' => $nxToken, 'display_order' => '4']),
+                $panel(['id' => '5', 'name_panel' => 'اس‌یوآی', 'type' => 's_ui', 'url_panel' => 'https://sui.example.com:2095/app', 'password_panel' => $suiToken, 'display_order' => '5']),
+                $panel(['id' => '6', 'name_panel' => 'اس‌یوآی بی‌توکن', 'type' => 's_ui', 'url_panel' => 'https://sui2.example.com:2095/app', 'username_panel' => 'admin', 'display_order' => '6']),
+                $panel(['id' => '7', 'name_panel' => 'وایرگارد', 'type' => 'WGDashboard', 'url_panel' => 'https://wg.example.com', 'password_panel' => 'wg', 'display_order' => '7']),
+            ],
         ]));
-        $why = [];
+        $panels = [];
         foreach ($survey->panels as $imported) {
-            $why[$imported->key] = [$imported->driver, $imported->unsupported, $imported->addable()];
+            $panels[$imported->key] = $imported;
         }
 
-        $notBrought = 'این فروشگاه کانکتور این نوع پنل را دارد، ولی انتقال از ربات قبلی هنوز آن را پشتیبانی نمی‌کند؛ سرور را خودتان در «سرورها» اضافه کنید.';
+        self::assertSame(
+            ['هیدیفای' => 'hiddify', 'هیدیفای کامل' => 'hiddify', 'هیدیفای بی‌کلید' => 'hiddify', 'نکسورا' => 'nxpanel', 'اس‌یوآی' => 's-ui', 'اس‌یوآی بی‌توکن' => 's-ui', 'وایرگارد' => null],
+            array_map(static fn(ImportedPanel $panel): ?string => $panel->driver, $panels),
+        );
+        $options = ['verify_tls' => true, 'timeout' => 30];
+        self::assertSame(['base_url' => 'https://hd.example.com/Ad7Pq2Lm9Xc', 'auth_mode' => 'token', 'api_token' => $uuid] + $options + ['subscription_url' => 'https://sub.example.com/Us3rP4th', 'proxy_enabled' => false], $panels['هیدیفای']->connection, 'the UUID as the connector sends it, lower case');
+        self::assertSame(['base_url' => 'https://hd2.example.com/AdminPath', 'auth_mode' => 'token', 'api_token' => $uuid] + $options + ['subscription_url' => '', 'proxy_enabled' => false], $panels['هیدیفای کامل']->connection, 'an admin link pasted whole gives its UUID and loses it; links never set apart from the panel\'s address are the panel\'s own');
+        self::assertSame([[], null, false], [$panels['هیدیفای بی‌کلید']->connection, $panels['هیدیفای بی‌کلید']->unsupported, $panels['هیدیفای بی‌کلید']->addable()], 'no admin UUID: mapped to a server, never added');
+        self::assertSame(['base_url' => 'https://nx.example.com:28431/secret-path', 'auth_mode' => 'token', 'api_token' => $nxToken] + $options + ['subscription_url' => '', 'proxy_enabled' => false], $panels['نکسورا']->connection);
+        self::assertSame(['base_url' => 'https://sui.example.com:2095/app', 'auth_mode' => 'token', 'api_token' => $suiToken] + $options + ['subscription_url' => '', 'proxy_enabled' => false], $panels['اس‌یوآی']->connection);
+        self::assertSame([[], false], [$panels['اس‌یوآی بی‌توکن']->connection, $panels['اس‌یوآی بی‌توکن']->addable()], 'a username without a token: MirzaBot reached S-UI by its token alone');
+        self::assertSame('این فروشگاه هنوز کانکتوری برای این نوع پنل ندارد.', $panels['وایرگارد']->unsupported);
+
+        $connectors = $this->service(ProviderRegistry::class);
+        foreach (array_filter($panels, static fn(ImportedPanel $panel): bool => $panel->addable()) as $panel) {
+            $form = $connectors->find((string) $panel->driver)?->describe()->form;
+            self::assertNotNull($form, "{$panel->driver} is a connector of this shop");
+            $kept = $form->check($panel->connection, static fn(): mixed => null);
+            self::assertSame($panel->connection['base_url'], $kept['base_url'], $panel->key);
+        }
+
+        $notes = implode("\n", $survey->warnings);
+        self::assertStringContainsString("ربات قبلی ساعت سرور پنل «\u{2068}هیدیفای\u{2069}»، «\u{2068}هیدیفای کامل\u{2069}» را نگه نمی‌داشت", $notes, 'the clock the old bot never kept, of the Hiddify panels to be added');
+        self::assertStringContainsString("پنل «\u{2068}نکسورا\u{2069}» با نوع «\u{2068}NX-Panel\u{2069}» اضافه می‌شود: نسخه 0.1.0 یا بالاتر لازم است", $notes);
+        self::assertStringContainsString("پنل «\u{2068}اس‌یوآی\u{2069}» با نوع «\u{2068}S-UI\u{2069}» اضافه می‌شود: نسخه 1.6.8 یا بالاتر لازم است", $notes);
+    }
+
+    /** An admin page's link pasted whole, the admin's UUID inside its path: cut at the UUID, none of it shown or kept. */
+    public function testAHiddifyAdminLinkWithItsUuidInsideThePathIsCutAtIt(): void
+    {
+        $uuid = '6f1c2a3b-4d5e-4f60-8a1b-2c3d4e5f6a7b';
+        $survey = (new MirzaBotMigrator())->survey(new ArrayStaged([
+            'marzban_panel' => [['id' => '1', 'name_panel' => 'هیدیفای', 'type' => 'hiddify', 'url_panel' => "https://hd.example.com/AdminPath/{$uuid}/admin/?tab=users", 'username_panel' => 'null', 'password_panel' => 'null', 'version_panel' => '0', 'status' => 'active', 'display_order' => '1']],
+        ]));
+        $panel = $survey->panels[0];
+
+        self::assertSame(['https://hd.example.com/AdminPath', 'https://hd.example.com/AdminPath', $uuid], [$panel->url, $panel->connection['base_url'] ?? null, $panel->connection['api_token'] ?? null]);
+        self::assertStringNotContainsString($uuid, $panel->key . implode('
+', $survey->warnings), 'the connection alone carries it, the key it is added by');
+    }
+
+    /**
+     * MirzaBot keeps the address a panel was added with as its links' prefix (`linksubx`) while «ویرایش آدرس پنل» changes
+     * `url_panel` alone: a Hiddify panel added by its whole admin link, then edited, or moved, hands the admin's address —
+     * its UUID, the panel's key, in it — to every customer's link. None of it reaches a link, the review or the import's
+     * keys; the owner is told to change a key the customers' links carried, and why a panel with no key is not added.
+     */
+    public function testAHiddifyAdminsKeyNeverReachesACustomersLinkNorWhatTheImportShowsOrKeeps(): void
+    {
+        $uuid = '6f1c2a3b-4d5e-4f60-8a1b-2c3d4e5f6a7b';
+        $panel = static fn(string $id, string $name, array $row): array => $row + ['id' => $id, 'name_panel' => $name, 'type' => 'hiddify', 'username_panel' => 'null', 'password_panel' => 'null', 'version_panel' => '0', 'status' => 'active', 'display_order' => $id, 'secret_code' => $uuid];
+        $survey = (new MirzaBotMigrator())->survey(new ArrayStaged([
+            'marzban_panel' => [
+                $panel('1', 'ویرایش‌شده', ['url_panel' => 'https://hd.example.com/AdminPath', 'linksubx' => "https://hd.example.com/AdminPath/{$uuid}"]),
+                $panel('2', 'جابجاشده', ['url_panel' => 'https://new.example.com/AdminPath', 'linksubx' => 'https://old.example.com/AdminPath']),
+                $panel('3', 'لینک کامل', ['url_panel' => "https://hd3.example.com/AdminPath/{$uuid}", 'secret_code' => null, 'linksubx' => 'https://hd3.example.com/UserPath']),
+                $panel('4', 'بی‌کلید', ['url_panel' => 'https://hd4.example.com/AdminPath', 'secret_code' => null]),
+            ],
+        ]));
+        $panels = [];
+        foreach ($survey->panels as $imported) {
+            $panels[$imported->key] = $imported;
+        }
+
+        self::assertSame(
+            ['ویرایش‌شده' => '', 'جابجاشده' => '', 'لینک کامل' => 'https://hd3.example.com/UserPath', 'بی‌کلید' => null],
+            array_map(static fn(ImportedPanel $panel): ?string => $panel->connection['subscription_url'] ?? null, $panels),
+            'the panel\'s own links where MirzaBot\'s carried the admin\'s UUID or its path; its user path kept',
+        );
+        self::assertSame($uuid, $panels['لینک کامل']->connection['api_token'], 'the key a whole admin link gave, kept apart, encrypted');
+        $shown = json_encode([$survey->toArray()['panels'], array_map(static fn(array $panel): string => Run::serverKey($panel), $survey->toArray()['panels'])], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        self::assertStringNotContainsString($uuid, (string) $shown, 'not in the survey kept plain with the import, nor in the server\'s link key');
+        self::assertSame('https://hd3.example.com/AdminPath', $panels['لینک کامل']->url);
         self::assertSame([
-            'هیدیفای' => [null, $notBrought, false],
-            'اس‌یوآی' => [null, $notBrought, false],
-            'نکسورا' => [null, "این فروشگاه کانکتور \u{2068}NX-Panel\u{2069} را دارد، پنلی که پیش از نسخه 0.1.0 نامش \u{2068}Nexora\u{2069} بود، ولی انتقال از ربات قبلی هنوز آن را پشتیبانی نمی‌کند؛ وقتی پنل نسخه 0.1.0 یا بالاتر است، سرور را خودتان در «سرورها» با نوع «\u{2068}NX-Panel\u{2069}» اضافه کنید.", false],
-            'وایرگارد' => [null, 'این فروشگاه هنوز کانکتوری برای این نوع پنل ندارد.', false],
-        ], $why, 'Hiddify Manager, S-UI and NX-Panel (Nexora before its 0.1.0) have connectors here, their services not brought over yet; WGDashboard none');
+            "لینک اشتراک مشتری‌های پنل «\u{2068}ویرایش‌شده\u{2069}» در ربات قبلی کلید ادمین پنل (\u{2068}UUID\u{2069}) را در خود داشت: هر کسی که یکی از این لینک‌ها را دارد می‌تواند پنل را مدیریت کند. \u{2068}UUID\u{2069} ادمین را در خود پنل عوض کنید و تازه‌اش را برای سرور آن در «سرورها» بگذارید؛ لینک‌های این فروشگاه آن را در خود ندارند.",
+            "پنل «\u{2068}بی‌کلید\u{2069}» در ربات قبلی نشانی یا کلید ورود (برای \u{2068}Hiddify\u{2069} کلید \u{2068}UUID\u{2069} ادمین، برای بقیه توکن یا نام کاربری و رمز) نداشت و به‌عنوان سرور تازه اضافه نمی‌شود؛ آن را در «سرورها» خودتان اضافه کنید و همان را برایش انتخاب کنید.",
+        ], array_values(array_filter($survey->warnings, static fn(string $warning): bool => str_contains($warning, 'کلید'))), 'the links that carried the key (the moved one\'s never did); the panel kept with no key');
     }
 
     public function testEveryGeneratorGoesOnAfterTheRowItStoppedAt(): void
@@ -714,7 +964,18 @@ final class MirzaBotMigratorTest extends TestCase
     }
 
     /**
-     * @template T of ImportedCustomer|ImportedPlan|ImportedService|ImportedDiscountCode|ImportedGiftCode
+     * A panel of MirzaBot's, `$more` over it: on its connector's token, any of its other columns unset.
+     *
+     * @param array<string, ?string> $more
+     * @return array<string, ?string>
+     */
+    private static function panelRow(string $id, string $name, string $type, array $more = []): array
+    {
+        return $more + ['id' => $id, 'name_panel' => $name, 'code_panel' => "k{$id}", 'type' => $type, 'status' => 'active', 'url_panel' => "https://p{$id}.example.com", 'username_panel' => 'null', 'password_panel' => $type === 'rebecca' ? self::REBECCA_KEY : "token-{$id}", 'version_panel' => '0', 'display_order' => $id];
+    }
+
+    /**
+     * @template T of ImportedCustomer|ImportedPlan|ImportedService|ImportedDiscountCode|ImportedGiftCode|ImportedTestUse
      * @param iterable<int, T> $records
      * @return array<int|string, T> By key (PHP keeps a key of digits as an int)
      */
@@ -789,7 +1050,7 @@ final class MirzaBotMigratorTest extends TestCase
                 $panel(['id' => '3', 'name_panel' => 'فرانسه', 'code_panel' => 'e5f6', 'type' => 'x-ui_single', 'url_panel' => 'https://fr.example.com:54321/xui', 'username_panel' => 'admin', 'password_panel' => 'fr-token-456', 'linksubx' => 'https://fr.example.com:54321/xui', 'subvip' => 'onsubvip', 'display_order' => '3', 'limit_panel' => 'unlimited']),
                 $panel(['id' => '4', 'name_panel' => 'PG', 'code_panel' => 'g7h8', 'type' => 'marzban', 'url_panel' => 'http://10.0.0.5:8000', 'username_panel' => 'root', 'password_panel' => 'secret', 'version_panel' => '1', 'status' => 'disable', 'display_order' => '3', 'agent' => 'n2']),
                 $panel(['id' => '5', 'name_panel' => 'ربکا', 'code_panel' => 'm3n4', 'type' => 'rebecca', 'url_panel' => 'https://rb.example.com/', 'username_panel' => 'null', 'password_panel' => self::REBECCA_KEY, 'display_order' => '5']),
-                $panel(['id' => '6', 'name_panel' => 'هیدیفای', 'code_panel' => 'o5p6', 'type' => 'hiddify', 'url_panel' => 'https://hd.example.com', 'username_panel' => 'null', 'password_panel' => 'hd-key', 'subvip' => 'onsubvip', 'display_order' => '6', 'agent' => 'f']),
+                $panel(['id' => '6', 'name_panel' => 'هیدیفای', 'code_panel' => 'o5p6', 'type' => 'hiddify', 'url_panel' => 'https://hd.example.com/Ad7Pq2Lm9Xc/', 'username_panel' => 'null', 'password_panel' => 'null', 'secret_code' => 'B1F0C3D2-5E6F-4A7B-8C9D-0E1F2A3B4C5D', 'linksubx' => 'https://sub.hd.example.com/Us3rP4th/', 'subvip' => 'onsubvip', 'display_order' => '6', 'agent' => 'f']),
                 $panel(['id' => '7', 'name_panel' => 'دستی', 'code_panel' => 'q7r8', 'type' => 'Manualsale', 'url_panel' => 'null', 'username_panel' => 'null', 'password_panel' => 'null', 'display_order' => '0', 'priceextravolume' => self::PRICED, 'agent' => 'n', 'hide_user' => '["1"]']),
                 $panel(['id' => '8', 'name_panel' => 'مرزنشین', 'code_panel' => 's9t0', 'type' => 'marzneshin', 'url_panel' => 'https://mn.example.com', 'username_panel' => 'admin', 'password_panel' => 'mn', 'display_order' => '0', 'agent' => '']),
                 $panel(['id' => '9', 'name_panel' => 'بی‌رمز', 'code_panel' => 'u1v2', 'type' => 'marzban', 'url_panel' => 'https://nopass.example.com', 'username_panel' => 'null', 'password_panel' => 'null', 'display_order' => '9']),
@@ -900,7 +1161,13 @@ final class MirzaBotMigratorTest extends TestCase
                 ['id' => '5', 'payment_Status' => 'waiting', 'bottype' => 'AGENT_TOKEN_1'],
                 ['id' => '6', 'payment_Status' => 'waiting', 'bottype' => 'GONE_TOKEN'],
             ],
-            'support_message' => [['id' => '1', 'Tracking' => 't1'], ['id' => '2', 'Tracking' => 't1'], ['id' => '3', 'Tracking' => 't2'], ['id' => '4', 'Tracking' => null]],
+            'support_message' => [
+                ['id' => '1', 'Tracking' => 't1', 'iduser' => '111111111', 'text' => 'سرویسم وصل نمی‌شود'],
+                ['id' => '2', 'Tracking' => 't1', 'iduser' => '111111111', 'text' => 'هنوز وصل نمی‌شود'],
+                ['id' => '3', 'Tracking' => 't2', 'iduser' => '222222222', 'text' => 'لینک تازه می‌خواهم'],
+                ['id' => '4', 'Tracking' => null, 'iduser' => '111111111', 'text' => 'سلام'],
+                ['id' => '5', 'Tracking' => 't5', 'iduser' => '111111111', 'text' => ''],
+            ],
             'service_other' => [['id' => '1']],
             'giftcodeconsumed' => [['id' => '1'], ['id' => '2']],
             'config' => [['scope' => 'setting'], ['scope' => 'pay'], ['scope' => 'shop'], ['scope' => 'topic']],

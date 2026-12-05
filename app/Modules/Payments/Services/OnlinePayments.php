@@ -38,6 +38,12 @@ final class OnlinePayments
     /** The lock files asks share, by payment id: few files, a rare wait between two payments. */
     private const TURNS = 32;
 
+    /** The most different things of its own a gateway's webhooks may name on one payment (hear() with `$each`). */
+    private const HEARD_MOST = 10;
+
+    /** Writes tried of one word heard (hear() with `$each`), or of one mark (mark()), while other calls write theirs. */
+    private const TRIES = 4;
+
     /** @var array<string, int> The turns this process holds, by lock file: one taken again inside itself is not waited for. */
     private static array $mine = [];
 
@@ -109,31 +115,74 @@ final class OnlinePayments
     }
 
     /**
-     * A signed webhook's word on the payment (Contracts\SignedWebhook — a gateway that answers no question): kept on it
-     * as its invoice's `heard`, once and while it is unpaid, then acted on as any ask is (check()) — its gateway's check()
-     * reads it. What it came to.
+     * A signed webhook's word on the payment (Contracts\SignedWebhook): kept on it as its invoice's `heard`, once and while
+     * it is unpaid, then acted on as any ask is (check()) — its gateway's check() reads it. A word about one of several
+     * things of the gateway's own (`$each`, DTO\WebhookWord::$each — told apart by the word's first field, the thing's id
+     * at the gateway) is kept beside the others heard (keep()); on a payment settled already it is asked about by itself
+     * (heardAfter()). What it came to; null when the word could not be kept now — other calls kept theirs each time —, so
+     * the gateway is to send it again (Controllers\GatewayWebhookController answers it 503).
      *
      * @param array<string, mixed> $word
      * @throws GatewayUnavailableException `held`: the payment is support's
      */
-    public function hear(Payment $payment, array $word): OnlineState
+    public function hear(Payment $payment, array $word, bool $each = false): ?OnlineState
     {
-        $this->inTurn($payment, static function () use ($payment, $word): void {
-            // Sent again (a gateway retries until it hears a 200): the first word stays.
-            if (!isset($payment->invoice['heard'])) {
-                self::mark($payment, ['heard' => $word]);
-            }
-        });
+        $settled = false;
+        $kept = $this->inTurn($payment, function () use ($payment, $word, $each, &$settled): bool {
+            if (!$each) {
+                // Sent again (a gateway retries until it hears a 200): the first word stays.
+                if (!isset($payment->invoice['heard'])) {
+                    self::mark($payment, ['heard' => $word]);
+                }
 
-        return $this->check($payment);
+                return true;
+            }
+            if ($payment->status->isSettled()) {
+                $settled = true;
+
+                return $this->heardAfter($payment, $word);
+            }
+
+            return $this->keep($payment, $word);
+        });
+        if (!$kept) {
+            return null;
+        }
+
+        return $settled ? OnlineState::Paid : $this->check($payment);
     }
 
     /**
      * Gives up on an unpaid payment whose page closed long ago (Tasks\OnlinePaymentsTask): failed, the customer free to
-     * pay again. Should the gateway take money on it after all, its callback still settles it (check()).
+     * pay again. Should the gateway take money on it after all, its callback still settles it (check()). One its gateway's
+     * signed webhooks named things of its own on (hear() with `$each`) is asked about once more (check(): settled, the
+     * customer is told): one the gateway cannot say what came of stays as it is, to be asked again — a moment's outage
+     * is no hold —, and is held for support once its page closed `$reviewHours` ago — never closed as if nothing came.
+     * Whether this call closed it.
      */
-    public function close(Payment $payment): bool
+    public function close(Payment $payment, int $reviewHours): bool
     {
+        if (self::heardEach($payment) !== []) {
+            try {
+                $this->check($payment);
+            } catch (GatewayUnavailableException $e) {
+                $closed = $payment->link_expires_at;
+                if (!$e->held && ($closed === null || $closed->copy()->addHours($reviewHours)->isPast())) {
+                    $this->inTurn($payment, function () use ($payment, $e): void {
+                        if (!$payment->status->isSettled() && !self::isHeld($payment)) {
+                            $this->hold($payment, sprintf('the gateway could not say what came of what its signed webhooks named on payment #%d by the time the shop gives up on it: %s', $payment->id, $e->detail), null);
+                        }
+                    });
+                }
+
+                return false;
+            }
+            $payment->refresh();
+            if ($payment->status !== PaymentStatus::Pending || self::isHeld($payment) || self::hasMoneyIn($payment)) {
+                return false;
+            }
+        }
+
         return $this->payments->closeOnline($payment);
     }
 
@@ -249,7 +298,13 @@ final class OnlinePayments
         }
 
         if ($verdict->state === OnlineState::Paid) {
-            return [OnlineState::Paid, $this->payments->settleOnline($payment, $verdict->reference)];
+            $settlement = $this->payments->settleOnline($payment, $verdict->reference);
+            // More money on it than what paid it, told by the call that settled it.
+            if ($verdict->besides !== null && $settlement !== OnlineSettlement::Decided) {
+                $this->paidBesides($payment, $verdict->besides);
+            }
+
+            return [OnlineState::Paid, $settlement];
         }
         if ($verdict->state === OnlineState::Closed) {
             $this->payments->closeOnline($payment);
@@ -274,9 +329,10 @@ final class OnlinePayments
      * note (`$note`) saying so on the payments screen, the log what the gateway said, and the report group told once
      * (ShopReports::heldPayment()), in one transaction. One whose order had closed already (dropped unpaid, or paid
      * another way: awaitsDecision() but not awaitsSupport()) has its customer told unprompted that it reached the shop
-     * and support is checking it — nothing else would tell them their money arrived.
+     * and support is checking it — nothing else would tell them their money arrived —, unless it is held for no money the
+     * gateway said came (`$money` false: too many things named on it).
      */
-    private function hold(Payment $payment, string $detail, ?string $by, string $note = PaymentService::NOTE_HELD): void
+    private function hold(Payment $payment, string $detail, ?string $by, string $note = PaymentService::NOTE_HELD, bool $money = true): void
     {
         $held = $this->db->transaction(function () use ($payment, $detail, $by, $note): bool {
             if (!self::mark($payment, ['held' => $detail], ['note' => $note])) {
@@ -288,10 +344,119 @@ final class OnlinePayments
         });
         if ($held) {
             $this->logger->error('Online payment {id} is held for support: {detail}', ['id' => $payment->id, 'detail' => $detail]);
-            if (self::awaitsDecision($payment) && !self::awaitsSupport($payment)) {
+            if ($money && self::awaitsDecision($payment) && !self::awaitsSupport($payment)) {
                 $this->notifier->paymentHeld($payment);
             }
         }
+    }
+
+    /**
+     * Keeps a word about one of several things of the gateway's own (hear() with `$each`) beside those heard, as their
+     * list, in its turn: not again when one heard of the same thing (its first field) says all it says — sent again —,
+     * beside it when it says more (a mark a later webhook added), so the list only grows and a write over it is known
+     * to be over the list read (mark()'s `$grown`). A new thing past HEARD_MOST holds the payment for support, since it
+     * may be the one paid. Nothing is kept on a payment held for support; one paid meanwhile hears it after (heardAfter()).
+     * A word another call kept meanwhile — the turn not had, its lock's folder not writable — is read afresh and this one
+     * kept beside it, TRIES times at most: false when it still was not kept, said in the log.
+     *
+     * @param array<string, mixed> $word
+     */
+    private function keep(Payment $payment, array $word): bool
+    {
+        $field = (string) array_key_first($word);
+        for ($try = 0; $try < self::TRIES; $try++) {
+            // As read now (mark() read it again when it refused): held, it is support's — nothing more kept on it —; paid
+            // meanwhile, the word is one after it was paid.
+            if (self::isHeld($payment)) {
+                return true;
+            }
+            if ($payment->status->isSettled()) {
+                return $this->heardAfter($payment, $word);
+            }
+            $heard = $payment->invoice['heard'] ?? null;
+            $heard = is_array($heard) && array_is_list($heard) ? $heard : [];
+            $things = [];
+            foreach ($heard as $kept) {
+                $thing = is_array($kept) ? ($kept[$field] ?? null) : null;
+                if ($thing === $word[$field] && array_diff_key($word, $kept) === [] && array_filter($word, static fn(mixed $value, int|string $key): bool => $kept[$key] !== $value, ARRAY_FILTER_USE_BOTH) === []) {
+                    return true;
+                }
+                $things[(string) json_encode($thing)] = true;
+            }
+            if (!isset($things[(string) json_encode($word[$field])]) && count($things) >= self::HEARD_MOST) {
+                $this->hold($payment, sprintf('the gateway\'s signed webhooks named more than %d of its own payments for payment #%d (its reference there %s): one past them may be the one paid — support decides', self::HEARD_MOST, $payment->id, $payment->reference ?? '-'), null, money: false);
+
+                return true;
+            }
+            if (self::mark($payment, ['heard' => [...$heard, $word]], grown: ['heard' => count($heard)])) {
+                return true;
+            }
+        }
+        $this->logger->error('Online payment {id}\'s signed webhook was not kept: other calls kept theirs each of {tries} times; the gateway is answered 503, to send it again', ['id' => $payment->id, 'tries' => self::TRIES]);
+
+        return false;
+    }
+
+    /**
+     * A signed webhook's word about one of several things of the gateway's own on a payment settled already (hear() with
+     * `$each`), in its turn: the thing that settled it (its reference) heard again is nothing; another is asked about at
+     * the gateway by itself — paid, or held, it is told to the report group and the log (paidBesides()); money in on it
+     * is said in the log, its last word (paid, held) to come —, never settled nor held, the customer told nothing. False
+     * when the gateway could not be asked: the webhook is to be sent again, nothing else asking about it.
+     *
+     * @param array<string, mixed> $word
+     */
+    private function heardAfter(Payment $payment, array $word): bool
+    {
+        $thing = reset($word);
+        $gateway = $this->gateways->forPayment($payment);
+        if (((is_string($thing) || is_int($thing)) && (string) $thing === $payment->reference) || !$gateway instanceof OnlineGateway) {
+            return true;
+        }
+        $alone = clone $payment;
+        $alone->setAttribute('invoice', ['heard' => [$word]] + ($payment->invoice ?? []));
+        try {
+            $verdict = $gateway->check($alone);
+        } catch (GatewayUnavailableException $e) {
+            if (!$e->held) {
+                $this->logger->warning('Online payment {id} was paid; what a signed webhook named after could not be asked about: {detail}', ['id' => $payment->id, 'detail' => $e->detail]);
+
+                return false;
+            }
+            $this->paidBesides($payment, $e->detail);
+
+            return true;
+        }
+        if ($verdict->state === OnlineState::Paid) {
+            $this->paidBesides($payment, sprintf('the gateway says %s, which its signed webhook named after payment #%d was paid by %s, was paid in full too', $verdict->reference ?? json_encode($thing), $payment->id, $payment->reference ?? '-'));
+        } elseif ($verdict->moneyIn) {
+            $this->logger->warning('Online payment {id} was paid; its gateway has money in on {thing} as well, not settled yet', ['id' => $payment->id, 'thing' => json_encode($thing)]);
+        }
+
+        return true;
+    }
+
+    /**
+     * Tells the report group and the log of money the gateway has on a payment settled already, besides what paid it
+     * (`$detail`, its word): never settled by the shop, the customer told nothing — support's to give, if theirs.
+     */
+    private function paidBesides(Payment $payment, string $detail): void
+    {
+        $this->logger->error('Online payment {id} was paid, and its gateway has more money on it: {detail}', ['id' => $payment->id, 'detail' => $detail]);
+        $this->reports->paidBesides($payment, $payment->reference ?? $this->invoices->orderId($payment), $detail);
+    }
+
+    /**
+     * The words heard on the payment about things of its gateway's own (hear() with `$each`): its invoice's `heard` when
+     * that is their list; none otherwise.
+     *
+     * @return list<mixed>
+     */
+    private static function heardEach(Payment $payment): array
+    {
+        $heard = $payment->invoice['heard'] ?? null;
+
+        return is_array($heard) && array_is_list($heard) && $heard !== [] && is_array($heard[0]) ? $heard : [];
     }
 
     /**
@@ -327,28 +492,48 @@ final class OnlinePayments
     /**
      * Writes the shop's `$marks` into the payment's invoice (and `$more` beside it) in one conditional update, while it
      * holds none of them nor a hold and is still unpaid — of two at once one writes, a hold is never written over, a
-     * settled payment never marked. True when this call did; the payment is read afresh otherwise. Marking is news of
-     * it: its updated_at moves.
+     * settled payment never marked. `$grown`: marks that are lists written longer, by how many items each held as read —
+     * written over only while it still holds that many (none: absent), so an item another call added meanwhile is never
+     * lost. Any other mark writes the words heard (`heard`) back as read, so only while they are as read — absent, or a
+     * list as long (a single word, once kept, is never written again) —: one refused only for a word heard meanwhile is
+     * written again over the payment as it is now, TRIES times at most. True when this call did; the payment is read
+     * afresh otherwise. Marking is news of it: its updated_at moves.
      *
      * @param array<string, mixed> $marks
      * @param array<string, mixed> $more
+     * @param array<string, int> $grown
      */
-    private static function mark(Payment $payment, array $marks, array $more = []): bool
+    private static function mark(Payment $payment, array $marks, array $more = [], array $grown = []): bool
     {
-        $payment->forceFill(['invoice' => $marks + ($payment->invoice ?? [])] + $more);
-        $payment->updateTimestamps();
-        $query = $payment->newQuery()->whereKey($payment->id)
-            ->whereIn('status', [PaymentStatus::Pending->value, PaymentStatus::Failed->value, PaymentStatus::Cancelled->value]);
-        foreach (array_unique(['held', ...array_keys($marks)]) as $absent) {
-            $query->whereNull('invoice->' . $absent);
-        }
-        $written = $query->toBase()->update($payment->getDirty()) === 1;
-        if ($written) {
-            $payment->syncOriginal();
-        } else {
-            $payment->refresh();
-        }
+        $absent = array_unique(['held', ...array_keys(array_diff_key($marks, $grown))]);
+        for ($try = 1; ; $try++) {
+            $heard = $payment->invoice['heard'] ?? null;
+            $payment->forceFill(['invoice' => $marks + ($payment->invoice ?? [])] + $more);
+            $payment->updateTimestamps();
+            $query = $payment->newQuery()->whereKey($payment->id)
+                ->whereIn('status', [PaymentStatus::Pending->value, PaymentStatus::Failed->value, PaymentStatus::Cancelled->value]);
+            foreach ($absent as $mark) {
+                $query->whereNull('invoice->' . $mark);
+            }
+            foreach ($grown as $list => $items) {
+                $items === 0 ? $query->whereNull('invoice->' . $list) : $query->whereJsonLength('invoice->' . $list, $items);
+            }
+            $guarded = !array_key_exists('heard', $marks) && ($heard === null || (is_array($heard) && array_is_list($heard)));
+            if ($guarded) {
+                $heard === null ? $query->whereNull('invoice->heard') : $query->whereJsonLength('invoice->heard', count($heard));
+            }
+            if ($query->toBase()->update($payment->getDirty()) === 1) {
+                $payment->syncOriginal();
 
-        return $written;
+                return true;
+            }
+            $payment->refresh();
+            $fresh = $payment->invoice ?? [];
+            $markedMeanwhile = array_filter($absent, static fn(string $mark): bool => isset($fresh[$mark])) !== [];
+            if (!$guarded || $try >= self::TRIES || ($fresh['heard'] ?? null) === $heard || $markedMeanwhile
+                || !in_array($payment->status, [PaymentStatus::Pending, PaymentStatus::Failed, PaymentStatus::Cancelled], true)) {
+                return false;
+            }
+        }
     }
 }

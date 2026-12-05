@@ -697,7 +697,7 @@ final class OnlinePaymentsTest extends HttpTestCase
 
         // Its page closed unpaid: failed, the customer free to pay again. An hour on, the gateway says money came in late.
         Carbon::setTestNow($closed->copy()->addMinute());
-        self::assertTrue($this->service(OnlinePayments::class)->close($payment));
+        self::assertTrue($this->service(OnlinePayments::class)->close($payment, 48));
         Carbon::setTestNow($closed->copy()->addHour());
         $payment->refresh()->forceFill(['invoice' => ['money_in' => true] + $payment->invoice])->save();
         self::assertSame(PaymentStatus::Failed, $payment->status);

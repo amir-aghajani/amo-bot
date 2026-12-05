@@ -697,8 +697,10 @@ A start or an end is typed as a Jalali day, an hour after it if you like, in the
     the screen says ([below](#what-an-admin-may-not-do)).
   - «🚚 انتقال از ربات دیگر» — the imports so far; «➕ انتقال تازه»: the old bot, then its backup sent here or
     «🔌 اتصال به دیتابیس»; reading and writing go a step a tap (about 15 seconds each); the review — what was found,
-    «🖥 پنل‌ها», «✅ چه چیزهایی منتقل شود», «📋 آنچه نیامد», the warnings —; «▶️ شروع انتقال» or «⏹ لغو انتقال» after
-    the panel's questions; the report, the problems by reason, «🗑 حذف گزارش» ([Importing](Importing.md)).
+    «🖥 پنل‌ها», «✅ چه چیزهایی منتقل شود», and «⚠️ پیش از شروع بدانید» and «📦 آنچه منتقل نمی‌شود», each counted on
+    its button and listed whole on a screen of its own, a page at a time when long —; «▶️ شروع انتقال» or «⏹ لغو
+    انتقال» after the panel's questions; the report, the problems by reason («📋 آنچه نیامد»), «🗑 حذف گزارش»
+    ([Importing](Importing.md)).
   - «🛰 دریافت پیام‌ها» — the version and PHP's (an unsafe one warned of), the bot's state, the cron, the webhook's mode
     and address, the https warning, «🔗 ثبت Webhook» and «⛓ برداشتن Webhook» (asked), and what became of each bot.
     Taken off and registered again, every agent's bot gets a new webhook secret — one that is off, at its next

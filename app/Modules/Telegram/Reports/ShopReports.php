@@ -331,6 +331,25 @@ final class ShopReports
         ]), 'keyboard' => self::managing($payment->order->user)]);
     }
 
+    /**
+     * An online payment settled already whose gateway has more money on it (Payments\Services\OnlinePayments): another of
+     * the gateway's payments on its invoice paid, to hold or with money in when it was settled, or paid or held after —
+     * never settled nor held by the shop, the customer told nothing. Who, for what, how much on which method, its id at
+     * the gateway (`$gatewayId`) and what the gateway said (`$detail`, no secret in it).
+     */
+    public function paidBesides(Payment $payment, string $gatewayId, string $detail): void
+    {
+        $this->report($payment->shop(), Topic::Errors, fn(): array => ['text' => implode("\n", [
+            sprintf("⚠️ <b>پول دیگری روی پرداخت آنلاین تسویه‌شده</b> · پرداخت \u{200E}#%d", $payment->id),
+            '👤 ' . self::customer($payment->order->user),
+            self::purpose($payment->order),
+            sprintf('💳 مبلغ: %s · %s', Money::format($payment->amount), self::name($payment->method->label)),
+            '🔖 شناسه در درگاه: <code>' . self::field($gatewayId) . '</code>',
+            '🔎 پاسخ درگاه: ' . self::field($detail),
+            'این پرداخت پیش‌تر تایید و تسویه شده است، ولی درگاه از پول دیگری روی همان پرداخت خبر می‌دهد که فروشگاه خودکار به حساب نمی‌گذارد. آن را در پنل درگاه بررسی کنید و اگر حق مشتری است، دستی بدهید (کیف پول یا سفارش دستی).',
+        ]), 'keyboard' => self::managing($payment->order->user)]);
+    }
+
     /** The receipt was accepted — by the admin, or by the timer when nobody looked inside the method's window. */
     public function receiptApproved(Payment $payment): void
     {

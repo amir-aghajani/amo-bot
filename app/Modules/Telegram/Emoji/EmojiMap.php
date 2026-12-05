@@ -28,7 +28,7 @@ final class EmojiMap
     /** Where premium emoji never go: inside one already, code, a link's or a date's words. */
     private const SKIP = ['tg-emoji', 'code', 'pre', 'a', 'tg-time'];
 
-    private const KEY = 'bot.premium_texts';
+    public const KEY = 'bot.premium_texts';
 
     /**
      * What makes one of TelegramHtml::isEmoji()'s an emoji (drawnAsEmoji()): its variation selector or keycap mark, a

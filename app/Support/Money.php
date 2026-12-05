@@ -121,6 +121,20 @@ final class Money
         return bcmul(self::digits($amount), '10', 0);
     }
 
+    /**
+     * `$toman` in US dollars at `$rate` Toman a dollar, rounded up to a whole cent ("12.35"), never nothing: what a crypto
+     * gateway that prices in dollars is asked (Plisio, NOWPayments).
+     *
+     * @return numeric-string
+     */
+    public static function dollars(int $toman, int $rate): string
+    {
+        $cents = bcdiv(bcmul((string) $toman, '100', 0), (string) $rate, 6);
+        $whole = bcadd($cents, '0', 0);
+
+        return bcdiv(bccomp($cents, $whole, 6) > 0 ? bcadd($whole, '1', 0) : $whole, '100', 2);
+    }
+
     /** Persian display form: "۱۲۰٬۰۰۰ تومان". Toman has no fraction, so none is shown. */
     public static function format(string|float|int $amount): string
     {

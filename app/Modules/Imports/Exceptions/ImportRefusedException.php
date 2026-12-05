@@ -50,6 +50,8 @@ final class ImportRefusedException
     public const UNKNOWN_MIGRATOR = 'ربات قبلی را از فهرست انتخاب کنید.';
     public const BUSY = 'یک انتقال دیگر در جریان است؛ اول آن را تمام یا لغو کنید.';
     public const NOT_NOW = 'این انتقال در این مرحله نیست.';
+    /** An import read by an earlier version: its staged copy lacks what this one reads (Imports::readBefore()). */
+    public const READ_BEFORE = 'این انتقال با نسخه قبلی فروشگاه خوانده شده و چیزهایی که این نسخه منتقل می‌کند در آن خوانده نشده؛ پشتیبان را با «انتقال تازه» دوباره بخوانید (اگر این انتقال هنوز باز است، اول «لغو انتقال» را بزنید). آنچه تا اینجا آمده دوباره نمی‌آید.';
 
     public static function on(string $field, string $message): ValidationException
     {

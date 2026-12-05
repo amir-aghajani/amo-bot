@@ -17,7 +17,7 @@ use App\Modules\Telegram\Admin\Ui\Json;
 final class Words
 {
     /** What the section is: what an import brings, and what it never touches. */
-    public const ABOUT = 'مشتری‌ها، موجودی کیف پول‌ها، سرویس‌ها، پلن‌ها، کدهای تخفیف و هدیه، کانال‌ها و کارت‌های ربات قبلی‌تان را به فروشگاه اصلی بیاورید. روی پنل‌های VPN و ربات قبلی چیزی تغییر نمی‌کند.';
+    public const ABOUT = 'مشتری‌ها، موجودی کیف پول‌ها، سرویس‌ها، پلن‌ها، کدهای تخفیف و هدیه، کانال‌ها، کارت‌ها و روش‌های پرداخت، تنظیمات، آموزش‌ها و تیکت‌های ربات قبلی‌تان را به فروشگاه اصلی بیاورید. روی پنل‌های VPN و ربات قبلی چیزی تغییر نمی‌کند.';
 
     /** An import's phase, as its badge says it. */
     public const PHASE = [
@@ -37,10 +37,18 @@ final class Words
         'referrals' => 'معرفی‌ها',
         'plans' => 'پلن‌ها',
         'services' => 'سرویس‌ها',
+        'test_usage' => 'تست‌های گرفته‌شده',
         'discount_codes' => 'کدهای تخفیف',
         'gift_codes' => 'کدهای هدیه',
         'channels' => 'کانال‌های اجباری',
         'cards' => 'کارت‌های بانکی',
+        'payment_methods' => 'روش‌های پرداخت',
+        'method_rules' => 'دسترسی به روش‌های پرداخت',
+        'cashback' => 'کش‌بک',
+        'settings' => 'تنظیمات ربات',
+        'tutorials' => 'آموزش‌ها',
+        'tickets' => 'تیکت‌ها',
+        'emojis' => 'ایموجی‌های پرمیوم',
     ];
 
     /** The kinds an import counts what it did with, in the order its report lists them. */
@@ -56,6 +64,14 @@ final class Words
         'gift_codes' => 'کدهای هدیه',
         'channels' => 'کانال‌های اجباری',
         'cards' => 'کارت‌های بانکی',
+        'test_usage' => 'تست‌های گرفته‌شده',
+        'payment_methods' => 'روش‌های پرداخت',
+        'method_rules' => 'دسترسی به روش‌های پرداخت',
+        'cashback' => 'کش‌بک',
+        'settings' => 'تنظیمات ربات',
+        'tutorials' => 'آموزش‌ها',
+        'tickets' => 'تیکت‌ها',
+        'emojis' => 'ایموجی‌های پرمیوم',
     ];
 
     /** A thing of the other bot's, by the kind a problem names it. */
@@ -71,10 +87,18 @@ final class Words
         'gift_codes' => 'کد هدیه',
         'channels' => 'کانال',
         'cards' => 'کارت',
+        'test_usage' => 'تست',
+        'payment_methods' => 'روش پرداخت',
+        'method_rules' => 'دسترسی',
+        'cashback' => 'کش‌بک',
+        'settings' => 'تنظیم',
+        'tutorials' => 'آموزش',
+        'tickets' => 'تیکت',
+        'emojis' => 'ایموجی',
     ];
 
     /** The reasons only counted: the owner's own choice, or nothing to act on — no row to list. */
-    public const COUNTED = ['reseller', 'panel_skipped', 'not_chosen', 'used_up', 'expired', 'ended', 'removed'];
+    public const COUNTED = ['reseller', 'panel_skipped', 'not_chosen', 'used_up', 'expired', 'ended', 'removed', 'set_already', 'method_gone', 'allow_withheld'];
 
     /** Where a bot's own backup file is found, by its migrator. */
     public const BACKUP_FROM = [
@@ -84,6 +108,15 @@ final class Words
 
     /** Why a backup for good is taken with the old bot stopped. */
     public const FINAL_BACKUP = 'برای انتقال نهایی، اول ربات قبلی را خاموش کنید و بعد پشتیبانش را بگیرید؛ آنچه بعد از پشتیبان در ربات قبلی عوض شود (کدهای استفاده‌شده، خریدها، موجودی‌ها) منتقل نمی‌شود.';
+
+    /** The review's warnings, on a screen of their own (ImportNotesScreen): its title and its button's. */
+    public const WARNINGS = '⚠️ پیش از شروع بدانید';
+
+    /** What the other bot has that never comes, on a screen of its own (ImportNotesScreen): its title and its button's. */
+    public const LEFT = '📦 آنچه منتقل نمی‌شود';
+
+    /** What to do of what never comes, over its list. */
+    public const LEFT_ABOUT = 'این‌ها در ربات قبلی می‌مانند؛ اگر لازمشان دارید، پیش از کنار گذاشتن ربات قبلی از آن‌ها نسخه بگیرید.';
 
     /** A thing by the kind a problem names it — the kind as it is when there is no word for it. */
     public static function thing(string $kind): string
@@ -103,6 +136,28 @@ final class Words
         }
 
         return is_string($import['file_name'] ?? null) ? 'فایل ' . Fmt::ltr($import['file_name']) : 'فایل پشتیبان';
+    }
+
+    /**
+     * The survey's warnings, in its order.
+     *
+     * @param array<string, mixed> $survey
+     * @return list<string>
+     */
+    public static function warnings(array $survey): array
+    {
+        return array_values(array_filter(Json::part($survey, 'warnings'), is_string(...)));
+    }
+
+    /**
+     * What the survey says never comes: each `what` and its `count`.
+     *
+     * @param array<string, mixed> $survey
+     * @return list<array<array-key, mixed>>
+     */
+    public static function left(array $survey): array
+    {
+        return array_values(array_filter(Json::part($survey, 'left'), is_array(...)));
     }
 
     /**
@@ -145,7 +200,7 @@ final class Words
             }
         }
 
-        return ['panels' => $panels, 'balances' => true, 'banned' => true, 'phones' => true, 'referrals' => true, 'discounts' => true, 'groups' => true, 'admins' => false, 'resellers' => false, 'services' => true, 'tests' => true, 'plans' => true, 'plans_on' => false, 'discount_codes' => true, 'gift_codes' => true, 'channels' => false, 'cards' => true];
+        return ['panels' => $panels, 'balances' => true, 'banned' => true, 'phones' => true, 'referrals' => true, 'discounts' => true, 'groups' => true, 'admins' => false, 'resellers' => false, 'services' => true, 'tests' => true, 'plans' => true, 'plans_on' => false, 'discount_codes' => true, 'gift_codes' => true, 'channels' => false, 'cards' => true, 'payment_methods' => true, 'settings' => true, 'tutorials' => true, 'tickets' => true, 'emojis' => true];
     }
 
     /**
@@ -202,6 +257,14 @@ final class Words
         if ((int) ($counts['resellers'] ?? 0) > 0) {
             $customers[] = ['name' => 'resellers', 'label' => 'مشتری‌های ربات‌های نماینده', 'hint' => $count('resellers') . ' مشتری که از ربات‌های نماینده‌های ربات قبلی خرید کرده بودند، با سرویس‌هایشان.'];
         }
+        $any = static fn(string ...$kinds): bool => array_sum(array_map(static fn(string $kind): int => (int) ($counts[$kind] ?? 0), $kinds)) > 0;
+        $rest = array_values(array_filter([
+            $any('payment_methods', 'method_rules', 'cashback') ? ['name' => 'payment_methods', 'label' => 'روش‌های پرداخت', 'hint' => $count('payment_methods') . ' روش پرداخت با کلیدهایش، خاموش؛ با مشتری‌هایی که ربات قبلی از روشی منع کرده یا فقط به آن‌ها اجازه داده بود، و کش‌بک‌ها، خاموش.'] : null,
+            $any('settings') ? ['name' => 'settings', 'label' => 'تنظیمات ربات', 'hint' => $count('settings') . ' بخش از تنظیمات ربات که این فروشگاه جایی برایش دارد؛ هر تنظیم فقط اگر اینجا هنوز تنظیم نشده باشد.'] : null,
+            $any('tutorials') ? ['name' => 'tutorials', 'label' => 'آموزش‌ها', 'hint' => $count('tutorials') . ' آموزش، در «آموزش».'] : null,
+            $any('tickets') ? ['name' => 'tickets', 'label' => 'تیکت‌ها', 'hint' => $count('tickets') . ' گفت‌وگوی پشتیبانی، به‌عنوان تیکت.'] : null,
+            $any('emojis') ? ['name' => 'emojis', 'label' => 'ایموجی‌های پرمیوم', 'hint' => $count('emojis') . ' ایموجی پرمیوم.'] : null,
+        ]));
 
         return [
             ['👥 مشتری‌ها', 'همه ' . $count('customers') . ' مشتری منتقل می‌شوند؛ مشتری‌ای که از قبل در فروشگاه هست، همان می‌ماند و فقط آنچه ندارد پر می‌شود. پیام خوش‌آمد یا گزارشی فرستاده نمی‌شود.', $customers],
@@ -217,6 +280,7 @@ final class Words
                 ['name' => 'channels', 'label' => 'کانال‌های اجباری', 'hint' => $count('channels') . ' کانال. ربات این فروشگاه باید در هر کانال مدیر باشد؛ وگرنه آن کانال اضافه نمی‌شود.'],
                 ['name' => 'cards', 'label' => 'کارت‌های بانکی', 'hint' => $count('cards') . ' کارت، به روش پرداخت کارت به کارت؛ خاموش می‌آیند تا بررسی‌شان کنید و خودتان روشن کنید.'],
             ]],
+            ...($rest === [] ? [] : [['⚙️ پرداخت، تنظیمات و محتوا', 'آنچه پول جابه‌جا می‌کند یا دسترسی می‌دهد خاموش می‌آید؛ تنظیمی که در این فروشگاه گذاشته‌اید عوض نمی‌شود.', $rest]]),
         ];
     }
 }

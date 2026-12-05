@@ -9,6 +9,117 @@ screen shows it to every shop before it updates ([Releasing](Releasing.md#publis
 While a version is being made its changes collect under **Unreleased**; releasing it renames that heading to
 `## Version <version>`. The versions follow [Semantic Versioning](https://semver.org/).
 
+## Version 0.11.4
+
+### Added
+
+- **NOWPayments, crypto payments** — «NOWPayments» in «افزودن روش پرداخت», in both panels: the customer pays in a coin
+  of their choice on NOWPayments' page (Tether, TRON, Bitcoin… as you switch them on at NOWPayments), or the one coin you
+  set, and the order is delivered once NOWPayments confirms it on its chain
+  ([Payment methods](Payment-Methods.md#nowpayments)). Its settings are your API key and IPN secret (both kept
+  encrypted), how many Toman a US dollar is — each order is asked of NOWPayments in dollars at your rate, which you keep
+  up with the market — and, if you wish, one coin. NOWPayments tells the shop of a payment by a notice it signs with your
+  IPN secret, at `/payments/webhooks/nowpayments`, which the shop gives it with each invoice, so there is nothing to
+  paste; the shop believes only a signed notice, and only to learn which payment to ask NOWPayments about. A coin being
+  confirmed is waited for, a customer who picks another coin is followed to the payment they made, and a payment paid
+  short, a deposit sent again or in the wrong coin, or an answer for another order or fewer dollars is held for you.
+  Each payment of an invoice is asked about on its own; a deposit sent again is held even when only its notice says so;
+  money beyond what paid an order is reported to «خطاها»; a notice the shop could not keep is answered 503 so
+  NOWPayments sends it again. The shop's address must start with https. The panels' «جستجوی تنظیمات» finds «روش‌های
+  پرداخت» for «NOWPayments» or «ناوپیمنتس».
+- **MirzaBot's Hiddify, Nexora and S-UI panels come over** — «انتقال از ربات دیگر» from MirzaBot now adds its Hiddify
+  panels (by the admin UUID MirzaBot kept, or the one in an admin link pasted whole), its Nexora panels as
+  NX-Panel servers and an old MirzaBot's S-UI panels, each through its connector, and brings their services
+  ([Importing](Importing.md#hiddify-nx-panel-and-s-ui-of-mirzabots)). MirzaBot never kept a Hiddify panel's server
+  clock: the server comes with Tehran's, the usual install's, and the review says to change «ساعت سرور پنل» for a
+  Docker install or one for Russia or China. An NX-Panel needs 0.1.0 or later and a token with its three scopes, an
+  S-UI 1.6.8 or later; one that is not is not added, and the report says why (an NX-Panel token with only those three
+  scopes may not read the panel's version: the panel is added unchecked then). Customers' links that carried a Hiddify
+  admin's UUID or path are not kept, and the review asks you to change that UUID; a panel MirzaBot kept no address or
+  key of is named in the review, for you to add yourself.
+- **Everything the other bot has a home for comes over** — «انتقال از ربات دیگر» from Faoxima and MirzaBot has a fourth
+  part in «چه چیزهایی منتقل شود», «پرداخت، تنظیمات و محتوا», in the panel and the bot's «⚙️ مدیریت» alike, each switch
+  shown when the other bot has some of it, and what moves money or gives access comes switched off. **«روش‌های پرداخت»**: each gateway it had switched on with its
+  key, as the shop's method of that gateway with its least and most amounts, switched off; card-to-card's bounds and
+  help; the customers it kept from its cards on the card method's «لیست سیاه», or those it alone showed them to on its
+  «لیست سفید»; its cashback as rules, switched off ([Importing](Importing.md#payment-methods)). NOWPayments and Plisio
+  never come — neither bot keeps the dollar rate —, and the review names them. **«تنظیمات ربات»**: the reminders, the
+  removal of ended services, the free tests' allowance, the renewal method and service usernames when every panel
+  agreed, the custom service, the extras' switch and their one price a GB and a day when every panel sold them at one
+  price, the referral program, the nightly draw, the support contact, the phone rule and the newcomers' topic — each
+  only while you never set it, and once; the traffic reminder comes switched off, a figure past the shop's most at its
+  most, and money the shop cannot take not at all, the review saying which ([Importing](Importing.md#settings)).
+  **«آموزش‌ها»**: its guides into «آموزش», switched off, without their pictures and files
+  ([Importing](Importing.md#tutorials)). **«تیکت‌ها»**: its support conversations as its customers' tickets, quietly,
+  none waiting on support ([Importing](Importing.md#support-tickets)). **«ایموجی‌های پرمیوم»**: Faoxima's premium emoji
+  into «ایموجی پرمیوم متن‌ها» ([Importing](Importing.md#premium-emoji)). The review warns of what to settle in the
+  other bot first — payments still on their way, requests to delete a service or have money back, Faoxima's queued
+  renewals — and of Faoxima's prices by the dollar's rate, its panels shown to some customers alone, and a Rialit
+  method's notices.
+- **The free tests customers spent come too** — each free test a customer had spent in the other bot becomes a test of
+  theirs here, dated the day it was taken (never later than the day before yesterday), so «تعداد اکانت تست هر مشتری»
+  counts it, never more than the allowance: one who used their allowance there gets none afresh
+  ([Importing](Importing.md#free-tests-spent)). A server
+  added from a panel takes the free tests' terms the other bot gave there, «اکانت تست روی این سرور» switched off.
+- **Imported plans keep more of what the other bot held** — the device limit it held clients to, where this shop's
+  connector holds one; the plans in its order, by category while it asked for one first; and a Faoxima product hidden
+  from a panel is not sold there, while what was bought there still renews from it ([Importing](Importing.md#plans)).
+  They sell the extras at the shop's prices, as before: the other bot's one price a GB or a day becomes the shop's
+  instead (above).
+- **Services keep the reminders already sent** — a reminder the other bot sent for a service's current term, of its
+  end or its traffic, counts as sent here, so the customer is not told again ([Importing](Importing.md#services)).
+
+### Changed
+
+- **A discount code none of whose plans, panels or kinds of order came no longer comes** — it came switched off; the
+  shop's codes cannot say «none» (an empty list is every one), so it is now not made, the report names it
+  («هیچ‌کدام از پلن‌ها، دسته‌ها، پنل‌ها یا نوع سفارش‌هایی که برایشان بود منتقل نشد؛ نیامد»), and a later import brings
+  it once what it was for comes. Faoxima's codes for categories now hold for those categories
+  ([Importing](Importing.md#discount-codes)).
+- **A category an import makes is switched on only when the other bot asked for a category first** — else it stays off,
+  and its plans are sold under «سایر پلن‌ها» with the rest, as the other bot listed them
+  ([Importing](Importing.md#plans)).
+- **The other bot's referral links keep working** — once this shop takes the same bot's token, a newcomer through a
+  Faoxima or MirzaBot `/start <Telegram id>` link becomes the referral of the customer an import brought under that id,
+  as through their own invite link ([Importing](Importing.md#referrals)).
+- **A service the other bot believed gone from its panel is looked for there** — both bots marked a client gone
+  (`disabledn`) whenever the panel answered «not found», wrongly too: the newest of a client's name is looked for —
+  found, it comes; not, it is counted as ended and remembered, never read for again unless a newer backup has it live
+  ([Importing](Importing.md#services)).
+- **Names are compared exactly** — a category or a customer group is the shop's only under exactly its name: one that
+  differs only by an emoji or a letter's case is refused, and named in the report ([Importing](Importing.md#plans));
+  and a service is the shop's own already only when its client's name matches exactly.
+- **The bot's import review fits one message** — in «⚙️ مدیریت», what to know first and what stays behind each open
+  from a button that counts them («⚠️ پیش از شروع بدانید (N)», «📦 آنچه منتقل نمی‌شود (N)»), whole, a page at a time when
+  long ([Bot management](Bot-Management.md)).
+
+### Fixed
+
+- **Things of the other bot whose names differ only by an emoji or a letter's case each come** — an import remembered
+  them as one (the database's comparison of text takes them for the same), so the second was taken for brought already
+  and left out: plans «🔥 VIP» and «💎 VIP», codes «SALE» and «sale». Now each is remembered apart; what earlier
+  versions remembered is still found ([Importing](Importing.md#running-it-again)).
+- **An import of a very large backup no longer stands still** — a step whose reading took all of its time wrote nothing,
+  step after step; each step now writes one thing at least.
+
+### Upgrading
+- **Update from «تنظیمات پنل › به‌روزرسانی»**: nothing else to do, and the database does not change. NOWPayments is in
+  «افزودن روش پرداخت» at once.
+- **An import read before the update** is not carried on: one not started yet is refused, and one still being read or
+  writing across the update fails, each saying «این انتقال با نسخه قبلی فروشگاه خوانده شده و چیزهایی که این نسخه منتقل
+  می‌کند در آن خوانده نشده؛ پشتیبان را با «انتقال تازه» دوباره بخوانید (اگر این انتقال هنوز باز است، اول «لغو انتقال» را
+  بزنید). آنچه تا اینجا آمده دوباره نمی‌آید.» ([Importing](Importing.md#when-it-is-refused-or-fails)).
+- Tools of your own on the panels' API: `POST /payment-methods` and `PUT /payment-methods/{id}` take the `driver`
+  `nowpayments` (its row `NowPaymentsMethodRow`, its `config` `api_key`, `ipn_secret`, `usd_rate` and `coin`),
+  `GET /payment-methods/drivers` lists it, and a payment's `gateway` may be `nowpayments`. An import's `ImportStage` has
+  `test_usage`, `payment_methods`, `method_rules`, `cashback`, `settings`, `tutorials`, `tickets` and `emojis`, its
+  counts and survey those kinds, its choices `payment_methods`, `settings`, `tutorials`, `tickets` and `emojis` (on when
+  left out), and `ImportProblemReason` `set_already`, `method_gone`, `allow_withheld` and `no_method` (the
+  card-to-card settings, with no card method for them).
+- A migrator of your own (`Imports\Contracts\Migrator`) has eight more generators — `testUsage()`, `paymentMethods()`,
+  `methodRules()`, `cashbackRules()`, `settings()`, `tutorials()`, `tickets()` and `emojis()` —; `use
+  Contracts\GivesNothingElse` yields none of them ([Drivers](Drivers.md#a-migrator)).
+
 ## Version 0.11.3
 
 ### Added

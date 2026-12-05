@@ -11,7 +11,10 @@ use App\Modules\Imports\Staging\Staged;
  * MirzaBot's products as this shop's plans. Each product is for one audience (`agent`: customers, `f`, or one of the
  * agents' levels, who see only theirs) and one panel or every one (`Location`), hidden from some (`hide_panel`); an
  * agents' product pairs with its customers' twin as that plan's agent price (Twins). One MirzaBot marked sold out
- * («ناموجود») comes switched off.
+ * («ناموجود») comes switched off. A plan keeps the device limit MirzaBot held its product's clients to (`limit_ip`,
+ * which it sent to 3x-ui alone) and its category as MirzaBot named it (`category`, matched to its categories whatever
+ * the case) — switched on only while MirzaBot asked its customers for a category first —, and sells the extras at the
+ * shop's prices (its panels' one price, where they charged one, comes as the shop's: ShopSettings).
  */
 final class Catalog
 {
@@ -24,6 +27,16 @@ final class Catalog
     /** A product's traffic reset that is none (`data_limit_reset`); any other resets it on a schedule. */
     private const NO_RESET = 'no_reset';
 
+    /** The one connector MirzaBot sent a product's device limit to (its x-ui_single driver: `limitIp`). */
+    private const LIMITED_ON = '3x-ui';
+
+    /**
+     * Customers pick a category first (`setting.statuscategorygenral`; its default is off) — while MirzaBot does not ask
+     * for a duration first instead (`setting.statuscategory` off, its default; on, its months' picker: index.php L1506).
+     */
+    private const CATEGORIES_ON = 'oncategorys';
+    private const PRODUCTS_SOLD = 'offcategory';
+
     /** @param array<int, ImportedPlan> $plans By their place in MirzaBot's order, from 1 */
     private function __construct(
         private readonly array $plans,
@@ -31,15 +44,24 @@ final class Catalog
         public readonly Sold $sold,
         /** Whether some product had a price only for advanced agents (n2), which no plan keeps apart. */
         public readonly bool $seniorPrices,
-        /** How many products had options no plan here keeps: newcomers only, traffic reset on a schedule. */
+        /** How many products had options no plan here keeps: a device limit its panels held to apart, newcomers only, traffic reset on a schedule. */
         public readonly int $withOptions,
         /** How many plans come switched off as MirzaBot had stopped selling them. */
         public readonly int $soldOut,
+        /** How many panels' prices of extra traffic and days do not come as the shop's (LinePanels::extrasLeft()): charged apart, or their agents' own. */
+        public readonly int $extrasLeft,
     ) {}
 
-    /** The staged copy's products, paired and keyed (`code_product`, else the product's id). */
+    /**
+     * The staged copy's products, paired and keyed (`code_product`, else the product's id) — in MirzaBot's order, or,
+     * while it asked for a category first, its categories' order and theirs within each (the categories made for them
+     * come in the order of their first plans).
+     */
     public static function of(Staged $staged, Panels $panels): self
     {
+        $config = Config::of($staged);
+        $shown = $config->get(Config::SETTING, 'statuscategorygenral') === self::CATEGORIES_ON && ($config->get(Config::SETTING, 'statuscategory') ?? self::PRODUCTS_SOLD) === self::PRODUCTS_SOLD;
+        $categories = PlanTerms::categories($staged->all('category'), static fn(array $row): array => [Cell::whole($row['display_order'] ?? null), Cell::whole($row['id'] ?? null)]);
         /** @var array<int, array{row: array<string, ?string>, key: string, panels: list<string>|null, forCustomers: bool, tier: ?string, twin: string, category: ?string, price: string}> $products */
         $products = [];
         $keys = [];
@@ -52,6 +74,7 @@ final class Catalog
             $code = Cell::text($row['code_product'] ?? null);
             $key = $code !== null && !isset($keys[$code]) ? $code : '#' . (Cell::text($row['id'] ?? null) ?? $seq);
             $keys[$key] = true;
+            $category = Cell::text($row['category'] ?? null);
             $products[$seq] = [
                 'row' => $row,
                 'key' => $key,
@@ -59,7 +82,7 @@ final class Catalog
                 'forCustomers' => !in_array($level, Twins::TIERS, true),
                 'tier' => in_array($level, Twins::TIERS, true) ? $level : null,
                 'twin' => implode('|', [Cell::number($row['Volume_constraint'] ?? null) ?? '0', Cell::whole($row['Service_time'] ?? null), implode(',', $soldOn)]),
-                'category' => Cell::text($row['category'] ?? null),
+                'category' => $category === null ? null : $categories[PlanTerms::fold($category)]['name'] ?? $category,
                 'price' => Cell::amount($row['price_product'] ?? null),
             ];
         }
@@ -81,6 +104,9 @@ final class Catalog
             $traffic = Cell::number($row['Volume_constraint'] ?? null) ?? '0';
             $days = Cell::whole($row['Service_time'] ?? null);
             $planKey = isset($twinOf[$seq]) ? $products[$twinOf[$seq]]['key'] : $product['key'];
+            $onPanels = array_values(array_filter($product['panels'] ?? $panels->panels(), $panels->hasConnector(...)));
+            $limit = Cell::whole($row['limit_ip'] ?? null);
+            $devices = PlanTerms::devices(array_map(static fn(string $panel): string => (string) $panels->driver($panel), $onPanels), static fn(string $driver): int => $driver === self::LIMITED_ON ? $limit : 0);
             if (!isset($twinOf[$seq])) {
                 $selling = strtolower(trim((string) ($row['status_product'] ?? ''))) !== self::SOLD_OUT;
                 $plans[$seq] = new ImportedPlan(
@@ -91,28 +117,31 @@ final class Catalog
                     agentPrice: $agentPrices[$seq]['n'] ?? $agentPrices[$seq]['n2'] ?? null,
                     trafficGb: $traffic,
                     durationDays: max(0, $days),
+                    ipLimit: $devices ?? 0,
                     note: Cell::text($row['note'] ?? null),
                     panelKeys: $product['panels'],
                     agentsOnly: !$product['forCustomers'],
                     selling: $selling,
+                    categoryShown: $shown,
                 );
                 $soldOut += $selling ? 0 : 1;
             }
             $sold[] = ['key' => $product['key'], 'name' => $name, 'volume' => $traffic, 'days' => $days, 'panels' => $product['panels'], 'plan' => $planKey];
             $seniorPrices = $seniorPrices || (!$product['forCustomers'] && $product['tier'] === 'n2');
             $reset = Cell::text($row['data_limit_reset'] ?? null);
-            $withOptions += trim((string) ($row['one_buy_status'] ?? '')) === '1' || ($reset !== null && $reset !== self::NO_RESET) ? 1 : 0;
+            $withOptions += $devices === null || trim((string) ($row['one_buy_status'] ?? '')) === '1' || ($reset !== null && $reset !== self::NO_RESET) ? 1 : 0;
         }
-        uksort($plans, static fn(int $a, int $b): int => $order($a) <=> $order($b));
+        $place = static fn(int $seq): int => $shown ? $categories[PlanTerms::fold((string) $plans[$seq]->category)]['place'] ?? PHP_INT_MAX : 0;
+        uksort($plans, static fn(int $a, int $b): int => [$place($a), ...$order($a)] <=> [$place($b), ...$order($b)]);
         $plans = $plans === [] ? [] : array_combine(range(1, count($plans)), array_values($plans));
 
-        return new self($plans, new Sold($sold), $seniorPrices, $withOptions, $soldOut);
+        return new self($plans, new Sold($sold), $seniorPrices, $withOptions, $soldOut, count($panels->extrasLeft($config)));
     }
 
     /**
-     * The plans in MirzaBot's own order, each keyed by its place in it (1, 2, …) — not its product's seq, which follows
-     * the order the rows were staged in —, after the `$after`th. The staged copy never changes, so a place stays the
-     * plan's whenever the import goes on.
+     * The plans in MirzaBot's own order (of()), each keyed by its place in it (1, 2, …) — not its product's seq, which
+     * follows the order the rows were staged in —, after the `$after`th. The staged copy never changes, so a place stays
+     * the plan's whenever the import goes on.
      *
      * @return iterable<int, ImportedPlan>
      */

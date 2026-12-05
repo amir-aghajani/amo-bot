@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: AmoBot API
-  version: 0.11.3
+  version: 0.11.4
   description: |
     AmoBot's HTTP API. Every answer is JSON; the panels are static files that render their own pages.
 
@@ -6242,12 +6242,12 @@ components:
         id: { type: integer }
         status: { $ref: '#/components/schemas/PaymentStatus' }
         amount: { type: string }
-        gateway: { type: string, description: &paymentGateway 'Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "plisio", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", or "outside": money support took outside the shop for an order it made).' }
+        gateway: { type: string, description: &paymentGateway 'Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "plisio", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", or "outside": money support took outside the shop for an order it made).' }
         gateway_label: { type: string, nullable: true, description: "The driver's name («کارت به کارت», «کیف پول», «CubePay»); null when the driver is no longer installed." }
         kind: { allOf: [{ $ref: '#/components/schemas/GatewayKind' }], nullable: true, description: How the driver settles; null when the driver is no longer installed. }
         method: { type: string, description: "The payment method's label (\"کارت به کارت (ملت)\"). A method with payments is never deleted." }
-        summary: { type: string, nullable: true, description: 'What the customer was told to pay to: a card transfer''s card, the one of its method''s cards it was shown («6037 •••• •••• 1119 · holder · bank») — or «کارت در پیوی پشتیبانی داده شد» for one shown none, taken in support''s private chat (`BotSettingsData.card_to_support`); for any other, its method''s one line as it reads now (`PaymentMethodRow.summary`: a fee passed on to customers, a test mode, Plisio''s dollar rate and coins, Variza''s card, Rikhtam''s coin); null when its method has none (the wallet, an online method with none of these).' }
-        reference: { type: string, nullable: true, description: "The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; Plisio: its invoice's id (once paid, the paid invoice's, when the customer switched coins); AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id. Null when it has none (a card transfer, an online payment its gateway would not open)." }
+        summary: { type: string, nullable: true, description: 'What the customer was told to pay to: a card transfer''s card, the one of its method''s cards it was shown («6037 •••• •••• 1119 · holder · bank») — or «کارت در پیوی پشتیبانی داده شد» for one shown none, taken in support''s private chat (`BotSettingsData.card_to_support`); for any other, its method''s one line as it reads now (`PaymentMethodRow.summary`: a fee passed on to customers, a test mode, Plisio''s dollar rate and coins, Variza''s card, Rikhtam''s coin, NOWPayments'' dollar rate and coin); null when its method has none (the wallet, an online method with none of these).' }
+        reference: { type: string, nullable: true, description: "The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; Plisio: its invoice's id (once paid, the paid invoice's, when the customer switched coins); AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid. Null when it has none (a card transfer, an online payment its gateway would not open)." }
         description: { type: string, nullable: true, description: "The note on its latest decision: why it failed or was cancelled (the admin's reason or note, the gateway's refusal, an online gateway's page closed unpaid — «مهلت پرداخت در درگاه تمام شد» —, the order paid another way or left unpaid, or its service handed to another customer: «سرویس این سفارش به حساب دیگری منتقل شد»), a refund's note (also in `refund_note`), or on a payment `to_wallet` that its money went to the wallet." }
         user: { $ref: '#/components/schemas/UserRef' }
         order:
@@ -8402,6 +8402,7 @@ components:
         - $ref: '#/components/schemas/BluepalMethodRow'
         - $ref: '#/components/schemas/RialitMethodRow'
         - $ref: '#/components/schemas/RikhtamMethodRow'
+        - $ref: '#/components/schemas/NowPaymentsMethodRow'
         - $ref: '#/components/schemas/UnregisteredMethodRow'
 
     WalletMethodRow:
@@ -8417,7 +8418,7 @@ components:
         builtin: { type: boolean }
         registers_webhook: { type: boolean, description: "Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed." }
         label: { type: string, description: 'The button text customers see, such as "کارت به کارت (ملت)".' }
-        summary: { type: string, nullable: true, description: "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always." }
+        summary: { type: string, nullable: true, description: "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always." }
         config: { type: object, additionalProperties: false, description: Nothing to configure. }
         min_amount: { type: string, nullable: true, description: 'The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it.' }
         max_amount: { type: string, nullable: true, description: 'The most amount to pay it is offered for, in Toman; null for no most.' }
@@ -8547,6 +8548,16 @@ components:
         driver: { type: string, enum: [rikhtam] }
         config: { $ref: '#/components/schemas/RikhtamGatewayConfig' }
 
+    NowPaymentsMethodRow:
+      description: "A NOWPayments method (nowpayments.io), an online gateway for crypto: the customer pays a coin of their choice — or the owner's — on NOWPayments' page and NOWPayments confirms it on its chain, with no receipt and no review. An order is asked of NOWPayments in US dollars, at the owner's rate; its notices, signed with the merchant's IPN secret, come to the shop's address for it (`/payments/webhooks/nowpayments`, given with each invoice), and the shop asks NOWPayments about the payment they name."
+      type: object
+      additionalProperties: false
+      required: *paymentMethodRequired
+      properties:
+        <<: *paymentMethodProperties
+        driver: { type: string, enum: [nowpayments] }
+        config: { $ref: '#/components/schemas/NowPaymentsGatewayConfig' }
+
     UnregisteredMethodRow:
       description: A method whose driver is no longer installed. No checkout offers it, even when switched on; it can only be switched off or deleted.
       type: object
@@ -8647,6 +8658,17 @@ components:
         api_key: { $ref: '#/components/schemas/SecretState' }
         usd_rate: { type: integer, description: "Toman a US dollar is: an order's Toman are asked of Plisio in dollars at this rate, a cent rounded up. The owner keeps it up with the market; 0 for a method saved without one, which opens no invoice." }
         currencies: { type: string, description: "The coins offered, Plisio's ids comma-separated (\"USDT_TRX,TRX,TON\"); \"\" for every coin switched on in Plisio's panel." }
+
+    NowPaymentsGatewayConfig:
+      description: "A NOWPayments method's settings (`NowPaymentsMethodRow.config`): the merchant's API key and IPN secret, kept encrypted and never shown — only whether each is kept and a hint to recognise it —, how many Toman a US dollar is, and the one coin its page asks for."
+      type: object
+      additionalProperties: false
+      required: [api_key, ipn_secret, usd_rate, coin]
+      properties:
+        api_key: { $ref: '#/components/schemas/SecretState' }
+        ipn_secret: { $ref: '#/components/schemas/SecretState' }
+        usd_rate: { type: integer, description: "Toman a US dollar is: an order's Toman are asked of NOWPayments in dollars at this rate, a cent rounded up. The owner keeps it up with the market; 0 for a method saved without one, which opens no invoice." }
+        coin: { type: string, description: "The one coin its page asks for, by NOWPayments' ticker (\"usdttrc20\", \"btc\"); \"\" for the customer to pick among the coins switched on in NOWPayments' dashboard." }
 
     AbanGatewayConfig:
       description: "An AbanGateway method's settings (`AbanMethodRow.config`): the merchant's API key, kept encrypted and never shown — only whether one is kept and a hint to recognise it —, and whether the bot and the site show the card under the page."
@@ -8887,6 +8909,24 @@ components:
         usd_rate: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'Toman a US dollar is, 1,000 to 100,000,000: what each order is converted at to be asked of Plisio in dollars.' }
         currencies: { type: string, description: "Plisio's ids of the coins offered, comma-separated — any case, spaces or Persian commas taken (\"usdt_trx، trx\" is \"USDT_TRX,TRX\") —; blank for every coin switched on in Plisio's panel. At most 300 characters." }
 
+    NowPaymentsMethodRequest:
+      description: "A NOWPayments method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's API key and IPN secret from NOWPayments' dashboard (Settings › Payments), how many Toman a dollar is, and the one coin its page asks for. It names each secret (blank keeps the kept one) or its `clear_*`, as the panels' form does with every save."
+      type: object
+      additionalProperties: false
+      required: [usd_rate]
+      properties: &nowPaymentsMethodProperties
+        label: { type: string, description: *methodLabel }
+        enabled: { type: boolean, description: *methodEnabled }
+        min_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMinAmount }
+        max_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMaxAmount }
+        min_account_days: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], nullable: true, description: *methodMinAccountDays }
+        api_key: { type: string, description: "The API key as NOWPayments' dashboard shows it (Settings › Payments): 16 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`)." }
+        clear_api_key: { type: boolean, description: 'True empties the kept key, which is refused: a NOWPayments method cannot go without one (type another instead).' }
+        ipn_secret: { type: string, description: "The secret NOWPayments signs its notices (IPN) with, from its dashboard (Settings › Payments › Instant payment notifications), which shows it whole only when it is made: 8 to 255 Latin letters, digits and signs. Only a notice it signs is believed. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `ipn_secret`)." }
+        clear_ipn_secret: { type: boolean, description: 'True empties the kept secret, which is refused: a NOWPayments method cannot go without one (type another instead).' }
+        usd_rate: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'Toman a US dollar is, 1,000 to 100,000,000: what each order is converted at to be asked of NOWPayments in dollars.' }
+        coin: { type: string, description: "NOWPayments' ticker of the one coin its page asks for, 2 to 20 Latin letters and digits — any case, kept in lower case (\"USDTTRC20\" is \"usdttrc20\"); blank for the customer to pick among the coins switched on in NOWPayments' dashboard." }
+
     AbanMethodRequest:
       description: "An AbanGateway method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's API key from AbanGateway's panel, and whether the card is shown in the bot and on the site. It names `api_key` (blank keeps the kept one) or `clear_api_key`, as the panels' form does with every save."
       type: object
@@ -8989,6 +9029,15 @@ components:
         driver: { type: string, enum: [plisio], description: 'A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`.' }
         <<: *plisioMethodProperties
 
+    NowPaymentsMethodCreateRequest:
+      description: "A new NOWPayments method: its driver and its form (NowPaymentsMethodRequest), with the label, both secrets and the dollar's rate required."
+      type: object
+      additionalProperties: false
+      required: [driver, label, usd_rate]
+      properties:
+        driver: { type: string, enum: [nowpayments], description: 'A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`.' }
+        <<: *nowPaymentsMethodProperties
+
     RikhtamMethodCreateRequest:
       description: "A new Rikhtam crypto method: its driver and its form (RikhtamMethodRequest), with the label, the gateway's key and the coin required."
       type: object
@@ -9021,6 +9070,7 @@ components:
         - $ref: '#/components/schemas/RikhtamMethodCreateRequest'
         - $ref: '#/components/schemas/BluepalMethodCreateRequest'
         - $ref: '#/components/schemas/RialitMethodCreateRequest'
+        - $ref: '#/components/schemas/NowPaymentsMethodCreateRequest'
 
     PaymentMethodUpdateRequest:
       description: "A payment method's form, as its driver takes it. One closed shape per driver, checked against its form by tests/Unit/Drivers/DriverFormsTest. A method whose driver is no longer installed cannot be updated (switch it off or delete it)."
@@ -9036,6 +9086,7 @@ components:
         - $ref: '#/components/schemas/VarizaMethodRequest'
         - $ref: '#/components/schemas/RikhtamMethodRequest'
         - $ref: '#/components/schemas/BluepalMethodRequest'
+        - $ref: '#/components/schemas/NowPaymentsMethodRequest'
 
     PaymentMethodSwitchRequest: &switchRequest
       description: "A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code or a sale. A JSON boolean only (a 422 on `enabled` otherwise)."
@@ -11879,14 +11930,14 @@ components:
       enum: [reading, review, importing, done, failed, cancelled]
 
     ImportStage:
-      description: "The stages an import writes in, in this order: the servers its panels are added as, the customer groups, the customers (with their balances), who brought whom, the plans, the services, the discount codes, the gift codes, the required channels and the bank cards."
+      description: "The stages an import writes in, in this order: the servers its panels are added as, the customer groups, the customers (with their balances), who brought whom, the plans, the services, the free tests the customers took (`test_usage`, toward their quota here), the discount codes, the gift codes, the required channels, the bank cards, the payment methods, who may or may not use them (`method_rules`), their cashback, the bot's settings, the tutorials, the tickets and the premium emoji."
       type: string
-      enum: [servers, groups, customers, referrals, plans, services, discount_codes, gift_codes, channels, cards]
+      enum: [servers, groups, customers, referrals, plans, services, test_usage, discount_codes, gift_codes, channels, cards, payment_methods, method_rules, cashback, settings, tutorials, tickets, emojis]
 
     ImportProblemReason:
-      description: "Why an import did not bring something. Only counted, with no row of its own (the owner's own choice, or nothing to act on): `reseller` (a customer or service of the other bot's reseller bots, not chosen), `panel_skipped` (its panel was left behind, or could not be added), `not_chosen`, `used_up`, `expired`, `ended`, `removed` (an earlier import brought it and the owner deleted it from the shop since: never brought back), `no_join_date` (a note, never a problem: only in `ImportProblemsSummary.notes` — a customer brought new whose join day the other bot's data does not hold counts as joined on the day of the import, what a payment method's `min_account_days` reads). Each of the others is a row naming the thing: `unreadable`, `not_telegram` (no valid Telegram id), `no_customer` (a service whose customer did not come), `not_on_panel` (its client is not on the panel), `panel_unreachable` (the panel did not answer: running an import again later picks it up), `no_link` (the panel gives it no subscription link), `kept_already` (the same client is another customer's service in the shop), `server_not_added`, `plan_no_server`, `agents_only_plan`, `code_taken`, `scope_lost`, `multi_use_gift`, `channel_refused`, `card_invalid`, `one_customer` (a gift code the other bot kept for one customer), `refused` (the shop's own check of it refused it: its words in `detail`), `failed` (writing it failed unexpectedly: the app's log has it)."
+      description: "Why an import did not bring something. Only counted, with no row of its own (the owner's own choice, or nothing to act on): `reseller` (a customer or service of the other bot's reseller bots, not chosen), `panel_skipped` (its panel was left behind, or could not be added), `not_chosen`, `used_up`, `expired`, `ended`, `removed` (an earlier import brought it and the owner deleted it from the shop since: never brought back), `set_already` (a setting the owner had set in the shop already: never overwritten), `method_gone` (a customer's rule or cashback rule whose payment method is not in the shop: it did not come — its own row says why — or was deleted since), `allow_withheld` (an allow-list rule on a card method the import did not make, or while card payments go to support's private chat: an import never opens a method), `no_join_date` (a note, never a problem: only in `ImportProblemsSummary.notes` — a customer brought new whose join day the other bot's data does not hold counts as joined on the day of the import, what a payment method's `min_account_days` reads). Each of the others is a row naming the thing: `unreadable`, `not_telegram` (no valid Telegram id), `no_customer` (a service whose customer did not come), `not_on_panel` (its client is not on the panel), `panel_unreachable` (the panel did not answer: running an import again later picks it up), `no_link` (the panel gives it no subscription link), `kept_already` (the same client is another customer's service in the shop), `server_not_added`, `plan_no_server`, `agents_only_plan`, `code_taken`, `scope_lost`, `multi_use_gift`, `channel_refused`, `card_invalid`, `no_method` (the card-to-card settings, while the shop has no card method for them), `one_customer` (a gift code the other bot kept for one customer), `refused` (the shop's own check of it refused it: its words in `detail`), `failed` (writing it failed unexpectedly: the app's log has it)."
       type: string
-      enum: [reseller, panel_skipped, not_chosen, used_up, expired, ended, removed, no_join_date, unreadable, not_telegram, no_customer, not_on_panel, panel_unreachable, no_link, kept_already, server_not_added, plan_no_server, agents_only_plan, code_taken, scope_lost, multi_use_gift, channel_refused, card_invalid, one_customer, refused, failed]
+      enum: [reseller, panel_skipped, not_chosen, used_up, expired, ended, removed, set_already, method_gone, allow_withheld, no_join_date, unreadable, not_telegram, no_customer, not_on_panel, panel_unreachable, no_link, kept_already, server_not_added, plan_no_server, agents_only_plan, code_taken, scope_lost, multi_use_gift, channel_refused, card_invalid, no_method, one_customer, refused, failed]
 
     ImportProgress:
       description: "How far the current phase is. Reading: no stage, `done` the bytes of the backup file read or the rows of the database staged, `total` the file's size or the rows counted at the start. Importing: the stage it writes, with its records written and their number. `total` is null while it is not known."
@@ -11900,10 +11951,10 @@ components:
         total: { type: integer, nullable: true }
 
     ImportSurveyCounts:
-      description: "How much of each kind the other bot's data holds: its customers, those with a balance (`balances`), its live services and test accounts, plans, discount and gift codes, required channels, bank cards, and the customers of its reseller bots (`resellers`)."
+      description: "How much of each kind the other bot's data holds: its customers, those with a balance (`balances`), its live services and test accounts, plans, discount and gift codes, required channels, bank cards, the customers of its reseller bots (`resellers`), the free tests its customers took (`test_usage`), its payment methods, the customers it kept from a method or let alone use it (`method_rules`), its cashback rules, its settings the shop has a home for, its tutorials, its tickets and its premium emoji."
       type: object
       additionalProperties: false
-      required: [customers, balances, services, tests, plans, discount_codes, gift_codes, channels, cards, resellers]
+      required: [customers, balances, services, tests, plans, discount_codes, gift_codes, channels, cards, resellers, test_usage, payment_methods, method_rules, cashback, settings, tutorials, tickets, emojis]
       properties:
         customers: { type: integer }
         balances: { type: integer }
@@ -11915,6 +11966,14 @@ components:
         channels: { type: integer }
         cards: { type: integer }
         resellers: { type: integer }
+        test_usage: { type: integer }
+        payment_methods: { type: integer }
+        method_rules: { type: integer }
+        cashback: { type: integer }
+        settings: { type: integer }
+        tutorials: { type: integer }
+        tickets: { type: integer }
+        emojis: { type: integer }
 
     ImportSurveyPanel:
       description: "A VPN panel the other bot sold on. Its services are found on the server it maps to by their client names, and adopted as they stand: nothing on the panel changes. Its connection (with its secrets) never leaves the server."
@@ -11990,7 +12049,7 @@ components:
       description: "What an import brings and where each panel's services go, as the owner chose in the review. A customer, a balance or anything else an earlier import brought is recognised and not brought twice."
       type: object
       additionalProperties: false
-      required: [panels, balances, banned, phones, referrals, discounts, groups, admins, resellers, services, tests, plans, plans_on, discount_codes, gift_codes, channels, cards]
+      required: [panels, balances, banned, phones, referrals, discounts, groups, admins, resellers, services, tests, plans, plans_on, discount_codes, gift_codes, channels, cards, payment_methods, settings, tutorials, tickets, emojis]
       properties: &importChoicesProperties
         panels: { type: object, additionalProperties: { $ref: '#/components/schemas/ImportPanelChoice' }, description: "Each panel with services, by its `ImportSurveyPanel.key`." }
         balances: { type: boolean, description: "Customers' wallet balances, debts too, are credited (once, however often it runs)." }
@@ -12009,6 +12068,11 @@ components:
         gift_codes: { type: boolean, description: "Gift codes still usable come, as wallet gift codes (one use each)." }
         channels: { type: boolean, description: "The required channels come; the bot must be an admin of each." }
         cards: { type: boolean, description: "The bank cards come, to the shop's card-to-card method." }
+        payment_methods: { type: boolean, description: "The payment methods come — online gateways' keys, switched off —, with the customers the other bot kept from a method or let alone use it, and its cashback rules, switched off." }
+        settings: { type: boolean, description: "The bot's settings the shop has a home for come, each only while the shop never set it; anything that moves money or gives access comes switched off." }
+        tutorials: { type: boolean, description: "The tutorials come, as «آموزش» guides." }
+        tickets: { type: boolean, description: "The support conversations come, as tickets." }
+        emojis: { type: boolean, description: "The premium emoji map comes." }
 
     ImportCount:
       description: "What an import did with one kind: rows it created, rows it matched to what the shop already had (`linked`), and things it did not bring (`skipped`: by the owner's choice, or a problem)."
@@ -12056,7 +12120,7 @@ components:
         survey: { allOf: [{ $ref: '#/components/schemas/ImportSurvey' }], nullable: true, description: "What the data holds, once read; null before." }
         choices: { allOf: [{ $ref: '#/components/schemas/ImportChoices' }], nullable: true, description: "The owner's choices, once saved; null before." }
         proposed: { allOf: [{ $ref: '#/components/schemas/ImportChoices' }], nullable: true, description: "What the review starts from while no choices are saved: each panel to a server of the same connector on the same address, else added when it can be, else left behind; every switch on but `admins`, `resellers`, `plans_on` and `channels`. Null otherwise." }
-        counts: { type: object, nullable: true, additionalProperties: { $ref: '#/components/schemas/ImportCount' }, description: "What it did, by kind (customers, balances, groups, servers, plans, categories, services, discount_codes, gift_codes, channels, cards), once it writes; null before." }
+        counts: { type: object, nullable: true, additionalProperties: { $ref: '#/components/schemas/ImportCount' }, description: "What it did, by kind (customers, balances, groups, servers, plans, categories, services, test_usage, discount_codes, gift_codes, channels, cards, payment_methods, method_rules, cashback, settings, tutorials, tickets, emojis), once it writes; null before." }
         problems: { $ref: '#/components/schemas/ImportProblemsSummary' }
         error: { type: string, nullable: true, description: "Why it failed, in the owner's words; null otherwise." }
         reviewer: { type: string, nullable: true, description: Who started it. }
@@ -13497,7 +13561,7 @@ components:
         payment_id: { type: integer, description: 'The payment it pays: the one to ask about (`POST /payments/{id}/check`).' }
         url: { type: string, description: "The gateway's page: open it (a link or a redirect) for the customer to pay there. For AqayePardakht, a page on the shop's own address that leads on to the bank's (the bank opens its page only for a visitor coming from the gateway's verified address)." }
         expires_at: { type: string, format: date-time, nullable: true, description: "Until when the page takes money: the gateway's own end, or the time the shop keeps its page when the gateway gives none. A request made again with its `Idempotency-Key` answers the same page while it has more than 3 minutes left, else a new one." }
-        amount: { type: string, description: "The sum to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell transfers apart (CubePay, AbanGateway) or the customer pays the gateway's fee (`fee`). Show this one as what to pay. A page may still ask it otherwise: Variza's asks a few Toman more of its own, and Plisio's the same in a coin the customer picks there (at the shop's dollar rate), Rikhtam's in the coin set or picked there (at Rikhtam's rate)." }
+        amount: { type: string, description: "The sum to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell transfers apart (CubePay, AbanGateway) or the customer pays the gateway's fee (`fee`). Show this one as what to pay. A page may still ask it otherwise: Variza's asks a few Toman more of its own, and Plisio's and NOWPayments' the same in a coin the customer picks there (at the shop's dollar rate), Rikhtam's in the coin set or picked there (at Rikhtam's rate)." }
         amount_rial: { type: string, description: "`amount` in Rial — ten to the Toman, as Iran's banks count —: whole, in Latin digits, no separators. What a banking app takes: the digits to copy for a transfer to `card`." }
         fee: { type: string, nullable: true, description: "Of `amount`, the gateway's fee the customer pays: the one the shop passes on (CubePay), Zarinpal's or Rialit's when its merchant set the payer to pay it, or what AtlasPay puts on the order's amount; null for none. The order is still paid, delivered and credited at its own amount." }
         card:

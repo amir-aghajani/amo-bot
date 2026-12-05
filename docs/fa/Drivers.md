@@ -12,7 +12,7 @@
 | خانواده | interface | رجیستری (`bootstrap/container.php`) | محل | امروز | کد پنل برای درایور تازه |
 |---|---|---|---|---|---|
 | پنل‌های VPN | `Providers\Contracts\PanelDriver` (و کلاینتش، `ProviderInterface`) | `panel.drivers` | <code dir="ltr">app/Modules/Providers/Drivers/&lt;Name&gt;/</code> | `3x-ui`، `pasarguard`، `hmpanel`، `marzban`، `rebecca`، `remnawave`، `nxpanel`، `hiddify`، `s-ui` | هیچ |
-| درگاه‌های پرداخت | `Payments\Contracts\GatewayDriver` (و درگاهش، `GatewayInterface`) | `payment.drivers` | <code dir="ltr">app/Modules/Payments/Drivers/&lt;Name&gt;/</code> | `wallet`، `outside` (پرداخت بیرون از فروشگاه)، `manual` (کارت به کارت)، `cubepay`، `zarinpal`، `atlaspay`، `abangateway`، `plisio`، `aqayepardakht`، `variza`، `bluepal`، `rialit`، `rikhtam` | یک آیکون |
+| درگاه‌های پرداخت | `Payments\Contracts\GatewayDriver` (و درگاهش، `GatewayInterface`) | `payment.drivers` | <code dir="ltr">app/Modules/Payments/Drivers/&lt;Name&gt;/</code> | `wallet`، `outside` (پرداخت بیرون از فروشگاه)، `manual` (کارت به کارت)، `cubepay`، `zarinpal`، `atlaspay`، `abangateway`، `plisio`، `aqayepardakht`، `variza`، `bluepal`، `rialit`، `rikhtam`، `nowpayments` | یک آیکون |
 | دیتابیس‌ها | `Core\Database\Drivers\DatabaseDriver` | `database.drivers` | <code dir="ltr">app/Core/Database/Drivers/</code> | `mysql`، `sqlite` | هیچ |
 | ایمیل | `Core\Mail\MailDriver` | `mail.drivers` | <code dir="ltr">app/Core/Mail/Drivers/</code> | `smtp`، `native`، `resend` | هیچ |
 | پیامک | `Core\Sms\SmsDriver` | `sms.drivers` | <code dir="ltr">app/Core/Sms/Drivers/</code> | `ippanel` | هیچ |
@@ -565,7 +565,7 @@
 کاربر در صفحه درگاه می‌پردازد — صفحه CubePay (`Drivers\CubePay`)، Zarinpal (`Drivers\Zarinpal`)، مینی‌اپ AtlasPay در
 تلگرام (`Drivers\AtlasPay`)، AbanGateway (`Drivers\Aban`)، Plisio (`Drivers\Plisio`)، AqayePardakht
 (`Drivers\AqayePardakht`)، Variza (`Drivers\Variza`)، Bluepal (`Drivers\Bluepal`)، Rialit (`Drivers\Rialit`)، فاکتور
-رمزارزی ریختم (`Drivers\Rikhtam`)، ده درگاهی که همراه برنامه می‌آیند — و درگاه می‌گوید نتیجه چه شد.
+رمزارزی ریختم (`Drivers\Rikhtam`)، NOWPayments (`Drivers\NowPayments`)، یازده درگاهی که همراه برنامه می‌آیند — و درگاه می‌گوید نتیجه چه شد.
 درگاهش `Contracts\OnlineGateway` را پیاده‌سازی می‌کند (نوع `online`):
 
 - متد <code dir="ltr">open($payment, $request)</code> پرداخت را روی درگاه باز می‌کند — شناسه پرداخت آنجا
@@ -613,8 +613,8 @@
 و وب‌سایت برای کاربر و بررسی پنل‌ها برای پشتیبانی؛ پرداخت پرداخت‌شده سفارشش را یک بار تسویه می‌کند و یک بار به کاربر خبر
 می‌دهد، و پولی که درگاه پس از بسته شدن سفارشش گرفته به کیف پول کاربر می‌رود. تست، نسخه‌ای فیک از API درگاه را زیر
 کلاینت خروجی فروشگاه می‌گذارد، همان‌طور که `Tests\Support\FakeCubePay`، `FakeZarinpal`، `FakeAtlasPay`، `FakeAban`،
-`FakePlisio`، `FakeAqayePardakht`، `FakeVariza`، `FakeBluepal`، `FakeRialit` و `FakeRikhtam` می‌کنند. درگاهی که مرورگر
-کاربر را به آن آدرس برمی‌گرداند (Zarinpal، AbanGateway، Plisio، AqayePardakht، Variza، Bluepal؛ و ریختم در فروشگاهی که
+`FakePlisio`، `FakeAqayePardakht`، `FakeVariza`، `FakeBluepal`، `FakeRialit`، `FakeRikhtam` و `FakeNowPayments` می‌کنند. درگاهی که مرورگر
+کاربر را به آن آدرس برمی‌گرداند (Zarinpal، AbanGateway، Plisio، AqayePardakht، Variza، Bluepal، NOWPayments؛ و ریختم در فروشگاهی که
 آدرسش <code dir="ltr">https://</code> است، تنها آدرسی که می‌پذیرد) برای مرورگر صفحه‌ای از نتیجه می‌گیرد (`Controllers\ReturnPage`، تنها صفحه‌ای
 که PHP پاسخ می‌دهد، با سیاستی که هیچ اسکریپتی اجرا نمی‌کند) — چه با یک لینک بیاید چه با فرمی که صفحه بانک می‌فرستد: هر
 درخواستی که HTML بخواهد مرورگر است —؛ به فراخوانی‌های سرور آن درگاه با JSON پاسخ داده می‌شود.
@@ -640,10 +640,34 @@ Origin فروشگاه را به‌عنوان Referrer می‌فرستد)، و ب
   دیگر)؛
 - پاسخ **400** («امضای این درخواست با هیچ روش پرداختی جور نیست.») — هیچ روشی آن را امضا نکرده: چیزی تغییر نمی‌کند، و
   لاگ این را می‌گوید؛
-- پاسخ **200** — امضاشده، نتیجه هر چه باشد (پرداختی که نام می‌برد پیدا نشد، یا برای پشتیبانی نگه داشته شده است)، تا
-  درگاه از فرستادن دوباره‌اش دست بکشد.
+- پاسخ **200** — امضاشده، نتیجه هر چه باشد (پرداختی که نام می‌برد پیدا نشد، برای پشتیبانی نگه داشته شده، یا پیش‌تر
+  پرداخت شده است)، تا درگاه از فرستادن دوباره‌اش دست بکشد؛
+- پاسخ **503** («این وب‌هوک الان ثبت نشد؛ کمی بعد دوباره بفرستید.») — امضاشده، ولی الان نگه داشته نشد
+  (<code dir="ltr">OnlinePayments::hear()</code> مقدار `null` برگرداند)، و لاگ این را می‌گوید، تا درگاه آن را دوباره
+  بفرستد (NOWPayments پس از خطا این کار را می‌کند، به تعدادی که اعلان‌های تکراری داشبوردش می‌گوید).
 
 متد <code dir="ltr">FakeVariza::webhook()</code> برای یک تست Webhookی می‌نویسد و امضا می‌کند.
+
+درگاهی که حرفش را امضا می‌کند ولی به پرسش هم جواب می‌دهد (NOWPayments) همین‌طور `Contracts\SignedWebhook` را پیاده‌سازی
+می‌کند، و حرفش فقط چیزی است که برای پرسیدن لازم است: کلید API آن فقط با شناسه‌ای درباره یک پرداخت می‌پرسد که درگاه پس از
+انتخاب رمزارز می‌سازد، و این شناسه فقط در اعلان آن می‌رسد (IPN، یک HMAC-SHA512 از اعلان با کلیدهای مرتب‌شده، در
+`x-nowpayments-sig`). <code dir="ltr">open()</code> آدرس درایور را به‌عنوان آدرس اعلان (`ipn_callback_url`) به درگاه می‌دهد، پس چیزی وارد
+نمی‌شود؛ <code dir="ltr">hear()</code> یک `WebhookWord` با `each` برمی‌گرداند — یک فاکتور ممکن است چند پرداخت درگاه داشته باشد (رمزارزی که دوباره
+انتخاب شده، واریزی که دوباره فرستاده شده) —، پس <code dir="ltr">OnlinePayments::hear()</code> هر حرف متفاوت را در یک فهرست نگه می‌دارد، نه فقط
+اولی را — حرف‌ها با اولین فیلدشان (شناسه پرداخت) از هم جدا می‌شوند، و حرفی که درباره یکی از شنیده‌شده‌ها چیز بیشتری می‌گوید
+(نشان واریز دوباره در یک اعلان) کنارش نگه داشته می‌شود، پس فهرست فقط بلندتر می‌شود و نوشتن روی آن با طولش محافظت
+می‌شود؛ حرفی که پس از <code dir="ltr">OnlinePayments::TRIES</code> بار (فراخوانی‌های دیگر در همان حال حرف خودشان را نگه
+داشتند) نگه داشته نشود همان پاسخ 503 بالاست —؛ و <code dir="ltr">check()</code> درباره هر پرداخت شنیده‌شده جدا از درگاه
+می‌پرسد، هرگز حرف اعلان را باور نمی‌کند، پرداختی که درگاه نمی‌تواند درباره‌اش جواب بدهد جلوی حساب شدن بقیه را نمی‌گیرد، و
+وقتی هیچ‌کدام نیست تا وقتی صفحه باز است منتظر می‌ماند. وقتی پرداخت‌شده باشد، آنچه درگاه جز آن روی فاکتور دارد را هم
+برمی‌گرداند (<code dir="ltr">OnlineVerdict::paid($reference, besides: …)</code>)، که `OnlinePayments` به گروه گزارش‌ها
+خبر می‌دهد (<code dir="ltr">ShopReports::paidBesides()</code>)؛ شماره مرجع پرداخت شناسه پرداخت پرداخت‌شده می‌شود، پس حرف
+بعدی که فاکتور را نام ببرد آن را با `invoice.invoice_id` پیدا می‌کند، و <code dir="ltr">OnlinePayments::hear()</code>
+فقط درباره همان حرف از درگاه می‌پرسد — پرداخت‌شده یا نگه داشته شده، همین‌طور خبر داده می‌شود، و هرگز تسویه یا نگه داشته
+نمی‌شود. <code dir="ltr">OnlinePayments::close()</code> پیش از بستن پرداختی که چنین حرف‌هایی برایش شنیده شده یک بار دیگر
+می‌پرسد، و پرداختی را که درگاه هنوز نمی‌تواند درباره‌اش جواب بدهد نگه می‌دارد. متد
+<code dir="ltr">FakeNowPayments::ipn()</code> برای یک تست اعلانی می‌نویسد و امضا می‌کند، همان‌طور که مثال PHP یا Node.js
+مستندات درگاه امضا می‌کند.
 
 درگاهی که Webhook آن را هیچ چیز امضا نمی‌کند و فقط پرداختی را نام می‌برد (Rialit، که اصلا آدرس Callback نمی‌گیرد)
 `Contracts\NamingWebhook` را پیاده‌سازی می‌کند، یک `OnlineGateway` با یک متد بیشتر:
@@ -857,9 +881,13 @@ Origin فروشگاه را به‌عنوان Referrer می‌فرستد)، و ب
      آن را نمی‌گیرد) —، گروه‌های کاربران (`SurveyGroup`)، مدیران (`SurveyAdmin`)، آنچه نمی‌آید (`LeftBehind`) و هشدارها؛
    - متدهای generator — <code dir="ltr">customers()</code>، <code dir="ltr">plans()</code>،
      <code dir="ltr">services()</code>، <code dir="ltr">discountCodes()</code>، <code dir="ltr">giftCodes()</code>،
-     <code dir="ltr">channels()</code> و <code dir="ltr">cards()</code>، هر کدام
-     <code dir="ltr">(Staged $staged, int $after = 0)</code> — رکوردهای `Imports\Records` را زیر کلیدهایی اکیدا صعودی
-     می‌دهند، از بعد از <code dir="ltr">$after</code>: هسته وقتی زمان قدمش تمام شود می‌ایستد و بعدا از آخرین کلیدی که نوشته
+     <code dir="ltr">channels()</code>، <code dir="ltr">cards()</code>، <code dir="ltr">testUsage()</code>،
+     <code dir="ltr">paymentMethods()</code>، <code dir="ltr">methodRules()</code>، <code dir="ltr">cashbackRules()</code>،
+     <code dir="ltr">settings()</code>، <code dir="ltr">tutorials()</code>، <code dir="ltr">tickets()</code> و
+     <code dir="ltr">emojis()</code>، هر کدام <code dir="ltr">(Staged $staged, int $after = 0)</code> —
+     رکوردهای `Imports\Records` را زیر کلیدهایی اکیدا صعودی می‌دهند، از بعد از <code dir="ltr">$after</code> (رباتی که از هشت نوع
+     آخر چیزی ندارد از `Contracts\GivesNothingElse` استفاده می‌کند، که از هر کدام هیچ نمی‌دهد تا درایور مال خودش را داشته
+     باشد): هسته وقتی زمان قدمش تمام شود می‌ایستد و بعدا از آخرین کلیدی که نوشته
      ادامه می‌دهد. کلید همان ردیفی است که رکورد از آن می‌آید (seq در
      <code dir="ltr">Staged::rows()</code>)، یا — برای جدول کوچکی که یک‌جا خوانده (<code dir="ltr">Staged::all()</code>) و به
      ترتیبی از آن خودش چیده می‌شود، مثل پلن‌های Faoxima و MirzaBot — جای آن در همان ترتیب، از ۱: نسخه نگه‌داشته‌شده هرگز تغییر
@@ -914,10 +942,27 @@ Origin فروشگاه را به‌عنوان Referrer می‌فرستد)، و ب
 - ویژگی (trait) `LinePanels` — آنچه `Panels` هر ربات درباره ردیف‌های `marzban_panel` یکسان جواب می‌دهد: پنل‌هایی که کاربر دارند و
   آن‌هایی که فروش دستی داشتند، پنل از روی کدش، کانکتور هر نوع (`DRIVERS` همان کلاس)، و پنل‌ها همان‌طور که انتقال آن‌ها را
   می‌آورد، با مقدارهای فرم سرور؛ کلاس خود ربات راه ورودش به پنل (<code dir="ltr">way()</code>)، باز بودن پنل برای فروش
-  تازه (<code dir="ltr">open()</code>) و تعیین شدن قیمت موارد اضافه (<code dir="ltr">priced()</code>) را می‌گوید؛
-- کلاس `Notes` — بقیه آنچه یکسان گفته می‌شود: قیمت‌های جدای نماینده پیشرفته، پرداخت‌های منتظر تایید، پنل‌ها (لینک‌هایی که
-  از ربات می‌گذشت، 3X-UI با روش ورود قدیمی، گواهی‌هایی که هرگز بررسی نشد)، و <code dir="ltr">threads()</code>، شمردن
-  تیکت‌ها.
+  تازه (<code dir="ltr">open()</code>)، فروختن یک خرید اضافه آن‌جا (<code dir="ltr">sells()</code>) و اکانت تستی که می‌داد
+  (<code dir="ltr">test()</code>) را می‌گوید. از این‌ها قیمت یک خرید اضافه برای کاربران پنل
+  (<code dir="ltr">extraPrice()</code>)، پنل‌هایی که قیمت خرید اضافه‌شان نمی‌آید (<code dir="ltr">extrasLeft()</code>)،
+  پنل‌هایی که فقط به بعضی کاربران نشان داده می‌شدند (<code dir="ltr">hiding()</code>) و پنل‌های Hiddify که لینکشان کلید ادمین
+  را در خود داشت (<code dir="ltr">adminKeyInLinks()</code>) به دست می‌آید؛
+- کلاس `Notes` — بقیه آنچه یکسان گفته می‌شود: قیمت‌های جدای نماینده پیشرفته، پرداخت‌های منتظر تایید، درخواست‌های حذف سرویس یا
+  برگشت پول که رسیدگی نشده بود (<code dir="ltr">refunds()</code>)، و پنل‌ها (لینک‌هایی که از ربات می‌گذشت، لینک‌های Hiddify که
+  کلید ادمین را در خود داشتند، 3X-UI با روش ورود قدیمی، گواهی‌هایی که هرگز بررسی نشد، ساعت Hiddify، نسخه‌ای که NX-Panel و
+  S-UI لازم دارند، و پنل‌هایی که کانکتوری با آن‌ها حرف می‌زند ولی اضافه نمی‌شوند، چون ربات آدرس یا کلیدی از آن‌ها نگه
+  نداشته)؛
+- کلاس `Config` — تنظیمات ربات، یک نقشه برای هر دامنه (`setting`، `pay`، `shop`، `topic`)، در هر جدولی که نسخه‌اش آن‌ها را
+  نگه دارد؛
+- کلاس `Payments` (با `Gateway`، یک روش پرداخت همان‌طور که ربات نامش را می‌برد) — درگاه‌های آنلاینی که با کلیدشان روشن داشت،
+  به‌عنوان روش‌های فروشگاه یا آنچه نمی‌آید، حد مبلغ و راهنمای روش کارت به کارتش، کاربرانی که کارت‌هایش را از آن‌ها پنهان
+  می‌کرد یا فقط به آن‌ها نشان می‌داد، و کش‌بکش؛
+- کلاس `PlanTerms` — آنچه پلن جز حجم، روز و قیمت محصولش نگه می‌دارد: تعداد کاربرش، و ترتیب دسته‌بندی‌هایش؛
+- کلاس `ShopSettings` — تنظیمات کل ربات که فروشگاه جایی برایشان دارد، هر گروه از «تنظیمات ربات» یک رکورد، با هشدارهای آنچه
+  خاموش، با نزدیک‌ترین حد یا اصلا نیامد؛
+- کلاس `Tutorials` — آموزش‌های «📚 آموزش» آن (و لینک‌های برنامه MirzaBot)، بدون فایل‌هایشان؛
+- کلاس `Tickets` — گفت‌وگوهای پشتیبانی‌اش (`support_message`)، هر کدام کد پیگیری یک کاربر، با تعداد آن‌هایی که هنوز منتظر
+  پشتیبانی‌اند.
 
 هر کدام درایور، `Panels` (ردیف‌های `marzban_panel` آن، از راه `LinePanels`: کانکتور هر نوع و راه ورودش) و `Catalog`
 (محصول‌هایش به‌عنوان پلن، از راه `Twins`، و آنچه زیر هر کدام فروخته شده، یک `Sold`) خودش را دارد: **MirzaBot** (`Migrators/MirzaBot`، هر نسخه از

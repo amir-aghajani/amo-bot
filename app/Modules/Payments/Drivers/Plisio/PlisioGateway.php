@@ -12,6 +12,7 @@ use App\Modules\Payments\DTO\OnlineRequest;
 use App\Modules\Payments\DTO\OnlineVerdict;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Models\Payment;
+use App\Support\Money;
 use GuzzleHttp\ClientInterface;
 
 /**
@@ -62,13 +63,10 @@ final class PlisioGateway implements OnlineGateway
         return 'plisio';
     }
 
-    /** `$toman` in dollars at `$rate` Toman a dollar, rounded up to a whole cent ("12.35"). */
+    /** `$toman` in dollars at `$rate` Toman a dollar, rounded up to a whole cent ("12.35"): Money::dollars(). */
     public static function dollars(int $toman, int $rate): string
     {
-        $cents = bcdiv(bcmul((string) $toman, '100', 0), (string) $rate, 6);
-        $whole = bcadd($cents, '0', 0);
-
-        return bcdiv(bccomp($cents, $whole, 6) > 0 ? bcadd($whole, '1', 0) : $whole, '100', 2);
+        return Money::dollars($toman, $rate);
     }
 
     public function open(Payment $payment, OnlineRequest $request): OnlineInvoice

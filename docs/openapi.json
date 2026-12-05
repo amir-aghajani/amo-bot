@@ -2,7 +2,7 @@
     "openapi": "3.0.3",
     "info": {
         "title": "AmoBot API",
-        "version": "0.11.3",
+        "version": "0.11.4",
         "description": "AmoBot's HTTP API. Every answer is JSON; the panels are static files that render their own pages.\n\n**The panels.** `/api/admin/*` is the owner's panel and `/api/agent/*` an agent's; each has its own session. The\nowner signs in with the login kept in config.php and may work in any shop: each request names its shop in the\n`X-Shop` header (none means the main shop), and the session itself remembers no shop. An agent signs in with a\none-time link from the main bot and works only in their own bot's shop. Screens both panels have are described once,\nunder `/api/{panel}/…`; a screen only one panel has is under that panel's prefix. Panel requests send the session\ncookie, and a request that changes something also sends `X-Requested-With: XMLHttpRequest` (the CSRF guard).\n`/api/app` is public. `/api/install/*` answers only until the shop is installed, and only with the install key in\n`X-Install-Key` (the text of storage/install-key.txt, which the first request creates); without it the answer is a\n403 on `key`. Every answer carries its request id in `X-Request-Id`; an error answer also has it in its body\n(`request_id`), and every log line the request wrote carries the same id.\n\n**The Store API.** `/api/store/v1/{store}/*` is the API of a shop's own website (the main bot's or an agent's). The\nstore key in the path names the shop. A customer signs in (Telegram, Google, a code by SMS, or an email and a password,\nplus a second step when two-factor sign-in is on) and gets a bearer token: the `customer` scheme, with no cookie, session or\nCSRF header. Pages on the website's origins may call it from a browser: preflight requests are answered, and every\nanswer, errors included, carries the CORS headers.\n- Public: the plans the bot sells now, the status of the servers they are sold on and, while the website shows\n  reviews, the approved reviews with their count and average rating. Anyone may then write a review: a guest\n  through the website's captcha (only signed-in customers while the website asks for no captcha). A review waits for\n  support's approval; sent with a bearer token, it belongs to that customer.\n- A signed-in customer manages their account: names, password, two-factor sign-in, the ways they sign in (adding one\n  that another account of the shop already has offers a merge, 202) and their signed-in devices. Changing how the\n  account signs in (the password, two-factor sign-in, a way in, a merge) also needs a sign-in from the last 15\n  minutes, else a 403 whose `WWW-Authenticate` says so; `POST /me/reauthenticate` proves a way in again. A bearer\n  token alone cannot change any of it, nor hand a service to another customer (`POST /subscriptions/{id}/transfer`\n  asks the same).\n- They read their own services (refreshed from the panel, auto-renewal switched, link changed, handed to another\n  customer), add a service by its link, and read their orders and payments, wallet and ledger (and send money to\n  another customer), referral numbers and notifications. They order through the bot's checkout (a plan, a service\n  they build, a renewal, a wallet top-up, extra traffic, time or devices), each ordering request with an\n  `Idempotency-Key`, upload a card transfer's receipt, ask an online gateway what came of their payment, and redeem\n  gift codes. They open support tickets, about a service or not, write with or without a picture, close them, reopen\n  them by writing, and rate them.\n- A form on the site itself (a contact form) may use the website's captcha too: the site's backend asks the shop to\n  check the widget's token (`POST /captcha/verify`), so the site never holds the captcha's secret.\n- Request bodies are JSON (`Content-Type: application/json`). A form is accepted only where a picture may be\n  uploaded (a receipt, a ticket message); any other body type is a 415.\n- The shop's Telegram mini app opens the same API under a store key of its own: its customers sign in by the launch\n  data Telegram hands it (`POST /auth/mini-app`), and no other origin, captcha or admin API is there. As the bot\n  answers nothing before its gates, an order (a plan, a service built, a renewal, extras, a wallet top-up), a gift\n  code and a service added by its link are refused through the mini app's key (422 on `status`) while the shop asks\n  every customer for their number and this one has none (`shop.phone_required`) — where it asks it only at the\n  moments it chose (`shop.phone_moments`), just an order that is one of them: a purchase (a service built too), a\n  renewal (extras too), a card-to-card payment —, or has not joined the shop's required channels — as a free test\n  and a spin of the wheel are through either key (a free test also while `shop.phone_moments` has `test`). A\n  customer support excused from the number (`GET /me`'s `phone_exempt`) is never asked it. What only one\n  of the two has is marked `x-door` — `website` (the website's ways in and its captcha) or `mini_app` (its sign-in,\n  its logo and the fingerprint secret) —: under the other's key it is a 404. Proving a way in again by the mini\n  app's launch data or by the fingerprint secret works through the mini app's key alone.\n- A panel may look at the mini app as one of the customers (`POST /api/{panel}/mini-app/preview`): a session of\n  theirs whose `GET /me` says `session.method` `preview`, for 30 minutes from its opening. It reads through the mini\n  app's key alone — even while the mini app is switched off, where every request it makes carries its token —, opens\n  nothing under a website's key, and any request but GET or HEAD it makes is a 403 — all but a built service's price\n  (`POST /custom-services/quote` without a `discount_code`), which only works it out:\n  «این پیش‌نمایش است؛ در آن چیزی ذخیره یا فرستاده نمی‌شود.»\n\n**The website's admin API.** `/api/store/v1/{store}/admin/*` gives the shop's admins (customers whose role is admin)\nthe shop's daily work on its website, with their bearer token. It has the panel operations marked `x-staff`: the\nmarker's value is the grant the operation needs, or `true` for none.\n- It answers only while the website lets admins in (`staff_enabled`).\n- A session the mini app signed in (by its launch data) is refused, whatever was proven on it since: the mini app is\n  the customer side alone, and an admin signs in on the website itself.\n- While the website asks for a strong sign-in (`staff_strong_sign_in`), a session signed in with a password or a code\n  by SMS alone is refused: it needs Telegram, Google, or a password or a code by SMS with its second step\n  (`POST /me/reauthenticate` can prove one).\n- Every operation needs a way in proven on the session within the last 12 hours: an admin's token lasts a working\n  day, not the months a customer's does.\n- An operation that names a grant works only while the website grants it (`staff_grants`), and it needs a sign-in\n  from the last 15 minutes. Approving a payment, which delivers a service, needs one too (`x-staff-recent`).\n- Each refusal is a 403 (`StaffRefused`). The shop's configuration (payment methods, the bot's settings, texts and\n  keyboards, the report group, the website, who the admins are) is not there at all (404).\n- An admin cannot act on themselves: approve or refund their own payment, adjust their own wallet, make themselves an\n  order by hand, change their own service (days and traffic, switch, move, transfer, delete), moderate their own\n  review or clear an alert on their own referrals. These guards protect only an admin's own account: two admins can\n  do for each other what each is refused for themselves, so give the role only to people you trust.\n- They cannot touch any admin's account (their own included: ban it, put it in a group, turn off its two-factor\n  sign-in, end its sessions) or an agent's, switch «همکار» on for a group an admin is in, approve a payment without\n  a receipt in review, or leave a client on a panel that answers.\nThe admin paths are the panel paths, described once: tests/Support/ApiDescription expands each marked operation to\nits `/admin` path (the store key instead of the panel, the `customer` bearer scheme, the 401 and the 403).\n\n**Versioning.** The Store API's version is in its address: this is v1. Within v1 an answer only gains fields; no\nfield is removed, renamed or given another type, and a request keeps accepting what it accepted, so a website keeps\nworking across the shop's upgrades. A breaking change comes as v2, beside v1. Every refusal and failure uses the one\nerror shape; its `message` is written for the reader (the customer on the Store API, the admin on the panels).\n\n**The contract.** Both sides are checked against this file. Every request the PHP tests send and every answer they\nget must match it (tests/HttpTestCase); every route must be described here, and nothing else; every POST, PUT and\nPATCH describes its body or says it takes none (`x-no-body: true`) (tests/Unit/Http/ApiDescriptionTest); and the\npanels' TypeScript types are generated from it (`pnpm api:types` writes resources/panel/src/lib/api-types.ts).\nObjects are closed: a field the server sends, or a request carries, that is not described here fails the tests.\n"
     },
     "paths": {
@@ -21048,7 +21048,7 @@
                     },
                     "gateway": {
                         "type": "string",
-                        "description": "Driver key (\"manual\", \"wallet\", \"cubepay\", \"zarinpal\", \"atlaspay\", \"abangateway\", \"plisio\", \"aqayepardakht\", \"variza\", \"bluepal\", \"rialit\", \"rikhtam\", or \"outside\": money support took outside the shop for an order it made)."
+                        "description": "Driver key (\"manual\", \"wallet\", \"cubepay\", \"zarinpal\", \"atlaspay\", \"abangateway\", \"plisio\", \"aqayepardakht\", \"variza\", \"bluepal\", \"rialit\", \"rikhtam\", \"nowpayments\", or \"outside\": money support took outside the shop for an order it made)."
                     },
                     "gateway_label": {
                         "type": "string",
@@ -21071,12 +21071,12 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "What the customer was told to pay to: a card transfer's card, the one of its method's cards it was shown («6037 •••• •••• 1119 · holder · bank») — or «کارت در پیوی پشتیبانی داده شد» for one shown none, taken in support's private chat (`BotSettingsData.card_to_support`); for any other, its method's one line as it reads now (`PaymentMethodRow.summary`: a fee passed on to customers, a test mode, Plisio's dollar rate and coins, Variza's card, Rikhtam's coin); null when its method has none (the wallet, an online method with none of these)."
+                        "description": "What the customer was told to pay to: a card transfer's card, the one of its method's cards it was shown («6037 •••• •••• 1119 · holder · bank») — or «کارت در پیوی پشتیبانی داده شد» for one shown none, taken in support's private chat (`BotSettingsData.card_to_support`); for any other, its method's one line as it reads now (`PaymentMethodRow.summary`: a fee passed on to customers, a test mode, Plisio's dollar rate and coins, Variza's card, Rikhtam's coin, NOWPayments' dollar rate and coin); null when its method has none (the wallet, an online method with none of these)."
                     },
                     "reference": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; Plisio: its invoice's id (once paid, the paid invoice's, when the customer switched coins); AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id. Null when it has none (a card transfer, an online payment its gateway would not open)."
+                        "description": "The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; Plisio: its invoice's id (once paid, the paid invoice's, when the customer switched coins); AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid. Null when it has none (a card transfer, an online payment its gateway would not open)."
                     },
                     "description": {
                         "type": "string",
@@ -21721,7 +21721,7 @@
                     },
                     "gateway": {
                         "type": "string",
-                        "description": "Driver key (\"manual\", \"wallet\", \"cubepay\", \"zarinpal\", \"atlaspay\", \"abangateway\", \"plisio\", \"aqayepardakht\", \"variza\", \"bluepal\", \"rialit\", \"rikhtam\", or \"outside\": money support took outside the shop for an order it made)."
+                        "description": "Driver key (\"manual\", \"wallet\", \"cubepay\", \"zarinpal\", \"atlaspay\", \"abangateway\", \"plisio\", \"aqayepardakht\", \"variza\", \"bluepal\", \"rialit\", \"rikhtam\", \"nowpayments\", or \"outside\": money support took outside the shop for an order it made)."
                     },
                     "method": {
                         "type": "string",
@@ -29249,6 +29249,9 @@
                         "$ref": "#/components/schemas/RikhtamMethodRow"
                     },
                     {
+                        "$ref": "#/components/schemas/NowPaymentsMethodRow"
+                    },
+                    {
                         "$ref": "#/components/schemas/UnregisteredMethodRow"
                     }
                 ]
@@ -29306,7 +29309,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "type": "object",
@@ -29425,7 +29428,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/ManualGatewayConfig"
@@ -29551,7 +29554,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/CubePayGatewayConfig"
@@ -29666,7 +29669,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/ZarinpalGatewayConfig"
@@ -29781,7 +29784,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/AtlasPayGatewayConfig"
@@ -29896,7 +29899,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/AbanGatewayConfig"
@@ -30011,7 +30014,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/PlisioGatewayConfig"
@@ -30126,7 +30129,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/AqayePardakhtGatewayConfig"
@@ -30241,7 +30244,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/VarizaGatewayConfig"
@@ -30356,7 +30359,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/BluepalGatewayConfig"
@@ -30471,7 +30474,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/RialitGatewayConfig"
@@ -30586,10 +30589,125 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/RikhtamGatewayConfig"
+                    },
+                    "min_amount": {
+                        "type": "string",
+                        "nullable": true,
+                        "description": "The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it."
+                    },
+                    "max_amount": {
+                        "type": "string",
+                        "nullable": true,
+                        "description": "The most amount to pay it is offered for, in Toman; null for no most."
+                    },
+                    "min_account_days": {
+                        "type": "integer",
+                        "nullable": true,
+                        "description": "«حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides."
+                    },
+                    "enabled": {
+                        "type": "boolean",
+                        "description": "Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن»."
+                    },
+                    "sort": {
+                        "type": "integer"
+                    },
+                    "counts": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "payments",
+                            "allowed",
+                            "blocked"
+                        ],
+                        "properties": {
+                            "payments": {
+                                "type": "integer",
+                                "description": "The number of payments made with it. A method with payments cannot be deleted."
+                            },
+                            "allowed": {
+                                "type": "integer",
+                                "description": "Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`)."
+                            },
+                            "blocked": {
+                                "type": "integer",
+                                "description": "Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`)."
+                            }
+                        }
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "updated_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    }
+                }
+            },
+            "NowPaymentsMethodRow": {
+                "description": "A NOWPayments method (nowpayments.io), an online gateway for crypto: the customer pays a coin of their choice — or the owner's — on NOWPayments' page and NOWPayments confirms it on its chain, with no receipt and no review. An order is asked of NOWPayments in US dollars, at the owner's rate; its notices, signed with the merchant's IPN secret, come to the shop's address for it (`/payments/webhooks/nowpayments`, given with each invoice), and the shop asks NOWPayments about the payment they name.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "id",
+                    "driver",
+                    "driver_label",
+                    "kind",
+                    "builtin",
+                    "registers_webhook",
+                    "label",
+                    "summary",
+                    "config",
+                    "min_amount",
+                    "max_amount",
+                    "min_account_days",
+                    "enabled",
+                    "sort",
+                    "counts",
+                    "created_at",
+                    "updated_at"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "driver": {
+                        "type": "string",
+                        "enum": [
+                            "nowpayments"
+                        ]
+                    },
+                    "driver_label": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "$ref": "#/components/schemas/GatewayKind"
+                    },
+                    "builtin": {
+                        "type": "boolean"
+                    },
+                    "registers_webhook": {
+                        "type": "boolean",
+                        "description": "Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed."
+                    },
+                    "label": {
+                        "type": "string",
+                        "description": "The button text customers see, such as \"کارت به کارت (ملت)\"."
+                    },
+                    "summary": {
+                        "type": "string",
+                        "nullable": true,
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                    },
+                    "config": {
+                        "$ref": "#/components/schemas/NowPaymentsGatewayConfig"
                     },
                     "min_amount": {
                         "type": "string",
@@ -30703,7 +30821,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "type": "object",
@@ -30950,6 +31068,33 @@
                     "currencies": {
                         "type": "string",
                         "description": "The coins offered, Plisio's ids comma-separated (\"USDT_TRX,TRX,TON\"); \"\" for every coin switched on in Plisio's panel."
+                    }
+                }
+            },
+            "NowPaymentsGatewayConfig": {
+                "description": "A NOWPayments method's settings (`NowPaymentsMethodRow.config`): the merchant's API key and IPN secret, kept encrypted and never shown — only whether each is kept and a hint to recognise it —, how many Toman a US dollar is, and the one coin its page asks for.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "api_key",
+                    "ipn_secret",
+                    "usd_rate",
+                    "coin"
+                ],
+                "properties": {
+                    "api_key": {
+                        "$ref": "#/components/schemas/SecretState"
+                    },
+                    "ipn_secret": {
+                        "$ref": "#/components/schemas/SecretState"
+                    },
+                    "usd_rate": {
+                        "type": "integer",
+                        "description": "Toman a US dollar is: an order's Toman are asked of NOWPayments in dollars at this rate, a cent rounded up. The owner keeps it up with the market; 0 for a method saved without one, which opens no invoice."
+                    },
+                    "coin": {
+                        "type": "string",
+                        "description": "The one coin its page asks for, by NOWPayments' ticker (\"usdttrc20\", \"btc\"); \"\" for the customer to pick among the coins switched on in NOWPayments' dashboard."
                     }
                 }
             },
@@ -31765,6 +31910,79 @@
                     }
                 }
             },
+            "NowPaymentsMethodRequest": {
+                "description": "A NOWPayments method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's API key and IPN secret from NOWPayments' dashboard (Settings › Payments), how many Toman a dollar is, and the one coin its page asks for. It names each secret (blank keeps the kept one) or its `clear_*`, as the panels' form does with every save.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "usd_rate"
+                ],
+                "properties": {
+                    "label": {
+                        "type": "string",
+                        "description": "The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged."
+                    },
+                    "enabled": {
+                        "type": "boolean",
+                        "description": "Left out: on for a new method, unchanged for an existing one."
+                    },
+                    "min_amount": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/AmountInput"
+                            }
+                        ],
+                        "nullable": true,
+                        "description": "The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged."
+                    },
+                    "max_amount": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/AmountInput"
+                            }
+                        ],
+                        "nullable": true,
+                        "description": "The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged."
+                    },
+                    "min_account_days": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "nullable": true,
+                        "description": "«حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged."
+                    },
+                    "api_key": {
+                        "type": "string",
+                        "description": "The API key as NOWPayments' dashboard shows it (Settings › Payments): 16 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`)."
+                    },
+                    "clear_api_key": {
+                        "type": "boolean",
+                        "description": "True empties the kept key, which is refused: a NOWPayments method cannot go without one (type another instead)."
+                    },
+                    "ipn_secret": {
+                        "type": "string",
+                        "description": "The secret NOWPayments signs its notices (IPN) with, from its dashboard (Settings › Payments › Instant payment notifications), which shows it whole only when it is made: 8 to 255 Latin letters, digits and signs. Only a notice it signs is believed. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `ipn_secret`)."
+                    },
+                    "clear_ipn_secret": {
+                        "type": "boolean",
+                        "description": "True empties the kept secret, which is refused: a NOWPayments method cannot go without one (type another instead)."
+                    },
+                    "usd_rate": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "Toman a US dollar is, 1,000 to 100,000,000: what each order is converted at to be asked of NOWPayments in dollars."
+                    },
+                    "coin": {
+                        "type": "string",
+                        "description": "NOWPayments' ticker of the one coin its page asks for, 2 to 20 Latin letters and digits — any case, kept in lower case (\"USDTTRC20\" is \"usdttrc20\"); blank for the customer to pick among the coins switched on in NOWPayments' dashboard."
+                    }
+                }
+            },
             "AbanMethodRequest": {
                 "description": "An AbanGateway method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's API key from AbanGateway's panel, and whether the card is shown in the bot and on the site. It names `api_key` (blank keeps the kept one) or `clear_api_key`, as the panels' form does with every save.",
                 "type": "object",
@@ -32432,6 +32650,88 @@
                     }
                 }
             },
+            "NowPaymentsMethodCreateRequest": {
+                "description": "A new NOWPayments method: its driver and its form (NowPaymentsMethodRequest), with the label, both secrets and the dollar's rate required.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "driver",
+                    "label",
+                    "usd_rate"
+                ],
+                "properties": {
+                    "driver": {
+                        "type": "string",
+                        "enum": [
+                            "nowpayments"
+                        ],
+                        "description": "A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`."
+                    },
+                    "label": {
+                        "type": "string",
+                        "description": "The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged."
+                    },
+                    "enabled": {
+                        "type": "boolean",
+                        "description": "Left out: on for a new method, unchanged for an existing one."
+                    },
+                    "min_amount": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/AmountInput"
+                            }
+                        ],
+                        "nullable": true,
+                        "description": "The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged."
+                    },
+                    "max_amount": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/AmountInput"
+                            }
+                        ],
+                        "nullable": true,
+                        "description": "The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged."
+                    },
+                    "min_account_days": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "nullable": true,
+                        "description": "«حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged."
+                    },
+                    "api_key": {
+                        "type": "string",
+                        "description": "The API key as NOWPayments' dashboard shows it (Settings › Payments): 16 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`)."
+                    },
+                    "clear_api_key": {
+                        "type": "boolean",
+                        "description": "True empties the kept key, which is refused: a NOWPayments method cannot go without one (type another instead)."
+                    },
+                    "ipn_secret": {
+                        "type": "string",
+                        "description": "The secret NOWPayments signs its notices (IPN) with, from its dashboard (Settings › Payments › Instant payment notifications), which shows it whole only when it is made: 8 to 255 Latin letters, digits and signs. Only a notice it signs is believed. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `ipn_secret`)."
+                    },
+                    "clear_ipn_secret": {
+                        "type": "boolean",
+                        "description": "True empties the kept secret, which is refused: a NOWPayments method cannot go without one (type another instead)."
+                    },
+                    "usd_rate": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "Toman a US dollar is, 1,000 to 100,000,000: what each order is converted at to be asked of NOWPayments in dollars."
+                    },
+                    "coin": {
+                        "type": "string",
+                        "description": "NOWPayments' ticker of the one coin its page asks for, 2 to 20 Latin letters and digits — any case, kept in lower case (\"USDTTRC20\" is \"usdttrc20\"); blank for the customer to pick among the coins switched on in NOWPayments' dashboard."
+                    }
+                }
+            },
             "RikhtamMethodCreateRequest": {
                 "description": "A new Rikhtam crypto method: its driver and its form (RikhtamMethodRequest), with the label, the gateway's key and the coin required.",
                 "type": "object",
@@ -32606,6 +32906,9 @@
                     },
                     {
                         "$ref": "#/components/schemas/RialitMethodCreateRequest"
+                    },
+                    {
+                        "$ref": "#/components/schemas/NowPaymentsMethodCreateRequest"
                     }
                 ]
             },
@@ -32644,6 +32947,9 @@
                     },
                     {
                         "$ref": "#/components/schemas/BluepalMethodRequest"
+                    },
+                    {
+                        "$ref": "#/components/schemas/NowPaymentsMethodRequest"
                     }
                 ]
             },
@@ -41349,7 +41655,7 @@
                 ]
             },
             "ImportStage": {
-                "description": "The stages an import writes in, in this order: the servers its panels are added as, the customer groups, the customers (with their balances), who brought whom, the plans, the services, the discount codes, the gift codes, the required channels and the bank cards.",
+                "description": "The stages an import writes in, in this order: the servers its panels are added as, the customer groups, the customers (with their balances), who brought whom, the plans, the services, the free tests the customers took (`test_usage`, toward their quota here), the discount codes, the gift codes, the required channels, the bank cards, the payment methods, who may or may not use them (`method_rules`), their cashback, the bot's settings, the tutorials, the tickets and the premium emoji.",
                 "type": "string",
                 "enum": [
                     "servers",
@@ -41358,14 +41664,22 @@
                     "referrals",
                     "plans",
                     "services",
+                    "test_usage",
                     "discount_codes",
                     "gift_codes",
                     "channels",
-                    "cards"
+                    "cards",
+                    "payment_methods",
+                    "method_rules",
+                    "cashback",
+                    "settings",
+                    "tutorials",
+                    "tickets",
+                    "emojis"
                 ]
             },
             "ImportProblemReason": {
-                "description": "Why an import did not bring something. Only counted, with no row of its own (the owner's own choice, or nothing to act on): `reseller` (a customer or service of the other bot's reseller bots, not chosen), `panel_skipped` (its panel was left behind, or could not be added), `not_chosen`, `used_up`, `expired`, `ended`, `removed` (an earlier import brought it and the owner deleted it from the shop since: never brought back), `no_join_date` (a note, never a problem: only in `ImportProblemsSummary.notes` — a customer brought new whose join day the other bot's data does not hold counts as joined on the day of the import, what a payment method's `min_account_days` reads). Each of the others is a row naming the thing: `unreadable`, `not_telegram` (no valid Telegram id), `no_customer` (a service whose customer did not come), `not_on_panel` (its client is not on the panel), `panel_unreachable` (the panel did not answer: running an import again later picks it up), `no_link` (the panel gives it no subscription link), `kept_already` (the same client is another customer's service in the shop), `server_not_added`, `plan_no_server`, `agents_only_plan`, `code_taken`, `scope_lost`, `multi_use_gift`, `channel_refused`, `card_invalid`, `one_customer` (a gift code the other bot kept for one customer), `refused` (the shop's own check of it refused it: its words in `detail`), `failed` (writing it failed unexpectedly: the app's log has it).",
+                "description": "Why an import did not bring something. Only counted, with no row of its own (the owner's own choice, or nothing to act on): `reseller` (a customer or service of the other bot's reseller bots, not chosen), `panel_skipped` (its panel was left behind, or could not be added), `not_chosen`, `used_up`, `expired`, `ended`, `removed` (an earlier import brought it and the owner deleted it from the shop since: never brought back), `set_already` (a setting the owner had set in the shop already: never overwritten), `method_gone` (a customer's rule or cashback rule whose payment method is not in the shop: it did not come — its own row says why — or was deleted since), `allow_withheld` (an allow-list rule on a card method the import did not make, or while card payments go to support's private chat: an import never opens a method), `no_join_date` (a note, never a problem: only in `ImportProblemsSummary.notes` — a customer brought new whose join day the other bot's data does not hold counts as joined on the day of the import, what a payment method's `min_account_days` reads). Each of the others is a row naming the thing: `unreadable`, `not_telegram` (no valid Telegram id), `no_customer` (a service whose customer did not come), `not_on_panel` (its client is not on the panel), `panel_unreachable` (the panel did not answer: running an import again later picks it up), `no_link` (the panel gives it no subscription link), `kept_already` (the same client is another customer's service in the shop), `server_not_added`, `plan_no_server`, `agents_only_plan`, `code_taken`, `scope_lost`, `multi_use_gift`, `channel_refused`, `card_invalid`, `no_method` (the card-to-card settings, while the shop has no card method for them), `one_customer` (a gift code the other bot kept for one customer), `refused` (the shop's own check of it refused it: its words in `detail`), `failed` (writing it failed unexpectedly: the app's log has it).",
                 "type": "string",
                 "enum": [
                     "reseller",
@@ -41375,6 +41689,9 @@
                     "expired",
                     "ended",
                     "removed",
+                    "set_already",
+                    "method_gone",
+                    "allow_withheld",
                     "no_join_date",
                     "unreadable",
                     "not_telegram",
@@ -41391,6 +41708,7 @@
                     "multi_use_gift",
                     "channel_refused",
                     "card_invalid",
+                    "no_method",
                     "one_customer",
                     "refused",
                     "failed"
@@ -41430,7 +41748,7 @@
                 }
             },
             "ImportSurveyCounts": {
-                "description": "How much of each kind the other bot's data holds: its customers, those with a balance (`balances`), its live services and test accounts, plans, discount and gift codes, required channels, bank cards, and the customers of its reseller bots (`resellers`).",
+                "description": "How much of each kind the other bot's data holds: its customers, those with a balance (`balances`), its live services and test accounts, plans, discount and gift codes, required channels, bank cards, the customers of its reseller bots (`resellers`), the free tests its customers took (`test_usage`), its payment methods, the customers it kept from a method or let alone use it (`method_rules`), its cashback rules, its settings the shop has a home for, its tutorials, its tickets and its premium emoji.",
                 "type": "object",
                 "additionalProperties": false,
                 "required": [
@@ -41443,7 +41761,15 @@
                     "gift_codes",
                     "channels",
                     "cards",
-                    "resellers"
+                    "resellers",
+                    "test_usage",
+                    "payment_methods",
+                    "method_rules",
+                    "cashback",
+                    "settings",
+                    "tutorials",
+                    "tickets",
+                    "emojis"
                 ],
                 "properties": {
                     "customers": {
@@ -41474,6 +41800,30 @@
                         "type": "integer"
                     },
                     "resellers": {
+                        "type": "integer"
+                    },
+                    "test_usage": {
+                        "type": "integer"
+                    },
+                    "payment_methods": {
+                        "type": "integer"
+                    },
+                    "method_rules": {
+                        "type": "integer"
+                    },
+                    "cashback": {
+                        "type": "integer"
+                    },
+                    "settings": {
+                        "type": "integer"
+                    },
+                    "tutorials": {
+                        "type": "integer"
+                    },
+                    "tickets": {
+                        "type": "integer"
+                    },
+                    "emojis": {
                         "type": "integer"
                     }
                 }
@@ -41711,7 +42061,12 @@
                     "discount_codes",
                     "gift_codes",
                     "channels",
-                    "cards"
+                    "cards",
+                    "payment_methods",
+                    "settings",
+                    "tutorials",
+                    "tickets",
+                    "emojis"
                 ],
                 "properties": {
                     "panels": {
@@ -41784,6 +42139,26 @@
                     "cards": {
                         "type": "boolean",
                         "description": "The bank cards come, to the shop's card-to-card method."
+                    },
+                    "payment_methods": {
+                        "type": "boolean",
+                        "description": "The payment methods come — online gateways' keys, switched off —, with the customers the other bot kept from a method or let alone use it, and its cashback rules, switched off."
+                    },
+                    "settings": {
+                        "type": "boolean",
+                        "description": "The bot's settings the shop has a home for come, each only while the shop never set it; anything that moves money or gives access comes switched off."
+                    },
+                    "tutorials": {
+                        "type": "boolean",
+                        "description": "The tutorials come, as «آموزش» guides."
+                    },
+                    "tickets": {
+                        "type": "boolean",
+                        "description": "The support conversations come, as tickets."
+                    },
+                    "emojis": {
+                        "type": "boolean",
+                        "description": "The premium emoji map comes."
                     }
                 }
             },
@@ -41952,7 +42327,7 @@
                         "additionalProperties": {
                             "$ref": "#/components/schemas/ImportCount"
                         },
-                        "description": "What it did, by kind (customers, balances, groups, servers, plans, categories, services, discount_codes, gift_codes, channels, cards), once it writes; null before."
+                        "description": "What it did, by kind (customers, balances, groups, servers, plans, categories, services, test_usage, discount_codes, gift_codes, channels, cards, payment_methods, method_rules, cashback, settings, tutorials, tickets, emojis), once it writes; null before."
                     },
                     "problems": {
                         "$ref": "#/components/schemas/ImportProblemsSummary"
@@ -42261,6 +42636,26 @@
                     "cards": {
                         "type": "boolean",
                         "description": "The bank cards come, to the shop's card-to-card method."
+                    },
+                    "payment_methods": {
+                        "type": "boolean",
+                        "description": "The payment methods come — online gateways' keys, switched off —, with the customers the other bot kept from a method or let alone use it, and its cashback rules, switched off."
+                    },
+                    "settings": {
+                        "type": "boolean",
+                        "description": "The bot's settings the shop has a home for come, each only while the shop never set it; anything that moves money or gives access comes switched off."
+                    },
+                    "tutorials": {
+                        "type": "boolean",
+                        "description": "The tutorials come, as «آموزش» guides."
+                    },
+                    "tickets": {
+                        "type": "boolean",
+                        "description": "The support conversations come, as tickets."
+                    },
+                    "emojis": {
+                        "type": "boolean",
+                        "description": "The premium emoji map comes."
                     }
                 }
             },
@@ -45851,7 +46246,7 @@
                     },
                     "amount": {
                         "type": "string",
-                        "description": "The sum to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell transfers apart (CubePay, AbanGateway) or the customer pays the gateway's fee (`fee`). Show this one as what to pay. A page may still ask it otherwise: Variza's asks a few Toman more of its own, and Plisio's the same in a coin the customer picks there (at the shop's dollar rate), Rikhtam's in the coin set or picked there (at Rikhtam's rate)."
+                        "description": "The sum to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell transfers apart (CubePay, AbanGateway) or the customer pays the gateway's fee (`fee`). Show this one as what to pay. A page may still ask it otherwise: Variza's asks a few Toman more of its own, and Plisio's and NOWPayments' the same in a coin the customer picks there (at the shop's dollar rate), Rikhtam's in the coin set or picked there (at Rikhtam's rate)."
                     },
                     "amount_rial": {
                         "type": "string",

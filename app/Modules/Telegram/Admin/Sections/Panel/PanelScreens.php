@@ -46,6 +46,7 @@ final class PanelScreens
         Imports\ImportDatabaseScreen::ID => Imports\ImportDatabaseScreen::class,
         Imports\ImportPanelsScreen::ID => Imports\ImportPanelsScreen::class,
         Imports\ImportChoicesScreen::ID => Imports\ImportChoicesScreen::class,
+        Imports\ImportNotesScreen::ID => Imports\ImportNotesScreen::class,
         Imports\ImportReportScreen::ID => Imports\ImportReportScreen::class,
         Imports\ImportProblemsScreen::ID => Imports\ImportProblemsScreen::class,
         SystemScreen::ID => SystemScreen::class,

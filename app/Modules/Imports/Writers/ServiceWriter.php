@@ -32,7 +32,10 @@ use Illuminate\Support\Carbon;
  * a later import of the same data to pick up.
  *
  * A service with a plan comes as one sold from it; one without, as a claimed one (`claimed_at`), which a renewal gives a
- * plan. A client the shop keeps already stays its customer's — linked when that is this customer.
+ * plan; a reminder the other bot sent for its term counted as sent. A client the shop keeps already stays its customer's — linked when that is this customer. One the other bot
+ * believed gone from its panel (ImportedService::$maybeGone) and not there is counted as ended, never a problem —
+ * remembered so, never looked for again by a later import while the other bot still believes it gone —; on a panel
+ * that cannot be read, counted as ended too, for a later import to look for.
  */
 final class ServiceWriter
 {
@@ -85,6 +88,15 @@ final class ServiceWriter
 
             return;
         }
+        if ($this->links->brought($run->import, Links::SERVICE, $key) && $this->links->target($run->import, Links::SERVICE, $key) === null) {
+            // Looked for before and not there (gone()): gone still, unless the other bot has it live again.
+            if ($service->maybeGone) {
+                $run->skipped(self::KIND, $key, ProblemReason::Ended);
+
+                return;
+            }
+            $this->links->drop($run->import, Links::SERVICE, $key);
+        }
         if ($run->broughtBefore(Links::SERVICE, self::KIND, $key, Subscription::class)) {
             return;
         }
@@ -99,7 +111,8 @@ final class ServiceWriter
             return;
         }
         if (!$this->providers->has($server->driver)) {
-            $run->skipped(self::KIND, $key, ProblemReason::PanelUnreachable, $where . ': ' . ServerReadiness::NO_CONNECTOR);
+            // One the other bot believed gone is not worth a word: counted as ended, looked for again by a later import.
+            $run->skipped(self::KIND, $key, $service->maybeGone ? ProblemReason::Ended : ProblemReason::PanelUnreachable, $where . ': ' . ServerReadiness::NO_CONNECTOR);
 
             return;
         }
@@ -107,7 +120,13 @@ final class ServiceWriter
         try {
             [$client, $observed] = $this->client($run, $server, $service->remoteName);
         } catch (ProviderException $e) {
-            $run->skipped(self::KIND, $key, ProblemReason::PanelUnreachable, $where . ': ' . ProviderErrorPresenter::describe($e));
+            $run->skipped(self::KIND, $key, $service->maybeGone ? ProblemReason::Ended : ProblemReason::PanelUnreachable, $where . ': ' . ProviderErrorPresenter::describe($e));
+
+            return;
+        }
+        if ($client === null && $service->maybeGone) {
+            // Gone, as the other bot believed: nothing to look into, and nothing to read the panel for again.
+            $this->gone($run, $key);
 
             return;
         }
@@ -126,8 +145,15 @@ final class ServiceWriter
         $carried = ['is_test' => $service->test, 'label' => $label === '' ? null : Text::fit($label, self::LABEL_MAX)]
             // Sold from a plan, it is no claimed service: renewed from its plan as any other.
             + ($plan === null ? [] : ['plan_id' => $plan, 'claimed_at' => null]);
+        // The reminders the other bot sent for the term it is in, as sent: the shop's go once a term too (ServiceReminders).
+        $reminded = array_filter(['expiry_reminded_at' => $service->expiryReminded, 'traffic_reminded_at' => $service->trafficReminded]);
         try {
-            $this->provisioning->adopt($user, $server, $client, $observed, fn(Subscription $adopted) => $this->links->add($run->import, Links::SERVICE, $key, $adopted->id), $carried);
+            $this->provisioning->adopt($user, $server, $client, $observed, function (Subscription $adopted) use ($run, $key, $reminded, $observed): void {
+                $this->links->add($run->import, Links::SERVICE, $key, $adopted->id);
+                if ($reminded !== []) {
+                    $adopted->forceFill(array_map(static fn(): Carbon => $observed, $reminded))->save();
+                }
+            }, $carried);
         } catch (UniqueConstraintViolationException $e) {
             // The shop took the client in the same moment (its customer claimed it by its link, say).
             if (!$this->kept($run, $server, $client, $user, $key, $where)) {
@@ -140,6 +166,16 @@ final class ServiceWriter
     }
 
     /**
+     * A service the other bot believed gone, not on its panel either: counted as ended, and linked to nothing, so a later
+     * import of the same data counts it so again without reading the panel for it.
+     */
+    private function gone(Run $run, string $key): void
+    {
+        $this->links->add($run->import, Links::SERVICE, $key, null);
+        $run->skipped(self::KIND, $key, ProblemReason::Ended);
+    }
+
+    /**
      * Whether the shop keeps the client already — in any shop: this customer's service, now linked; anyone else's, left
      * theirs (kept_already).
      *
@@ -147,11 +183,14 @@ final class ServiceWriter
      */
     private function kept(Run $run, Server $server, ClientInfo $client, User $user, string $key, string $where): bool
     {
-        $kept = Subscription::acrossShops()->where('server_id', $server->id)->where('remote_name', $client->name)->first();
+        // A collation may take names apart by an emoji or a letter's case alone for one, as the row's unique key then
+        // does: only the client of this very name is the customer's own to link; another holds the name for the shop.
+        $namesakes = Subscription::acrossShops()->where('server_id', $server->id)->where('remote_name', $client->name)->get();
+        $kept = $namesakes->first(static fn(Subscription $service): bool => $service->remote_name === $client->name) ?? $namesakes->first();
         if ($kept === null) {
             return false;
         }
-        if ((int) $kept->user_id === $user->id && (int) $kept->bot_id === (int) $user->bot_id) {
+        if ($kept->remote_name === $client->name && (int) $kept->user_id === $user->id && (int) $kept->bot_id === (int) $user->bot_id) {
             $this->links->add($run->import, Links::SERVICE, $key, $kept->id);
             $run->linked(self::KIND);
         } else {

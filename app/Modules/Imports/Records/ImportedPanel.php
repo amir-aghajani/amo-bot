@@ -29,12 +29,19 @@ final class ImportedPanel
          * when it cannot be added.
          */
         public readonly array $connection,
-        /** Its services the import would bring (their clients still on it). */
+        /** Its services the import would look for on it: those the other bot has running, and those it found gone (the newest of a client name). */
         public readonly int $services,
         /** The other bot sold on it: one it had closed to new sales comes as a server switched off. */
         public readonly bool $active = true,
         /** The most services the other bot sold on it (servers.capacity); null for no limit. */
         public readonly ?int $capacity = null,
+        /**
+         * The free tests it gave, as a server added of it keeps them (TestServers' form: `test_enabled`, `test_traffic_mb`,
+         * `test_duration_hours`, `test_on_hold`); null when the other bot kept none this shop can hold.
+         *
+         * @var array{test_enabled: bool, test_traffic_mb: int, test_duration_hours: int, test_on_hold: bool}|null
+         */
+        public readonly ?array $test = null,
     ) {}
 
     /** Whether the core can add it as a server of this shop. */

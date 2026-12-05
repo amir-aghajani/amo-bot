@@ -34,7 +34,8 @@ final class BackupFormatsTest extends StagingTestCase
         }
         self::assertSame(['codeDiscount', 'price', 'limitDiscount'], array_slice($old->columns('discountsell'), 1, 3), 'its columns too');
         self::assertSame([], array_values(array_intersect(['Payment_report', 'DiscountSell', 'Discount', 'Giftcodeconsumed'], array_keys($old->tables()))), 'under the names MirzaBot gives them since 0.9.3');
-        self::assertTrue($old->has('PaySetting') && $old->has('shopSetting') && $old->has('topicid'), 'a table it does not read keeps its own name');
+        self::assertTrue($old->has('paysetting') && $old->has('shopsetting') && $old->has('topicid'), 'the settings tables of a MirzaBot before 0.9.3, under the names its migration read them by');
+        self::assertTrue($old->has('Requestagent'), 'a table it does not read keeps its own name');
         self::assertTrue($new->has('config') && !$new->has('setting'), '0.9.3 keeps its settings in `config`: a bot later than 0.1.9');
         self::assertTrue(!$old->has('config') && $old->has('setting') && !$old->hasColumns('setting', 'text_edit'), 'the old one neither `config` nor the edited texts of 0.2.x: a bot before 0.1.9');
         self::assertTrue($new->hasColumns('marzban_panel', 'version_panel', 'display_order') && !$old->hasColumns('marzban_panel', 'version_panel'), 'the 5.x line had no «نسخه پنل»');

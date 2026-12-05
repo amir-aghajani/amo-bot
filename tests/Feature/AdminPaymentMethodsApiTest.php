@@ -21,6 +21,7 @@ use App\Modules\Payments\Drivers\AtlasPay\AtlasPayGateway;
 use App\Modules\Payments\Drivers\Bluepal\BluepalGateway;
 use App\Modules\Payments\Drivers\CubePay\CubePayGateway;
 use App\Modules\Payments\Drivers\Manual\ManualGateway;
+use App\Modules\Payments\Drivers\NowPayments\NowPaymentsGateway;
 use App\Modules\Payments\Drivers\Outside\OutsideGateway;
 use App\Modules\Payments\Drivers\Plisio\PlisioGateway;
 use App\Modules\Payments\Drivers\Rialit\RialitGateway;
@@ -47,6 +48,7 @@ use Tests\Support\FakeAban;
 use Tests\Support\FakeAqayePardakht;
 use Tests\Support\FakeAtlasPay;
 use Tests\Support\FakeCubePay;
+use Tests\Support\FakeNowPayments;
 use Tests\Support\FakePlisio;
 use Tests\Support\FakeRikhtam;
 use Tests\Support\FakeVariza;
@@ -80,7 +82,7 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
         self::assertSame([WalletGateway::key(), WalletGateway::label(), true, true, 'instant', null, null], [$methods[0]['driver'], $methods[0]['label'], $methods[0]['builtin'], $methods[0]['enabled'], $methods[0]['kind'], $methods[0]['min_amount'], $methods[0]['max_amount']]);
 
         $drivers = array_column($this->decode($this->get('/api/admin/payment-methods/drivers'))['drivers'], null, 'key');
-        self::assertSame([WalletGateway::key(), ManualGateway::key(), CubePayGateway::key(), ZarinpalGateway::key(), AtlasPayGateway::key(), AbanGateway::key(), PlisioGateway::key(), AqayePardakhtGateway::key(), VarizaGateway::key(), BluepalGateway::key(), RialitGateway::key(), RikhtamGateway::key()], array_keys($drivers), 'in the order they are registered');
+        self::assertSame([WalletGateway::key(), ManualGateway::key(), CubePayGateway::key(), ZarinpalGateway::key(), AtlasPayGateway::key(), AbanGateway::key(), PlisioGateway::key(), AqayePardakhtGateway::key(), VarizaGateway::key(), BluepalGateway::key(), RialitGateway::key(), RikhtamGateway::key(), NowPaymentsGateway::key()], array_keys($drivers), 'in the order they are registered');
         self::assertSame([WalletGateway::label(), [], ['kind' => 'instant', 'builtin' => true]], [$drivers['wallet']['label'], $drivers['wallet']['fields'], $drivers['wallet']['traits']], 'the wallet: nothing to set');
         self::assertSame(['کارت به کارت', ['kind' => 'manual', 'builtin' => false]], [$drivers['manual']['label'], $drivers['manual']['traits']]);
         self::assertSame(['instructions', 'auto_approve_after'], array_column($drivers['manual']['fields'], 'name'), "a card method's settings are its driver's form; its cards a list of their own");
@@ -592,6 +594,30 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
         self::assertSame(['api_key' => ['set' => true, 'hint' => '••••••k0Ps'], 'usd_rate' => 100000, 'currencies' => 'USDT_TRX,TRX,TON'], $row['config']);
         $method = PaymentMethod::query()->findOrFail($row['id']);
         self::assertStringNotContainsString(FakePlisio::KEY, json_encode($method->config, JSON_THROW_ON_ERROR), 'kept encrypted');
+    }
+
+    /** NOWPayments through the panels' API: its key and IPN secret kept encrypted and never shown, its rate in bounds, its coin tidied. */
+    public function testANowPaymentsMethodKeepsBothSecretsEncryptedAndItsRateAndCoin(): void
+    {
+        $add = fn(array $form) => $this->postJson('/api/admin/payment-methods', $form + ['driver' => 'nowpayments', 'label' => 'NOWPayments', 'clear_api_key' => false, 'clear_ipn_secret' => false, 'usd_rate' => '100000', 'coin' => '']);
+
+        self::assertSame([
+            'api_key' => ["کلید \u{2068}API\u{2069} درگاه \u{2068}NOWPayments\u{2069} را وارد کنید."],
+            'ipn_secret' => ["کلید \u{2068}IPN\u{2069} درگاه \u{2068}NOWPayments\u{2069} را وارد کنید."],
+        ], $this->decode($add([]))['errors']);
+        self::assertSame(['usd_rate'], array_keys($this->decode($add(['api_key' => FakeNowPayments::KEY, 'ipn_secret' => FakeNowPayments::IPN_SECRET, 'usd_rate' => '500']))['errors']), 'a rate below 1,000 Toman is a mistyped one');
+        self::assertSame(['coin'], array_keys($this->decode($add(['api_key' => FakeNowPayments::KEY, 'ipn_secret' => FakeNowPayments::IPN_SECRET, 'coin' => 'تتر']))['errors']));
+
+        $response = $add(['api_key' => FakeNowPayments::KEY, 'ipn_secret' => FakeNowPayments::IPN_SECRET, 'coin' => ' USDTTRC20 ']);
+        self::assertSame(201, $response->getStatusCode(), (string) $response->getBody());
+        $row = $this->decode($response)['method'];
+        self::assertSame(['nowpayments', 'online', "هر دلار ۱۰۰٬۰۰۰ تومان · \u{2068}usdttrc20\u{2069}"], [$row['driver'], $row['kind'], $row['summary']]);
+        self::assertSame(['api_key' => ['set' => true, 'hint' => '••••••G5JK'], 'ipn_secret' => ['set' => true, 'hint' => '••••••8Vb3'], 'usd_rate' => 100000, 'coin' => 'usdttrc20'], $row['config']);
+        $method = PaymentMethod::query()->findOrFail($row['id']);
+        $kept = json_encode($method->config, JSON_THROW_ON_ERROR);
+        self::assertStringNotContainsString(FakeNowPayments::KEY, $kept, 'kept encrypted');
+        self::assertStringNotContainsString(FakeNowPayments::IPN_SECRET, $kept, 'kept encrypted');
+        self::assertSame(NowPaymentsGateway::key(), $method->driver);
     }
 
     /** AqayePardakht through the panels' API: its pin kept encrypted and never shown; the sandbox's said on its row. */

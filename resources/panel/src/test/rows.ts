@@ -1159,7 +1159,26 @@ export function migratorRow(): DriverDescription {
 export function importSurvey(overrides: Partial<ImportSurvey> = {}): ImportSurvey {
   return {
     version: null,
-    counts: { customers: 120, balances: 30, services: 84, tests: 5, plans: 6, discount_codes: 3, gift_codes: 2, channels: 1, cards: 2, resellers: 8 },
+    counts: {
+      customers: 120,
+      balances: 30,
+      services: 84,
+      tests: 5,
+      plans: 6,
+      discount_codes: 3,
+      gift_codes: 2,
+      channels: 1,
+      cards: 2,
+      resellers: 8,
+      test_usage: 0,
+      payment_methods: 0,
+      method_rules: 0,
+      cashback: 0,
+      settings: 0,
+      tutorials: 0,
+      tickets: 0,
+      emojis: 0,
+    },
     balance_total: '4250000',
     panels: [
       { key: 'Germany', name: 'آلمان', type: 'x-ui_single', url: 'https://de.example.com:2053/panel-path', driver: '3x-ui', unsupported: null, addable: true, services: 80, suggested_server_id: 1 },
@@ -1206,6 +1225,11 @@ export function importChoices(overrides: Partial<ImportChoices> = {}): ImportCho
     gift_codes: true,
     channels: false,
     cards: true,
+    payment_methods: true,
+    settings: true,
+    tutorials: true,
+    tickets: true,
+    emojis: true,
     ...overrides,
   }
 }

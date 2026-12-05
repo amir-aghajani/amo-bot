@@ -23,12 +23,17 @@ use Psr\Log\LoggerInterface;
 
 /**
  * POST /payments/webhooks/{driver} — a gateway's webhook, one address for its every payment in every shop, which its owner
- * pastes at the gateway. Two kinds of gateway post there:
- * - one that answers no question and signs its word instead (Contracts\SignedWebhook: Variza). The signature says whose
+ * pastes at the gateway (or the shop gives it with each payment: NOWPayments). Two kinds of gateway post there:
+ * - one that signs its word (Contracts\SignedWebhook: Variza, which answers no question; NOWPayments, whose word only
+ *   tells the shop which of its payments to ask about). The signature says whose
  *   it is: each method of that driver, in every shop, is asked whether it is its own; one that is names a payment of that
- *   method by the gateway's reference for it, and the word is recorded on it and acted on (OnlinePayments::hear()), in
- *   its shop. A webhook no method signs is a 400 and changes nothing; one signed is a 200, whatever it came to — a
- *   payment it names that is not the shop's, or held for support, included —, so the gateway stops sending it.
+ *   method by the gateway's reference for it — or, for a word about one of several payments of the gateway's own, by
+ *   its invoice's id kept on it (`invoice.invoice_id`), once paid under the id of the payment that paid it —, and the
+ *   word is recorded on it and acted on (OnlinePayments::hear()), in its shop. A webhook no method signs is a 400 and
+ *   changes nothing; one signed is a 200, whatever it came to — a payment it names that is not the shop's, held for
+ *   support, or paid already, included —, so the gateway stops sending it; only a word the shop could not keep now
+ *   (other calls on that payment kept theirs each time, or a payment paid already whose gateway could not be asked
+ *   about what the word named) is a 503, for the gateway to send it again.
  * - one whose webhook is not signed and only names a payment (Contracts\NamingWebhook: Rialit): never believed, it only
  *   makes the shop ask the gateway (OnlinePayments::check()), in the payment's shop, with its own method's key — and
  *   only about a payment it names that is one of that driver's methods', still unpaid and not held for support,
@@ -50,6 +55,9 @@ final class GatewayWebhookController extends ApiController
 
     /** What a body that is not the gateway's webhook gets. */
     public const FOREIGN = 'این درخواست وب‌هوک این درگاه نیست.';
+
+    /** What a signed webhook the shop could not keep now gets: the gateway sends it again. */
+    public const BUSY = 'این وب‌هوک الان ثبت نشد؛ کمی بعد دوباره بفرستید.';
 
     /** Asks of a payment's gateway per NAMED_WINDOW seconds from webhooks that name it: one past that is heard, not asked on. */
     private const NAMED_ASKS = 6;
@@ -84,6 +92,7 @@ final class GatewayWebhookController extends ApiController
         $signed = false;
         $named = null;
         $heard = [];
+        $each = false;
         foreach ($listening as [$method, $gateway]) {
             $word = $gateway instanceof SignedWebhook ? $gateway->hear($body, $headers) : null;
             if ($word === null) {
@@ -92,8 +101,9 @@ final class GatewayWebhookController extends ApiController
             $signed = true;
             // Two methods on one account at the gateway sign alike: the payment is the one of them that has it.
             if ($named === null && $word->reference !== null) {
-                $named = self::payment($method, $word->reference);
+                $named = self::payment($method, $word->reference, $word->each);
                 $heard = $word->word;
+                $each = $word->each;
             }
         }
         if (!$signed) {
@@ -105,8 +115,9 @@ final class GatewayWebhookController extends ApiController
             return $this->json($response, ['received' => true]);
         }
 
-        // Held for support (what it says does not fit the payment), or not to be acted on now: kept, said in the log.
-        return $this->inShop($named, fn() => $this->payments->hear($named, $heard), 'Payment {id}\'s signed webhook was kept, but not acted on: {detail}', $response);
+        // Held for support (what it says does not fit the payment), or not to be acted on now: kept, said in the log; not
+        // kept now: sent again.
+        return $this->inShop($named, fn(): bool => $this->payments->hear($named, $heard, $each) !== null, 'Payment {id}\'s signed webhook was kept, but not acted on: {detail}', $response);
     }
 
     /**
@@ -137,7 +148,8 @@ final class GatewayWebhookController extends ApiController
     /**
      * What the webhook makes the shop do with `$payment` (`$act`), in its shop, the work going on once the gateway hung
      * up: a GatewayUnavailableException it throws said in the log (`$notActed`, of the payment's `{id}` and the
-     * exception's `{detail}`). Received, whatever it came to.
+     * exception's `{detail}`). Received, whatever it came to — unless `$act` answers false: not kept now, a 503 (BUSY)
+     * for the gateway to send it again.
      *
      * @param \Closure(): mixed $act
      */
@@ -147,7 +159,9 @@ final class GatewayWebhookController extends ApiController
 
         return CurrentBot::run($payment->shop(), function () use ($payment, $act, $notActed, $response): Response {
             try {
-                $act();
+                if ($act() === false) {
+                    return Json::error($response, self::BUSY, 503);
+                }
             } catch (GatewayUnavailableException $e) {
                 $this->logger->warning($notActed, ['id' => $payment->id, 'detail' => $e->detail]);
             }
@@ -178,15 +192,17 @@ final class GatewayWebhookController extends ApiController
         return $listening;
     }
 
-    /** The payment of `$method` the gateway named by its reference for it — a page opened on it —; null for none. */
-    private static function payment(PaymentMethod $method, string $reference): ?Payment
+    /**
+     * The payment of `$method` the gateway named by its reference for it — a page opened on it —; null for none. A word
+     * about one of several payments of the gateway's own (`$each`: NOWPayments') names the invoice, the payment's
+     * reference until one of its payments paid it: then it is found by that invoice's id, kept on it.
+     */
+    private static function payment(PaymentMethod $method, string $reference, bool $each): ?Payment
     {
-        return CurrentBot::everywhere(static fn(): ?Payment => Payment::query()
-            ->with('method')
-            ->where('payment_method_id', $method->id)
-            ->where('reference', $reference)
-            ->whereNotNull('link')
-            ->first());
+        $opened = static fn() => Payment::query()->with('method')->where('payment_method_id', $method->id)->whereNotNull('link');
+
+        return CurrentBot::everywhere(static fn(): ?Payment => $opened()->where('reference', $reference)->first()
+            ?? ($each ? $opened()->where('invoice->invoice_id', $reference)->first() : null));
     }
 
     /**

@@ -34,6 +34,34 @@ CREATE TABLE `botsaz` (
 
 INSERT INTO `botsaz` (`id`, `id_user`, `bot_token`, `admin_ids`, `username`, `setting`, `hide_panel`, `time`) VALUES ('1', '5012345672', '7012345678:AAFakeResellerTokenForFixturesOnly', '[\"5012345672\"]', 'sara_vpn_bot', '{\"minpricetime\":4000,\"pricetime\":4000,\"minpricevolume\":4000,\"pricevolume\":4000,\"support_username\":\"@sara_support\",\"Channel_Report\":0,\"cart_info\":\"جهت پرداخت مبلغ را به شماره کارت زیر واریز نمایید\",\"show_product\":true}', '{}', '1405/07/20 12:00:00');
 
+DROP TABLE IF EXISTS `affiliates`;
+CREATE TABLE `affiliates` (
+  `description` text DEFAULT NULL,
+  `status_commission` varchar(200) DEFAULT NULL,
+  `Discount` varchar(200) DEFAULT NULL,
+  `price_Discount` varchar(200) DEFAULT NULL,
+  `porsant_one_buy` varchar(100) DEFAULT NULL,
+  `id_media` varchar(300) DEFAULT NULL,
+  `banner_text` text DEFAULT NULL,
+  `require_phone_verified` varchar(50) DEFAULT NULL,
+  `min_account_age_hours` int(11) DEFAULT 0,
+  `daily_referral_cap` int(11) DEFAULT 0,
+  `monthly_referral_cap` int(11) DEFAULT 0,
+  `menu_keyboard_mode` varchar(50) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO `affiliates` (`description`, `status_commission`, `Discount`, `price_Discount`, `porsant_one_buy`, `id_media`, `banner_text`, `require_phone_verified`, `min_account_age_hours`, `daily_referral_cap`, `monthly_referral_cap`, `menu_keyboard_mode`) VALUES ('none', 'oncommission', 'offDiscountaffiliates', '0', 'off_buy_porsant', 'none', NULL, 'off_require_phone', '0', '0', '30', 'reply_menu');
+
+DROP TABLE IF EXISTS `shopSetting`;
+CREATE TABLE `shopSetting` (
+  `Namevalue` varchar(500) NOT NULL,
+  `value` text NOT NULL,
+  PRIMARY KEY (`Namevalue`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO `shopSetting` (`Namevalue`, `value`) VALUES ('statusextra', 'onextra');
+INSERT INTO `shopSetting` (`Namevalue`, `value`) VALUES ('statustimeextra', 'offtimeextraa');
+
 DROP TABLE IF EXISTS `card_number`;
 CREATE TABLE `card_number` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
@@ -144,6 +172,9 @@ CREATE TABLE `help` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 
+INSERT INTO `help` (`id`, `name_os`, `Media_os`, `type_Media_os`, `category`, `Description_os`, `app_title`, `app_link`) VALUES ('1', 'اندروید', 'BAACAgQAAxkBAAIBR2dFakeVideoIdForFixturesOnly', 'video', '', 'برنامه را نصب کنید و لینک اشتراک را وارد کنید.', 'v2rayNG', 'https://play.google.com/store/apps/details?id=com.v2ray.ang');
+INSERT INTO `help` (`id`, `name_os`, `Media_os`, `type_Media_os`, `category`, `Description_os`, `app_title`, `app_link`) VALUES ('2', 'آیفون', '', '', '', 'Streisand را از App Store نصب کنید.', NULL, NULL);
+
 DROP TABLE IF EXISTS `invoice`;
 CREATE TABLE `invoice` (
   `id_invoice` varchar(200) NOT NULL,
@@ -185,7 +216,7 @@ INSERT INTO `invoice` (`id_invoice`, `id_user`, `username`, `Service_location`, 
 INSERT INTO `invoice` (`id_invoice`, `id_user`, `username`, `Service_location`, `time_sell`, `name_product`, `price_product`, `Volume`, `Volume_unit`, `Service_time`, `uuid`, `note`, `user_info`, `bottype`, `refral`, `time_cron`, `notifctions`, `Status`, `ip_limit`, `hwid_limit`, `ip_last_seen`, `symbolic_limit_enabled`, `symbolic_limit_users`, `invalidated_at`, `discount_code`, `discount_amount`, `price_before_discount`, `source_panel_code`) VALUES ('e5f6a7b8', '5012345671', 'rz_old', 'آلمان-مرزبان', '1730500000', 'یک ماهه ۵۰ گیگ', '180000', '50', 'GB', '30', NULL, NULL, NULL, NULL, '0', NULL, '{\"volume\":false,\"time\":false}', 'removebyuser', '0', '0', NULL, '0', '0', NULL, NULL, '0', NULL, NULL);
 INSERT INTO `invoice` (`id_invoice`, `id_user`, `username`, `Service_location`, `time_sell`, `name_product`, `price_product`, `Volume`, `Volume_unit`, `Service_time`, `uuid`, `note`, `user_info`, `bottype`, `refral`, `time_cron`, `notifctions`, `Status`, `ip_limit`, `hwid_limit`, `ip_last_seen`, `symbolic_limit_enabled`, `symbolic_limit_users`, `invalidated_at`, `discount_code`, `discount_amount`, `price_before_discount`, `source_panel_code`) VALUES ('f6a7b8c9', '5012345673', 'agent2_9', 'PasarGuard-FI', '1730500000', 'نامحدود یک ماهه', '350000', '0', 'GB', '30', NULL, 'کار \"دفتر\"', NULL, NULL, '0', NULL, '{\"volume\":false,\"time\":false}', 'sendedwarn', '0', '0', NULL, '0', '0', NULL, NULL, '0', NULL, NULL);
 INSERT INTO `invoice` (`id_invoice`, `id_user`, `username`, `Service_location`, `time_sell`, `name_product`, `price_product`, `Volume`, `Volume_unit`, `Service_time`, `uuid`, `note`, `user_info`, `bottype`, `refral`, `time_cron`, `notifctions`, `Status`, `ip_limit`, `hwid_limit`, `ip_last_seen`, `symbolic_limit_enabled`, `symbolic_limit_users`, `invalidated_at`, `discount_code`, `discount_amount`, `price_before_discount`, `source_panel_code`) VALUES ('a7b8c9d0', '5012345676', 'res_1', 'هلند-ثنایی', '1730500000', 'سه ماهه ۱۵۰ گیگ', '450000', '150', 'GB', '90', NULL, NULL, NULL, '7012345678:AAFakeResellerTokenForFixturesOnly', '0', NULL, '{\"volume\":false,\"time\":false}', 'active', '0', '0', NULL, '0', '0', NULL, NULL, '0', NULL, NULL);
-INSERT INTO `invoice` (`id_invoice`, `id_user`, `username`, `Service_location`, `time_sell`, `name_product`, `price_product`, `Volume`, `Volume_unit`, `Service_time`, `uuid`, `note`, `user_info`, `bottype`, `refral`, `time_cron`, `notifctions`, `Status`, `ip_limit`, `hwid_limit`, `ip_last_seen`, `symbolic_limit_enabled`, `symbolic_limit_users`, `invalidated_at`, `discount_code`, `discount_amount`, `price_before_discount`, `source_panel_code`) VALUES ('b8c9d0e1', '5012345671', 'rz_uk', 'Rebecca-UK', '1730500000', 'یک ماهه ۵۰ گیگ', '180000', '50', 'GB', '30', NULL, NULL, NULL, NULL, '0', NULL, '{\"volume\":false,\"time\":false}', 'active', '0', '0', NULL, '0', '0', NULL, NULL, '0', NULL, NULL);
+INSERT INTO `invoice` (`id_invoice`, `id_user`, `username`, `Service_location`, `time_sell`, `name_product`, `price_product`, `Volume`, `Volume_unit`, `Service_time`, `uuid`, `note`, `user_info`, `bottype`, `refral`, `time_cron`, `notifctions`, `Status`, `ip_limit`, `hwid_limit`, `ip_last_seen`, `symbolic_limit_enabled`, `symbolic_limit_users`, `invalidated_at`, `discount_code`, `discount_amount`, `price_before_discount`, `source_panel_code`) VALUES ('b8c9d0e1', '5012345671', 'rz_uk', 'Rebecca-UK', '1730500000', 'یک ماهه ۵۰ گیگ', '180000', '50', 'GB', '30', NULL, NULL, NULL, NULL, '0', NULL, '{\"volume\":true,\"time\":false}', 'active', '0', '0', NULL, '0', '0', NULL, NULL, '0', NULL, NULL);
 INSERT INTO `invoice` (`id_invoice`, `id_user`, `username`, `Service_location`, `time_sell`, `name_product`, `price_product`, `Volume`, `Volume_unit`, `Service_time`, `uuid`, `note`, `user_info`, `bottype`, `refral`, `time_cron`, `notifctions`, `Status`, `ip_limit`, `hwid_limit`, `ip_last_seen`, `symbolic_limit_enabled`, `symbolic_limit_users`, `invalidated_at`, `discount_code`, `discount_amount`, `price_before_discount`, `source_panel_code`) VALUES ('c9d0e1f2', '5012345672', 'manual_cfg', 'فروش دستی', '1730500000', 'یک ماهه ۵۰ گیگ', '180000', '50', 'GB', '30', NULL, NULL, 'vmess://eyJhZGQiOiJtYW51YWwuZXhhbXBsZSJ9', NULL, '0', NULL, '{\"volume\":false,\"time\":false}', 'active', '0', '0', NULL, '0', '0', NULL, NULL, '0', NULL, NULL);
 INSERT INTO `invoice` (`id_invoice`, `id_user`, `username`, `Service_location`, `time_sell`, `name_product`, `price_product`, `Volume`, `Volume_unit`, `Service_time`, `uuid`, `note`, `user_info`, `bottype`, `refral`, `time_cron`, `notifctions`, `Status`, `ip_limit`, `hwid_limit`, `ip_last_seen`, `symbolic_limit_enabled`, `symbolic_limit_users`, `invalidated_at`, `discount_code`, `discount_amount`, `price_before_discount`, `source_panel_code`) VALUES ('d0e1f2a3', '5012345671', 'rz_unpaid', 'آلمان-مرزبان', '1730500000', 'سه ماهه ۱۵۰ گیگ', '180000', '50', 'GB', '30', NULL, NULL, NULL, NULL, '0', NULL, '{\"volume\":false,\"time\":false}', 'unpaid', '0', '0', NULL, '0', '0', NULL, NULL, '0', NULL, NULL);
 INSERT INTO `invoice` (`id_invoice`, `id_user`, `username`, `Service_location`, `time_sell`, `name_product`, `price_product`, `Volume`, `Volume_unit`, `Service_time`, `uuid`, `note`, `user_info`, `bottype`, `refral`, `time_cron`, `notifctions`, `Status`, `ip_limit`, `hwid_limit`, `ip_last_seen`, `symbolic_limit_enabled`, `symbolic_limit_users`, `invalidated_at`, `discount_code`, `discount_amount`, `price_before_discount`, `source_panel_code`) VALUES ('e1f2a3b4', '5012345677', 'loyal_1', 'آلمان-مرزبان', '1730700000', 'یک ماهه ۵۰ گیگ', '180000', '50', 'GB', '30', NULL, NULL, NULL, NULL, '0', NULL, '{\"volume\":false,\"time\":false}', 'active', '0', '0', NULL, '0', '0', NULL, NULL, '0', NULL, NULL);
@@ -298,6 +329,52 @@ INSERT INTO `Payment_report` (`id`, `id_user`, `id_order`, `time`, `at_updated`,
 INSERT INTO `Payment_report` (`id`, `id_user`, `id_order`, `time`, `at_updated`, `price`, `dec_not_confirmed`, `Payment_Method`, `payment_Status`, `bottype`, `message_id`, `id_invoice`, `card_photo_file_id`, `card_last4`, `report_chat_id`, `report_message_id`, `report_thread_id`, `private_receipt_targets`, `direct_payment_done`, `charge_bonus`, `discount_code`, `discount_amount`, `price_before_discount`, `discount_consumed`) VALUES ('2', '5012345672', 'ord_8c2d', '1404/08/11 09:02:45', NULL, '500000', NULL, 'cart to cart', 'paid', NULL, NULL, '0 | 500000', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 INSERT INTO `Payment_report` (`id`, `id_user`, `id_order`, `time`, `at_updated`, `price`, `dec_not_confirmed`, `Payment_Method`, `payment_Status`, `bottype`, `message_id`, `id_invoice`, `card_photo_file_id`, `card_last4`, `report_chat_id`, `report_message_id`, `report_thread_id`, `private_receipt_targets`, `direct_payment_done`, `charge_bonus`, `discount_code`, `discount_amount`, `price_before_discount`, `discount_consumed`) VALUES ('3', '5012345675', 'ord_9e1b', '1404/08/12 21:15:00', NULL, '180000', 'رسید ناخوانا بود', 'cart to cart', 'reject', NULL, NULL, 'none', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 
+DROP TABLE IF EXISTS `premium_emojis`;
+CREATE TABLE `premium_emojis` (
+  `id` int(6) unsigned NOT NULL AUTO_INCREMENT,
+  `emoji` varchar(50) NOT NULL,
+  `custom_emoji_id` varchar(100) NOT NULL,
+  `label` varchar(255) DEFAULT NULL,
+  `created_at` int(10) unsigned NOT NULL DEFAULT 0,
+  `updated_at` int(10) unsigned NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uniq_emoji_cid` (`emoji`,`custom_emoji_id`)
+) ENGINE=InnoDB AUTO_INCREMENT=5 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO `premium_emojis` (`id`, `emoji`, `custom_emoji_id`, `label`, `created_at`, `updated_at`) VALUES ('1', '❤️', '5368324170671202286', 'قلب', '1730000000', '1730000000');
+INSERT INTO `premium_emojis` (`id`, `emoji`, `custom_emoji_id`, `label`, `created_at`, `updated_at`) VALUES ('2', '🛒', '', NULL, '1730000000', '1730000000');
+INSERT INTO `premium_emojis` (`id`, `emoji`, `custom_emoji_id`, `label`, `created_at`, `updated_at`) VALUES ('3', '🔥', '5368324170671202301', NULL, '1730000000', '1730000000');
+INSERT INTO `premium_emojis` (`id`, `emoji`, `custom_emoji_id`, `label`, `created_at`, `updated_at`) VALUES ('4', '❤️', '5368324170671202299', 'قلب قدیمی', '1729990000', '1729990000');
+
+DROP TABLE IF EXISTS `PaySetting`;
+CREATE TABLE `PaySetting` (
+  `NamePay` varchar(500) NOT NULL,
+  `ValuePay` text NOT NULL,
+  PRIMARY KEY (`NamePay`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('Cartstatus', 'oncard');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('minbalancecart', '20000');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('maxbalancecart', '1000000');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('helpcart', '2');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('checkpaycartfirst', 'onpayverify');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('chashbackcart', '3');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('chashbackcart_target', 'firstpurchase');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('statusatlaspay', 'onatlaspay');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('apiatlaspay', 'atlas_fixture_key_0001');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('minbalanceatlaspay', '50000');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('maxbalanceatlaspay', '2000000');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('chashbackatlaspay', '4');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('chashbackatlaspay_target', 'all');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('chashbackatlaspay_scope', 'purchase,extend,topup');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('statusnowpayment', '1');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('api_nowpayment', 'NOWP-FIXTURE-KEY-0001');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('nowpayment_ipn_secret', 'ipn-fixture-secret');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('statustarnado', 'onternado');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('apiternado', 'tronado-fixture-key');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('statuscubepay', 'offcubepay');
+INSERT INTO `PaySetting` (`NamePay`, `ValuePay`) VALUES ('apicubepay', '');
+
 DROP TABLE IF EXISTS `product`;
 CREATE TABLE `product` (
   `id` int(6) unsigned NOT NULL AUTO_INCREMENT,
@@ -369,10 +446,14 @@ CREATE TABLE `setting` (
   `statuscopycart` varchar(45) NOT NULL,
   `timeauto_not_verify` varchar(20) NOT NULL,
   `cron_status` text NOT NULL,
-  `limitnumber` varchar(200) DEFAULT NULL
+  `limitnumber` varchar(200) DEFAULT NULL,
+  `daywarn` varchar(45) DEFAULT NULL,
+  `volumewarn` varchar(200) DEFAULT NULL,
+  `statusnewuser` varchar(600) DEFAULT NULL,
+  `premium_emoji_status` varchar(20) DEFAULT '0'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-INSERT INTO `setting` (`Bot_Status`, `roll_Status`, `get_number`, `iran_number`, `NotUser`, `Channel_Report`, `limit_usertest_all`, `affiliatesstatus`, `affiliatespercentage`, `showcard`, `verifystart`, `id_support`, `Lottery_prize`, `wheelـluck`, `wheelـluck_price`, `keyboardmain`, `statusnoteforf`, `statuscopycart`, `timeauto_not_verify`, `cron_status`, `limitnumber`) VALUES ('botstatuson', 'rolleon', 'offAuthenticationphone', 'offAuthenticationiran', 'offnotuser', '-1009876543210', '1', 'onaffiliates', '10', '1', 'offverify', '0', '{\"one\":\"0\",\"tow\":\"0\",\"theree\":\"0\"}', '0', '0', '{\"keyboard\":[[{\"text\":\"text_sell\"},{\"text\":\"text_extend\"}],[{\"text\":\"text_usertest\"},{\"text\":\"text_wheel_luck\"}],[{\"text\":\"text_Purchased_services\"},{\"text\":\"accountwallet\"}],[{\"text\":\"text_affiliates\"},{\"text\":\"text_Tariff_list\"}],[{\"text\":\"text_support\"},{\"text\":\"text_help\"}]]}', '1', '0', '4', '{\"day\":true,\"volume\":true,\"remove\":false,\"remove_volume\":false,\"test\":false,\"on_hold\":false,\"uptime_node\":false,\"uptime_panel\":false}', '{\"free\":100,\"all\":100}');
+INSERT INTO `setting` (`Bot_Status`, `roll_Status`, `get_number`, `iran_number`, `NotUser`, `Channel_Report`, `limit_usertest_all`, `affiliatesstatus`, `affiliatespercentage`, `showcard`, `verifystart`, `id_support`, `Lottery_prize`, `wheelـluck`, `wheelـluck_price`, `keyboardmain`, `statusnoteforf`, `statuscopycart`, `timeauto_not_verify`, `cron_status`, `limitnumber`, `daywarn`, `volumewarn`, `statusnewuser`, `premium_emoji_status`) VALUES ('botstatuson', 'rolleon', 'offAuthenticationphone', 'onAuthenticationiran', 'offnotuser', '-1009876543210', '1', 'onaffiliates', '10', '1', 'offverify', '0', '{\"one\":\"0\",\"tow\":\"0\",\"theree\":\"0\"}', '0', '0', '{\"keyboard\":[[{\"text\":\"text_sell\"},{\"text\":\"text_extend\"}],[{\"text\":\"text_usertest\"},{\"text\":\"text_wheel_luck\"}],[{\"text\":\"text_Purchased_services\"},{\"text\":\"accountwallet\"}],[{\"text\":\"text_affiliates\"},{\"text\":\"text_Tariff_list\"}],[{\"text\":\"text_support\"},{\"text\":\"text_help\"}]]}', '1', '0', '4', '{\"day\":true,\"volume\":true,\"remove\":false,\"remove_volume\":false,\"test\":false,\"on_hold\":false,\"uptime_node\":false,\"uptime_panel\":false}', '{\"free\":100,\"all\":100}', '2', '5', 'onnewuser', '1');
 
 DROP TABLE IF EXISTS `support_message`;
 CREATE TABLE `support_message` (
@@ -391,9 +472,11 @@ CREATE TABLE `support_message` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB AUTO_INCREMENT=4 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-INSERT INTO `support_message` (`id`, `Tracking`, `idsupport`, `iduser`, `name_departman`, `text`, `result`, `time`, `status`, `seen_by_user`, `seen_by_admin`, `reply_to_id`) VALUES ('1', '483920', '1000000001', '5012345671', '☎️ بخش عمومی', 'سلام\nسرویس من وصل نمی‌شود', 'لطفا برنامه را به‌روز کنید.', '1404/08/13 10:00:00', 'Answered', '1', '1', NULL);
-INSERT INTO `support_message` (`id`, `Tracking`, `idsupport`, `iduser`, `name_departman`, `text`, `result`, `time`, `status`, `seen_by_user`, `seen_by_admin`, `reply_to_id`) VALUES ('2', '483920', '1000000001', '5012345671', '☎️ بخش عمومی', 'درست شد، ممنون', '0', '1404/08/13 11:30:00', 'close', '1', '1', '1');
-INSERT INTO `support_message` (`id`, `Tracking`, `idsupport`, `iduser`, `name_departman`, `text`, `result`, `time`, `status`, `seen_by_user`, `seen_by_admin`, `reply_to_id`) VALUES ('3', '590114', '1000000001', '5012345675', '☎️ بخش عمومی', 'کد تخفیف عمل نمی‌کند', '0', '1404/08/14 16:45:00', 'Unseen', '0', '0', NULL);
+INSERT INTO `support_message` (`id`, `Tracking`, `idsupport`, `iduser`, `name_departman`, `text`, `result`, `time`, `status`, `seen_by_user`, `seen_by_admin`, `reply_to_id`) VALUES ('1', '483920', '1000000001', '5012345671', '☎️ بخش عمومی', 'سلام\nسرویس من وصل نمی‌شود', 'لطفا برنامه را به‌روز کنید.', '2025/11/05 10:00:00', 'Answered', '1', '1', NULL);
+INSERT INTO `support_message` (`id`, `Tracking`, `idsupport`, `iduser`, `name_departman`, `text`, `result`, `time`, `status`, `seen_by_user`, `seen_by_admin`, `reply_to_id`) VALUES ('2', '483920', '1000000001', '5012345671', '☎️ بخش عمومی', 'درست شد، ممنون', '0', '2025/11/05 11:30:00', 'close', '1', '1', '1');
+INSERT INTO `support_message` (`id`, `Tracking`, `idsupport`, `iduser`, `name_departman`, `text`, `result`, `time`, `status`, `seen_by_user`, `seen_by_admin`, `reply_to_id`) VALUES ('3', '590114', '1000000001', '5012345675', '☎️ بخش عمومی', 'کد تخفیف عمل نمی‌کند', '0', '2025/11/06 16:45:00', 'Unseen', '0', '0', NULL);
+INSERT INTO `support_message` (`id`, `Tracking`, `idsupport`, `iduser`, `name_departman`, `text`, `result`, `time`, `status`, `seen_by_user`, `seen_by_admin`, `reply_to_id`) VALUES ('4', '7c2e9a10', '1000000001', '5012345672', '☎️ بخش عمومی', '[[subj:سرعت کم]]\nسرعت سرویس آلمان کم است\n[[photo:AgACAgQAAxkBAAIBS2dFakePhotoIdForFixturesOnly]]', 'user', '2025/11/07 09:00:00', 'Answered', '1', '1', NULL);
+INSERT INTO `support_message` (`id`, `Tracking`, `idsupport`, `iduser`, `name_departman`, `text`, `result`, `time`, `status`, `seen_by_user`, `seen_by_admin`, `reply_to_id`) VALUES ('5', '7c2e9a10', '1000000001', '5012345672', '☎️ بخش عمومی', 'سرور جایگزین اضافه شد؛ دوباره وصل شوید.', 'admin', '2025/11/07 10:15:00', 'Answered', '0', '1', '4');
 
 DROP TABLE IF EXISTS `textbot`;
 CREATE TABLE `textbot` (
@@ -465,9 +548,24 @@ INSERT INTO `user` (`id`, `limit_usertest`, `roll_Status`, `username`, `Processi
 INSERT INTO `user` (`id`, `limit_usertest`, `roll_Status`, `username`, `Processing_value`, `Processing_value_one`, `Processing_value_tow`, `Processing_value_four`, `step`, `description_blocking`, `number`, `Balance`, `User_Status`, `pagenumber`, `message_count`, `last_message_time`, `agent`, `affiliatescount`, `affiliates`, `namecustom`, `number_username`, `register`, `verify`, `cardpayment`, `codeInvitation`, `pricediscount`, `hide_mini_app_instruction`, `maxbuyagent`, `joinchannel`, `checkstatus`, `bottype`, `score`, `limitchangeloc`, `status_cron`, `expire`, `token`, `auth_exempt`, `antispam_window_start`, `antispam_window_count`, `antispam_muted_until`, `step_stack`, `card_verify_bypass`, `Processing_value_price`, `last_seen_notification_id`, `nav_state`, `reply_kb_cleared`, `reply_kb_cleanup_msg_id`, `source`, `ui_section`) VALUES ('5012345672', '1', '1', 'sara_agent', '0', 'none', 'none', '0', 'home', NULL, '+989351234567', '420000', 'Active', '1', '0', '0', 'n', '0', '0', 'none', '100', '1730100000', '1', '1', '2a3b4c5d6e7f', '0', '0', '0', '0', '0', NULL, '0', '0', '1', NULL, NULL, '0', '0', '0', '0', '[]', '0', NULL, NULL, 'home', '0', '0', NULL, NULL);
 INSERT INTO `user` (`id`, `limit_usertest`, `roll_Status`, `username`, `Processing_value`, `Processing_value_one`, `Processing_value_tow`, `Processing_value_four`, `step`, `description_blocking`, `number`, `Balance`, `User_Status`, `pagenumber`, `message_count`, `last_message_time`, `agent`, `affiliatescount`, `affiliates`, `namecustom`, `number_username`, `register`, `verify`, `cardpayment`, `codeInvitation`, `pricediscount`, `hide_mini_app_instruction`, `maxbuyagent`, `joinchannel`, `checkstatus`, `bottype`, `score`, `limitchangeloc`, `status_cron`, `expire`, `token`, `auth_exempt`, `antispam_window_start`, `antispam_window_count`, `antispam_muted_until`, `step_stack`, `card_verify_bypass`, `Processing_value_price`, `last_seen_notification_id`, `nav_state`, `reply_kb_cleared`, `reply_kb_cleanup_msg_id`, `source`, `ui_section`) VALUES ('5012345673', '1', '1', 'NOT_USERNAME', '0', 'none', 'none', '0', 'home', NULL, 'confrim number by admin', '-125000', 'Active', '1', '0', '0', 'n2', '0', '0', 'none', '100', '1730200000', '1', '1', '3b4c5d6e7f80', '0', '0', '300000', '0', '0', '0', '0', '0', '1', NULL, NULL, '0', '0', '0', '0', '[]', '0', NULL, NULL, 'home', '0', '0', NULL, NULL);
 INSERT INTO `user` (`id`, `limit_usertest`, `roll_Status`, `username`, `Processing_value`, `Processing_value_one`, `Processing_value_tow`, `Processing_value_four`, `step`, `description_blocking`, `number`, `Balance`, `User_Status`, `pagenumber`, `message_count`, `last_message_time`, `agent`, `affiliatescount`, `affiliates`, `namecustom`, `number_username`, `register`, `verify`, `cardpayment`, `codeInvitation`, `pricediscount`, `hide_mini_app_instruction`, `maxbuyagent`, `joinchannel`, `checkstatus`, `bottype`, `score`, `limitchangeloc`, `status_cron`, `expire`, `token`, `auth_exempt`, `antispam_window_start`, `antispam_window_count`, `antispam_muted_until`, `step_stack`, `card_verify_bypass`, `Processing_value_price`, `last_seen_notification_id`, `nav_state`, `reply_kb_cleared`, `reply_kb_cleanup_msg_id`, `source`, `ui_section`) VALUES ('5012345674', '1', '1', 'blocked_user', '0', 'none', 'none', '0', 'home', 'اسپم', 'none', '0', 'block', '1', '0', '0', 'f', '0', '0', 'none', '100', '1730300000', '1', '1', '4c5d6e7f8091', '0', '0', '0', '0', '0', NULL, '0', '0', '1', NULL, NULL, '0', '0', '0', '0', '[]', '0', NULL, NULL, 'home', '0', '0', NULL, NULL);
-INSERT INTO `user` (`id`, `limit_usertest`, `roll_Status`, `username`, `Processing_value`, `Processing_value_one`, `Processing_value_tow`, `Processing_value_four`, `step`, `description_blocking`, `number`, `Balance`, `User_Status`, `pagenumber`, `message_count`, `last_message_time`, `agent`, `affiliatescount`, `affiliates`, `namecustom`, `number_username`, `register`, `verify`, `cardpayment`, `codeInvitation`, `pricediscount`, `hide_mini_app_instruction`, `maxbuyagent`, `joinchannel`, `checkstatus`, `bottype`, `score`, `limitchangeloc`, `status_cron`, `expire`, `token`, `auth_exempt`, `antispam_window_start`, `antispam_window_count`, `antispam_muted_until`, `step_stack`, `card_verify_bypass`, `Processing_value_price`, `last_seen_notification_id`, `nav_state`, `reply_kb_cleared`, `reply_kb_cleanup_msg_id`, `source`, `ui_section`) VALUES ('5012345675', '1', '1', 'mina_ref', '0', 'none', 'none', '0', 'home', NULL, 'none', '12000', 'Active', '1', '0', '0', 'f', '0', '5012345671', 'none', '100', 'none', '1', '1', '5d6e7f8091a2', '15', '0', '0', '0', '0', NULL, '0', '0', '1', NULL, NULL, '0', '0', '0', '0', '[]', '0', NULL, NULL, 'home', '0', '0', NULL, NULL);
+INSERT INTO `user` (`id`, `limit_usertest`, `roll_Status`, `username`, `Processing_value`, `Processing_value_one`, `Processing_value_tow`, `Processing_value_four`, `step`, `description_blocking`, `number`, `Balance`, `User_Status`, `pagenumber`, `message_count`, `last_message_time`, `agent`, `affiliatescount`, `affiliates`, `namecustom`, `number_username`, `register`, `verify`, `cardpayment`, `codeInvitation`, `pricediscount`, `hide_mini_app_instruction`, `maxbuyagent`, `joinchannel`, `checkstatus`, `bottype`, `score`, `limitchangeloc`, `status_cron`, `expire`, `token`, `auth_exempt`, `antispam_window_start`, `antispam_window_count`, `antispam_muted_until`, `step_stack`, `card_verify_bypass`, `Processing_value_price`, `last_seen_notification_id`, `nav_state`, `reply_kb_cleared`, `reply_kb_cleanup_msg_id`, `source`, `ui_section`) VALUES ('5012345675', '0', '1', 'mina_ref', '0', 'none', 'none', '0', 'home', NULL, 'none', '12000', 'Active', '1', '0', '0', 'f', '0', '5012345671', 'none', '100', 'none', '1', '1', '5d6e7f8091a2', '15', '0', '0', '0', '0', NULL, '0', '0', '1', NULL, NULL, '0', '0', '0', '0', '[]', '0', NULL, NULL, 'home', '0', '0', NULL, NULL);
 INSERT INTO `user` (`id`, `limit_usertest`, `roll_Status`, `username`, `Processing_value`, `Processing_value_one`, `Processing_value_tow`, `Processing_value_four`, `step`, `description_blocking`, `number`, `Balance`, `User_Status`, `pagenumber`, `message_count`, `last_message_time`, `agent`, `affiliatescount`, `affiliates`, `namecustom`, `number_username`, `register`, `verify`, `cardpayment`, `codeInvitation`, `pricediscount`, `hide_mini_app_instruction`, `maxbuyagent`, `joinchannel`, `checkstatus`, `bottype`, `score`, `limitchangeloc`, `status_cron`, `expire`, `token`, `auth_exempt`, `antispam_window_start`, `antispam_window_count`, `antispam_muted_until`, `step_stack`, `card_verify_bypass`, `Processing_value_price`, `last_seen_notification_id`, `nav_state`, `reply_kb_cleared`, `reply_kb_cleanup_msg_id`, `source`, `ui_section`) VALUES ('5012345676', '1', '1', 'reseller_buyer', '0', 'none', 'none', '0', 'home', NULL, 'none', '0', 'Active', '1', '0', '0', 'f', '0', '0', 'none', '100', '1730600000', '1', '1', '6e7f8091a2b3', '0', '0', '0', '0', '0', '7012345678:AAFakeResellerTokenForFixturesOnly', '0', '0', '1', NULL, NULL, '0', '0', '0', '0', '[]', '0', NULL, NULL, 'home', '0', '0', NULL, NULL);
 INSERT INTO `user` (`id`, `limit_usertest`, `roll_Status`, `username`, `Processing_value`, `Processing_value_one`, `Processing_value_tow`, `Processing_value_four`, `step`, `description_blocking`, `number`, `Balance`, `User_Status`, `pagenumber`, `message_count`, `last_message_time`, `agent`, `affiliatescount`, `affiliates`, `namecustom`, `number_username`, `register`, `verify`, `cardpayment`, `codeInvitation`, `pricediscount`, `hide_mini_app_instruction`, `maxbuyagent`, `joinchannel`, `checkstatus`, `bottype`, `score`, `limitchangeloc`, `status_cron`, `expire`, `token`, `auth_exempt`, `antispam_window_start`, `antispam_window_count`, `antispam_muted_until`, `step_stack`, `card_verify_bypass`, `Processing_value_price`, `last_seen_notification_id`, `nav_state`, `reply_kb_cleared`, `reply_kb_cleanup_msg_id`, `source`, `ui_section`) VALUES ('5012345677', '1', '1', 'loyal_visitor', '0', 'none', 'none', '0', 'home', NULL, 'none', '45000', 'Active', '1', '0', '0', 'f', '0', '0', 'none', '100', '1730700000', '1', '1', '7f8091a2b3c4', '0', '0', '0', '0', '0', '7012345678:AAFakeResellerTokenForFixturesOnly', '0', '0', '1', NULL, NULL, '0', '0', '0', '0', '[]', '0', NULL, NULL, 'home', '0', '0', NULL, NULL);
+
+DROP TABLE IF EXISTS `user_card_block`;
+CREATE TABLE `user_card_block` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `user_id` bigint(20) NOT NULL,
+  `card_id` int(11) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `unique_user_card` (`user_id`,`card_id`),
+  KEY `idx_ucb_user` (`user_id`),
+  KEY `idx_ucb_card` (`card_id`)
+) ENGINE=InnoDB AUTO_INCREMENT=4 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO `user_card_block` (`id`, `user_id`, `card_id`) VALUES ('1', '5012345674', '1');
+INSERT INTO `user_card_block` (`id`, `user_id`, `card_id`) VALUES ('2', '5012345674', '2');
+INSERT INTO `user_card_block` (`id`, `user_id`, `card_id`) VALUES ('3', '5012345675', '2');
 
 DROP TABLE IF EXISTS `wallet_ledger`;
 CREATE TABLE `wallet_ledger` (

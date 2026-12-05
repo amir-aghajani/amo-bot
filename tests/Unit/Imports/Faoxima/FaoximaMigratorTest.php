@@ -14,6 +14,8 @@ use App\Modules\Imports\Records\ImportedGiftCode;
 use App\Modules\Imports\Records\ImportedPanel;
 use App\Modules\Imports\Records\ImportedPlan;
 use App\Modules\Imports\Records\ImportedService;
+use App\Modules\Imports\Records\ImportedTest;
+use App\Modules\Imports\Records\ImportedTestUse;
 use App\Modules\Imports\Staging\Schema;
 use App\Modules\Imports\Staging\Table;
 use App\Modules\Imports\Survey\LeftBehind;
@@ -66,12 +68,12 @@ final class FaoximaMigratorTest extends TestCase
     {
         $tables = (new FaoximaMigrator())->tables();
 
-        self::assertSame(['password_panel', 'api_key', 'xui_api_token', 'remna_api_token'], $tables['marzban_panel']->secrets, 'Remnawave\'s API token among them');
+        self::assertSame(['url_panel', 'password_panel', 'api_key', 'xui_api_token', 'remna_api_token', 'linksubx'], $tables['marzban_panel']->secrets, 'Remnawave\'s API token among them; the address and links, which may carry a panel\'s secret path');
         self::assertSame(['bottype'], $tables['user']->secrets, 'a reseller bot\'s token');
         self::assertSame(['bottype'], $tables['invoice']->secrets);
         self::assertSame(['bot_token'], $tables['botsaz']->secrets);
         self::assertSame(['id_admin', 'rule'], $tables['admin']->columns, 'never an admin\'s web password');
-        self::assertSame(['id', 'payment_Status', 'bottype'], $tables['Payment_report']->columns, 'history is counted, not read: only whether a payment of the bot itself still awaits approval');
+        self::assertSame(['id', 'id_user', 'payment_Status', 'bottype'], $tables['Payment_report']->columns, 'history is counted, not read: whose a payment was, and whether one of the bot itself still awaits approval');
         self::assertSame(['bottype'], $tables['Payment_report']->secrets, 'a reseller bot\'s token');
         self::assertArrayNotHasKey('textbot', $tables, 'its texts say nothing to the owner');
         self::assertArrayHasKey('DiscountSell', $tables, 'Faoxima\'s mixed-case names, as they are');
@@ -157,10 +159,10 @@ final class FaoximaMigratorTest extends TestCase
             agentPrice: '120000.00',
             trafficGb: '30',
             durationDays: 30,
-            ipLimit: 2,
             note: 'بدون محدودیت کاربر',
             panelKeys: null,
-        ), $plans['p1'], 'the plain agents\' price over the advanced ones\'');
+            categoryShown: false,
+        ), $plans['p1'], 'the plain agents\' price over the advanced ones\'; no device limit: on every panel, Faoxima held its 3x-ui and Rebecca clients to 2 addresses, its Remnawave ones to no devices (its `hwid_limit`), which one plan cannot keep; its category off, as Faoxima asked for none first (its default)');
 
         self::assertSame(['350000.00', ['آلمان ۱', 'هلند']], [$plans['p2']->agentPrice, $plans['p2']->panelKeys], 'twins on the same panels in another order; only an advanced agents\' price');
         self::assertSame(['1000000.00', '0', 0, [], null], [$plans['p3']->price, $plans['p3']->trafficGb, $plans['p3']->durationDays, $plans['p3']->panelKeys, $plans['p3']->agentPrice], 'unlimited, on a panel Faoxima no longer has');
@@ -230,7 +232,7 @@ final class FaoximaMigratorTest extends TestCase
         self::assertSame([null, false, 'فقط برای شارژ کیف پول بود.'], [$topUp->orderTypes, $topUp->enabled, $topUp->note]);
 
         $mixed = $codes['MIX'];
-        self::assertSame([[OrderType::ExtraTraffic], ['p1'], null, false, 'فقط برای کاربر 111111111 بود. برای شارژ کیف پول هم بود.'], [$mixed->orderTypes, $mixed->planKeys, $mixed->panelKeys, $mixed->enabled, $mixed->note], 'a category\'s plans; expired; for one customer');
+        self::assertSame([[OrderType::ExtraTraffic], [], ['ماهانه'], null, false, 'فقط برای کاربر 111111111 بود. برای شارژ کیف پول هم بود.'], [$mixed->orderTypes, $mixed->planKeys, $mixed->categoryKeys, $mixed->panelKeys, $mixed->enabled, $mixed->note], 'a category: its plans file under it (none is listed under it beside another first); expired; for one customer');
 
         $legacy = $codes['OLD'];
         self::assertSame([[OrderType::Renewal], true, 'percent'], [$legacy->orderTypes, $legacy->firstPurchaseOnly, $legacy->type], 'the old `type` column for its sections');
@@ -276,7 +278,7 @@ final class FaoximaMigratorTest extends TestCase
 
         self::assertNull($survey->version);
         self::assertSame(
-            ['customers' => 9, 'balances' => 3, 'services' => 8, 'tests' => 1, 'plans' => 4, 'discount_codes' => 8, 'gift_codes' => 5, 'channels' => 5, 'cards' => 3, 'resellers' => 2],
+            ['customers' => 9, 'balances' => 3, 'services' => 8, 'tests' => 1, 'plans' => 4, 'discount_codes' => 8, 'gift_codes' => 5, 'channels' => 5, 'cards' => 3, 'resellers' => 2, 'test_usage' => 0, 'payment_methods' => 1, 'method_rules' => 0, 'cashback' => 0, 'settings' => 2, 'tutorials' => 0, 'tickets' => 3, 'emojis' => 0],
             $survey->counts,
         );
         self::assertSame('21000.00', $survey->balanceTotal, 'a debt taken off; reseller bots\' customers left out');
@@ -288,15 +290,13 @@ final class FaoximaMigratorTest extends TestCase
         );
         self::assertEquals([
             new LeftBehind('تاریخچه پرداخت‌ها', 5),
-            new LeftBehind('تیکت‌های پشتیبانی', 3),
             new LeftBehind('تاریخچه کیف پول', 2),
             new LeftBehind('تاریخچه تمدیدها و خریدهای اضافه سرویس‌ها', 1),
             new LeftBehind('ربات‌های نمایندگی', 1),
             new LeftBehind('کیف پول مشتری‌های ربات‌های نمایندگی (در فایل‌های ربات قبلی است، نه دیتابیسش)', 2),
             new LeftBehind('کانفیگ‌های انبار و فروش دستی', 2),
             new LeftBehind('سرویس‌های پنل‌هایی که در ربات قبلی حذف شده بودند', 1),
-            new LeftBehind('قیمت‌های حجم و زمان اضافه و سرویس دلخواه پنل‌ها', 2),
-            new LeftBehind('تنظیمات محصول‌ها (محدودیت دستگاه، خرید یک‌باره، ریست دوره‌ای حجم)', 2),
+            new LeftBehind('تنظیمات محصول‌ها (محدودیت دستگاهی که پنل‌هایش جدا داشتند یا اینجا فرستاده نمی‌شود، خرید یک‌باره، ریست دوره‌ای حجم)', 3),
             new LeftBehind('تاریخچه استفاده از کدهای تخفیف و هدیه (سقف استفاده هر مشتری از نو شمرده می‌شود)', 2),
         ], $survey->left, 'the reseller bots\' customers\' wallets, in its files');
 
@@ -310,12 +310,14 @@ final class FaoximaMigratorTest extends TestCase
             '۲ سرویس به هیچ پلنی وصل نشد (محصولش در ربات قبلی تغییر نام داده یا حذف شده بود)؛ بدون پلن می‌آید و با تمدید، پلن می‌گیرد.',
             '۲ پرداخت در ربات قبلی هنوز منتظر تایید است؛ اول آن‌ها را آنجا تایید کنید و بعد پشتیبان تازه بگیرید، وگرنه این مبلغ‌ها به کیف پول آن مشتری‌ها نمی‌رسد.',
         ], array_slice($survey->warnings, 0, 8), 'a still-running agency; personal discounts with codes coming (last of the customers\' words); a custom service and a deleted product\'s; the bot\'s own payment waiting and one pending (a reseller bot\'s are not)');
-        self::assertCount(12, $survey->warnings);
+        self::assertCount(14, $survey->warnings);
         self::assertStringContainsString("«\u{2068}فرانسه\u{2069}»", $survey->warnings[8], 'links through the old bot, on a panel with services');
         self::assertStringContainsString("«\u{2068}فرانسه\u{2069}»", $survey->warnings[9], 'a 3x-ui panel on its admin\'s login: v3 or later to bring its services');
         self::assertStringNotContainsString('هلند', $survey->warnings[9], 'one on its API token is v3 already');
         self::assertStringContainsString('TLS', $survey->warnings[10]);
-        self::assertSame('۲ کارت در ربات قبلی فقط به مشتری‌های انتخاب‌شده نشان داده می‌شد؛ اینجا هر کارت روشن به همه نشان داده می‌شود، پس پیش از روشن کردنشان دقت کنید.', $survey->warnings[11], 'cards 1 and 3; a whitelist row of a card gone is none');
+        self::assertStringStartsWith("پنل «\u{2068}رمن\u{2069}»، «\u{2068}بی‌رمز\u{2069}» در ربات قبلی نشانی یا کلید ورود", $survey->warnings[11], 'those its connectors speak to, kept with no key: never added, and why');
+        self::assertStringContainsString('«⁨ربکا⁩» در ربات قبلی کاربرهای تازه را در اولین سرویس پنل', $survey->warnings[12], 'a Rebecca panel with services, set to no service of its own: the first');
+        self::assertSame('۲ کارت در ربات قبلی فقط به مشتری‌های انتخاب‌شده نشان داده می‌شد؛ اینجا هر کارت روشن به همه نشان داده می‌شود، پس پیش از روشن کردنشان دقت کنید.', $survey->warnings[13], 'cards 1 and 3; a whitelist row of a card gone is none');
         self::assertArrayNotHasKey('connection', $survey->toArray()['panels'][0], 'no secret leaves the server');
     }
 
@@ -582,8 +584,131 @@ final class FaoximaMigratorTest extends TestCase
         }
     }
 
+    public function testCategoriesComeInFaoximasOrderSwitchedOnWhereItAskedForOneFirst(): void
+    {
+        $product = static fn(string $id, string $location, string $category, ?string $hidden = null): array => ['id' => $id, 'code_product' => "c{$id}", 'name_product' => "پلن {$id}", 'price_product' => '1000', 'Volume_constraint' => $id, 'Service_time' => '30', 'Location' => $location, 'agent' => 'f', 'category' => $category, 'position' => $id, 'hide_panel' => $hidden];
+        $tables = [
+            'marzban_panel' => [self::panelRow('a1', 'الف', 'marzban', ['shop_features' => '{"categorygeneral":"1"}']), self::panelRow('b2', 'ب', 'marzban')],
+            'product' => [$product('1', 'الف', 'ب,vip'), $product('2', 'ب', 'الف'), $product('3', 'ب', '3'), $product('4', '/all', 'الف', '["ب"]')],
+            'category' => [['id' => '1', 'remark' => 'الف', 'position' => '2'], ['id' => '2', 'remark' => 'ب', 'position' => '1'], ['id' => '3', 'remark' => 'VIP', 'position' => '0']],
+            'DiscountSell' => [['id' => '1', 'codeDiscount' => 'CAT', 'price' => '10', 'limitDiscount' => '0', 'agent' => 'allusers', 'section' => 'buy', 'value_type' => 'percent', 'status' => 'active', 'targeting_mode' => 'category', 'code_category' => 'vip,الف', 'code_panel' => 'b2']],
+            'invoice' => [['id_invoice' => 'i1', 'id_user' => '1', 'username' => 'u1', 'Service_location' => 'ب', 'name_product' => 'پلن 4', 'Volume' => '4', 'Service_time' => '30', 'Status' => 'active']],
+        ];
+        $migrator = new FaoximaMigrator();
+        $read = static fn(array $tables): array => array_map(static fn(ImportedPlan $plan): array => [$plan->key, $plan->category, $plan->categoryShown, $plan->panelKeys], array_values(iterator_to_array($migrator->plans(new ArrayStaged($tables)))));
+
+        self::assertSame([
+            ['c1', 'ب', true, ['الف']],
+            ['c2', 'الف', false, ['ب']],
+            ['c4', 'الف', true, ['الف']],
+            ['c3', 'VIP', false, ['ب']],
+        ], $read($tables), 'its first category, by name whatever the case or by id; on where a panel of its asked for one first (`shop_features` over the setting); grouped in the categories\' order (position, none last); hidden from a panel (`hide_panel`): not sold there');
+        self::assertSame('c4', self::byKey($migrator->services(new ArrayStaged($tables)))['i1']->planKey, 'a service bought there before still renews from it, as Faoxima does');
+        $code = self::byKey($migrator->discountCodes(new ArrayStaged($tables)))['CAT'];
+        self::assertSame([['c1'], ['VIP', 'الف'], null], [$code->planKeys, $code->categoryKeys, $code->panelKeys], 'a code of categories: theirs, and the plan listed under one beside its first; on every panel, as Faoxima matched it');
+
+        $tables['setting'] = [['statuscategorygenral' => 'oncategorys']];
+        self::assertSame([true, true, true, true], array_column($read($tables), 2), 'the shop\'s switch where a panel keeps none of its own');
+    }
+
+    public function testAPlanKeepsTheDeviceLimitFaoximaSentWhereThisShopSendsOne(): void
+    {
+        $product = static fn(string $id, string $location, string $ip, string $hwid): array => ['id' => $id, 'code_product' => "d{$id}", 'name_product' => "پلن {$id}", 'price_product' => '1000', 'Volume_constraint' => $id, 'Service_time' => '30', 'Location' => $location, 'agent' => 'f', 'position' => $id, 'ip_limit' => $ip, 'hwid_limit' => $hwid];
+        $staged = new ArrayStaged([
+            'marzban_panel' => [self::panelRow('x1', 'ثنایی', 'x-ui_single'), self::panelRow('r2', 'ربکا', 'rebecca'), self::panelRow('w3', 'رمنا', 'remnawave'), self::panelRow('p4', 'پاسارگارد', 'pasarguard'), self::panelRow('m5', 'مرزبان', 'marzban')],
+            'product' => [
+                $product('1', 'ثنایی', '2', '0'),
+                $product('2', 'رمنا', '3', '4'),
+                $product('3', 'ثنایی,ربکا', '2', '0'),
+                $product('4', 'ثنایی,رمنا', '2', '0'),
+                $product('5', 'پاسارگارد', '0', '2'),
+                $product('6', 'ثنایی', '1', '3'),
+                $product('7', 'مرزبان', '5', '0'),
+            ],
+        ]);
+        $migrator = new FaoximaMigrator();
+
+        self::assertSame(['d1' => 2, 'd2' => 4, 'd3' => 2, 'd4' => 0, 'd5' => 0, 'd6' => 1, 'd7' => 0], array_map(static fn(ImportedPlan $plan): int => $plan->ipLimit, self::byKey($migrator->plans($staged))), 'its addresses on 3x-ui and Rebecca (`ip_limit`), its devices on Remnawave (`hwid_limit`); none where those differ, nor on Marzban and PasarGuard, which Faoxima never held to its addresses');
+        self::assertContainsEquals(new LeftBehind('تنظیمات محصول‌ها (محدودیت دستگاهی که پنل‌هایش جدا داشتند یا اینجا فرستاده نمی‌شود، خرید یک‌باره، ریست دوره‌ای حجم)', 3), $migrator->survey($staged)->left, 'the one whose panels held to different limits, and the devices Faoxima also sent to 3x-ui and PasarGuard, which this shop does not');
+    }
+
+    public function testTestUsageIsWhatEachCustomerSpentOfTheQuotasFaoximaStillHeld(): void
+    {
+        $limited = '{"limit_unlimited":false,"limit":2,"time_unlimited":false,"time_hours":2,"volume_unlimited":false,"volume_mb":200,"quota_generation":3}';
+        $user = static fn(string $id, string $left): array => ['id' => $id, 'Balance' => '0', 'User_Status' => 'Active', 'agent' => 'f', 'limit_usertest' => $left];
+        $usage = static fn(string $user, string $panel, string $count, string $generation): array => ['user_id' => $user, 'code_panel' => $panel, 'used_count' => $count, 'quota_generation' => $generation];
+        $tables = [
+            'marzban_panel' => [
+                self::panelRow('a1', 'قدیمی', 'marzban', ['TestAccount' => 'ONTestAccount']),
+                self::panelRow('b2', 'سهمیه‌دار', 'marzban', ['TestAccount' => 'ONTestAccount', 'test_settings' => $limited, 'on_hold_test' => '0']),
+                self::panelRow('c3', 'بی‌سقف', 'marzban', ['TestAccount' => 'ONTestAccount', 'test_settings' => '{"limit_unlimited":true,"time_unlimited":false,"time_hours":1,"volume_unlimited":false,"volume_mb":100}']),
+                self::panelRow('d4', 'خاموش', 'marzban', ['TestAccount' => 'OFFTestAccount', 'test_settings' => $limited]),
+                self::panelRow('e5', 'نامعتبر', 'marzban', ['TestAccount' => 'ONTestAccount', 'test_settings' => '{"limit_unlimited":"no"}']),
+            ],
+            'setting' => [['limit_usertest_all' => '3']],
+            'user' => [$user('2001', '1'), $user('2002', '3'), $user('2003', '3'), $user('2004', '2')],
+            'test_account_usage' => [$usage('2002', 'b2', '2', '3'), $usage('2002', 'b2', '5', '2'), $usage('2003', 'c3', '4', '1'), $usage('2003', 'd4', '1', '3'), $usage('2004', 'b2', '1', '3')],
+            'test_account_user_override' => [['user_id' => '2004', 'remaining_limit' => '1', 'active' => '1'], ['user_id' => '2002', 'remaining_limit' => '4', 'active' => '0']],
+            'invoice' => [['id_invoice' => 't1', 'id_user' => '2002', 'username' => 't_1', 'Service_location' => 'سهمیه‌دار', 'name_product' => 'سرویس تست', 'Volume' => '200', 'Service_time' => '2', 'Status' => 'active']],
+        ];
+        $migrator = new FaoximaMigrator();
+
+        $uses = self::byKey($migrator->testUsage(new ArrayStaged($tables)));
+        self::assertSame([2001 => 2, 2002 => 2, 2004 => 1], array_map(static fn(ImportedTestUse $use): int => $use->used, $uses), 'the shop\'s allowance less what is left while a panel gives tests on the old terms; a panel\'s own count at its quota\'s generation, on a panel with a limit and tests on; none of a panel\'s while an admin gave them tests of their own still left');
+        self::assertEquals([new ImportedTest(null, 'سهمیه‌دار', 't1', 200 * 1048576, 2, false)], $uses[2002]->tests);
+
+        $tests = [];
+        foreach ($migrator->survey(new ArrayStaged($tables))->panels as $panel) {
+            $tests[$panel->key] = $panel->test === null ? null : [$panel->test['test_enabled'], $panel->test['test_traffic_mb'], $panel->test['test_duration_hours']];
+        }
+        self::assertSame(['قدیمی' => [true, 100, 1], 'سهمیه‌دار' => [true, 200, 2], 'بی‌سقف' => [true, 100, 1], 'خاموش' => [false, 200, 2], 'نامعتبر' => null], $tests, 'Faoxima\'s defaults for the old terms unset; its own terms; none of settings it refused (they gave no test)');
+
+        $tables['marzban_panel'][0]['TestAccount'] = 'OFFTestAccount';
+        self::assertSame([2002 => 2], array_map(static fn(ImportedTestUse $use): int => $use->used, self::byKey($migrator->testUsage(new ArrayStaged($tables)))), 'no panel on the old terms: the shop\'s allowance held nobody');
+    }
+
+    public function testWhatFaoximaHadStillToSettleAndWhatItKeptOfPanelsIsAWord(): void
+    {
+        $survey = (new FaoximaMigrator())->survey(new ArrayStaged([
+            'marzban_panel' => [
+                self::panelRow('r1', 'ربکا', 'rebecca', ['rebecca_service_id' => '5']),
+                self::panelRow('m2', 'مرزبان', 'marzban', ['fx_pricing_config' => '{"enabled":true,"base_rate":"60000","markup_percent":10}']),
+                self::panelRow('m3', 'دلار خاموش', 'marzban', ['fx_pricing_config' => '{"enabled":false,"base_rate":"60000"}']),
+                self::panelRow('j4', 'جواد', 'jovadpanel'),
+            ],
+            'Payment_report' => [['id' => '1', 'payment_Status' => 'AwaitingHash'], ['id' => '2', 'payment_Status' => 'reconciling'], ['id' => '3', 'payment_Status' => 'manual_review'], ['id' => '4', 'payment_Status' => 'paid']],
+            'cancel_service' => [['id' => '1', 'status' => 'waiting'], ['id' => '2', 'status' => 'accept']],
+            'invoice' => [['id_invoice' => 'i1', 'id_user' => '1', 'username' => 'u1', 'Service_location' => 'مرزبان', 'name_product' => 'پلن', 'Status' => 'nm_refund_pending']],
+            'queued_renewal' => [['id' => '1', 'status' => 'pending'], ['id' => '2', 'status' => 'retry'], ['id' => '3', 'status' => 'done'], ['id' => '4', 'status' => 'refunded']],
+        ]));
+
+        self::assertSame([
+            '۳ پرداخت در ربات قبلی هنوز منتظر تایید است؛ اول آن‌ها را آنجا تایید کنید و بعد پشتیبان تازه بگیرید، وگرنه این مبلغ‌ها به کیف پول آن مشتری‌ها نمی‌رسد.',
+            '۲ درخواست حذف سرویس یا بازگشت وجه در ربات قبلی هنوز بررسی نشده؛ این درخواست‌ها منتقل نمی‌شوند: پیش از انتقال نهایی آن‌ها را آنجا بررسی کنید و بعد پشتیبان تازه بگیرید.',
+            '۲ تمدید رزروشده در ربات قبلی پولش پرداخت شده ولی هنوز روی سرویس اعمال نشده؛ رزروها منتقل نمی‌شوند: پیش از انتقال نهایی بگذارید آنجا اعمال شوند یا مبلغشان را به کیف پول مشتری برگردانید، و بعد پشتیبان تازه بگیرید.',
+            "پنل «\u{2068}مرزبان\u{2069}» در ربات قبلی قیمت‌ها را با نرخ روز دلار حساب می‌کرد (قیمت پایه ضرب در نسبت نرخ روز به نرخ پایه، به‌اضافه درصد سود)؛ اینجا قیمت‌ها ثابت و به تومان است: پلن‌ها و قیمت‌های حجم و زمان اضافه با همان قیمت پایه می‌آیند و نرخ دلار و درصد سود نمی‌آید، پس پیش از روشن کردنشان قیمت‌ها را بررسی کنید.",
+        ], array_slice($survey->warnings, 0, 4), 'its payments awaiting a hash, reconciling or an admin\'s look; a request to delete a service and a refund pending on a service; renewals paid and queued, not applied nor refunded; dollar prices switched on');
+        self::assertContains("پنل «\u{2068}ربکا\u{2069}» در ربات قبلی کاربرهای تازه را در سرویس شماره \u{2068}5\u{2069} پنل \u{2068}Rebecca\u{2069} می‌ساخت؛ اینجا هر سرویس \u{2068}Rebecca\u{2069} یک اینباند است و پلن‌ها و اکانت‌های تست روی همه اینباندهای «فروش» ساخته می‌شوند: بعد از انتقال فقط همان سرویس را برای فروش علامت بزنید.", $survey->warnings, 'the Rebecca service it was set to');
+        self::assertSame([null, 'jovadpanel'], [$survey->panels[3]->driver, $survey->panels[3]->type], 'JovadPanel: no connector yet');
+    }
+
     /**
-     * @template T of ImportedCustomer|ImportedPlan|ImportedService|ImportedDiscountCode|ImportedGiftCode
+     * A panel of Faoxima's, `$more` over it: signed in to as its connector is, any of its other columns unset.
+     *
+     * @param array<string, ?string> $more
+     * @return array<string, ?string>
+     */
+    private static function panelRow(string $code, string $name, string $type, array $more = []): array
+    {
+        return $more + [
+            'name_panel' => $name, 'code_panel' => $code, 'type' => $type, 'status' => 'active', 'url_panel' => "https://{$code}.example.com", 'username_panel' => 'admin', 'password_panel' => 'pw',
+            'api_key' => $type === 'rebecca' ? self::REBECCA_KEY : null, 'xui_api_token' => $type === 'x-ui_single' ? "token-{$code}" : null, 'xui_api_mode' => $type === 'x-ui_single' ? 'token' : null,
+            'remna_api_token' => $type === 'remnawave' ? self::REMNAWAVE_TOKEN : null, 'version_panel' => '0',
+        ];
+    }
+
+    /**
+     * @template T of ImportedCustomer|ImportedPlan|ImportedService|ImportedDiscountCode|ImportedGiftCode|ImportedTestUse
      * @param iterable<int, T> $records
      * @return array<int|string, T> By key (PHP keeps a key of digits as an int)
      */
@@ -699,7 +824,13 @@ final class FaoximaMigratorTest extends TestCase
                 ['id' => '4', 'payment_Status' => 'waiting', 'bottype' => 'AGENT_TOKEN_1'],
                 ['id' => '5', 'payment_Status' => 'pending', 'bottype' => 'GONE_TOKEN'],
             ],
-            'support_message' => [['id' => '1', 'Tracking' => 't1'], ['id' => '2', 'Tracking' => 't1'], ['id' => '3', 'Tracking' => 't2'], ['id' => '4', 'Tracking' => null]],
+            'support_message' => [
+                ['id' => '1', 'Tracking' => 't1', 'iduser' => '111111111', 'result' => 'user', 'text' => '[[subj:قطعی سرویس]] سرویسم وصل نمی‌شود'],
+                ['id' => '2', 'Tracking' => 't1', 'iduser' => '111111111', 'result' => 'admin', 'text' => 'درست شد'],
+                ['id' => '3', 'Tracking' => 't2', 'iduser' => '222222222', 'result' => 'user', 'text' => '[[photo:AgACAgQ]]'],
+                ['id' => '4', 'Tracking' => null, 'iduser' => '111111111', 'result' => '0', 'text' => 'سلام'],
+                ['id' => '5', 'Tracking' => 't5', 'iduser' => '111111111', 'result' => 'user', 'text' => ''],
+            ],
             'wallet_ledger' => [['id' => '1'], ['id' => '2']],
             'service_other' => [['id' => '1']],
             'Giftcodeconsumed' => [['id' => '1'], ['id' => '2']],

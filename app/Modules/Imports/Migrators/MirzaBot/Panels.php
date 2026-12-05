@@ -19,35 +19,39 @@ final class Panels
     use LinePanels;
 
     /**
-     * The connector each kind is added through (PanelDriver::key()); null for a kind none speaks to yet, or whose services
-     * an import does not bring yet (LinePanels::NOT_BROUGHT_KINDS) — among them the kinds MirzaBot dropped (alireza_single,
-     * s_ui), which an old database may still have. Rebecca is signed in to with the `rk_…` API key MirzaBot kept in
-     * `password_panel`.
+     * The connector each kind is added through (PanelDriver::key()); null for a kind none speaks to yet — among them
+     * alireza_single, which MirzaBot dropped and an old database may still have. Nexora is NX-Panel (so named from its
+     * 0.1.0; MirzaBot speaks its API v1, as the connector does); s_ui is one MirzaBot dropped too, its API the connector's.
+     * Rebecca, Nexora and S-UI are signed in to with the API key or token MirzaBot kept in `password_panel`; Hiddify with
+     * the admin's UUID it kept in `secret_code`.
      */
     private const DRIVERS = [
         'marzban' => 'marzban',
         'x-ui_single' => '3x-ui',
         'marzneshin' => null,
-        'hiddify' => null,
+        'hiddify' => 'hiddify',
         'WGDashboard' => null,
         'ibsng' => null,
         'mikrotik' => null,
         'mirza_agent' => null,
         'rebecca' => 'rebecca',
-        'nexora' => null,
+        'nexora' => 'nxpanel',
         'wg_mate' => null,
         'alireza_single' => null,
-        's_ui' => null,
+        's_ui' => 's-ui',
     ];
+
+    /** The connectors MirzaBot reached with the API key or token it kept in `password_panel` alone. */
+    private const TOKEN_IN_PASSWORD = ['rebecca', 'nxpanel', 's-ui'];
 
     /** A panel open to new sales (`status`); every other was closed. */
     private const OPEN = 'active';
 
-    /** Who a panel was shown to (`agent`): everyone; else one audience alone — customers, or an agents' level. */
-    private const EVERYONE = 'all';
-
-    private const FOR_SOME = 'پنل %s در ربات قبلی فقط به بخشی از مشتری‌ها (کاربران عادی یا یکی از سطح‌های نمایندگی) نشان داده می‌شد؛ اینجا پلن‌های روی آن به همه فروخته می‌شوند، پس پیش از روشن کردنشان بررسی کنید.';
-    private const HIDDEN_FROM = 'پنل %s در ربات قبلی از چند مشتری انتخاب‌شده پنهان بود؛ اینجا از کسی پنهان نمی‌ماند.';
+    /**
+     * Each extra's shop-wide switch (`shop` scope), the word that switches it off, and what MirzaBot seeds it with
+     * (db/tables/config.php: extra traffic off, extra days on) — what a database that never kept the row had.
+     */
+    private const EXTRA_SWITCHES = ['traffic' => ['statusextra', 'offextra', 'offextra'], 'time' => ['statustimeextra', 'offtimeextraa', 'ontimeextraa']];
 
     /**
      * @param array<string, array<string, ?string>> $rows By name, in MirzaBot's order
@@ -84,27 +88,6 @@ final class Panels
     }
 
     /**
-     * What the owner is told of panels MirzaBot showed to some customers alone — one audience (`agent`), or all but those
-     * it hid it from (`hide_user`) —, which this shop does not keep.
-     *
-     * @return list<string>
-     */
-    public function hiding(): array
-    {
-        $forSome = array_values(array_filter($this->panels(), fn(string $name): bool => !in_array(strtolower(trim((string) ($this->rows[$name]['agent'] ?? ''))), ['', self::EVERYONE], true)));
-        $hidden = array_values(array_filter($this->panels(), function (string $name): bool {
-            $users = json_decode((string) ($this->rows[$name]['hide_user'] ?? ''), true);
-
-            return is_array($users) && $users !== [];
-        }));
-
-        return array_values(array_filter([
-            $forSome !== [] ? sprintf(self::FOR_SOME, Notes::names($forSome)) : null,
-            $hidden !== [] ? sprintf(self::HIDDEN_FROM, Notes::names($hidden)) : null,
-        ]));
-    }
-
-    /**
      * Whether MirzaBot signed in to a 3x-ui panel with an API token (in `password_panel`): every one of a MirzaBot since
      * 0.1.9, and any it added with no username (as it adds them since). Before, with the admin's username and password.
      *
@@ -116,8 +99,10 @@ final class Panels
     }
 
     /**
-     * Its way in: a Rebecca panel's API key or a 3x-ui panel's API token (onToken()), both kept in `password_panel`; else
-     * the admin's login MirzaBot kept.
+     * Its way in: a Hiddify panel's admin UUID (`secret_code`, or the one the address ends with — LinePanels::hiddifyAdmin());
+     * a Rebecca, Nexora or S-UI panel's API key or token, or a 3x-ui panel's API token (onToken()), kept in
+     * `password_panel`; else the admin's login MirzaBot kept. None for a Hiddify, Rebecca, Nexora or S-UI panel without
+     * its key: those connectors take no login from MirzaBot.
      *
      * @param array<string, ?string> $row
      * @return array<string, string>|null
@@ -126,9 +111,15 @@ final class Panels
     {
         $username = Cell::text($row['username_panel'] ?? null);
         $password = Cell::text($row['password_panel'] ?? null);
+        if ($driver === 'hiddify') {
+            $uuid = Cell::text($row['secret_code'] ?? null) ?? self::hiddifyAdmin(rtrim((string) Cell::text($row['url_panel'] ?? null), '/'))[1];
+
+            return $uuid === null ? null : [PanelCredentials::MODE => AuthMode::Token->value, 'api_token' => strtolower($uuid)];
+        }
 
         return match (true) {
-            $password !== null && ($driver === 'rebecca' || ($driver === '3x-ui' && $this->onToken($row))) => [PanelCredentials::MODE => AuthMode::Token->value, 'api_token' => $password],
+            $password !== null && (in_array($driver, self::TOKEN_IN_PASSWORD, true) || ($driver === '3x-ui' && $this->onToken($row))) => [PanelCredentials::MODE => AuthMode::Token->value, 'api_token' => $password],
+            in_array($driver, self::TOKEN_IN_PASSWORD, true) => null,
             $username !== null && $password !== null => [PanelCredentials::MODE => AuthMode::Password->value, 'username' => $username, 'password' => $password],
             default => null,
         };
@@ -143,13 +134,34 @@ final class Panels
     }
 
     /**
-     * Whether an extra's price is set: MirzaBot keeps one for each audience (`{"f":"4000","n":…}`), older ones a number.
+     * Whether MirzaBot sold an extra: its shop-wide switch, which hides the extra's button only once it is the word that
+     * switches it off (index.php's service menu), its seed where it kept none — with no settings staged at all, nothing
+     * tells it was sold.
+     *
+     * @param array<string, ?string> $row
      */
-    private static function priced(?string $value): bool
+    private function sells(array $row, string $kind, Config $config): bool
     {
-        $prices = json_decode((string) $value, true);
-        $prices = is_array($prices) ? $prices : [$value];
+        [$name, $off, $seed] = self::EXTRA_SWITCHES[$kind] ?? [null, null, null];
 
-        return array_filter($prices, static fn(mixed $price): bool => is_scalar($price) && Cell::whole((string) $price) > 0) !== [];
+        return $name !== null && $config->any() && ($config->get(Config::SHOP, $name) ?? $seed) !== $off;
+    }
+
+    /**
+     * MirzaBot's free tests on a panel: switched on (`TestAccount`), its traffic in MB (`val_usertest`) and hours
+     * (`time_usertest`), as MirzaBot makes a test of them, and counted from the first connection unless `on_hold_test`
+     * is 0 (its drivers' rule; blank, its default, 1).
+     *
+     * @param array<string, ?string> $row
+     * @return array{test_enabled: bool, test_traffic_mb: int, test_duration_hours: int, test_on_hold: bool}
+     */
+    private static function test(array $row): array
+    {
+        return [
+            'test_enabled' => trim((string) ($row['TestAccount'] ?? '')) === self::TESTS_ON,
+            'test_traffic_mb' => Cell::whole($row['val_usertest'] ?? null),
+            'test_duration_hours' => Cell::whole($row['time_usertest'] ?? null),
+            'test_on_hold' => Cell::text($row['on_hold_test'] ?? null) !== self::NOT_ON_HOLD,
+        ];
     }
 }

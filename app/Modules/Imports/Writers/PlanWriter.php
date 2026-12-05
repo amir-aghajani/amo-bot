@@ -23,9 +23,11 @@ use Illuminate\Database\ConnectionInterface;
  * the servers its panels map to, in the category of its name — the shop's of that name as it is, or one made for it —,
  * switched on only when the owner says so and it has a server to sell on, never a plan only the other bot's agents saw
  * nor one it had stopped selling.
- * A category an import made is switched on once a plan of it comes in switched on. A plan none of whose panels came over
- * is made all the same, without a server, its own fields held to the form's bounds; the report names it. The plan, its
- * category and their links are written together, the category only once the plan's form took it.
+ * A category an import made is switched on once a plan of it comes in switched on — while the other bot asked for a
+ * category first (ImportedPlan::$categoryShown); else it stays off, its plans listed with the rest. A plan sells the
+ * extras at the shop's prices, as one the owner makes. A plan none of whose panels came over is made all the same,
+ * without a server, its own fields held to the form's bounds; the report names it. The plan, its category and their
+ * links are written together, the category only once the plan's form took it.
  */
 final class PlanWriter
 {
@@ -79,7 +81,7 @@ final class PlanWriter
         try {
             $category = $this->db->transaction(function () use ($run, $plan, $servers, $values, $category, $active): array {
                 $made = $servers === [] ? self::withoutServers($values) : $this->plans->create(['servers' => array_values($servers)] + array_map(static fn(mixed $value): mixed => is_float($value) ? (string) $value : $value ?? '', $values));
-                $filed = $category === null ? ['id' => null, 'outcome' => null, 'refusal' => null] : $this->category($run, $category, $active);
+                $filed = $category === null ? ['id' => null, 'outcome' => null, 'refusal' => null] : $this->category($run, $category, $active && $plan->categoryShown);
                 if ($filed['id'] !== null) {
                     $made->forceFill(['category_id' => $filed['id']])->save();
                 }
@@ -130,7 +132,9 @@ final class PlanWriter
 
         // What a category made before and deleted since was is forgotten with it.
         $this->links->drop($run->import, Links::MADE_CATEGORY, $name);
-        $existing = PlanCategory::query()->where('name', Text::fit($name, self::CATEGORY_MAX))->first();
+        // Compared exactly: a collation may take names apart by an emoji or a letter's case alone for one.
+        $fit = Text::fit($name, self::CATEGORY_MAX);
+        $existing = PlanCategory::query()->where('name', $fit)->get()->first(static fn(PlanCategory $category): bool => $category->name === $fit);
         if ($existing !== null) {
             $this->links->add($run->import, Links::CATEGORY, $name, $existing->id);
 

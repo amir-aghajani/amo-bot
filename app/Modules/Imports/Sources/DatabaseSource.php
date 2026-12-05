@@ -58,7 +58,7 @@ final class DatabaseSource
 
         $import->connection = $this->encrypter->encrypt(json_encode($connection, JSON_THROW_ON_ERROR));
         $import->schema = array_map(static fn(array $table): array => $table['columns'], $tables);
-        $import->reading = ['done' => 0, 'total' => null];
+        $import->reading = ['done' => 0, 'total' => null] + RowWriter::begun();
         $import->save();
     }
 
@@ -139,7 +139,7 @@ final class DatabaseSource
             $total += (int) self::query($pdo, 'SELECT COUNT(*) FROM ' . $this->dialect->quote($source))->fetchColumn();
         }
 
-        $reading = ['tables' => $plan, 'current' => 0, 'done' => 0, 'total' => $total, 'finished' => false];
+        $reading = ['tables' => $plan, 'current' => 0, 'done' => 0, 'total' => $total, 'finished' => false] + array_intersect_key($import->reading ?? [], [RowWriter::BY => true]);
         $import->schema = $names->schema(array_map(static fn(array $table): array => $table['columns'], $tables));
         $import->reading = $reading;
         $import->save();

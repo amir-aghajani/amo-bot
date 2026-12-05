@@ -6,6 +6,7 @@ namespace Tests\Unit\Imports\Sources;
 
 use App\Core\Drivers\Descriptor;
 use App\Core\Forms\Form;
+use App\Modules\Imports\Contracts\GivesNothingElse;
 use App\Modules\Imports\Contracts\Migrator;
 use App\Modules\Imports\Staging\Schema;
 use App\Modules\Imports\Staging\Staged;
@@ -16,6 +17,8 @@ use App\Modules\Imports\Survey\Survey;
 /** A migrator that reads the tables it is given and brings nothing: what the sources' tests stage with. */
 final class TablesMigrator implements Migrator
 {
+    use GivesNothingElse;
+
     /** @param array<string, Table> $tables */
     public function __construct(private readonly array $tables) {}
 

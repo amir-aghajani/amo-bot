@@ -12,25 +12,41 @@ use App\Modules\Imports\Enums\ProblemReason;
 use App\Modules\Imports\Models\Import;
 use App\Modules\Imports\Models\ImportProblem;
 use App\Modules\Imports\Records\ImportedCard;
+use App\Modules\Imports\Records\ImportedCashbackRule;
 use App\Modules\Imports\Records\ImportedChannel;
 use App\Modules\Imports\Records\ImportedCustomer;
 use App\Modules\Imports\Records\ImportedDiscountCode;
+use App\Modules\Imports\Records\ImportedEmoji;
 use App\Modules\Imports\Records\ImportedGiftCode;
+use App\Modules\Imports\Records\ImportedMethodRule;
+use App\Modules\Imports\Records\ImportedPaymentMethod;
 use App\Modules\Imports\Records\ImportedPlan;
 use App\Modules\Imports\Records\ImportedService;
+use App\Modules\Imports\Records\ImportedSettings;
+use App\Modules\Imports\Records\ImportedTestUse;
+use App\Modules\Imports\Records\ImportedTicket;
+use App\Modules\Imports\Records\ImportedTutorial;
 use App\Modules\Imports\Staging\Staged;
 use App\Modules\Imports\Writers\CardWriter;
+use App\Modules\Imports\Writers\CashbackWriter;
 use App\Modules\Imports\Writers\ChannelWriter;
 use App\Modules\Imports\Writers\CustomerWriter;
 use App\Modules\Imports\Writers\DiscountCodeWriter;
+use App\Modules\Imports\Writers\EmojiWriter;
 use App\Modules\Imports\Writers\GiftCodeWriter;
 use App\Modules\Imports\Writers\GroupWriter;
+use App\Modules\Imports\Writers\MethodRuleWriter;
+use App\Modules\Imports\Writers\PaymentMethodWriter;
 use App\Modules\Imports\Writers\PlanWriter;
 use App\Modules\Imports\Writers\ReferralWriter;
 use App\Modules\Imports\Writers\Run;
 use App\Modules\Imports\Writers\ServerWriter;
 use App\Modules\Imports\Writers\ServiceWriter;
+use App\Modules\Imports\Writers\SettingsWriter;
+use App\Modules\Imports\Writers\TestUsageWriter;
+use App\Modules\Imports\Writers\TicketWriter;
 use App\Modules\Imports\Writers\TryAgain;
+use App\Modules\Imports\Writers\TutorialWriter;
 use Illuminate\Database\ConnectionInterface;
 use Psr\Log\LoggerInterface;
 
@@ -55,6 +71,14 @@ final class Importer
         'gift_codes' => 'gift_codes',
         'channels' => 'channels',
         'cards' => 'cards',
+        'test_usage' => 'test_usage',
+        'payment_methods' => 'payment_methods',
+        'method_rules' => 'method_rules',
+        'cashback' => 'cashback',
+        'settings' => 'settings',
+        'tutorials' => 'tutorials',
+        'tickets' => 'tickets',
+        'emojis' => 'emojis',
     ];
 
     public function __construct(
@@ -68,6 +92,14 @@ final class Importer
         private readonly GiftCodeWriter $giftCodes,
         private readonly ChannelWriter $channels,
         private readonly CardWriter $cards,
+        private readonly TestUsageWriter $testUsage,
+        private readonly PaymentMethodWriter $paymentMethods,
+        private readonly MethodRuleWriter $methodRules,
+        private readonly CashbackWriter $cashback,
+        private readonly SettingsWriter $settings,
+        private readonly TutorialWriter $tutorials,
+        private readonly TicketWriter $tickets,
+        private readonly EmojiWriter $emojis,
         private readonly Links $links,
         private readonly Encrypter $encrypter,
         private readonly ConnectionInterface $db,
@@ -112,16 +144,24 @@ final class Importer
             ImportStage::Referrals => !$on('referrals') || $this->walk($run, $stage, $budget, $migrator->customers($staged, $after), fn(ImportedCustomer $customer) => $this->referrals->write($run, $customer)),
             ImportStage::Plans => !$on('plans') || $this->walk($run, $stage, $budget, $migrator->plans($staged, $after), fn(ImportedPlan $plan) => $this->plans->write($run, $plan)),
             ImportStage::Services => !$on('services') || $this->walk($run, $stage, $budget, $migrator->services($staged, $after), fn(ImportedService $service) => $this->services->write($run, $service)),
+            ImportStage::TestUsage => $this->walk($run, $stage, $budget, $migrator->testUsage($staged, $after), fn(ImportedTestUse $use) => $this->testUsage->write($run, $use)),
             ImportStage::DiscountCodes => !$on('discount_codes') || $this->walk($run, $stage, $budget, $migrator->discountCodes($staged, $after), fn(ImportedDiscountCode $code) => $this->discountCodes->write($run, $code)),
             ImportStage::GiftCodes => !$on('gift_codes') || $this->walk($run, $stage, $budget, $migrator->giftCodes($staged, $after), fn(ImportedGiftCode $code) => $this->giftCodes->write($run, $code)),
             ImportStage::Channels => !$on('channels') || $this->walk($run, $stage, $budget, $migrator->channels($staged, $after), fn(ImportedChannel $channel) => $this->channels->write($run, $channel)),
             ImportStage::Cards => !$on('cards') || $this->walk($run, $stage, $budget, $migrator->cards($staged, $after), fn(ImportedCard $card) => $this->cards->write($run, $card)),
+            ImportStage::PaymentMethods => !$on('payment_methods') || $this->walk($run, $stage, $budget, $migrator->paymentMethods($staged, $after), fn(ImportedPaymentMethod $method) => $this->paymentMethods->write($run, $method)),
+            ImportStage::MethodRules => !$on('payment_methods') || $this->walk($run, $stage, $budget, $migrator->methodRules($staged, $after), fn(ImportedMethodRule $rule) => $this->methodRules->write($run, $rule)),
+            ImportStage::Cashback => !$on('payment_methods') || $this->walk($run, $stage, $budget, $migrator->cashbackRules($staged, $after), fn(ImportedCashbackRule $rule) => $this->cashback->write($run, $rule)),
+            ImportStage::Settings => !$on('settings') || $this->walk($run, $stage, $budget, $migrator->settings($staged, $after), fn(ImportedSettings $settings) => $this->settings->write($run, $settings)),
+            ImportStage::Tutorials => !$on('tutorials') || $this->walk($run, $stage, $budget, $migrator->tutorials($staged, $after), fn(ImportedTutorial $tutorial) => $this->tutorials->write($run, $tutorial)),
+            ImportStage::Tickets => !$on('tickets') || $this->walk($run, $stage, $budget, $migrator->tickets($staged, $after), fn(ImportedTicket $ticket) => $this->tickets->write($run, $ticket)),
+            ImportStage::Emojis => !$on('emojis') || $this->walk($run, $stage, $budget, $migrator->emojis($staged, $after), fn(ImportedEmoji $emoji) => $this->emojis->write($run, $emoji)),
         };
     }
 
     /**
-     * Each thing after the cursor written in turn, the cursor saved after it; false when the budget ran out first or the
-     * import stopped importing.
+     * Each thing after the cursor written in turn, the cursor saved after it; false when the budget ran out first — never
+     * before the step's first thing — or the import stopped importing.
      *
      * @template T of object|array
      * @param iterable<int, T> $things keyed by their seq (or place)
@@ -130,7 +170,9 @@ final class Importer
     private function walk(Run $run, ImportStage $stage, Budget $budget, iterable $things, \Closure $write): bool
     {
         foreach ($things as $seq => $thing) {
-            if ($budget->spent()) {
+            // A step gets past one thing at least, however long reading up to it took (a stage's reader that reads the
+            // whole table before its first thing), so an import never stands where it is step after step.
+            if ($budget->spent() && $run->moved()) {
                 return false;
             }
             try {

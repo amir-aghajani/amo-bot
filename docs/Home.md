@@ -23,7 +23,7 @@ Setting up a shop, in order:
    lost login.
 3. The [Owner's guide](Owners-Guide.md#setting-a-shop-up) — a server, a plan and a way to pay, then the rest of the
    shop. Moving from another bot? [Importing from another bot](Importing.md) brings its customers, wallets, services,
-   plans and codes over.
+   plans, codes, payment methods, settings, guides and tickets over.
 
 Then, as the shop runs:
 

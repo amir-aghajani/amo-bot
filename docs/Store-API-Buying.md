@@ -696,7 +696,7 @@ the whole of it lands on the balance once approved.
 
 Paid online, the gateway's page may ask more than `amount` — a few Toman of the gateway's own, to tell its transfers
 apart, and the gateway's fee the shop passes on to customers (`link.fee`): show `link.amount` as what to pay (Variza's,
-Plisio's and Rikhtam's pages ask in their own terms: [paying online](#paying-online)). `amount` — the order's, and its
+Plisio's, NOWPayments' and Rikhtam's pages ask in their own terms: [paying online](#paying-online)). `amount` — the order's, and its
 payment's — is what lands on the balance once the gateway says it was paid; the rest is the gateway's.
 
 ## What a checkout answers
@@ -1095,22 +1095,23 @@ gateway's own page, and the gateway tells the shop. Its checkout answers `link`,
 ```
 
 - `url` — where the customer pays. Open it for them in a new tab, so the order's page stays behind it. It is one of:
-  - the gateway's own page (CubePay, Zarinpal, AbanGateway, Plisio, Variza, Bluepal, Rialit, Rikhtam's crypto);
+  - the gateway's own page (CubePay, Zarinpal, AbanGateway, Plisio, Variza, Bluepal, Rialit, Rikhtam's crypto,
+    NOWPayments);
   - for AqayePardakht, a short page on the shop's own address, whose button leads on to the bank's page: the bank opens
     its page only for a visitor coming from the domain registered for the gateway — the shop's —, which your site is not;
   - a Telegram link (`https://t.me/…`, AtlasPay's mini app): the customer pays in Telegram.
 
-  Once they have paid (or given up), Zarinpal, AqayePardakht, Variza and Bluepal — and AbanGateway, Plisio and
-  Rikhtam's crypto, on a shop served over `https://` — send the customer's browser back to the shop's own address (by
+  Once they have paid (or given up), Zarinpal, AqayePardakht, Variza and Bluepal — and AbanGateway, Plisio,
+  NOWPayments (which takes only such a shop) and Rikhtam's crypto, on a shop served over `https://` — send the customer's browser back to the shop's own address (by
   a link or a posted form alike), never to a page of your choosing (Rialit sends them back nowhere: your page, behind,
   is where they return). That
   page shows what came of it, with the way back to the bot for a customer with a Telegram account; one without is told
   to look at their account on the site, and given no link. Your own page, behind, learns the outcome with
   `POST /payments/{id}/check` or `GET /orders/{id}`.
 - `amount` — what to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell its transfers
-  apart (above: 37) or passes on its fee (`fee`). Show this one as what they pay. Three gateways' pages ask in their own
-  terms: Variza's asks a few Toman more of its own, and Plisio's and Rikhtam's ask the sum in the coin the customer
-  picks. The order's
+  apart (above: 37) or passes on its fee (`fee`). Show this one as what they pay. Four gateways' pages ask in their own
+  terms: Variza's asks a few Toman more of its own, and Plisio's, NOWPayments' and Rikhtam's ask the sum in the coin the
+  customer picks. The order's
   `amount` is what they bought, and what a top-up adds to the wallet. `amount_rial` is the same in Rial (ten to the Toman),
   the digits a banking app takes: copy it for a transfer to `card`.
 - `fee` — of `amount`, the gateway's fee the customer pays, in Toman (`null` for none): the one the shop passes on

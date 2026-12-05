@@ -14,7 +14,7 @@ use App\Modules\Imports\Records\ImportedPanel;
 final class Survey
 {
     /** The kinds `$counts` names, in the order the review shows them. */
-    public const KINDS = ['customers', 'balances', 'services', 'tests', 'plans', 'discount_codes', 'gift_codes', 'channels', 'cards', 'resellers'];
+    public const KINDS = ['customers', 'balances', 'services', 'tests', 'plans', 'discount_codes', 'gift_codes', 'channels', 'cards', 'resellers', 'test_usage', 'payment_methods', 'method_rules', 'cashback', 'settings', 'tutorials', 'tickets', 'emojis'];
 
     /**
      * @param array<string, int> $counts

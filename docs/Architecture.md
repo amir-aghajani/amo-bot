@@ -65,7 +65,7 @@ walks every route to prove it.
 | `/api/store/v1/{store}` | installed › the website or the mini app the key opens › JSON bodies › (what one door alone has: that door) › (a customer's bearer token) |
 | `…/admin` under the store | › the website's door › a customer's token › one of the shop's admins, let in, on a session that is not the mini app's, signed in recently enough |
 | `/webhooks/…`, `/cron/{token}`, `/payments/callback/{payment}/{secret}` (an online gateway's callback) | installed (a secret in the address authenticates) |
-| `/payments/webhooks/{driver}` (a gateway's webhook: one it signs, Variza's; one that only names a payment, Rialit's) | installed (the signature authenticates; an unsigned one is only a reason to ask the gateway) |
+| `/payments/webhooks/{driver}` (a gateway's webhook: one it signs, Variza's or NOWPayments'; one that only names a payment, Rialit's) | installed (the signature authenticates; an unsigned one is only a reason to ask the gateway) |
 | `/webhooks/deposits/{source}/{bot}` (the bank SMS a phone app forwards: ForApp's) | installed (the shop's key in `X-API-Key` authenticates) |
 | `/webhooks/rikhtam/{bot}` (Rikhtam's deposits and crypto word, the shop registering the address itself) | installed (the Rikhtam gateway's key in the body authenticates) |
 | `/`, `/health`, `/api/app` | nothing: they answer before installation too |
@@ -322,7 +322,11 @@ was done — `continue` says so as `stepped: false`, and the panel, or the comma
   `PlanCategoryService`, `ProvisioningService::adopt()` for a service (one `listClients()` per server a step,
   `findClient()` by name where a connector cannot list — a non-sudo Marzban admin's —; nothing on the panel changes),
   `DiscountCodes`, the gift codes' rows, `RequiredChannels::add()`, `PaymentMethods` and `PaymentCards` (every card
-  switched off). Nothing reports to a group, rewards a referral or tells a customer.
+  switched off; a gateway's method through its driver's form, switched off), `PaymentMethodRules`, `CashbackRules`, each
+  settings card's own form (`BotSettingsScreen`, the settings read afresh, a field written only while unset),
+  `Tutorials` (its editor), `EmojiMap::save()`, and the free tests taken and the tickets written directly, as history. A
+  service the other bot believed gone and not on its panel is remembered so (a link to nothing), and not looked for
+  again while the other bot still believes it gone. Nothing reports to a group, rewards a referral or tells a customer.
 - **No newcomer** — a customer who bought in the other bot gets `users.bought_elsewhere_at` (`User::boughtElsewhere()`),
   which the shop reads wherever a newcomer is told apart: a plan's first-purchase price (`Pricing`), a code for a first
   purchase (`DiscountCodes`), a test for newcomers (`TestAccounts`), a referral's start gift
@@ -330,11 +334,14 @@ was done — `continue` says so as `stepped: false`, and the panel, or the comma
   written decided (a `ReferralBonus` of zeros), so neither side gets one; an account merge carries the mark.
 - **Once, however often** — `Links` keeps in `import_links` each thing of the other bot, by its kind and the bot's own
   key for it — a code, a card's number, a channel's chat, a server's panel address (`Run::serverKey()`) — and the row
-  it became (unique by shop, migrator, kind and key). A writer asks it first (`Run::broughtBefore()`, `Links::brought()`),
+  it became (unique by shop, migrator, kind and key; a key that is not plain — `Links::PLAIN`, or too long — kept as its
+  hash, so MySQL's collation never takes two keys apart by case or an emoji for one, and the keys earlier versions kept
+  still found). A writer asks it first (`Run::broughtBefore()`, `Links::brought()`),
   so a step cut short, an import run again or a later import of a newer backup brings nothing twice — and **brought
   once, never again**: what the owner edited or deleted since is theirs, a deleted thing counted `removed` and never
   brought back (a deleted customer's balance with them; a balance is credited once, ever). Only a server the owner
-  chooses to add again, and a category a plan brought now needs, are made again (`Links::alive()`). A customer merged
+  chooses to add again, and what something new needs to sit in — a category a plan brought now needs, a tutorials'
+  device a guide needs, the card method a card not brought before needs —, are made again (`Links::alive()`). A customer merged
   since into another account is that account (`Links::customer()`, following `account_merges`), and a group membership
   is brought once (a `membership` link). A link outlives its import.
 - **What did not come** is that thing's problem, never the import's: a reason of `Enums\ProblemReason` — only counted

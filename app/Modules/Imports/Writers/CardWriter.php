@@ -63,7 +63,7 @@ final class CardWriter
         try {
             // The card and its link together.
             $this->db->transaction(function () use ($run, $card, $row, $number): void {
-                $method = $this->add($row);
+                $method = $this->add($run, $row);
                 $made = PaymentCard::query()->where('payment_method_id', $method->id)->where('number', $number)->value('id');
                 $this->links->add($run->import, Links::CARD, $card->key, $made === null ? null : (int) $made);
             });
@@ -84,11 +84,16 @@ final class CardWriter
      * @param array{id: null, number: string, holder: string, bank: string|null, enabled: bool, daily_cap: null} $row
      * @throws ValidationException the method's card list refuses it
      */
-    private function add(array $row): PaymentMethod
+    private function add(Run $run, array $row): PaymentMethod
     {
         $method = PaymentMethod::query()->where('driver', ManualGateway::key())->oldest('sort')->oldest('id')->first();
         if ($method === null) {
-            return $this->methods->create(['driver' => ManualGateway::key(), 'label' => self::METHOD, 'enabled' => false, 'cards' => [$row]]);
+            $made = $this->methods->create(['driver' => ManualGateway::key(), 'label' => self::METHOD, 'enabled' => false, 'cards' => [$row]]);
+            // Remembered afresh: a method an earlier import made is gone (the owner deleted it), or none would be made.
+            $this->links->drop($run->import, Links::MADE_METHOD, ManualGateway::key());
+            $this->links->add($run->import, Links::MADE_METHOD, ManualGateway::key(), $made->id);
+
+            return $made;
         }
 
         $this->db->transaction(function () use ($method, $row): void {

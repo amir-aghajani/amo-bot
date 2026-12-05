@@ -24,6 +24,7 @@ use App\Modules\Imports\Models\ImportRow;
 use App\Modules\Imports\Sources\RowWriter;
 use App\Modules\Imports\Sources\Stager;
 use App\Modules\Imports\Staging\Schema;
+use App\Modules\Imports\Survey\Survey;
 use App\Modules\Imports\Writers\Run;
 use App\Modules\Imports\Writers\ServerWriter;
 use App\Support\Text;
@@ -192,6 +193,9 @@ final class Imports
         if ($import->phase !== ImportPhase::Review) {
             throw ImportRefusedException::on('import', ImportRefusedException::NOT_NOW);
         }
+        if (self::readBefore($import)) {
+            throw ImportRefusedException::on('import', ImportRefusedException::READ_BEFORE);
+        }
         $survey = $import->survey ?? [];
         $choices = $import->choices === null ? Choices::propose($survey) : Choices::check($import->choices, $survey);
         $moved = Transitions::move($import, 'phase', [ImportPhase::Review], ImportPhase::Importing, [
@@ -265,6 +269,7 @@ final class Imports
         $survey = $import->survey;
         $servers = $survey === null ? [] : Choices::servers();
         if ($survey !== null) {
+            $survey['counts'] = array_merge(array_fill_keys(Survey::KINDS, 0), is_array($survey['counts'] ?? null) ? $survey['counts'] : []);
             $survey['panels'] = array_map(static fn(array $panel): array => $panel + ['suggested_server_id' => Choices::suggestedServer($panel, $servers)], array_values(array_filter(is_array($survey['panels'] ?? null) ? $survey['panels'] : [], 'is_array')));
         }
         $proposed = $import->phase === ImportPhase::Review && $import->choices === null && $survey !== null ? Choices::propose($survey)->toArray() : null;
@@ -391,6 +396,12 @@ final class Imports
             // Its source is still being kept (begin()): nothing to read yet.
             return;
         }
+        if (!isset($import->reading[RowWriter::BY])) {
+            // Begun by an earlier version: its staged rows lack what this one reads, its secrets kept as they were.
+            $this->fail($import, ImportRefusedException::READ_BEFORE);
+
+            return;
+        }
         if ($this->stagedGone($import)) {
             $this->fail($import, self::STAGED_GONE);
 
@@ -461,6 +472,11 @@ final class Imports
 
             return;
         }
+        if (self::readBefore($import)) {
+            $this->fail($import, ImportRefusedException::READ_BEFORE);
+
+            return;
+        }
         try {
             $done = $this->importer->run($import, $migrator, $this->stager->staged($import, $migrator), $budget);
         } catch (\Throwable $e) {
@@ -482,6 +498,18 @@ final class Imports
     {
         $this->logger->error('Import {id} of {migrator} could not go on: {message}', ['id' => $import->id, 'migrator' => $import->migrator, 'message' => $e->getMessage(), 'exception' => $e]);
         $this->fail($import, self::BROKEN);
+    }
+
+    /**
+     * Whether an earlier version read the import: its survey lacks a kind this one counts, so its staged copy lacks the
+     * tables and columns this one reads (Migrator::tables()) — read with what is missing taken for the other bot's
+     * defaults, it would bring guesses.
+     */
+    private static function readBefore(Import $import): bool
+    {
+        $counts = $import->survey['counts'] ?? null;
+
+        return is_array($counts) && array_diff(Survey::KINDS, array_keys($counts)) !== [];
     }
 
     /**
@@ -594,6 +622,14 @@ final class Imports
             ImportStage::GiftCodes => $count('gift_codes'),
             ImportStage::Channels => $count('channels'),
             ImportStage::Cards => $count('cards'),
+            ImportStage::TestUsage => $count('test_usage'),
+            ImportStage::PaymentMethods => $count('payment_methods'),
+            ImportStage::MethodRules => $count('method_rules'),
+            ImportStage::Cashback => $count('cashback'),
+            ImportStage::Settings => $count('settings'),
+            ImportStage::Tutorials => $count('tutorials'),
+            ImportStage::Tickets => $count('tickets'),
+            ImportStage::Emojis => $count('emojis'),
         };
     }
 

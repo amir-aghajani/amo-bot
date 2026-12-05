@@ -37,7 +37,8 @@ final class GroupWriter
             return;
         }
 
-        $existing = CustomerGroup::query()->where('name', $name)->first();
+        // Compared exactly: a collation may take names apart by an emoji or a letter's case alone for one.
+        $existing = CustomerGroup::query()->where('name', $name)->get()->first(static fn(CustomerGroup $group): bool => $group->name === $name);
         if ($existing !== null) {
             $this->links->add($run->import, Links::GROUP, $name, $existing->id);
             $run->linked(self::KIND);

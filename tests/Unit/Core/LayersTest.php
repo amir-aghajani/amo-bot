@@ -58,8 +58,10 @@ final class LayersTest extends TestCase
         // types (Orders), cards of the card-to-card method (Payments), required channels, which Telegram is asked about
         // (Telegram); a referral it brings is marked as decided, so no start gift is paid for it (Referrals); a backup file too
         // large is refused in the backups' words of the host's limit (Backups). Who started an import is read as its reader
-        // sees them (Auth's Reviewers); an account linked as the owner keeps its standing (Telegram's OwnerLinks).
-        'Imports' => ['Auth', 'Backups', 'Bots', 'Catalog', 'Discounts', 'Orders', 'Payments', 'Providers', 'Referrals', 'Rewards', 'Subscriptions', 'Telegram', 'Users'],
+        // sees them (Auth's Reviewers); an account linked as the owner keeps its standing (Telegram's OwnerLinks). Its
+        // payment methods, their rules and cashback (Payments, Rewards), settings through each card's own form (Settings),
+        // guides (Tutorials), tickets kept as history (Support) and premium emoji (Telegram's EmojiMap) are theirs too.
+        'Imports' => ['Auth', 'Backups', 'Bots', 'Catalog', 'Discounts', 'Orders', 'Payments', 'Providers', 'Referrals', 'Rewards', 'Settings', 'Subscriptions', 'Support', 'Telegram', 'Tutorials', 'Users'],
         'Installer' => ['Auth', 'Settings', 'Telegram'],
         // A loyalty tier reached is announced with its name and perks (Discounts' LoyaltyTier); a refund says the cashback it took
         // back (Rewards' Cashback).
@@ -99,8 +101,9 @@ final class LayersTest extends TestCase
         // A closed ticket's pictures are kept as long as the owner's «زمان‌بندی کارها» says (Settings).
         'Support' => ['Auth', 'Bots', 'Notifications', 'Settings', 'Subscriptions', 'Telegram', 'Users'],
         // A customer's card in the report group shows their website sign-in and its devices (Accounts). «📚 آموزش» shows the
-        // shop's devices and sends its guides (Tutorials).
-        'Telegram' => ['Accounts', 'Agency', 'Auth', 'Bots', 'Catalog', 'Discounts', 'Notifications', 'Orders', 'Payments', 'Providers', 'Referrals', 'Reviews', 'Rewards', 'Settings', 'Subscriptions', 'Support', 'Tutorials', 'Users'],
+        // shop's devices and sends its guides (Tutorials). A newcomer through the imported bot's own link (`/start <Telegram
+        // id>`) is the referral of the customer an import brought under that id (Imports' ImportedReferrers).
+        'Telegram' => ['Accounts', 'Agency', 'Auth', 'Bots', 'Catalog', 'Discounts', 'Imports', 'Notifications', 'Orders', 'Payments', 'Providers', 'Referrals', 'Reviews', 'Rewards', 'Settings', 'Subscriptions', 'Support', 'Tutorials', 'Users'],
         // «آموزش»: each shop's own devices, guides and their media (Bots' BelongsToBot); their words are Telegram HTML as the
         // bot texts take it, and a guide is sent in the bot, its files kept by their Telegram file ids (Telegram).
         'Tutorials' => ['Bots', 'Telegram'],

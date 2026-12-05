@@ -11,7 +11,7 @@ description, with no code of their own but where a family says so below.
 | Family | The interface | Registry (`bootstrap/container.php`) | Lives in | Today | Panel code for a new one |
 |---|---|---|---|---|---|
 | VPN panels | `Providers\Contracts\PanelDriver` (and its client, `ProviderInterface`) | `panel.drivers` | `app/Modules/Providers/Drivers/<Name>/` | `3x-ui`, `pasarguard`, `hmpanel`, `marzban`, `rebecca`, `remnawave`, `nxpanel`, `hiddify`, `s-ui` | none |
-| Payment gateways | `Payments\Contracts\GatewayDriver` (and its gateway, `GatewayInterface`) | `payment.drivers` | `app/Modules/Payments/Drivers/<Name>/` | `wallet`, `outside` (paid outside the shop), `manual` (card to card), `cubepay`, `zarinpal`, `atlaspay`, `abangateway`, `plisio`, `aqayepardakht`, `variza`, `bluepal`, `rialit`, `rikhtam` | an icon |
+| Payment gateways | `Payments\Contracts\GatewayDriver` (and its gateway, `GatewayInterface`) | `payment.drivers` | `app/Modules/Payments/Drivers/<Name>/` | `wallet`, `outside` (paid outside the shop), `manual` (card to card), `cubepay`, `zarinpal`, `atlaspay`, `abangateway`, `plisio`, `aqayepardakht`, `variza`, `bluepal`, `rialit`, `rikhtam`, `nowpayments` | an icon |
 | Databases | `Core\Database\Drivers\DatabaseDriver` | `database.drivers` | `app/Core/Database/Drivers/` | `mysql`, `sqlite` | none |
 | Mail | `Core\Mail\MailDriver` | `mail.drivers` | `app/Core/Mail/Drivers/` | `smtp`, `native`, `resend` | none |
 | SMS | `Core\Sms\SmsDriver` | `sms.drivers` | `app/Core/Sms/Drivers/` | `ippanel` | none |
@@ -521,8 +521,8 @@ card" and "pay on this page" alike.
 The customer pays on the gateway's page — CubePay's (`Drivers\CubePay`), Zarinpal's (`Drivers\Zarinpal`), AtlasPay's
 mini app in Telegram (`Drivers\AtlasPay`), AbanGateway's (`Drivers\Aban`), Plisio's (`Drivers\Plisio`),
 AqayePardakht's (`Drivers\AqayePardakht`), Variza's (`Drivers\Variza`), Bluepal's (`Drivers\Bluepal`), Rialit's
-(`Drivers\Rialit`), Rikhtam's crypto invoice (`Drivers\Rikhtam`), the ten in the box — and the gateway says what came of
-it. Its gateway implements `Contracts\OnlineGateway` (the kind `online`):
+(`Drivers\Rialit`), Rikhtam's crypto invoice (`Drivers\Rikhtam`), NOWPayments' (`Drivers\NowPayments`), the eleven in the
+box — and the gateway says what came of it. Its gateway implements `Contracts\OnlineGateway` (the kind `online`):
 
 - `open($payment, $request)` opens the payment on the gateway — the payment's id there (`$request->orderId`, the same
   every time for one payment, never another installation's), the amount in whole Toman, the address it calls back, a
@@ -564,8 +564,8 @@ hours after its page closed by default — a gateway may take money late —, th
 and the panels' for support; a paid one settles its order once and tells the customer once, and money the gateway took
 after its order closed goes to the customer's wallet. A test puts a fake of the gateway's API under the shop's outgoing
 client, as `Tests\Support\FakeCubePay`, `FakeZarinpal`, `FakeAtlasPay`, `FakeAban`, `FakePlisio`,
-`FakeAqayePardakht`, `FakeVariza`, `FakeBluepal`, `FakeRialit` and `FakeRikhtam` do. A gateway that sends the customer's
-browser back to that address (Zarinpal, AbanGateway, Plisio, AqayePardakht, Variza, Bluepal; Rikhtam's on a shop whose
+`FakeAqayePardakht`, `FakeVariza`, `FakeBluepal`, `FakeRialit`, `FakeRikhtam` and `FakeNowPayments` do. A gateway that sends the customer's
+browser back to that address (Zarinpal, AbanGateway, Plisio, AqayePardakht, Variza, Bluepal, NOWPayments; Rikhtam's on a shop whose
 address is `https://`, the only one it takes) gets the browser a page of what came of it (`Controllers\ReturnPage`, the
 one page PHP answers, with a policy that runs no script) — by a link or by a form the bank's page posts: any request
 that asks for HTML is a browser —; its server calls are answered JSON. One that takes its key in the address's query (Plisio) hands `GatewayHttp::call()` the key to keep
@@ -586,10 +586,33 @@ answers:
 - **404** («هیچ روش پرداختی وب‌هوک این آدرس را نمی‌گیرد.») — the driver is not installed, or no method of it takes a
   signed webhook (no such method in any shop, or a gateway that is asked instead, as every other online one is);
 - **400** («امضای این درخواست با هیچ روش پرداختی جور نیست.») — no method signs it: nothing changes, and the log says so;
-- **200** — signed, whatever it came to (a payment it names not found, or held for support), so the gateway stops
-  sending it.
+- **200** — signed, whatever it came to (a payment it names not found, held for support, or paid already), so the
+  gateway stops sending it;
+- **503** («این وب‌هوک الان ثبت نشد؛ کمی بعد دوباره بفرستید.») — signed, but not kept now (`OnlinePayments::hear()`
+  answered `null`), said in the log, for the gateway to send it again (NOWPayments does after an error, as many times
+  as its dashboard's recurrent notifications say).
 
 `FakeVariza::webhook()` writes and signs one for a test.
+
+A gateway that signs its word but answers questions too (NOWPayments) implements `Contracts\SignedWebhook` the same
+way, its word only what it takes to ask: its API key asks about a payment only by an id the gateway makes once the
+customer picks a coin, which comes only in its notice (IPN, HMAC-SHA512 of the notice's keys sorted, in
+`x-nowpayments-sig`). `open()` gives the gateway the driver's address as the notice's (`ipn_callback_url`), so nothing
+is pasted; `hear()` answers a `WebhookWord` with `each` set — one invoice may have several of the gateway's payments (a
+coin picked again, a deposit sent again) —, so `OnlinePayments::hear()` keeps each different word, in a list, not the
+first alone — told apart by the word's first field (the payment's id), a word that says more of one heard (a notice's
+mark of a deposit sent again) kept beside it, so the list only grows and a write over it is guarded by its length; one
+not kept after `OnlinePayments::TRIES` (other calls keeping theirs meanwhile) is the 503 above —; and `check()` asks the
+gateway about each payment heard by itself, never believing the word, one it cannot answer about keeping none of the
+others from counting, waiting while the page is open when none is. Paid, it answers what else the gateway has on the
+invoice (`OnlineVerdict::paid($reference, besides: …)`), which `OnlinePayments` tells the report group
+(`ShopReports::paidBesides()`); the payment's reference becomes the paid payment's id, so a later word naming the
+invoice finds it by `invoice.invoice_id`, and `OnlinePayments::hear()` asks the gateway about that word alone — paid or
+held, told the same way, never settled nor held. `OnlinePayments::close()` asks once more about a payment with such
+words heard before closing it (`check()`: settled there, the customer is told); one the gateway still cannot answer about
+stays pending, asked again at each late check, and is held once its page closed `ScheduleSettings::reviewHours()` ago.
+A payment of the invoice the gateway could not answer about is no money known: `besides` leaves it out. `FakeNowPayments::ipn()` writes
+and signs one for a test, as the gateway's documentation's PHP or Node.js example signs it.
 
 One whose webhook nothing signs and only names a payment (Rialit, which takes no callback address at all) implements
 `Contracts\NamingWebhook`, an `OnlineGateway` with one more method: `reference($body, $headers)` answers the gateway's
@@ -788,9 +811,11 @@ import is run ([Architecture](Architecture.md#imports)). A new migrator is its f
      that connector's server form takes, secrets and all (the core keeps it encrypted apart from the survey, and no
      screen gets it) —, the customer groups (`SurveyGroup`), the admins (`SurveyAdmin`), what stays behind (`LeftBehind`)
      and the warnings;
-   - the generators — `customers()`, `plans()`, `services()`, `discountCodes()`, `giftCodes()`, `channels()` and
-     `cards()`, each `(Staged $staged, int $after = 0)` — yield the records of `Imports\Records` under keys strictly
-     increasing, from after `$after`: the core stops when its step's time is up and goes on later from the last key it
+   - the generators — `customers()`, `plans()`, `services()`, `discountCodes()`, `giftCodes()`, `channels()`,
+     `cards()`, `testUsage()`, `paymentMethods()`, `methodRules()`, `cashbackRules()`, `settings()`, `tutorials()`,
+     `tickets()` and `emojis()`, each `(Staged $staged, int $after = 0)` — yield the records of `Imports\Records` under
+     keys strictly increasing, from after `$after` (a bot with nothing of the last eight kinds uses
+     `Contracts\GivesNothingElse`, which yields none of each until the migrator has its own): the core stops when its step's time is up and goes on later from the last key it
      wrote. A key is the staged row the record comes from (`Staged::rows()`' seq), or — for a small table read whole
      (`Staged::all()`) and put in an order of its own, as Faoxima's and MirzaBot's plans are — its place in that order,
      from 1: the staged copy never changes, so either resumes alike. A row it cannot read is passed over, or yielded
@@ -843,9 +868,25 @@ customers, its values and its agents' prices alike, and has much the same to tel
 - `LinePanels` — what a bot's `Panels` answers alike of its `marzban_panel` rows: the panels with clients and those
   that sold by hand, a panel by its code, each kind's connector (the class's `DRIVERS`), and the panels as the import
   takes them, with the server form's values; the bot's own class says its way in to a panel (`way()`), whether it was
-  open to new sales (`open()`) and whether an extra's price was set (`priced()`);
-- `Notes` — the rest told alike: the advanced agents' prices, payments awaiting approval, the panels (links through
-  the bot, 3X-UI on its old login, certificates never checked), and `threads()`, the tickets counted.
+  open to new sales (`open()`), whether it sold an extra there (`sells()`) and the free tests it gave (`test()`). From
+  those come a panel's customers' price of an extra (`extraPrice()`), the panels whose extras' prices do not come
+  (`extrasLeft()`), the panels shown to some customers alone (`hiding()`) and the Hiddify panels whose links carried the
+  admin's key (`adminKeyInLinks()`);
+- `Notes` — the rest told alike: the advanced agents' prices, payments awaiting approval, the requests to delete a
+  service or have money back left pending (`refunds()`), and the panels (links through the bot, Hiddify links that
+  carried the admin's key, 3X-UI on its old login, certificates never checked, Hiddify's clock, the versions NX-Panel and
+  S-UI need, and the panels a connector would speak to that cannot be added, the bot having kept no address or key);
+- `Config` — the bot's settings, one map a scope (`setting`, `pay`, `shop`, `topic`), whichever tables its version keeps
+  them in;
+- `Payments` (with `Gateway`, one way of paying as the bot names it) — the online gateways it had switched on with their
+  keys, as the shop's methods or what stays behind, its card-to-card method's bounds and help, the customers it kept
+  from its cards or alone showed them, and its cashback;
+- `PlanTerms` — what a plan keeps beyond its product's traffic, days and price: its devices, and its categories' order;
+- `ShopSettings` — the shop-wide settings the shop has a home for, each group of «تنظیمات ربات» a record, with the
+  warnings of what came switched off, at the nearest bound or not at all;
+- `Tutorials` — its «📚 آموزش» guides (and MirzaBot's app links), without their files;
+- `Tickets` — its support conversations (`support_message`), a customer's tracking code each, with how many still wait
+  on support.
 
 Each keeps its migrator, `Panels` (its `marzban_panel` rows, through `LinePanels`: each kind's connector and its way in)
 and `Catalog` (its products as plans, through `Twins`, and what was sold under each, a `Sold`) of its own: **MirzaBot**

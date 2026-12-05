@@ -40,6 +40,11 @@ final class Choices
         'gift_codes' => true,
         'channels' => false,
         'cards' => true,
+        'payment_methods' => true,
+        'settings' => true,
+        'tutorials' => true,
+        'tickets' => true,
+        'emojis' => true,
     ];
 
     private const UNREADABLE = 'انتخاب‌ها خوانده نشد؛ صفحه را دوباره باز کنید.';

@@ -64,11 +64,11 @@ dialog says so in its place («پرداخت خارج از فروشگاه که پ
 shows:
 
 - its gateway, under the method: «درگاه CubePay», «درگاه زرین‌پال», «درگاه اطلس‌پی», «درگاه آبان گیت وی», «درگاه
-  Plisio», «درگاه آقای پرداخت», «درگاه واریزا», «درگاه بلو پال», «درگاه ریالیت» or «درگاه ریختم (ارز دیجیتال)»;
+  Plisio», «درگاه آقای پرداخت», «درگاه واریزا», «درگاه بلو پال», «درگاه ریالیت», «درگاه ریختم (ارز دیجیتال)» or «درگاه NOWPayments»;
 - its id there («شناسه در درگاه»): a CubePay card payment's authority, Zarinpal's authority (then its bank reference
   once paid), AtlasPay's tracking code, AbanGateway's invoice id, Plisio's invoice id (the one paid, if the customer
-  switched coins), AqayePardakht's transaction id, Variza's link, Bluepal's track id, Rialit's token, or Rikhtam's
-  invoice id;
+  switched coins), AqayePardakht's transaction id, Variza's link, Bluepal's track id, Rialit's token, Rikhtam's
+  invoice id, or NOWPayments' invoice id (once paid, the id of its payment that was paid);
 - while it waits, until when its page takes money («مهلت پرداخت در درگاه»);
 - when the gateway was last asked («آخرین استعلام»);
 - when it is [held for support](#a-payment-held-for-support), that it is and why.

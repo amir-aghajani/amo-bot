@@ -23,7 +23,7 @@ use Illuminate\Database\Eloquent\Model;
 final class Run
 {
     /** The kinds of thing an import counts, as its report shows them. */
-    public const KINDS = ['customers', 'balances', 'groups', 'servers', 'plans', 'categories', 'services', 'discount_codes', 'gift_codes', 'channels', 'cards'];
+    public const KINDS = ['customers', 'balances', 'groups', 'servers', 'plans', 'categories', 'services', 'test_usage', 'discount_codes', 'gift_codes', 'channels', 'cards', 'payment_methods', 'method_rules', 'cashback', 'settings', 'tutorials', 'tickets', 'emojis'];
 
     /** Where `counts` keeps the reasons only counted, by reason. */
     private const REASONS = 'reasons';
@@ -48,6 +48,9 @@ final class Run
 
     /** @var array<string, array<string, mixed>>|null The panels' connections, once decrypted */
     private ?array $connections = null;
+
+    /** Whether this step went through a thing yet (advance()). */
+    private bool $moved = false;
 
     public function __construct(
         public readonly Import $import,
@@ -137,7 +140,14 @@ final class Run
     /** The stage under way went through one more thing. */
     public function advance(): void
     {
+        $this->moved = true;
         $this->count(self::STAGE, 'done');
+    }
+
+    /** Whether this step went through a thing yet: until it has, its budget does not stop it (Importer::walk()). */
+    public function moved(): bool
+    {
+        return $this->moved;
     }
 
     /** A new stage begins: none gone through yet. */

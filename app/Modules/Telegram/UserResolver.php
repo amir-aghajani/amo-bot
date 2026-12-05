@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram;
 
+use App\Modules\Imports\ImportedReferrers;
 use App\Modules\Referrals\Services\ReferralService;
 use App\Modules\Telegram\Update\Update;
 use App\Modules\Users\Models\User;
@@ -12,12 +13,16 @@ use App\Modules\Users\Services\Customers;
 /**
  * Finds or registers the customer behind an update, in the current bot's shop (one person in two bots is two
  * customers), and keeps their profile fresh. A newcomer arriving with `/start ref_…` becomes that code's referral as
- * they register — before any gate, so a first /start held back by a gate still counts. Registration and the write-only-
- * when-changed rule are Users\Services\Customers'.
+ * they register — before any gate, so a first /start held back by a gate still counts —, and one with a link of the bot
+ * the shop was imported from (`/start <Telegram id>`) the referral of the customer it names (ImportedReferrers).
+ * Registration and the write-only-when-changed rule are Users\Services\Customers'.
  */
 final class UserResolver
 {
-    public function __construct(private readonly Customers $customers) {}
+    public function __construct(
+        private readonly Customers $customers,
+        private readonly ImportedReferrers $imported,
+    ) {}
 
     public function resolve(Update $update): ?User
     {
@@ -29,7 +34,8 @@ final class UserResolver
         }
 
         $profile = Customers::profile($from['username'] ?? null, $from['first_name'] ?? null, $from['last_name'] ?? null);
-        $code = $update->command() === 'start' ? ReferralService::codeOf($update->commandArgument()) : null;
+        $payload = $update->command() === 'start' ? $update->commandArgument() : null;
+        $code = ReferralService::codeOf($payload) ?? $this->imported->codeOf($payload, $telegramId);
         $user = $this->customers->byTelegram($telegramId, $profile, $code);
         if ($user->wasRecentlyCreated) {
             return $user;

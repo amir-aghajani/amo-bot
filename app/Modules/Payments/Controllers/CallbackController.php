@@ -24,9 +24,10 @@ use Psr\Log\LoggerInterface;
 /**
  * GET or POST /payments/callback/{payment}/{secret} — an online gateway's word that something happened to a payment:
  * CubePay, AtlasPay, Aban and Plisio call it from their servers (each only given an https address); Zarinpal,
- * AqayePardakht, Variza and Bluepal — and Aban, Plisio and Rikhtam (crypto), from their pages, on an https shop — send
- * the customer's browser back to it, paid or not (Variza's word itself is its signed webhook, GatewayWebhookController's;
- * Rikhtam's server tells the shop at its own address, RikhtamWebhookController's). Rialit takes no address of the
+ * AqayePardakht, Variza and Bluepal — and Aban, Plisio, NOWPayments and Rikhtam (crypto), from their pages, on an https
+ * shop — send the customer's browser back to it, paid or not (Variza's word itself is its signed webhook, and
+ * NOWPayments' signed notice says which of its payments to ask about, GatewayWebhookController's; Rikhtam's server tells
+ * the shop at its own address, RikhtamWebhookController's). Rialit takes no address of the
  * payment's and sends nobody back: its webhook only names a payment for the shop to ask about (GatewayWebhookController),
  * and the shop asks by itself meanwhile (Tasks\OnlinePaymentsTask). What it says is never believed: with the payment's
  * own secret in the address (OnlineInvoices), it only makes the shop ask the gateway itself (OnlinePayments::check()), in

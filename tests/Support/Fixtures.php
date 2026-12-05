@@ -38,6 +38,7 @@ use App\Modules\Payments\Drivers\AqayePardakht\AqayePardakhtGateway;
 use App\Modules\Payments\Drivers\AtlasPay\AtlasPayGateway;
 use App\Modules\Payments\Drivers\Bluepal\BluepalGateway;
 use App\Modules\Payments\Drivers\CubePay\CubePayGateway;
+use App\Modules\Payments\Drivers\NowPayments\NowPaymentsGateway;
 use App\Modules\Payments\Drivers\Plisio\PlisioGateway;
 use App\Modules\Payments\Drivers\Rialit\RialitGateway;
 use App\Modules\Payments\Drivers\Rikhtam\RikhtamDriver;
@@ -463,6 +464,18 @@ trait Fixtures
     protected function rikhtamMethod(string $label = 'ریختم (ارز دیجیتال)', string $key = FakeRikhtam::KEY, string $coin = RikhtamDriver::ANY_COIN, array $overrides = []): PaymentMethod
     {
         return $this->gatewayMethod(RikhtamGateway::key(), $label, ['secret' => $key, 'coin' => $coin], $overrides);
+    }
+
+    /**
+     * A NOWPayments method (an online gateway for crypto), switched on, with the API key and IPN secret FakeNowPayments
+     * knows kept as its form keeps them — encrypted (MethodSettings) —, a dollar at `$rate` Toman, the coin the customer's
+     * to pick unless `$coin`.
+     *
+     * @param array<string, mixed> $overrides
+     */
+    protected function nowPaymentsMethod(string $label = 'NOWPayments', string $key = FakeNowPayments::KEY, string $secret = FakeNowPayments::IPN_SECRET, int $rate = 100_000, string $coin = '', array $overrides = []): PaymentMethod
+    {
+        return $this->gatewayMethod(NowPaymentsGateway::key(), $label, ['api_key' => $key, 'ipn_secret' => $secret, 'usd_rate' => $rate, 'coin' => $coin], $overrides);
     }
 
     /**

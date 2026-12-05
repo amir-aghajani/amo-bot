@@ -16,6 +16,17 @@ INSERT INTO `admin` (`id_admin`,`username`,`password`,`rule`) VALUES
 ('5012345672','sara','$2y$10$FakeBcryptHashForFixturesOnlyBBBBBBBBBBBBBBBBBBBBBBBBB','support'),
 ('5099999999','seller1','$2y$10$FakeBcryptHashForFixturesOnlyCCCCCCCCCCCCCCCCCCCCCCCCC','Seller');
 
+DROP TABLE IF EXISTS `app`;
+CREATE TABLE `app` (
+  `id` int(6) unsigned NOT NULL AUTO_INCREMENT,
+  `name` varchar(200) NOT NULL,
+  `link` varchar(200) NOT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO `app` (`id`,`name`,`link`) VALUES
+('1','v2rayNG','https://github.com/2dust/v2rayNG/releases');
+
 DROP TABLE IF EXISTS `botsaz`;
 CREATE TABLE `botsaz` (
   `id` int(6) unsigned NOT NULL AUTO_INCREMENT,
@@ -32,6 +43,19 @@ CREATE TABLE `botsaz` (
 
 INSERT INTO `botsaz` (`id`,`id_user`,`bot_token`,`admin_ids`,`username`,`setting`,`hide_panel`,`time`,`webhook_secret`) VALUES
 ('1','5012345672','7012345678:AAFakeResellerTokenForFixturesOnly','[\"5012345672\"]','sara_vpn_bot','{\"minpricetime\":4000,\"pricetime\":4000,\"minpricevolume\":4000,\"pricevolume\":4000,\"support_username\":\"@sara_support\",\"Channel_Report\":0}','{}','1730200000','fake-webhook-secret-01');
+
+DROP TABLE IF EXISTS `affiliates`;
+CREATE TABLE `affiliates` (
+  `description` text DEFAULT NULL,
+  `status_commission` varchar(200) DEFAULT NULL,
+  `Discount` varchar(200) DEFAULT NULL,
+  `price_Discount` varchar(200) DEFAULT NULL,
+  `porsant_one_buy` varchar(100) DEFAULT NULL,
+  `id_media` varchar(300) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO `affiliates` (`description`,`status_commission`,`Discount`,`price_Discount`,`porsant_one_buy`,`id_media`) VALUES
+('none','oncommission','onDiscountaffiliates','5000','on_buy_porsant','none');
 
 DROP TABLE IF EXISTS `card_number`;
 CREATE TABLE `card_number` (
@@ -81,12 +105,55 @@ INSERT INTO `config` (`scope`,`name`,`value`) VALUES
 ('pay','maxbalance','{\"f\":\"1000000\",\"n\":\"1000000\",\"n2\":\"1000000\"}'),
 ('pay','minbalance','{\"f\":\"20000\",\"n\":\"20000\",\"n2\":\"20000\"}'),
 ('pay','namecard','رضا کریمی'),
+('pay','minbalancecart','20000'),
+('pay','maxbalancecart','5000000'),
+('pay','helpcart','{\"type\":\"text\",\"text\":\"<b>بعد از واریز</b> عکس رسید را همین‌جا بفرستید.\"}'),
+('pay','chashbackcart','3'),
+('pay','autoconfirmcart','onauto'),
+('pay','zarinpalstatus','onzarinpal'),
+('pay','merchant_zarinpal','1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f'),
+('pay','minbalancezarinpal','10000'),
+('pay','maxbalancezarinpal','50000000'),
+('pay','chashbackzarinpal','2'),
+('pay','statustarnado','onternado'),
+('pay','apiternado','cube_token_fixture_0001'),
+('pay','feestatusternado','onfeeternado'),
+('pay','feeternado','3'),
+('pay','statusnowpayment','1'),
+('pay','marchent_tronseller','NOWP-FIXTURE-KEY-0001'),
+('pay','statusiranpay3','oniranpay3'),
+('pay','apiiranpay','0'),
 ('setting','Bot_Status','botstatuson'),
 ('setting','Channel_Report','-1001234500099'),
 ('setting','keyboardmain','{\"keyboard\":[[{\"text\":\"text_sell\"},{\"text\":\"text_extend\"}],[{\"text\":\"text_usertest\"},{\"text\":\"text_wheel_luck\"}]]}'),
+('setting','limit_usertest_all','1'),
+('setting','showcard','1'),
+('setting','timeauto_not_verify','4'),
 ('setting','statusterffh',NULL),
+('setting','Debtsettlement','1'),
+('setting','Lottery_prize','{\"one\":\"50000\",\"tow\":\"30000\",\"theree\":\"0\"}'),
+('setting','Lotteryagent','0'),
+('setting','affiliatespercentage','10'),
+('setting','bulkbuy','onbulk'),
+('setting','cron_status','{\"day\":true,\"volume\":true,\"remove\":true,\"remove_volume\":false,\"test\":false,\"on_hold\":false,\"uptime_node\":false,\"uptime_panel\":false}'),
+('setting','daywarn','3'),
+('setting','get_number','onAuthenticationphone'),
+('setting','id_support','mirza_support'),
+('setting','iran_number','onAuthenticationiran'),
+('setting','removedayc','2'),
+('setting','roll_Status','rolleon'),
+('setting','scorestatus','1'),
+('setting','statusnewuser','offnewuser'),
+('setting','statussupportpv','onpvsupport'),
+('setting','volumewarn','2'),
+('setting','wheelagent','1'),
+('setting','wheelـluck_price','20000'),
+('setting','categoryhelp','1'),
+('setting','linkappstatus','1'),
+('shop','chashbackextend','5'),
 ('shop','chashbackextend_agent','{\"n\":0,\"n2\":0}'),
 ('shop','statusextra','offextra'),
+('shop','statustimeextra','ontimeextraa'),
 ('topic','backupfile','12'),
 ('topic','buyreport','4');
 
@@ -140,6 +207,22 @@ INSERT INTO `giftcodeconsumed` (`id`,`code`,`id_user`) VALUES
 ('1','GIFTMANY','5012345671'),
 ('2','GIFTMANY','5012345675');
 
+DROP TABLE IF EXISTS `help`;
+CREATE TABLE `help` (
+  `id` int(6) unsigned NOT NULL AUTO_INCREMENT,
+  `name_os` varchar(500) NOT NULL,
+  `Media_os` varchar(5000) NOT NULL,
+  `type_Media_os` varchar(500) NOT NULL,
+  `category` text NOT NULL,
+  `Description_os` text NOT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB AUTO_INCREMENT=4 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO `help` (`id`,`name_os`,`Media_os`,`type_Media_os`,`category`,`Description_os`) VALUES
+('1','v2rayNG','AgACAgQAAxkBAAIBQ2dFakeFileIdForFixturesOnly','photo','اندروید','<b>v2rayNG</b> را نصب کنید و لینک اشتراک را در آن وارد کنید.'),
+('2','Streisand','','','آیفون','Streisand را از App Store نصب کنید.'),
+('3','راهنمای خرید','','','0','از منوی «🛍 خرید سرویس» پلن را انتخاب کنید.');
+
 DROP TABLE IF EXISTS `invoice`;
 CREATE TABLE `invoice` (
   `id_invoice` varchar(200) NOT NULL,
@@ -171,7 +254,7 @@ CREATE TABLE `invoice` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 INSERT INTO `invoice` (`id_invoice`,`id_user`,`username`,`Service_location`,`time_sell`,`name_product`,`price_product`,`Volume`,`Service_time`,`uuid`,`note`,`user_info`,`bottype`,`refral`,`time_cron`,`notifctions`,`Status`,`id_payment`,`payable_amount`,`discount_code`) VALUES
-('a8f3k2','5012345671','5012345671_rz1','آلمان-مرزبان','1730500000','یک ماهه ۵۰ گیگ','180000','50','30',NULL,'گوشی خودم',NULL,NULL,NULL,NULL,'{\"volume\":false,\"time\":false}','active',NULL,'144000','NOROOZ1405'),
+('a8f3k2','5012345671','5012345671_rz1','آلمان-مرزبان','1730500000','یک ماهه ۵۰ گیگ','180000','50','30',NULL,'گوشی خودم',NULL,NULL,NULL,NULL,'{\"volume\":false,\"time\":true}','active',NULL,'144000','NOROOZ1405'),
 ('b7d1q9','5012345672','sara_x1','هلند-ثنایی','1730510000','یک ماهه ۵۰ گیگ همکار','140000','50','30',NULL,NULL,NULL,NULL,NULL,NULL,'{\"volume\":false,\"time\":false}','end_of_volume',NULL,NULL,NULL),
 ('c6e2w8','5012345675','mina_test','PasarGuard-FI','1731010000','Test service','0','100','1',NULL,NULL,NULL,NULL,NULL,NULL,'{\"volume\":false,\"time\":false}','active',NULL,NULL,NULL),
 ('d5r3e7','5012345673','agent2_9','PasarGuard-FI','1730520000','پلن ویژه همکاران','90000','40','30',NULL,'کار \"دفتر\"',NULL,NULL,NULL,NULL,'{\"volume\":false,\"time\":false}','sendedwarn',NULL,NULL,NULL),
@@ -374,9 +457,11 @@ CREATE TABLE `support_message` (
 ) ENGINE=InnoDB AUTO_INCREMENT=4 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 INSERT INTO `support_message` (`id`,`Tracking`,`idsupport`,`iduser`,`name_departman`,`text`,`result`,`time`,`status`) VALUES
-('1','48213','1000000001','5012345671','☎️ بخش عمومی','سلام، سرویس وصل نمیشه','سلام، لطفا دوباره امتحان کنید','1730600000','Answered'),
-('2','48213','1000000001','5012345671','☎️ بخش عمومی','ممنون، درست شد','0','1730601000','Customerresponse'),
-('3','59102','1000000001','5012345673','☎️ بخش عمومی','بدهی رو چطوری تسویه کنم؟','0','1731700000','Unseen');
+('1','48213','1000000001','5012345671','☎️ بخش عمومی','سلام، سرویس وصل نمیشه','سلام، لطفا دوباره امتحان کنید','2024/11/03 05:43:20','Answered'),
+('2','48213','1000000001','5012345671','☎️ بخش عمومی','ممنون، درست شد','0','2024/11/03 06:00:00','Customerresponse'),
+('3','59102','1000000001','5012345673','☎️ بخش عمومی','بدهی رو چطوری تسویه کنم؟','0','2024/11/15 23:16:40','Unseen'),
+('4','9f3a1c7e','1000000001','5012345672','☎️ بخش عمومی','لینک سرویسم رو گم کردم','از «سرویس‌های من» لینک را کپی کنید','2024/11/15 18:20:00','Answered'),
+('5','b71d04e2','1000000001','5012345677','☎️ بخش عمومی','ربات نماینده جواب نمیده','0','2024/11/16 09:05:00','close');
 
 DROP TABLE IF EXISTS `textbot`;
 CREATE TABLE `textbot` (

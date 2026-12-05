@@ -49,7 +49,9 @@ that makes their account —, while the program is on at that moment, with a cod
 who is not banned (and not themselves). The code's owner is told («یک زیرمجموعه جدید با لینک دعوت شما وارد ربات شد»), and
 the report group's «کاربران جدید» says who brought them. A customer the shop already knew never becomes anyone's
 referral, whatever link they open later — so a link opened in a Telegram account that pressed Start before brings
-nobody.
+nobody. A shop that took the place of a Faoxima or MirzaBot bot also reads that bot's links, `/start <Telegram id>`:
+the newcomer becomes the referral of the customer an import brought under that id, under the same rules
+([Importing from another bot](Importing.md#referrals)).
 
 ### Referrals in their referrer's groups
 

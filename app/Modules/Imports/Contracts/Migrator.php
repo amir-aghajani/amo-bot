@@ -6,12 +6,20 @@ namespace App\Modules\Imports\Contracts;
 
 use App\Core\Drivers\Driver;
 use App\Modules\Imports\Records\ImportedCard;
+use App\Modules\Imports\Records\ImportedCashbackRule;
 use App\Modules\Imports\Records\ImportedChannel;
 use App\Modules\Imports\Records\ImportedCustomer;
 use App\Modules\Imports\Records\ImportedDiscountCode;
+use App\Modules\Imports\Records\ImportedEmoji;
 use App\Modules\Imports\Records\ImportedGiftCode;
+use App\Modules\Imports\Records\ImportedMethodRule;
+use App\Modules\Imports\Records\ImportedPaymentMethod;
 use App\Modules\Imports\Records\ImportedPlan;
 use App\Modules\Imports\Records\ImportedService;
+use App\Modules\Imports\Records\ImportedSettings;
+use App\Modules\Imports\Records\ImportedTestUse;
+use App\Modules\Imports\Records\ImportedTicket;
+use App\Modules\Imports\Records\ImportedTutorial;
 use App\Modules\Imports\Staging\Schema;
 use App\Modules\Imports\Staging\Staged;
 use App\Modules\Imports\Staging\Table;
@@ -73,4 +81,28 @@ interface Migrator extends Driver
 
     /** @return iterable<int, ImportedCard> */
     public function cards(Staged $staged, int $after = 0): iterable;
+
+    /** @return iterable<int, ImportedTestUse> */
+    public function testUsage(Staged $staged, int $after = 0): iterable;
+
+    /** @return iterable<int, ImportedPaymentMethod> */
+    public function paymentMethods(Staged $staged, int $after = 0): iterable;
+
+    /** @return iterable<int, ImportedMethodRule> */
+    public function methodRules(Staged $staged, int $after = 0): iterable;
+
+    /** @return iterable<int, ImportedCashbackRule> */
+    public function cashbackRules(Staged $staged, int $after = 0): iterable;
+
+    /** @return iterable<int, ImportedSettings> */
+    public function settings(Staged $staged, int $after = 0): iterable;
+
+    /** @return iterable<int, ImportedTutorial> */
+    public function tutorials(Staged $staged, int $after = 0): iterable;
+
+    /** @return iterable<int, ImportedTicket> */
+    public function tickets(Staged $staged, int $after = 0): iterable;
+
+    /** @return iterable<int, ImportedEmoji> */
+    public function emojis(Staged $staged, int $after = 0): iterable;
 }

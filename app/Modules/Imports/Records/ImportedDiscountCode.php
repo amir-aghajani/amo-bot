@@ -17,6 +17,8 @@ final class ImportedDiscountCode
      * @param list<OrderType>|null $orderTypes What it is taken for; null for everything
      * @param list<string>|null $planKeys The plans it holds for (ImportedPlan::$key); null for any
      * @param list<string>|null $panelKeys The panels it holds for (ImportedPanel::$key); null for any
+     * @param list<string>|null $categoryKeys The categories whose plans it holds for, now and later (ImportedPlan::$category),
+     *                                        beside `$planKeys`; null for none
      */
     public function __construct(
         public readonly string $key,
@@ -37,6 +39,7 @@ final class ImportedDiscountCode
         public readonly ?array $panelKeys = null,
         public readonly bool $enabled = true,
         public readonly ?string $note = null,
+        public readonly ?array $categoryKeys = null,
     ) {}
 
     /** It has no use left: the core does not bring it. */

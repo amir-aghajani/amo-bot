@@ -20,6 +20,7 @@ use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\ServiceReminders;
 use App\Modules\Users\Models\User;
 use Illuminate\Support\Carbon;
 use Tests\Fakes\FakeProvider;
@@ -63,6 +64,47 @@ final class ServicesStageTest extends ImportTestCase
         self::assertSame([], FakeProvider::$updated, 'nothing on the panel changes, not even its comment');
         self::assertSame(['created' => 1, 'linked' => 0, 'skipped' => 0], self::counts($import)['services']);
         self::assertSame($service->id, ImportLink::query()->where(['kind' => Links::SERVICE, 'source_key' => 's1'])->value('target_id'));
+    }
+
+    public function testTheRemindersTheOtherBotSentForItsTermAreNotSentAgain(): void
+    {
+        $this->client('amir_1', 'https://fake.test/sub/aaa', deadline: '2026-11-15 12:00:00', total: 30 * 1024 ** 3, used: 29 * 1024 ** 3);
+        $this->client('amir_2', 'https://fake.test/sub/bbb', deadline: '2026-11-15 12:00:00', total: 30 * 1024 ** 3, used: 29 * 1024 ** 3);
+        $this->migrator->services = [new ImportedService('s1', 'c1', 'p1', 'amir_1', expiryReminded: true), new ImportedService('s2', 'c1', 'p1', 'amir_2', trafficReminded: true)];
+
+        $this->importAll($this->onServer());
+
+        self::assertSame(
+            ['amir_1' => [true, false], 'amir_2' => [false, true]],
+            Subscription::query()->orderBy('remote_name')->get()->mapWithKeys(static fn(Subscription $service): array => [$service->remote_name => [$service->expiry_reminded_at !== null, $service->traffic_reminded_at !== null]])->all(),
+            'marked sent, as the shop marks its own once a term (ServiceReminders): a service ending soon, or low on traffic, is not told twice',
+        );
+    }
+
+    public function testAServiceTheOtherBotToldItsTrafficRunsLowIsNotToldAgainAndOneEndingSoonNeverTwice(): void
+    {
+        $this->telegram();
+        $this->client('amir_1', 'https://fake.test/sub/aaa', deadline: '2026-12-13 12:00:00', total: 30 * 1024 ** 3, used: 29 * 1024 ** 3);
+        $this->client('amir_2', 'https://fake.test/sub/bbb', deadline: '2026-12-13 12:00:00', total: 30 * 1024 ** 3, used: 29 * 1024 ** 3);
+        $this->client('amir_3', 'https://fake.test/sub/ccc', deadline: '2026-12-13 12:00:00', total: 30 * 1024 ** 3, used: 29 * 1024 ** 3);
+        $this->client('amir_4', 'https://fake.test/sub/ddd', deadline: '2026-11-15 12:00:00', total: 30 * 1024 ** 3);
+        $this->migrator->services = [
+            new ImportedService('s1', 'c1', 'p1', 'amir_1', expiryReminded: true),
+            new ImportedService('s2', 'c1', 'p1', 'amir_2', trafficReminded: true),
+            new ImportedService('s3', 'c1', 'p1', 'amir_3'),
+            new ImportedService('s4', 'c1', 'p1', 'amir_4'),
+        ];
+        $this->importAll($this->onServer());
+        $this->botSettings('reminders', ['expiry_reminder' => true, 'expiry_reminder_days' => 3, 'traffic_reminder' => true, 'traffic_reminder_percent' => 80]);
+        $this->telegram()->reset();
+
+        self::assertSame(2, $this->service(ServiceReminders::class)->send(), 'of the three low on traffic, the one the other bot told hears nothing; the one it told it ends soon (a month ahead) is told of its traffic');
+        self::assertCount(2, $this->telegram()->sentTo(1001));
+        self::assertSame(
+            ['amir_1' => [false, true], 'amir_2' => [false, true], 'amir_3' => [false, true], 'amir_4' => [false, false]],
+            Subscription::query()->orderBy('remote_name')->get()->mapWithKeys(static fn(Subscription $service): array => [$service->remote_name => [$service->expiry_reminded_at !== null, $service->traffic_reminded_at !== null]])->all(),
+            'a deadline a month ahead rearms the mark, to be told near it; one two days ahead, its whole term as the shop counts it, is never told — mark or none',
+        );
     }
 
     public function testAServiceWithoutAPlanComesAsAClaimedOneAndATestAsATest(): void
@@ -127,6 +169,58 @@ final class ServicesStageTest extends ImportTestCase
             ['s6', 'unreadable', null],
         ], array_map(static fn(array $row): array => [$row['key'], $row['reason'], $row['detail']], self::problemRows($import)));
         self::assertSame(['created' => 0, 'linked' => 0, 'skipped' => 6], self::counts($import)['services']);
+    }
+
+    public function testOneTheOtherBotFoundGoneFromItsPanelComesOnlyIfThePanelStillHasIt(): void
+    {
+        $this->client('back_1', 'https://fake.test/sub/b');
+        $this->migrator->services = [
+            new ImportedService('s1', 'c1', 'p1', 'back_1', maybeGone: true),
+            new ImportedService('s2', 'c1', 'p1', 'gone_1', maybeGone: true),
+        ];
+
+        $import = $this->importAll($this->onServer());
+
+        self::assertSame(['back_1'], Subscription::query()->pluck('remote_name')->all(), 'its client listed again: taken in as any other');
+        self::assertSame([], self::problemRows($import), 'one still gone is no row to look into: the other bot had it ended');
+        self::assertSame(['created' => 1, 'linked' => 0, 'skipped' => 1], self::counts($import)['services']);
+        self::assertSame(['ended' => 1], array_column($this->imports()->present($import)['problems']['by_reason'], 'count', 'reason'));
+
+        $calls = 0;
+        FakeProvider::$onCall = static function () use (&$calls): void {
+            $calls++;
+        };
+        $again = $this->importAll($this->onServer());
+        self::assertSame(['created' => 0, 'linked' => 1, 'skipped' => 1], self::counts($again)['services']);
+        self::assertSame(['ended' => 1], array_column($this->imports()->present($again)['problems']['by_reason'], 'count', 'reason'), 'still gone, as the other bot still believes');
+        self::assertSame(0, $calls, 'the panel not read again for it');
+
+        // The other bot has it live again (a later backup): looked for once more.
+        $this->client('gone_1', 'https://fake.test/sub/g');
+        $this->migrator->services = [new ImportedService('s2', 'c1', 'p1', 'gone_1')];
+        $back = $this->importAll($this->onServer());
+        self::assertSame(['created' => 1, 'linked' => 0, 'skipped' => 0], self::counts($back)['services']);
+    }
+
+    public function testOneTheOtherBotFoundGoneOnAPanelThatCannotBeReadIsCountedEndedAndLookedForLater(): void
+    {
+        FakeProvider::$down = [$this->server->id];
+        $this->client('gone_1', 'https://fake.test/sub/g');
+        $this->migrator->services = [new ImportedService('s1', 'c1', 'p1', 'gone_1', maybeGone: true)];
+
+        $import = $this->started($this->onServer());
+        for ($steps = 0; $import->phase === ImportPhase::Importing; $steps++) {
+            self::assertLessThan(10, $steps, 'it ends');
+            $import = $this->step($import, Budget::unlimited());
+        }
+
+        self::assertSame([], self::problemRows($import), 'asked again a few steps, then no row to look into: the other bot had it ended');
+        self::assertSame(['ended' => 1], array_column($this->imports()->present($import)['problems']['by_reason'], 'count', 'reason'));
+
+        FakeProvider::$down = [];
+        $later = $this->importAll($this->onServer());
+        self::assertSame(['gone_1'], Subscription::query()->pluck('remote_name')->all(), 'a later import looks for it on the panel that answers');
+        self::assertSame(['created' => 1, 'linked' => 0, 'skipped' => 0], self::counts($later)['services']);
     }
 
     public function testTheCustomersOwnServiceTheShopKeepsAlreadyIsLinked(): void

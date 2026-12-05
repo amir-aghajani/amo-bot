@@ -24,6 +24,21 @@ final class Line
     ];
 
     /**
+     * Which reminders the bot had sent a service for the term it is in (`invoice.notifctions`, {"volume": …, "time": …},
+     * each set as it goes — cronbot/NoticationsService.php —, cleared by a renewal): its end's (`time`), its traffic's
+     * (`volume`).
+     *
+     * @return array{time: bool, volume: bool}
+     */
+    public static function reminded(?string $notifications): array
+    {
+        $sent = json_decode((string) $notifications, true);
+        $said = static fn(string $which): bool => is_array($sent) && in_array($sent[$which] ?? null, [true, 1, '1', 'true'], true);
+
+        return ['time' => $said('time'), 'volume' => $said('volume')];
+    }
+
+    /**
      * What of the core tables and columns the database lacks: a table, or `table.column`.
      *
      * @return list<string>

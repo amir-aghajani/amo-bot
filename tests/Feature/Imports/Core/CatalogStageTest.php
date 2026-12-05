@@ -14,6 +14,8 @@ use App\Modules\Imports\Records\ImportedPanel;
 use App\Modules\Imports\Records\ImportedPlan;
 use App\Modules\Imports\Records\ImportedService;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Subscriptions\Enums\ExtraKind;
+use App\Modules\Subscriptions\Services\CustomerExtras;
 
 /**
  * The servers and plans stages: a panel the owner chose to add made a server through the servers' own form and first
@@ -256,6 +258,27 @@ final class CatalogStageTest extends ImportTestCase
         $this->importAll();
 
         self::assertSame(PlanCategory::query()->where('name', 'ماهانه')->value('id'), Plan::query()->where('name', 'سه‌ماهه')->value('category_id'), 'a plan brought now cannot be without its category');
+    }
+
+    public function testAPlanSellsTheExtrasAtTheShopsPricesAsTheyStandLater(): void
+    {
+        $this->fakePanel();
+        $de = $this->fakeServer('آلمان');
+        $this->migrator->panels = [self::fakePanelOf('p-de')];
+        $this->migrator->plans = [new ImportedPlan('1', 'یک‌ماهه', null, '100000', null, '10', 30, ipLimit: 2, panelKeys: ['p-de'])];
+
+        $this->importAll(['panels' => ['p-de' => ['action' => Choices::SERVER, 'server_id' => $de->id]]]);
+        $this->extraDevicesOnSale();
+
+        $plan = Plan::query()->sole();
+        self::assertNull($plan->extras, 'no list of its own: the other bot\'s one price of an extra comes as the shop\'s (the settings stage)');
+        $service = $this->subscription($this->customer(), $plan, $de, 'ali_1');
+        $offers = $this->service(CustomerExtras::class);
+        self::assertSame(
+            ['2000.00', '1000.00', '30000.00'],
+            [$offers->offer($service, ExtraKind::Traffic)?->unitPrice(), $offers->offer($service, ExtraKind::Time)?->unitPrice(), $offers->offer($service, ExtraKind::Devices)?->unitPrice()],
+            'the shop\'s prices as they are when a customer buys, devices priced after the import among them',
+        );
     }
 
     public function testAPlanNoneOfWhosePanelsCameOverIsMadeWithoutAServer(): void

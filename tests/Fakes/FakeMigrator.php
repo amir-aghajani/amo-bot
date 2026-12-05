@@ -6,6 +6,7 @@ namespace Tests\Fakes;
 
 use App\Core\Drivers\Descriptor;
 use App\Core\Forms\Form;
+use App\Modules\Imports\Contracts\GivesNothingElse;
 use App\Modules\Imports\Contracts\Migrator;
 use App\Modules\Imports\Records\ImportedCard;
 use App\Modules\Imports\Records\ImportedChannel;
@@ -30,6 +31,8 @@ use App\Modules\Imports\Survey\SurveyGroup;
  */
 final class FakeMigrator implements Migrator
 {
+    use GivesNothingElse;
+
     public const KEY = 'fake';
     public const LABEL = 'ربات آزمایشی';
     public const TABLE = 'members';
