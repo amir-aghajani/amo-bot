@@ -203,7 +203,7 @@ final class CustomerScreen extends BaseScreen
         $handle = Customer::text($user, 'username');
         $credit = $agency === null ? '0' : Customer::money($agency['credit_limit'] ?? null);
         $percent = Customer::int($user, 'discount_percent');
-        $groups = array_filter(array_map(static fn(array $group): ?string => Customer::text($group, 'name'), Json::rows($user, 'groups')));
+        $groups = array_filter(array_map(static fn(array $group): ?string => Customer::text($group, 'name') === null ? null : Fmt::name(Customer::text($group, 'name')), Json::rows($user, 'groups')));
         $roles = array_filter([($user['role'] ?? null) === 'admin' ? Customer::BOT_ADMIN : null, $agency !== null ? Customer::AGENT : null]);
         $services = Customer::int($counts, 'subscriptions');
 
@@ -285,7 +285,7 @@ final class CustomerScreen extends BaseScreen
             $bot = is_array($agency['bot'] ?? null) ? $agency['bot'] : null;
             $counts = Json::part($agency, 'counts');
             $view->section(Icons::AGENTS . ' نمایندگی')->card([
-                'سطح' => Fmt::e(Customer::text($level, 'name')) . ' · هر گیگابایت ' . Fmt::money(Customer::money($level['price_per_gb'] ?? null)),
+                'سطح' => Fmt::e(Fmt::name(Customer::text($level, 'name'))) . ' · هر گیگابایت ' . Fmt::money(Customer::money($level['price_per_gb'] ?? null)),
                 'ربات' => $bot === null ? '' : (Customer::text($bot, 'username') !== null ? Fmt::ltr('@' . Customer::text($bot, 'username')) : Fmt::e(Customer::text($bot, 'title'))),
                 'حجم ربات' => $bot === null ? null : Fmt::bytes(Customer::int($bot, 'traffic_balance')),
                 'فروش ربات' => Fmt::number(Customer::int($counts, 'sold')) . ' سرویس · ' . Fmt::number(Customer::int($counts, 'active')) . ' فعال · ' . Fmt::number(Customer::int($counts, 'customers')) . ' مشتری',

@@ -519,7 +519,7 @@ return [
             // The label its card wears in the mini app and on the website (Catalog\Enums\PlanBadge); null for none.
             $table->string('badge', 16)->nullable();
             $table->boolean('is_active')->default(true);
-            // An agent's plan the owner keeps from sale («پنهان‌شده توسط مدیر»), whatever its own switch says.
+            // An agent's plan the owner keeps from sale («پنهان‌شده توسط پشتیبانی»), whatever its own switch says.
             $table->boolean('hidden_by_owner')->default(false);
             $table->integer('sort')->default(0);
             $table->timestamps();
@@ -1355,13 +1355,14 @@ return [
             $table->string('attachment_path', 100)->nullable();
             $table->string('attachment_name', 255)->nullable();
             $table->string('channel', 8);
-            // The Idempotency-Key of support's answer (a panel, the website's admin API); null for every other message.
+            // The Idempotency-Key of the request that wrote it: support's answer (a panel, the website's admin API), or the
+            // customer's message (the website, the mini app); null without one.
             $table->string('request_key', 64)->nullable();
             $table->timestamp('created_at')->nullable();
 
             // A ticket's conversation in order (its page), and its messages counted from the index (the panels' list).
             $table->index(['ticket_id', 'id']);
-            // A key answered by the one answer it wrote (Tickets::answer()).
+            // A key answered by the one message it wrote (Tickets::answer(), write()).
             $table->unique(['ticket_id', 'request_key']);
             // The uploaded pictures the shop keeps still — few: a customer's are a budget's, and they go a while after
             // their ticket closed — read from the index alone for the housekeeping that lets them go

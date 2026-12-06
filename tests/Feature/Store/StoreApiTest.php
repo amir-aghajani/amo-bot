@@ -190,6 +190,24 @@ final class StoreApiTest extends HttpTestCase
         self::assertFalse($this->get($this->storeApi($website), ['Origin' => 'https://shop.example'])->hasHeader('Access-Control-Allow-Origin'), 'a website switched off allows none');
     }
 
+    /**
+     * A Store API answer depends on who asks: `Vary: Origin` on every one — an origin refused, none at all —, so a cache
+     * never hands an answer without CORS's headers to a page the website allows, nor one page's to another. The panels'
+     * API answers no other origin at all: nothing varies there.
+     */
+    public function testEveryStoreApiAnswerVariesByOrigin(): void
+    {
+        $website = $this->website();
+
+        self::assertSame('Origin', $this->get($this->storeApi($website), ['Origin' => 'https://shop.example'])->getHeaderLine('Vary'), 'an origin allowed');
+        self::assertSame('Origin', $this->get($this->storeApi($website), ['Origin' => 'https://evil.example'])->getHeaderLine('Vary'), 'one refused');
+        self::assertSame('Origin', $this->get($this->storeApi($website))->getHeaderLine('Vary'), 'none at all');
+        self::assertSame('Origin', $this->unchecked()->get($this->storeApi($website, '/nowhere'))->getHeaderLine('Vary'), 'an error too');
+
+        $this->loginAsAdmin();
+        self::assertFalse($this->get('/api/admin/auth/me', ['Origin' => 'https://shop.example'])->hasHeader('Vary'), 'the panels\' API');
+    }
+
     public function testThePanelsApiAnswersNoOtherOrigin(): void
     {
         $this->website();

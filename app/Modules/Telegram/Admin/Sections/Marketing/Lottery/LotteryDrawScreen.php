@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Marketing\Lottery;
 
+use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
 use App\Modules\Telegram\Admin\Sections\Marketing\Links;
 use App\Modules\Telegram\Admin\Sections\Marketing\Words as Marketing;
 use App\Modules\Telegram\Admin\Ui\Admin;
@@ -16,8 +17,8 @@ use App\Modules\Telegram\Admin\Ui\View;
 
 /**
  * One night's draw (from the list's kept page, LotteryDrawsScreen): its summary card — entries, prize —, its winners, each
- * with what they got and buttons to their page and to the service the prize went to — or why there are none (the
- * panel's row).
+ * with what they got and buttons to their page and to the service the prize went to (whose «⬅️ بازگشت» comes back
+ * here) — or why there are none (the panel's row).
  */
 final class LotteryDrawScreen extends BaseScreen
 {
@@ -50,7 +51,8 @@ final class LotteryDrawScreen extends BaseScreen
             $view->line($place . '. ' . Fmt::e(Marketing::customer($winner['customer'] ?? null)) . (is_string($winner['outcome'] ?? null) && $winner['outcome'] !== '' ? ': ' . Fmt::e($winner['outcome']) : ''));
             $view->row(
                 $customer > 0 ? Links::to($admin, Icons::CUSTOMERS . ' برنده ' . $place, Links::CUSTOMER, 'show', $customer) : null,
-                $service > 0 ? Links::to($admin, Icons::SERVICES . ' سرویس برنده ' . $place, Links::SERVICE, 'show', $service) : null,
+                // The service's «⬅️ بازگشت» comes back here (CustomerRowsScreen::origin()).
+                $service > 0 ? Links::to($admin, Icons::SERVICES . ' سرویس برنده ' . $place, Links::SERVICE, 'show', $service, ...CustomerRowsScreen::origin($admin, self::ID, (int) ($row['id'] ?? 0), Links::SERVICE, $service)) : null,
             );
         }
 

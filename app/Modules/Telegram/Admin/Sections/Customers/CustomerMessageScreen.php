@@ -15,8 +15,10 @@ use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\Settings\BotGroupSource;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Modules\Telegram\Api\Limits;
 use App\Modules\Users\Services\UserActions;
 use App\Support\Persian;
+use App\Support\Validation;
 
 /**
  * «✉️ ارسال پیام» (the panel's dialog of that name): a message from support the shop's bot sends the customer — kept on
@@ -63,6 +65,10 @@ final class CustomerMessageScreen extends BaseScreen
         }
 
         $delivery = (string) ($admin->api->post("/users/{$id}/message", ['text' => $draft['text']])['delivery'] ?? '');
+        if ($delivery !== 'unreachable') {
+            // Gone, or kept on their website: nothing after it — a page that does not read — leaves it to send twice.
+            $admin->forget(self::ID);
+        }
         $user = Customer::row(Customer::read($admin, $id));
         $telegram = is_int($user['telegram_id'] ?? null);
         $email = Customer::text($user, 'email') !== null;
@@ -87,7 +93,6 @@ final class CustomerMessageScreen extends BaseScreen
             default:
                 $admin->alert($email ? 'کاربر تلگرام ندارد و ایمیل هم برایش نرفت؛ پیام فقط در وب‌سایتش می‌ماند.' : 'کاربر تلگرام و ایمیل ندارد؛ پیام فقط در وب‌سایتش می‌ماند.');
         }
-        $admin->forget(self::ID);
 
         return $admin->open(CustomerScreen::ID, Nav::SHOW, [$id]);
     }
@@ -97,6 +102,10 @@ final class CustomerMessageScreen extends BaseScreen
         $id = self::id($args);
         if ($action !== 'text' || $id === 0) {
             return $this->show($admin, $args);
+        }
+        // The panel's bound, as Telegram counts it (UserActions::message()): refused here, the question asked again.
+        if (Limits::length($answer->text()) > UserActions::MESSAGE_MAX) {
+            throw ApiRefusal::typed('text', Validation::tooLong('متن پیام', UserActions::MESSAGE_MAX));
         }
         $admin->remember(self::ID, ['user' => $id, 'text' => $answer->text()]);
 

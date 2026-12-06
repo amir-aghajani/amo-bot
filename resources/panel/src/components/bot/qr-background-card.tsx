@@ -65,16 +65,16 @@ export function QrBackgroundCard({ background }: { background: QrBackgroundInfo 
 
   return (
     <Card>
-      <CardHeader className="border-b border-border pb-4">
+      <CardHeader className="pb-4">
         <CardHeading>
-          <CardTitle>پس‌زمینه کد QR</CardTitle>
+          <CardTitle className="text-heading">پس‌زمینه کد QR</CardTitle>
           <CardDescription>
             تصویری که کد QR روی آن کشیده می‌شود. مربع سفید وسط جای کد است؛ تصویر مربعی (مثلا <bdi dir="ltr">1024×1024</bdi>) بهترین نتیجه را می‌دهد.
           </CardDescription>
         </CardHeading>
       </CardHeader>
 
-      <CardContent className="flex flex-wrap items-start gap-5 pt-5">
+      <CardContent className="flex flex-wrap items-start gap-5 pb-5">
         <img src={src} alt="پس‌زمینه فعلی کد QR" className="size-40 shrink-0 rounded-lg border border-border object-cover" />
 
         <div className="grid min-w-0 flex-1 content-start gap-3">

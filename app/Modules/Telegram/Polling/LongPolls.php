@@ -24,10 +24,10 @@ final class LongPolls
         private readonly CurlMultiHandler $curl,
     ) {}
 
-    /** An HTTP client over the polls' own transport. */
+    /** An HTTP client over the polls' own transport, never following a redirect: the token is in the address's path. */
     public function client(): ClientInterface
     {
-        return new Client(['handler' => $this->transport, 'http_errors' => false]);
+        return new Client(['handler' => $this->transport, 'http_errors' => false, 'allow_redirects' => false]);
     }
 
     /**

@@ -139,7 +139,7 @@ export function OwnerTelegramCard() {
           failure.error ? (
             <ErrorState what="حساب‌های تلگرام مالک" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
           ) : (
-            <Skeleton className="h-24 w-full" />
+            <Skeleton className="h-24 w-full" aria-busy="true" aria-label="در حال بارگذاری حساب‌های تلگرام مالک" />
           )
         ) : (
           <>

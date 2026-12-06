@@ -63,6 +63,18 @@ final class GatewayRegistry
         return $this->kind($method->driver) === GatewayKind::Manual;
     }
 
+    /**
+     * Whether the payment was made on an online gateway (GatewayKind::Online): its driver's kind — or, its driver no longer
+     * installed, a page opened on it (`link`): still asked about on demand (OnlinePayments::check()), which hands it to
+     * support.
+     */
+    public function isOnline(Payment $payment): bool
+    {
+        $kind = $this->kind($payment->method->driver);
+
+        return $kind === GatewayKind::Online || ($kind === null && $payment->link !== null);
+    }
+
     /** Whether the shop sets the driver's webhook address at its gateway itself (Contracts\RegistersWebhook: Rialit). */
     public function registersWebhook(string $driver): bool
     {

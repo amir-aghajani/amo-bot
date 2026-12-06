@@ -71,7 +71,6 @@ use App\Modules\Payments\Drivers\CubePay\CubePayDriver;
 use App\Modules\Payments\Drivers\Manual\ManualDriver;
 use App\Modules\Payments\Drivers\NowPayments\NowPaymentsDriver;
 use App\Modules\Payments\Drivers\Outside\OutsideDriver;
-use App\Modules\Payments\Drivers\Plisio\PlisioDriver;
 use App\Modules\Payments\Drivers\Rialit\RialitDriver;
 use App\Modules\Payments\Drivers\Rikhtam\RikhtamDriver;
 use App\Modules\Payments\Drivers\Variza\VarizaDriver;
@@ -217,11 +216,13 @@ return [
     Encrypter::class => factory(fn(Config $config) => Encrypter::fromKey((string) $config->get('app.key', ''))),
 
     // Session files go to storage/sessions unless config.php names another folder: every host keeps and cleans them alike.
-    Session::class => factory(function (Config $config, Application $app) {
+    // Its cookie goes only to the app's own addresses: under the prefix requests arrive under (Session::cookiePath()).
+    Session::class => factory(function (Config $config, Application $app, ContainerInterface $c) {
         $settings = (array) $config->get('session', []);
         if ((string) ($settings['save_path'] ?? '') === '') {
             $settings['save_path'] = $app->storagePath('sessions');
         }
+        $settings['cookie'] = ['path' => Session::cookiePath((string) $c->get('http.base_path'))] + (array) ($settings['cookie'] ?? []);
 
         return new Session($settings);
     }),
@@ -343,7 +344,7 @@ return [
     }),
 
     // The ways the shop takes money, by what payment_methods.driver holds (Payments\Drivers).
-    'payment.drivers' => factory(static fn(ContainerInterface $c): Registry => new Registry([$c->get(WalletDriver::class), $c->get(OutsideDriver::class), $c->get(ManualDriver::class), $c->get(CubePayDriver::class), $c->get(ZarinpalDriver::class), $c->get(AtlasPayDriver::class), $c->get(AbanDriver::class), $c->get(PlisioDriver::class), $c->get(AqayePardakhtDriver::class), $c->get(VarizaDriver::class), $c->get(BluepalDriver::class), $c->get(RialitDriver::class), $c->get(RikhtamDriver::class), $c->get(NowPaymentsDriver::class)])),
+    'payment.drivers' => factory(static fn(ContainerInterface $c): Registry => new Registry([$c->get(WalletDriver::class), $c->get(OutsideDriver::class), $c->get(ManualDriver::class), $c->get(CubePayDriver::class), $c->get(ZarinpalDriver::class), $c->get(AtlasPayDriver::class), $c->get(AbanDriver::class), $c->get(AqayePardakhtDriver::class), $c->get(VarizaDriver::class), $c->get(BluepalDriver::class), $c->get(RialitDriver::class), $c->get(RikhtamDriver::class), $c->get(NowPaymentsDriver::class)])),
     GatewayRegistry::class => autowire()->constructorParameter('drivers', get('payment.drivers')),
     // The other bots an import reads, by what imports.migrator holds (Imports\Migrators).
     'import.migrators' => factory(static fn(ContainerInterface $c): Registry => new Registry([$c->get(FaoximaMigrator::class), $c->get(MirzaBotMigrator::class)])),

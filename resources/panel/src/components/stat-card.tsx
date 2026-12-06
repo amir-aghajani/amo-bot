@@ -26,10 +26,22 @@ interface StatCardProps {
 }
 
 /**
+ * A figure's width at 1em, as the card sets it (Vazirmatn at weight 500, tabular digits, tight tracking), a little over
+ * what the browser measures: a digit 0.68em, a thousands separator 0.28em, a decimal point 0.44em, a space 0.24em, a
+ * letter at most 0.5em.
+ */
+function widthInEm(figure: string): number {
+  let width = 0
+  for (const char of figure) width += /[0-9۰-۹]/.test(char) ? 0.68 : /[٬,]/.test(char) ? 0.28 : /[٫.]/.test(char) ? 0.44 : char === ' ' ? 0.24 : 0.5
+  return width
+}
+
+/**
  * One headline figure, as the Console's stat cards: the label (with its ⓘ), the number, and how it moved — a skeleton
  * while it is read, «—» when there is none: never a zero it does not know, nor a comparison without a figure. In a
  * narrow card (two to a phone's row) the label wraps, the figure is a size down and its unit goes under it when the two
- * do not fit one line, so a long amount is never cut.
+ * do not fit one line; a figure still too long for the card's width (a revenue of nine digits on a phone) is set
+ * smaller, as far as a heading's size, to fit it — and past that wraps —, so a long amount is never cut.
  */
 export function StatCard({ label, info, value, unit, change, changeLabel = 'نسبت به دوره قبل', hint, loading }: StatCardProps) {
   return (
@@ -49,7 +61,14 @@ export function StatCard({ label, info, value, unit, change, changeLabel = 'نس
         <span className="text-title font-medium text-faint @[11rem]:text-stat">—</span>
       ) : (
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-          <span className="truncate text-title font-medium tracking-tight tabular @[11rem]:text-stat">{value}</span>
+          <span
+            // The size the card's width calls for (`--figure`, the classes' own) — or less, down to a heading's, where
+            // that is wider than the card (`cqi`: a hundredth of its width).
+            className="text-title font-medium tracking-tight wrap-anywhere tabular [--figure:1.375rem] @[11rem]:text-stat @[11rem]:[--figure:1.75rem]"
+            style={{ fontSize: `max(0.9375rem, min(var(--figure), ${(100 / Math.max(1, widthInEm(value))).toFixed(2)}cqi))` }}
+          >
+            {value}
+          </span>
           {unit && <span className="shrink-0 text-body text-muted-foreground">{unit}</span>}
         </span>
       )}

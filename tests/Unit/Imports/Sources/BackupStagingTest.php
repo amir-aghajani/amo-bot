@@ -288,6 +288,35 @@ final class BackupStagingTest extends StagingTestCase
         self::assertSame(752, $this->db()->table('import_rows')->where('import_id', $import->id)->count());
     }
 
+    /**
+     * A step stopped inside a long INSERT — a bot's own backup writes each table as one — goes on from its next row: the
+     * rows staged before are never read again (here they no longer could be, the file overwritten there).
+     */
+    public function testGoesOnInsideALongInsertFromItsNextRow(): void
+    {
+        $dump = self::manyRows();
+        $expected = $this->staged($this->stagedBackup($dump));
+        $import = $this->import();
+        $this->stager()->keepUpload($import, self::upload($dump));
+
+        self::assertFalse($this->stager()->stage($import, TablesMigrator::bot(), Budget::checks(200)));
+        $reading = Import::query()->findOrFail($import->id)->reading ?? [];
+        $first = (int) strpos($dump, "('1',");
+        self::assertSame([(int) strpos($dump, 'INSERT INTO'), 200], [$reading['offset'] ?? null, $reading['skip'] ?? null]);
+        self::assertSame((int) strpos($dump, "('201',"), $reading['row'] ?? null, 'where the next row starts');
+
+        // The rows staged, unreadable now: a reading that read them again would find no row there.
+        $file = fopen($this->folder . '/' . $import->id . '/dump.sql', 'r+b');
+        self::assertNotFalse($file);
+        fseek($file, $first);
+        fwrite($file, str_repeat('x', (int) $reading['row'] - $first));
+        fclose($file);
+
+        $this->stageInSteps($import, 250);
+        self::assertSame($expected, $this->staged($import));
+        self::assertSame(752, $this->db()->table('import_rows')->where('import_id', $import->id)->count());
+    }
+
     public function testCountsItsProgressInBytes(): void
     {
         $dump = self::manyRows();

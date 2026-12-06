@@ -9,6 +9,153 @@ screen shows it to every shop before it updates ([Releasing](Releasing.md#publis
 While a version is being made its changes collect under **Unreleased**; releasing it renames that heading to
 `## Version <version>`. The versions follow [Semantic Versioning](https://semver.org/).
 
+## Version 0.11.5
+
+### Security
+
+- **The release's signing key is kept from the panels' build and its packages** — the release workflow builds the
+  panels in a step of its own, without the key, and the release script takes the key out of its environment before
+  anything runs, so neither the build tools nor composer can read it ([Releasing](Releasing.md#publishing-it)).
+- **Email and SMS sending are yours alone** — saving or testing «ایمیل» and «پیامک» under «تنظیمات پنل», in the panel
+  and in the bot, is the owner's, like the database: sign-in and password-reset codes go out that way, so whoever sets
+  them could receive them. The main bot's admins no longer see those cards in the bot, and a save or a test of theirs
+  is refused («ارسال ایمیل را فقط خود مالک تنظیم یا تست می‌کند؛ …») ([Managing the shop from the
+  bot](Bot-Management.md#what-an-admin-may-not-do)).
+- **The website's admins never touch a seat of the management** — your Telegram account linked as the owner, whatever
+  its role, and an agent's own account in their bot are the panels' to change, as an admin's and an agent's are, from
+  the report group too; nor do the website's admins credit or debit an agent's wallet, which carries the agent's credit
+  ([Store API: the shop's admins](Store-API-Admins.md#refusals)).
+- **Telegram calls follow no redirect** — a Bot API address answered with a redirect could have carried every bot's
+  token on to another server; it is now a failure (below, under Upgrading).
+- **Outgoing answers are read to a size**: a panel's up to 64 MiB, a gateway's and IPPanel's up to 1 MiB — a wrong
+  address serving a large file, or a server that never stops answering, is refused before PHP reads it whole
+  ([Security](Security.md#telegram-uploads-and-outgoing-calls)).
+- **A report group's connect link is spent when the group is refused** — everyone in that group could read it, and
+  connect a group of their own with it: make a new link once the group is put right
+  ([Report group](Telegram-Group.md#connecting-it)).
+- **How long a forgotten password's answer takes no longer tells whether an address has an account**: on PHP-FPM and
+  LiteSpeed its email goes after the answer.
+- **An import from another bot's database cannot read the host's files** — its connection refuses `LOAD DATA LOCAL`
+  and several statements at once, and gives up on a server silent for 25 seconds.
+- **Smaller doors closed** — with `APP_DEBUG` on, a server failure's details no longer reach a Telegram chat through
+  the bot's management; its in-process door (`/api/bot-admin`) answers any method or path it does not serve with a 404;
+  the panels' session cookie goes only under the app's own path, so a shop in a folder never sends it to another app
+  beside it; `LOG_FILE` is a file name only, the log always in `storage/logs`; and the sign-in limits fail closed on a
+  host whose disk is full.
+
+### Removed
+
+- **Plisio** — its connector is gone from «افزودن روش پرداخت», in both panels: Plisio stopped paying out its merchants
+  (an exit scam).
+
+### Changed
+
+- **The panels' pages read the same way** — each page's column is centred at its width (lists wide, cards and forms
+  narrower), a page of several parts sets each apart with a hairline and its heading, and the switches when off, a
+  dashboard card's long figure and the mini app's rows on a 360-pixel phone are easier to read.
+- **Spending totals count what was kept** — the orders list's line («۱۲ سفارش فروخته‌شده · جمع … (بعد از بازپرداخت)»)
+  and the purchases' total in a customer's «🧾 سوابق» count each order less what a service's delete gave back of it, as
+  loyalty and the daily report do, an order's row saying «بازپرداخت …» under its amount; an order paid whose delivery
+  failed is counted sold ([Orders and payments](Orders-And-Payments.md#orders)).
+- **«تمدید خودکار» can always be switched off** — in the bot, the mini app and on the website, while it is on, even for
+  a service the shop no longer offers it for: the switch shows for it, and turning it off is never refused
+  ([Bot guide](Bot-Guide.md#a-services-screen)).
+- **«آستانه مجاز تمدید» holds an unlimited service by its term** — with only «درصد حجم مانده» set, a service whose
+  traffic never runs out waits for that share of its term: a 30-day service at 20% from its last 6 days. It could be
+  renewed at any time ([Bot settings](Bot-Settings.md#renewal)).
+- **The report group answers whoever manages the shop** — your Telegram account linked as the owner (in the main bot's
+  group) and an agent (in their own bot's) press its buttons and use `/manage` as the bot's admins do, even without
+  the admin role; and like the admins they are never asked for their phone number or to join the channels, in the bot
+  or the mini app ([Report group](Telegram-Group.md#acting-from-the-group)).
+- **«حجم تمام شده»** — a service whose traffic ran out before its date says so in place of the days left: in the
+  panels' services list, the mini app, the bot's service screen, the report group's card and the bot's «⚙️ مدیریت»
+  ([Services](Services.md#the-list)).
+- **A text setting of one line refuses control characters and line breaks**, one of a few lines all but line breaks
+  and tabs ([Panel settings](Panel-Settings.md)); a keyboard button's label is made one line, as the panel's dialog
+  makes it.
+- **A customer group's delete says how many cashback rules go with it**, in the panel and the bot; removing a premium
+  emoji from the texts' list is asked first.
+
+### Fixed
+
+- **No second order or message from a second press in the mini app** — pressing «پرداخت» again while an order was on
+  its way could place and charge it twice; a wallet transfer, a new ticket, a service handed on or added by its link, a
+  rating, a review, a gift code and a new name could go twice too. A ticket message sent again after its answer was
+  lost is written once.
+- **A double tap in the bot does one thing** — «تمدید خودکار» no longer flips back, 🔼/🔽 moves a plan or a category once, a payment
+  reminder goes once, and a mass gift starts once.
+- **«پرداخت دوباره» keeps the order's discount code**, in the bot and the mini app, judged again — it was priced in full.
+- **A renewal paid for a service support switched off since fails, for a refund** — it renewed the service and
+  switched it back on; it now fails as an extra does, for support to refund it or retry once the service is on
+  ([Bot guide](Bot-Guide.md#renewing)).
+- **«لغو سفارش» that loses the race with a payment no longer drops a receipt in review**: the order paid meanwhile is
+  refused as before, and its receipt stays yours to decide ([Orders and payments](Orders-And-Payments.md#orders)).
+- **A discount code's limits hold when two orders use it at the same moment.**
+- **A discount code typed with accents** («GÖÖD») no longer finds a code without them («GOOD»), as MySQL's comparison
+  did: only the code itself, in either case, holds.
+- **A free order taken through a card method in the mini app** no longer asks for the phone number a card payment
+  would — nothing is paid, as in the bot.
+- **Imports** read on inside a long insert statement, where a step stopped, rather than from its start again; a row
+  larger than the host's database takes in one statement fails the import saying so — ask the host to raise its
+  limit —, not with a server error or, reading the other bot's database, as a reading broken off; and a file of more
+  than 1,000 tables — a whole host's databases — is refused
+  ([Importing](Importing.md#when-it-is-refused-or-fails)).
+- **A Marzban delete the panel refuses leaves the user as it was** — a user switched off for the delete is switched
+  back on ([Drivers](Drivers.md)).
+- **In the bot's «⚙️ مدیریت»**: a shop deleted while it was picked opens the main shop's home, saying so; a refusal too
+  long for a popup is shown whole atop the screen; a row opened from a customer's list goes back to that list; an
+  update's «بله» installs the version it showed; an import's buttons act on their own import; Latin plan, category and
+  server names keep every section's rows right to left. In the plan form, the value now is taken back as an answer:
+  «رایگان», «۱٫۵ گیگابایت», «۱ روز و ۶ ساعت». Each question gives its most, a plan under 1 GB shows its traffic in
+  gigabytes, and a double tap on «📄 ساخت کپی» makes one copy.
+- **In the report group**: a reply to a customer card's question in the tickets topic answers that question, not a
+  ticket; a receipt with a long customer note is sent with the note cut to fit; the daily report counts tests on the
+  day they were taken.
+- **In the panels**: a discount code's or a sale's end with minutes (an imported code's 18:30) stays as saved when its
+  form is saved; «نوع تخفیف» switched keeps each kind's own amount (20% no longer turns into 20 Toman); a secret's field
+  is blank again after its save; a bot text with `%constructor%` or `&constructor;` in it no longer breaks its editor.
+- **The time-zone list is up to date**: Jordan and Syria at UTC+03:00, Kazakhstan at +05:00, Paraguay at -03:00,
+  Greenland's Nuuk at -02:00, and Chihuahua in central Mexico's group.
+
+### Upgrading
+
+- **Update from «تنظیمات پنل › به‌روزرسانی»**: nothing else to do, and the database does not change.
+- **A «آدرس API تلگرام» that redirects stops working** — Telegram calls follow no redirect any more. If yours is a
+  mirror or a Bot API server of your own that sends requests on to another address, set the address that answers
+  itself in «تنظیمات پنل › ربات تلگرام» › «تنظیمات پیشرفته» (`TELEGRAM_API_URL`); the default,
+  `https://api.telegram.org`, needs nothing ([Panel settings](Panel-Settings.md#the-telegram-bot)).
+- **A shop in a folder of its site** (`https://example.com/shop`): the panels' session cookie moves under that folder
+  at the next sign-in; the one kept before still works until then.
+- **A Plisio method you had** stays in «روش‌های پرداخت» as no longer installed («درایور نصب نیست»): no checkout offers
+  it, switched on or not. Switch it off, or delete it while it has no payment
+  ([Payment methods](Payment-Methods.md#a-method-no-longer-installed)).
+- **A payment still open on it** is held for support when the customer or you check it («🔄 بررسی پرداخت», «استعلام از
+  درگاه»): look at it in your Plisio account if you still can, and settle it with the customer. One nobody checks keeps
+  its order until «مهلت پول تسویه‌نشده» after its page closed (48 hours by default), and the order then expires.
+- Tools of your own on the panels' API: the driver `plisio` and its schemas (`PlisioMethodRow`, `PlisioGatewayConfig`,
+  `PlisioMethodRequest`, `PlisioMethodCreateRequest`) are gone. `GET /payment-methods/drivers` no longer lists it, a
+  Plisio method you had reads as an `UnregisteredMethodRow`, and a payment made with it still has the `gateway`
+  `plisio`, its `gateway_label` and `kind` null.
+- Tools of your own on the panels' API: `GET /users/{id}` has `wallet_adjustable` — whether the one asking may credit
+  or debit that wallet (on the website admins' API too) —, and each of its `merges` the merged account's `phone` (null
+  for a merge recorded before this version). An `OrderRow` has `refunded_amount`, what a service's delete gave back of
+  it, and the orders list's `sold_amount` counts what the orders kept.
+
+### For website developers
+
+- **A ticket message takes an `Idempotency-Key`** — `POST /tickets/{id}/messages` sent again with the same key answers
+  with the message that key wrote, never a second one, nor counted again; the same key with other words or another
+  picture is a `422` on `idempotency_key` ([Store API: support tickets](Store-API-Support-Tickets.md#writing-closing-rating)).
+- **Turning «تمدید خودکار» off is always taken** — `PATCH /subscriptions/{id}` `{ "auto_renew": false }`;
+  `auto_renew.offered` says only whether it may be turned on. Keep the switch while `auto_renew.on` is true
+  ([Store API: after buying](Store-API-After-Buying.md#automatic-renewal)).
+- **An unlimited service's `renewal_window`** may now be closed with only the shop's percent set: its `opens_at` is
+  when that share of its term is left (`days_before` before its first connection)
+  ([Store API: buying](Store-API-Buying.md#a-renewal)).
+- **Every Store API answer says `Vary: Origin`**; the channels' limit (20 a minute) counts only the requests that ask
+  Telegram; reviews switched off read `نظرات مشتریان خاموش است: نظری نشان داده نمی‌شود و نظر تازه‌ای گرفته نمی‌شود.`;
+  and a forgotten password's failed email is a `502` only where it goes before the answer.
+
 ## Version 0.11.4
 
 ### Added
@@ -1644,7 +1791,7 @@ While a version is being made its changes collect under **Unreleased**; releasin
 
 - **Plisio, crypto payments** («افزودن روش پرداخت» › «Plisio», in both panels) — the customer pays a coin of their
   choice on Plisio's page (Tether, TRON, Bitcoin, TON… as you switch them on at Plisio), and the order is delivered
-  once Plisio confirms it on its chain ([Payment methods](Payment-Methods.md#plisio)). Its settings are your secret key
+  once Plisio confirms it on its chain ([Payment methods](Payment-Methods.md#a-method-no-longer-installed)). Its settings are your secret key
   (kept encrypted), how many Toman a US dollar is — each order is asked of Plisio in dollars at your rate, which you keep
   up with the market — and, if you wish, the coins offered. A coin seen on the chain and awaiting its confirmations is
   waited for; a payment the customer switched to another coin is found all the same; an invoice that expired with money

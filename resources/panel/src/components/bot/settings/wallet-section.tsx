@@ -136,7 +136,7 @@ const BASES: { basis: RefundBasis; about: string }[] = [
  * The example the card works out by the rule and fee typed: a 200٬000 Toman service with 60٪ of its traffic and 40٪ of
  * its time left — in whole numbers, one division rounded down, as the server works out the amount (no float's 15٬999).
  */
-export function refundExample(basis: RefundBasis, fee: number | null): string {
+function refundExample(basis: RefundBasis, fee: number | null): string {
   const share = basis === 'traffic' ? 60 : 40
   const percent = fee === null || fee > 100 ? 0 : fee
   const back = Math.floor((200_000 * share * (100 - percent)) / 10_000)

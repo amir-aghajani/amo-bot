@@ -53,10 +53,10 @@ use App\Support\Persian;
  * ربات شود» / «🎖 برداشتن نقش مدیر» and «⛔️ مسدود شود» / «✅ رفع مسدودی» (each asked again first), «🔄 تازه‌سازی».
  *
  * What every section shares — the checks, the look, the questions — is CustomerCards'. Decisions go through UserActions
- * under the presser's name (Actor::groupAdmin()), by its rules for the report group: never the admin's own account nor
- * an agent's (the card offers neither: only what reads), never an admin banned nor put in a «همکار» group, never an
- * admin made of someone with their own discount or in a «همکار» group (the panel's or the bot's management's). Only in the shop's connected report
- * group, and only for its bot admins; anyone else is told who may.
+ * under the presser's name (Actor::groupAdmin()), by its rules for the report group: never the admin's own account, an
+ * agent's nor a seat of the management (the card offers none: only what reads), never an admin banned nor put in a
+ * «همکار» group, never an admin made of someone with their own discount or in a «همکار» group (the panel's or the bot's
+ * management's). Only in the shop's connected report group, and only for its bot admins; anyone else is told who may.
  */
 final class UserManagement implements GroupHandler
 {
@@ -184,7 +184,7 @@ final class UserManagement implements GroupHandler
      * The front's words: who, their phone, since when and when last seen, their wallet, services and paid orders, their
      * discount, role, standing, groups and referrer — and why it is locked.
      */
-    public static function card(User $user, User $admin): string
+    public function card(User $user, User $admin): string
     {
         $paid = Order::query()->where('user_id', $user->id)->whereIn('status', Order::KEPT)->count();
         $standing = ($user->isBanned() ? '⛔️ مسدود' : 'فعال') . ($user->bot_blocked ? ' · ربات را بلاک کرده' : '');
@@ -207,19 +207,19 @@ final class UserManagement implements GroupHandler
         if ($user->referrer !== null) {
             $lines[] = '🤝 معرف: ' . ShopReports::customer($user->referrer);
         }
-        $locked = CustomerCards::lockOf($user, $admin);
+        $locked = $this->cards->lockOf($user, $admin);
 
         return implode("\n", $locked === null ? $lines : [...$lines, '', $locked]);
     }
 
     /**
      * The front's buttons as the account stands — a Persian reader's right first in each row: the sections, the groups,
-     * the role and the ban (none for an admin: their role goes first), «🔄 تازه‌سازی». Their own account or an agent's
-     * gets only what reads (CustomerCards::lockOf()).
+     * the role and the ban (none for an admin: their role goes first), «🔄 تازه‌سازی». Their own account, an agent's or a
+     * seat of the management gets only what reads (CustomerCards::lockOf()).
      *
      * @return list<list<array<string, mixed>>>
      */
-    public static function main(User $user, User $admin): array
+    public function main(User $user, User $admin): array
     {
         $id = $user->id;
         $open = static fn(string $label, string $prefix): array => CustomerCards::button($label, CustomerCards::data($prefix, 'o', $id));
@@ -229,7 +229,7 @@ final class UserManagement implements GroupHandler
         $chat = self::privateChat($user, $admin);
         // «💳 روش‌های پرداخت» for those holding the payments grant; on a locked card it reads, as the other sections there.
         $payments = CustomerPaymentMethods::opens($admin) ? [$open('💳 روش‌های پرداخت', CustomerPaymentMethods::PREFIX)] : [];
-        if (CustomerCards::lockOf($user, $admin) !== null) {
+        if ($this->cards->lockOf($user, $admin) !== null) {
             return InlineKeyboard::make()
                 ->grid([$open('🛍 سرویس‌ها', CustomerServices::PREFIX), $open('👛 کیف پول', CustomerWallet::PREFIX), $open('🧾 سوابق', CustomerHistory::PREFIX), $open('🔐 ورود به سایت', CustomerAccount::PREFIX), ...$payments], 2)
                 ->row(...$chat, ...$message)
@@ -370,14 +370,14 @@ final class UserManagement implements GroupHandler
      */
     private function post(int $chatId, array $message, User $user, User $admin): void
     {
-        $this->groupButtons->say($chatId, (int) ($message['message_id'] ?? 0), GroupButtons::threadOf($message), self::card($user, $admin), ['inline_keyboard' => self::main($user, $admin)], html: true);
+        $this->groupButtons->say($chatId, (int) ($message['message_id'] ?? 0), GroupButtons::threadOf($message), $this->card($user, $admin), ['inline_keyboard' => $this->main($user, $admin)], html: true);
     }
 
     /** The front rewritten as the account now stands, with its buttons; the press answered with `$word`. */
     private function show(CardPress $press, ?string $word = null, bool $alert = false): void
     {
         $press->user->refresh();
-        $this->cards->show($press, self::card($press->user, $press->admin), self::main($press->user, $press->admin), $word, $alert);
+        $this->cards->show($press, $this->card($press->user, $press->admin), $this->main($press->user, $press->admin), $word, $alert);
     }
 
     /**
@@ -396,7 +396,7 @@ final class UserManagement implements GroupHandler
      */
     private function ask(CardPress $press, string $set, string $value): void
     {
-        CustomerCards::mayChange($press->user, $press->admin);
+        $this->cards->mayChange($press->user, $press->admin);
         [$question, $style] = match ($value) {
             UserRole::Admin->value => ['❓ <b>مدیر ربات شود؟</b> ' . self::handsOver((int) $press->user->bot_id === Bot::MAIN), 'danger'],
             UserRole::Customer->value => ['❓ <b>نقش مدیر از او برداشته شود؟</b>', 'danger'],
@@ -409,7 +409,7 @@ final class UserManagement implements GroupHandler
             CustomerCards::button('✔️ بله', CustomerCards::data(self::PREFIX, $set, $user->id, $value), $style),
         )->build()['inline_keyboard'];
 
-        $this->cards->show($press, self::card($user, $press->admin) . "\n\n" . $question, $rows);
+        $this->cards->show($press, $this->card($user, $press->admin) . "\n\n" . $question, $rows);
     }
 
     /** @throws DomainRuleException */
@@ -442,7 +442,7 @@ final class UserManagement implements GroupHandler
     private function showGroups(CardPress $press, ?string $word = null): void
     {
         $user = $press->user;
-        CustomerCards::mayChange($user, $press->admin);
+        $this->cards->mayChange($user, $press->admin);
         $groups = $this->groups->ordered()->take(self::GROUPS_MOST);
         if ($groups->isEmpty()) {
             $this->cards->answer($press, self::NO_GROUPS, alert: true);
@@ -458,7 +458,7 @@ final class UserManagement implements GroupHandler
         ))->values()->all();
         $rows = InlineKeyboard::make()->grid($switches, 2)->row(CustomerCards::back($user->id))->build()['inline_keyboard'];
 
-        $this->cards->show($press, self::card($user, $press->admin), $rows, $word);
+        $this->cards->show($press, $this->card($user, $press->admin), $rows, $word);
     }
 
     /**

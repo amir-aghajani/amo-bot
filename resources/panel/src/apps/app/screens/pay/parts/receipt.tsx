@@ -67,7 +67,7 @@ export function ReceiptForm({ paymentId, number, title }: { paymentId: number; n
           onChange={(event) => {
             const file = fileOf(event)
             if (file === undefined) return
-            send.reset()
+            if (!send.isPending) send.reset()
             void picture.pick(file)
           }}
         />

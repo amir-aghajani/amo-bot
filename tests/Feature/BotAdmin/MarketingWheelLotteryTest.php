@@ -40,7 +40,10 @@ final class MarketingWheelLotteryTest extends BotTestCase
         $this->send($this->message('دو و نیم گیگ', chat: self::OWNER));
         $this->tapAs(Nav::to('whf', 'pick', 1, 1));
         self::assertStringContainsString('چند گیگابایت حجم بدهد؟', $this->said()[0]);
-        $this->send($this->message('2.5', chat: self::OWNER));
+        $this->send($this->message('دو و نیم', chat: self::OWNER));
+        self::assertStringContainsString('یک عدد بنویسید', $this->said()[0], 'words are no number');
+        // A fraction followed by its unit, as the summary says it.
+        $this->send($this->message('۲٫۵ گیگ', chat: self::OWNER));
         $this->tapAs(Nav::to('whf', 'q', 6, 0));
         self::assertStringContainsString('۲٫۵ گیگابایت', $this->said()[0]);
         $this->tapAs(Nav::to('whf', 'save'));
@@ -129,6 +132,24 @@ final class MarketingWheelLotteryTest extends BotTestCase
 
         $this->tapAs(Nav::to('whn', 'u', $customer->id + 1));
         self::assertStringContainsString('چرخشی نیست', $this->said()[0], 'another customer\'s');
+    }
+
+    public function testASpinsOrderGoesBackToTheSpinWhateverAnOlderWindowSaidOfIt(): void
+    {
+        $customer = $this->customer(['telegram_id' => 7600, 'first_name' => 'Sara']);
+        $order = $this->topUpOrder($customer, '10000.00');
+        $spin = WheelSpin::query()->create(['user_id' => $customer->id, 'kind' => 'wallet', 'label' => '۱۰ هزار تومان', 'amount' => '10000', 'order_id' => $order->id]);
+        // The order once opened from the customer's orders.
+        $this->tapAs(Nav::to('orv', 'show', $order->id, 'from.uslo'));
+        self::assertContains(Nav::to('uslo'), $this->buttons(), 'the older mark, drawn then');
+
+        $this->tapAs(Nav::to('whn'));
+        $this->tapAs(Nav::to('whx', 'show', $spin->id));
+        $toOrder = Nav::to('orv', 'show', $order->id, 'from.whx.' . $spin->id);
+        self::assertContains($toOrder, $this->buttons());
+        $this->tapAs($toOrder);
+        self::assertContains(Nav::to('whx', 'show', $spin->id), $this->buttons(), 'back to the spin');
+        self::assertNotContains(Nav::to('uslo'), $this->buttons(), 'never the older mark for the same order');
     }
 
     public function testAPlanPrizeIsPickedWithItsPlanAndTheDrawsListed(): void

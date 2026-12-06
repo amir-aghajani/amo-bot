@@ -24,11 +24,12 @@ function wordsBefore(before: string): boolean {
  * The wording with each variable replaced by its sample in one pass, as the bot fills a real value: in a text Telegram
  * reads as HTML, a plain one escaped and one the bot fills with HTML (another text's wording, `html`) as it is; one that
  * starts with a handle or a row's number after a left-to-right mark where words come before it on its line, unless one
- * is there — right to left, «ربات شما: @my_shop_bot» would read «my_shop_bot@».
+ * is there — right to left, «ربات شما: @my_shop_bot» would read «my_shop_bot@». A name the text has no variable of
+ * stays as typed — `%constructor%` too, which every object would otherwise answer.
  */
 export function fillSamples(template: string, samples: Record<string, Pick<BotTextVariable, 'sample' | 'html'>>, html: boolean): string {
   return template.replace(VARIABLE, (token, name: string, at: number) => {
-    const variable = samples[name]
+    const variable = Object.hasOwn(samples, name) ? samples[name] : undefined
     if (variable === undefined) return token
     const value = html && !variable.html ? escapeHtml(variable.sample) : variable.sample
     const before = template.slice(0, at)
@@ -80,9 +81,10 @@ const PARAGRAPHS = '[unicode-bidi:plaintext]'
 
 /**
  * Telegram HTML rendered as Telegram shows it, built as React elements from the parsed tree (never injected), so the
- * admin's text is inert. Unknown tags show as text; links are not followed.
+ * admin's text is inert. A tag Telegram does not read shows its words alone (the editor warns of it); a link is drawn,
+ * never followed — its address only in its tooltip.
  */
-export function TelegramHtml({ html }: { html: string }) {
+function TelegramHtml({ html }: { html: string }) {
   const nodes = useMemo(() => Array.from(parseAsTelegram(html).childNodes), [html])
 
   return <>{nodes.map(render)}</>

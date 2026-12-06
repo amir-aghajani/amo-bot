@@ -187,24 +187,41 @@ final class UserDirectory
     }
 
     /**
-     * A search as every list finds customers (User::matching()), plus the phone (four digits or more) and our own id.
+     * A search as every list finds customers (User::matching()), plus the phone (phonePieces()) and our own id.
      *
      * @param Builder<User> $builder
      */
     private static function applySearch(Builder $builder, string $term, ?int $number): void
     {
-        $digits = ltrim($term, '+');
+        $phone = self::phonePieces($term);
 
-        $builder->where(static function (Builder $q) use ($term, $digits, $number): void {
+        $builder->where(static function (Builder $q) use ($term, $phone, $number): void {
             User::matching($q, $term);
-
-            // A couple of digits are an id, not a piece of every phone number.
-            if (strlen($digits) >= self::PHONE_MIN || !ctype_digit($digits)) {
-                Page::orWhereContains($q, 'phone', $digits);
+            foreach ($phone as $piece) {
+                Page::orWhereContains($q, 'phone', $piece);
             }
             if ($number !== null) {
                 $q->orWhere('id', $number);
             }
         });
+    }
+
+    /**
+     * The pieces of a phone number a term may be — PHONE_MIN digits or more, a «+» before them and spaces or dashes
+     * between allowed —: as typed, and — a local «0912…», or a «0098…» dialled from abroad — without the zeros it starts
+     * with, as the «+98912…» a number is kept as holds it (PHONE_MIN digits or more again). None for anything else: a
+     * couple of digits are an id, not a piece of every number.
+     *
+     * @return list<string>
+     */
+    private static function phonePieces(string $term): array
+    {
+        $digits = (string) preg_replace('/[\s-]+/u', '', ltrim($term, '+'));
+        if (strlen($digits) < self::PHONE_MIN || !ctype_digit($digits)) {
+            return [];
+        }
+        $dialled = preg_match('/^00?([1-9][0-9]*)$/', $digits, $match) === 1 ? $match[1] : '';
+
+        return strlen($dialled) >= self::PHONE_MIN ? [$digits, $dialled] : [$digits];
     }
 }

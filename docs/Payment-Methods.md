@@ -69,8 +69,8 @@ other, they move, the note replaced. One picked who is on this list already is n
 field to change («ذخیره یادداشت»), and it and who added them stay as they are otherwise.
 
 **Who sets a rule on whom**: nobody on their own account; the shop's admins on its website, not on an admin's or an
-agent's account (the panels' to change); the report group's admins, not on an agent's; and a Telegram account linked as
-the owner, the owner alone. **A change drawn from a screen that showed another state** — another admin moved the
+agent's account, nor the agent's own account in their bot (the panels' to change); the report group's admins, not on
+an agent's nor the agent's own account in their bot; and a Telegram account linked as the owner, the owner alone. **A change drawn from a screen that showed another state** — another admin moved the
 customer meanwhile — changes nothing, and says where they are now («این مشتری در این فاصله جابه‌جا شده و الان در «لیست
 سیاه» این روش است؛ …»); the screen shows them as they are. So «برداشتن» takes a customer off only the list it was pressed
 on: a block set meanwhile is never lifted unseen.
@@ -378,7 +378,7 @@ was pressed; and after the gateway's key was changed at Rikhtam, the new one was
 
 ## Every online gateway
 
-The online gateways are CubePay, Zarinpal, AtlasPay, AbanGateway, Plisio, AqayePardakht, Variza, Bluepal, Rialit,
+The online gateways are CubePay, Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza, Bluepal, Rialit,
 Rikhtam's crypto payments and NOWPayments — each below. The customer pays on the gateway's page (or to the card it gives to show), the
 gateway confirms it, and the order is delivered with no receipt and nobody to approve it. What follows holds for each of
 them.
@@ -437,8 +437,7 @@ follows the setting alone.
 
 **Money in, not settled yet.** A gateway may say money came in on a payment it has not settled yet: AtlasPay with a
 receipt in review, or an underpayment whose rest the customer said they would pay; AbanGateway with an invoice split
-into parts and paid in part; Plisio with a coin seen on its chain and awaiting its confirmations; NOWPayments with a coin
-being confirmed, or on its way to you. The shop does not give
+into parts and paid in part; NOWPayments with a coin being confirmed, or on its way to you. The shop does not give
 up on such a payment: it asks every quarter of an hour until 48 hours after its page closed (by default), and settles it
 as soon as the gateway does. Meanwhile its order never expires — not by a discount code's hold nor by the unpaid limit
 —, so a payment settled late delivers it. Still unsettled then, the payment is [held for you](#a-payment-held-for-you).
@@ -457,7 +456,7 @@ checkout. The customer reads «درگاه پرداخت الان در دسترس 
 log says what the gateway said. A gateway that cannot be asked about a payment changes nothing: the customer is told to
 try again a little later («الان نمی‌شود از درگاه پرسید؛ …»), and the scheduler asks again.
 
-**The page a customer comes back to.** Zarinpal, AbanGateway, Plisio, AqayePardakht, Variza, Bluepal and NOWPayments — and
+**The page a customer comes back to.** Zarinpal, AbanGateway, AqayePardakht, Variza, Bluepal and NOWPayments — and
 Rikhtam's crypto payments, on a shop whose address begins with `https://` — send the customer's browser back to the
 shop's address, by a link or by a form their page posts (Rialit sends no one back: the customer returns to the bot or
 the website themselves). That visit, too, only makes the shop ask the gateway (or, for Variza, read what its webhook said). The browser is shown a small page of
@@ -479,8 +478,11 @@ look at their account on the shop's site.
 
 A payment the shop cannot take at its gateway's word is **held for support**: one its gateway confirmed for another
 order or amount (an underpayment AtlasPay accepted, among them), one on which the gateway kept money unsettled for 48
-hours (by default: [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)), and one the gateway closed after it
-said money had come in on it (above).
+hours (by default: [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)), one the gateway closed after it
+said money had come in on it (above), one whose gateway's signed notices named payments of its own the shop could not
+follow up — more than it follows, or still unanswered by then ([NOWPayments](#nowpayments)) —, and one still waiting on
+a gateway no longer installed, once it is asked about ([below](#a-method-no-longer-installed)). The payments screen's
+note says which.
 
 - The shop asks its gateway about it no more; the log says what the gateway said.
 - The report group's «خطاها» hears of it once: the customer, the order, the method, the gateway's id for it and why
@@ -685,46 +687,6 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
   [held for you](#a-payment-held-for-you) at once.
 - An empty fee wallet, a key AbanGateway does not take, no card registered there, or no distinct sum free on your cards
   just now (add another card) refuses the checkout, the log saying what AbanGateway said.
-
-## Plisio
-
-«افزودن روش پرداخت» › «Plisio»: an [online gateway](#every-online-gateway) of crypto payments. The customer picks a coin
-on Plisio's page — Tether, TRON, Bitcoin, TON and the others you switch on at Plisio — and sends it; once Plisio sees it
-confirmed on its chain, the order is delivered with no receipt and nobody to approve it. The coins go to your wallet at
-Plisio.
-
-Setting it up:
-
-1. Open an account at plisio.net and a shop under API › API settings: verify the shop's domain there, add your host's
-   IP to «Request IP» (Plisio answers no other), switch on the coins you take, and copy the shop's secret key.
-2. Here: «افزودن روش پرداخت» › «Plisio», a label, the key, the dollar's rate and, if you wish, the coins.
-
-| Field | What it is |
-|---|---|
-| «نام روش» | What the checkout's button says |
-| «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)); each coin has a least Plisio takes, and a checkout below it is refused — set a least amount |
-| «کلید مخفی (Secret key)» | Your shop's secret key from Plisio's API settings |
-| «نرخ هر دلار (تومان)» | How many Toman a US dollar is: each order is asked of Plisio in dollars at this rate, a cent rounded up (a 123,456-Toman order at 100,000 is $1.24), and Plisio turns the dollars into the coin the customer picks at that coin's own price. Plisio does not price Toman at the market's rate, so keep this up with the market; the list shows it («هر دلار ۱۰۰٬۰۰۰ تومان») |
-| «رمزارزهای مجاز» | Optional: the coins offered, by Plisio's ids, comma-separated (`USDT_TRX,TRX,TON`); blank for every coin switched on at Plisio |
-| «فعال» | Whether the checkout offers it |
-
-How a payment goes ([every online gateway](#every-online-gateway) has the rest):
-
-- The customer gets Plisio's page («💳 پرداخت») for 60 minutes: they pick a coin, see its amount and address, and send
-  it. The bot and the website show the order's price in Toman; the coin's amount is on Plisio's page.
-- Plisio calls the shop and sends the customer's browser back to it when the shop's address begins with `https://`
-  ([above](#every-online-gateway)). A coin seen on the chain and awaiting its confirmations is
-  [money in, not settled yet](#every-online-gateway); completed — or paid more than asked — is paid, and the order is
-  credited at its own price.
-- A customer who switches coins on Plisio's page makes Plisio open another invoice of the same order: the shop finds
-  the paid one by the order's number, and it is that invoice's id that the payment shows.
-- An invoice that expired with nothing on it, or was cancelled, fails its payment. One that expired with money on it —
-  paid short, or too late —, one Plisio says erred with money on it, and (a white-label shop at Plisio, which Plisio
-  answers in full) an answer naming another order or fewer dollars are [held for you](#a-payment-held-for-you).
-- Plisio's fee comes out of the coins — yours or the customer's to pay, as you set at Plisio.
-- A key Plisio does not take (a wrong key, a domain not verified, your host's IP not in «Request IP»), a coin of
-  «رمزارزهای مجاز» Plisio does not take, a sum below a coin's least, or a method saved without a rate refuses the
-  checkout, the log saying what Plisio said.
 
 ## AqayePardakht
 
@@ -1091,7 +1053,8 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
   the dollar's rate, the destination card or the coin.
 - **«نوع»** — «تسویه آنی» (the wallet), «تایید دستی» (a card), «درگاه آنلاین» (any online gateway), or «درایور نصب
   نیست» for a method of a kind this installation no longer has. No checkout offers that one, switched on or not («به
-  مشتری پیشنهاد نمی‌شود؛ درایورش نصب نیست.»), and it can only be switched off or deleted.
+  مشتری پیشنهاد نمی‌شود؛ درایورش نصب نیست.»), and it can only be switched off or deleted — its second line
+  «فقط خاموش یا حذف می‌شود.», once off «دوباره روشن نمی‌شود.» ([below](#a-method-no-longer-installed)).
 - **«پرداخت‌ها»** — how many payments were made with it, of any state.
 - **«فعال»** — the switch, at once. Switched off, a method leaves the next checkout — but its allow list's, which the
   row says («خاموش · برای ۳ مشتری لیست سفید روشن») —; a customer who already has its card may still send the receipt.
@@ -1108,6 +1071,23 @@ can be changed or removed (left out of the list) freely.
 A method is deleted only while it has no payment at all: once a customer **picked** it at a checkout — even an order
 never paid and long expired —, it is kept for the history, and switching it off is the way to retire it. Its cards go
 with it. The wallet is never deleted.
+
+## A method no longer installed
+
+A method whose driver this installation no longer has — its gateway taken out of AmoBot — stays in «روش‌های پرداخت»,
+its «نوع» «درایور نصب نیست» ([the list](#the-list)):
+
+- No checkout offers it, switched on or not, whatever its [allow list](#who-may-use-a-method) says.
+- Its form is not saved again («درایور این روش نصب نیست؛ فقط می‌شود آن را خاموش یا حذف کرد.»): switch it off, or delete
+  it while it has no payment ([above](#editing-and-deleting)).
+- Its switch only switches it off: once off it stays off; the list holds its switch and says «دوباره روشن نمی‌شود.», and
+  the bot's «⚙️ مدیریت» offers it no «▶️ روشن کردن».
+- The shop no longer asks its gateway about its payments. A payment still waiting on it keeps its order at most
+  «مهلت پول تسویه‌نشده» (48 hours by default: [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)) after
+  its page closed; then the order expires as any unpaid one does.
+- A customer's «🔄 بررسی پرداخت», or support's «استعلام از درگاه» on the payments screen, on a payment still waiting on
+  it [holds it for support](#a-payment-held-for-you), since nothing can ask its gateway now: check it at the gateway
+  itself, if you still can, and settle it with the customer.
 
 ## A random sum on card-to-card top-ups
 
@@ -1132,6 +1112,6 @@ different amount, and its receipt is told apart at a glance.
 - **A daily cap is a guard, not a bank's limit**: it counts what the shop asked for on the card today — by the day each
   payment was made, so one made before midnight and paid after it counts for the day before —, not what the bank
   received.
-- **CubePay, Zarinpal, AtlasPay, AbanGateway, Plisio, AqayePardakht, Variza, Bluepal, Rialit, Rikhtam's crypto
-  payments and NOWPayments are the online gateways so far** ([Roadmap](Roadmap.md)); another way to pay is a driver
+- **CubePay, Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza, Bluepal, Rialit, Rikhtam's crypto payments and
+  NOWPayments are the online gateways so far** ([Roadmap](Roadmap.md)); another way to pay is a driver
   ([Drivers](Drivers.md#a-payment-gateway)).

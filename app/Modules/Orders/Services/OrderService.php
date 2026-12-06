@@ -70,8 +70,8 @@ use Psr\Log\LoggerInterface;
  * deliver twice; a delivery whose process died is resumed (resume()). Delivery makes or renews a service, adds extra
  * traffic, time or devices, credits the wallet or adds an agent's traffic; in an agent's shop it first draws the
  * traffic from the agent's pool and gives it back if the delivery fails. Outcomes go to the report group in the same
- * transaction. An agent's shop whose selling is suspended (Bot::sells()) orders nothing new — the agent's own
- * traffic is the main shop's —, while what was paid is still delivered.
+ * transaction. An agent's shop whose selling is suspended (Bot::sellsNow(), read afresh) orders nothing new — the
+ * agent's own traffic is the main shop's —, while what was paid is still delivered.
  */
 final class OrderService
 {
@@ -165,6 +165,7 @@ final class OrderService
      */
     public function openGift(User $user, Plan $plan, Server $server): Order
     {
+        // Read afresh, as the gift's eligibility and Rewards::give() read the shop.
         SellingSuspendedException::unlessSelling($user->shop());
         self::inTime($plan->duration_hours);
 
@@ -529,7 +530,9 @@ final class OrderService
      * Finds the customer's payable order of this shape at the same price and code (touched, so its expiry restarts), or
      * makes one — under a lock on the customer's row, so two taps make one order, and while an agent's shop still sells
      * as the database has it then (Bot::sellsNow()). A new order with a code takes one of its uses
-     * (DiscountCodes::reserve()). `$first` runs first in the same transaction (a lock and a check of its own).
+     * (DiscountCodes::reserve()). `$first` runs first in the same transaction (a lock and a check of its own). It is
+     * database work alone, everything read inside, so a deadlock that aborts it — a code's uses counted by a locking read
+     * beside another code's — tries it again (Ledger::ATTEMPTS), as a ledger's transaction is.
      *
      * With an Idempotency-Key, the key's order comes first whatever became of it, as long as it is the same request (type,
      * shape and method — never the price, which may have moved); otherwise RequestKeyReusedException. A new key is kept
@@ -555,7 +558,8 @@ final class OrderService
      */
     private function open(User $user, OrderType $type, \Closure $price, array $shape = [], ?\Closure $first = null, ?OrderKey $key = null, array $attributes = []): Order
     {
-        // An agent's shop whose selling is suspended orders nothing — but its agent's traffic, which the main shop sells.
+        // An agent's shop whose selling is suspended orders nothing — but its agent's traffic, which the main shop sells
+        // (read afresh; asked again under the customer's lock below).
         if ($type !== OrderType::Traffic) {
             SellingSuspendedException::unlessSelling($user->shop());
         }
@@ -597,7 +601,7 @@ final class OrderService
                 }
 
                 return $order;
-            });
+            }, Ledger::ATTEMPTS);
         } catch (UniqueConstraintViolationException $e) {
             // The same request made at the same moment kept its key first: its order is the answer.
             $keyed = $key === null ? null : $this->keyed($user, $key->key);

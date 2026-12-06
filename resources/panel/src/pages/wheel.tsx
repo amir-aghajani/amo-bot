@@ -37,6 +37,7 @@ export function WheelPage() {
   return (
     <SectionedPage
       sections={WHEEL_SECTIONS}
+      widths={{ settings: 'narrow' }}
       header={(current) => ({ ...HEADERS[current.value], info: PROGRAM })}
       above={(current) => (
         <>

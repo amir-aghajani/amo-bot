@@ -25,7 +25,7 @@ use App\Support\Unit;
  * and «⏭ رد شدن» —, then its review: the draft whole in one card and how many services it reaches as it stands, each
  * field to edit, «سرویس‌های در انتظار اولین اتصال» and «پیام به مشتری‌ها» switched as their buttons say, and «✔️ شروع
  * هدیه» — one POST /mass-grants. A question cancelled lands on the review, which every field then comes back to. The
- * draft is the screen's state.
+ * draft is the screen's state, ended once the gift starts: «✔️ شروع هدیه» tapped again starts nothing.
  *
  * Actions: `new` (a new draft, its first question), `aud` (pick), `a` (audience), `t` (server or group id), `tp` (a page
  * of them), `days`, `gb`, `why` (asks), `q` (field, a quick amount), `skip` (field), `inc`, `msg` (switches: 1 on, 0
@@ -113,6 +113,13 @@ final class MassGiftWizard extends BaseScreen
 
                 return $this->summary($admin);
             case 'go':
+                if ($admin->state(self::ID) === []) {
+                    // The draft ended (a second tap, a window older than the gift it started): nothing is started.
+                    $admin->notice('⚠️ ' . Words::OLD_BUTTON);
+
+                    return $admin->open(MassGiftsScreen::ID);
+                }
+
                 return $this->start($admin, $draft);
         }
 
@@ -128,8 +135,8 @@ final class MassGiftWizard extends BaseScreen
                 $admin->remember(self::ID, ['days' => (string) $days]);
                 break;
             case 'gb':
-                $gb = $answer->amount(Unit::Gigabyte) ?? $answer->decimal() ?? throw new ApiRefusal(422, 'حجم را به گیگابایت بنویسید، مثل ۱۰ یا ۰٫۵.');
-                $admin->remember(self::ID, ['traffic_gb' => (string) $gb]);
+                $gb = $answer->fraction(Unit::Gigabyte) ?? throw new ApiRefusal(422, 'حجم را به گیگابایت بنویسید، مثل ۱۰ یا ۰٫۵.');
+                $admin->remember(self::ID, ['traffic_gb' => $gb]);
                 break;
             case 'why':
                 $admin->remember(self::ID, ['reason' => mb_substr($answer->text(), 0, 300)]);

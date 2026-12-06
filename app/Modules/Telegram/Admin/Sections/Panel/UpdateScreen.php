@@ -22,7 +22,9 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * rolled back while the server allows — by the owner themselves alone: an admin with the owner's seat sees it 🔒. The
  * start and the rollback are asked first, in the panel's words.
  *
- * Actions: `check`, `start` (asks), `go` (begins, and takes the first step), `step`, `cancel`, `back` (asks), `rollback`.
+ * Actions: `check`, `start` (asks), `go` (version: begins, and takes the first step — the version asked of, as the panel
+ * sends the one on its screen: a newer one out meanwhile is refused, never installed unasked), `step`, `cancel`, `back`
+ * (asks), `rollback`.
  */
 final class UpdateScreen extends BaseScreen
 {
@@ -43,6 +45,9 @@ final class UpdateScreen extends BaseScreen
 
     /** The most of a release's notes shown: the rest is on GitHub. */
     private const NOTES_MOST = 1500;
+
+    /** A release's version as a button carries it (Release: a tag's three numbers). */
+    private const VERSION = '/^\d+\.\d+\.\d+$/';
 
     public function allows(AdminSeat $seat): bool
     {
@@ -69,18 +74,17 @@ final class UpdateScreen extends BaseScreen
 
                 return $this->view($admin, $update);
             case 'start':
-                $update = (array) ($admin->api->get('/system/update')['update'] ?? []);
-                $version = (string) (((array) ($update['latest'] ?? []))['version'] ?? '');
+                $version = self::latest($admin);
 
                 return $admin->confirm(
                     'به‌روزرسانی به نسخه ' . $version . '؟',
-                    Button::to(Words::yes('به‌روز شود'), self::ID, 'go'),
+                    Button::to(Words::yes('به‌روز شود'), self::ID, 'go', ...(preg_match(self::VERSION, $version) === 1 ? [$version] : [])),
                     Button::to(Words::CANCEL, self::ID),
                     "پیش از به‌روزرسانی از دیتابیس نسخه پشتیبان بگیرید («💾 پشتیبان‌گیری»). فایل‌های نسخه تازه از \u{2068}GitHub\u{2069} دانلود و امضایشان بررسی می‌شود، بعد فایل‌های برنامه عوض می‌شوند؛ در این چند لحظه فروشگاه به همه درخواست‌ها جواب «در حال به‌روزرسانی» می‌دهد. تنظیمات (\u{2068}config.php\u{2069}) و فایل‌های پوشه \u{2068}storage\u{2069} دست نمی‌خورند.",
                 );
             case 'go':
-                $update = (array) ($admin->api->get('/system/update')['update'] ?? []);
-                $admin->api->post('/system/update/start', ['version' => (string) (((array) ($update['latest'] ?? []))['version'] ?? '')]);
+                // An older window's yes names no version: the newest, as it was asked of then.
+                $admin->api->post('/system/update/start', ['version' => isset($args[0]) && preg_match(self::VERSION, $args[0]) === 1 ? $args[0] : self::latest($admin)]);
 
                 return $this->step($admin);
             case 'step':
@@ -108,6 +112,12 @@ final class UpdateScreen extends BaseScreen
         }
 
         return $this->show($admin, $args);
+    }
+
+    /** The newest release's version as GET /system/update has it now; '' for none. */
+    private static function latest(Admin $admin): string
+    {
+        return (string) (((array) (((array) ($admin->api->get('/system/update')['update'] ?? []))['latest'] ?? []))['version'] ?? '');
     }
 
     /** One step of the run under way; a refused one is said, and the screen shows where it stopped. */

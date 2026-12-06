@@ -18,7 +18,7 @@ import { PageHeader } from '@/components/page-header'
 import { StatCard, StatGrid } from '@/components/stat-card'
 import { StatusDot } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
 import type { AccountResponse } from '@/lib/api-types'
@@ -270,19 +270,22 @@ function OtherBrowsers() {
           <CardTitle>ورود به پنل</CardTitle>
           <CardDescription>هر لینک ورود، مرورگری را که در آن باز شود وارد پنل شما می‌کند. اگر پنل در دستگاهی باز مانده که دیگر دست شما نیست، از آن‌جا خارجش کنید.</CardDescription>
         </CardHeading>
-        <CardAction>
-          <Button
-            variant="danger-outline"
-            icon={LogOut}
-            onClick={() => {
-              end.reset()
-              setAsking(true)
-            }}
-          >
-            خروج از مرورگرهای دیگر
-          </Button>
-        </CardAction>
       </CardHeader>
+      {/* Under the words, as a compact card's operations are (a customer's «خروج از همه دستگاه‌ها»): beside the title its
+          long label would squeeze them into a narrow column on a phone. */}
+      <CardContent>
+        <Button
+          variant="danger-outline"
+          size="sm"
+          icon={LogOut}
+          onClick={() => {
+            end.reset()
+            setAsking(true)
+          }}
+        >
+          خروج از مرورگرهای دیگر
+        </Button>
+      </CardContent>
 
       <ConfirmModal
         open={asking}

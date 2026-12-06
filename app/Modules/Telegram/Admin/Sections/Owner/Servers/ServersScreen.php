@@ -51,7 +51,7 @@ final class ServersScreen extends BaseScreen
         }
         foreach ($shown as $server) {
             if (is_string($server['unsellable_reason'] ?? null)) {
-                $view->line('⚠️ <b>' . Fmt::e((string) ($server['name'] ?? '')) . '</b>: ' . Fmt::e($server['unsellable_reason']));
+                $view->line('⚠️ <b>' . Fmt::e(Fmt::name((string) ($server['name'] ?? ''))) . '</b>: ' . Fmt::e($server['unsellable_reason']));
             }
         }
         $drivers = $shown === [] ? [] : ServerWords::drivers($admin);
@@ -90,6 +90,6 @@ final class ServersScreen extends BaseScreen
             ? ServerWords::WHOLE
             : Fmt::plain(Fmt::number((int) ($counts['selectable_inbounds'] ?? 0))) . '/' . Fmt::plain(Fmt::number((int) ($counts['inbounds'] ?? 0))) . ' اینباند';
 
-        return ServerWords::dot($server) . ' ' . Fmt::cut((string) ($server['name'] ?? ''), 20) . ' · ' . $active . ' سرویس · ' . $sold;
+        return ServerWords::dot($server) . ' ' . Fmt::name((string) ($server['name'] ?? ''), 20) . ' · ' . $active . ' سرویس · ' . $sold;
     }
 }

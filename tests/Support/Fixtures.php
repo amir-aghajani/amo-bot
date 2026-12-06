@@ -39,7 +39,6 @@ use App\Modules\Payments\Drivers\AtlasPay\AtlasPayGateway;
 use App\Modules\Payments\Drivers\Bluepal\BluepalGateway;
 use App\Modules\Payments\Drivers\CubePay\CubePayGateway;
 use App\Modules\Payments\Drivers\NowPayments\NowPaymentsGateway;
-use App\Modules\Payments\Drivers\Plisio\PlisioGateway;
 use App\Modules\Payments\Drivers\Rialit\RialitGateway;
 use App\Modules\Payments\Drivers\Rikhtam\RikhtamDriver;
 use App\Modules\Payments\Drivers\Rikhtam\RikhtamGateway;
@@ -398,17 +397,6 @@ trait Fixtures
     protected function abanMethod(string $label = 'آبان گیت وی', string $key = FakeAban::KEY, bool $showCard = true, array $overrides = []): PaymentMethod
     {
         return $this->gatewayMethod(AbanGateway::key(), $label, ['api_key' => $key, 'show_card' => $showCard], $overrides);
-    }
-
-    /**
-     * A Plisio method (an online gateway for crypto), switched on, with the key FakePlisio knows kept as its form keeps it
-     * — encrypted (MethodSettings) —, a dollar at `$rate` Toman, every coin of the shop's offered unless `$currencies`.
-     *
-     * @param array<string, mixed> $overrides
-     */
-    protected function plisioMethod(string $label = 'Plisio', string $key = FakePlisio::KEY, int $rate = 100_000, string $currencies = '', array $overrides = []): PaymentMethod
-    {
-        return $this->gatewayMethod(PlisioGateway::key(), $label, ['api_key' => $key, 'usd_rate' => $rate, 'currencies' => $currencies], $overrides);
     }
 
     /**

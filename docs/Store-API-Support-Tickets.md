@@ -211,6 +211,10 @@ none of them marks it read.
   picture is `422` on `file` (`این تیکت بیشتر از ۲۰ تصویر از شما نمی‌گیرد؛ پیام را بدون تصویر بفرستید، یا تیکت تازه‌ای
   باز کنید.`) — send the words alone.
 
+  It takes an optional `Idempotency-Key` ([as an order does](Store-API-Buying.md#the-idempotency-key)), one per message
+  and the same while that message is sent again: repeated, it answers the ticket with the message the key wrote — never
+  a second one, nor counted again; the same key with other words or another picture is a `422` on `idempotency_key`.
+
   `POST /tickets/{id}/messages` request
   ```json
   { "body": "درست شد، ممنون." }

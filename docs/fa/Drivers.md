@@ -12,7 +12,7 @@
 | خانواده | interface | رجیستری (`bootstrap/container.php`) | محل | امروز | کد پنل برای درایور تازه |
 |---|---|---|---|---|---|
 | پنل‌های VPN | `Providers\Contracts\PanelDriver` (و کلاینتش، `ProviderInterface`) | `panel.drivers` | <code dir="ltr">app/Modules/Providers/Drivers/&lt;Name&gt;/</code> | `3x-ui`، `pasarguard`، `hmpanel`، `marzban`، `rebecca`، `remnawave`، `nxpanel`، `hiddify`، `s-ui` | هیچ |
-| درگاه‌های پرداخت | `Payments\Contracts\GatewayDriver` (و درگاهش، `GatewayInterface`) | `payment.drivers` | <code dir="ltr">app/Modules/Payments/Drivers/&lt;Name&gt;/</code> | `wallet`، `outside` (پرداخت بیرون از فروشگاه)، `manual` (کارت به کارت)، `cubepay`، `zarinpal`، `atlaspay`، `abangateway`، `plisio`، `aqayepardakht`، `variza`، `bluepal`، `rialit`، `rikhtam`، `nowpayments` | یک آیکون |
+| درگاه‌های پرداخت | `Payments\Contracts\GatewayDriver` (و درگاهش، `GatewayInterface`) | `payment.drivers` | <code dir="ltr">app/Modules/Payments/Drivers/&lt;Name&gt;/</code> | `wallet`، `outside` (پرداخت بیرون از فروشگاه)، `manual` (کارت به کارت)، `cubepay`، `zarinpal`، `atlaspay`، `abangateway`، `aqayepardakht`، `variza`، `bluepal`، `rialit`، `rikhtam`، `nowpayments` | یک آیکون |
 | دیتابیس‌ها | `Core\Database\Drivers\DatabaseDriver` | `database.drivers` | <code dir="ltr">app/Core/Database/Drivers/</code> | `mysql`، `sqlite` | هیچ |
 | ایمیل | `Core\Mail\MailDriver` | `mail.drivers` | <code dir="ltr">app/Core/Mail/Drivers/</code> | `smtp`، `native`، `resend` | هیچ |
 | پیامک | `Core\Sms\SmsDriver` | `sms.drivers` | <code dir="ltr">app/Core/Sms/Drivers/</code> | `ippanel` | هیچ |
@@ -146,7 +146,7 @@
    DTO است، یا یک `UnsupportedOperationException` (<code dir="ltr">status()</code>، <code dir="ltr">listClients()</code>
    — آن‌وقت همگام‌سازی کلاینت به کلاینت می‌پرسد —، <code dir="ltr">rotateClientCredentials()</code>). با پنل از راه
    `Support\PanelHttp` حرف بزنید، تنها کلاینت خروجی فروشگاه، با قاعده TLS اتصال، timeoutها و پراکسی SOCKS5، بدون دنبال
-   کردن ریدایرکت‌ها — هرگز کلاینت دیگری، که پراکسی سرور را دور می‌زند؛ این کلاینت پاسخی را هم که API نیست می‌خواند
+   کردن ریدایرکت‌ها، با پاسخی که تا ۶۴ مگابایت خوانده می‌شود (بیشتر از آن، `ResponseTooLargeException`) — هرگز کلاینت دیگری، که پراکسی سرور را دور می‌زند؛ این کلاینت پاسخی را هم که API نیست می‌خواند
    (<code dir="ltr">PanelHttp::redirected()</code>، <code dir="ltr">notTheApi()</code>)، و `Support\Raw` JSON پنل را که
    نوع‌هایش دقیق نیست می‌خواند.
 3. **خطاهایش** exceptionهای نوع‌دار `Providers\Exceptions` هستند: `ConnectionException` (ساخته‌شده با
@@ -174,7 +174,11 @@
    است، پس فروشگاه از پنل می‌پرسد کلاینت در چه وضعی است، به‌جای اینکه نوشتن را انجام‌نشده بگیرد و دوباره انجامش دهد. برعکس،
    خواندنی که <code dir="ltr">createClient()</code> شما *پیش از* نوشتنش انجام می‌دهد (بررسی نام، مسیر لینک پنل) و تایم‌اوت
    می‌شود نوشتنی نیست که شاید انجام شده باشد: آن را با علامت <code dir="ltr">-&gt;beforeWrite()</code> پرتاب کنید، تا فروشگاه
-   دنبال کلاینتی نگردد — کاربری با همان نام که از قبل روی پنل است مال فروشگاه نیست.
+   دنبال کلاینتی نگردد — کاربری با همان نام که از قبل روی پنل است مال فروشگاه نیست. خواندنی هم که هر تغییری پیش از
+   نوشتنش انجام می‌دهد — پیدا کردن کلاینتی که باید عوض شود، اینباندهای پنل — همین‌طور است: آن را درون
+   <code dir="ltr">ProviderException::readBefore()</code> بگذارید، که خطایش را همین‌طور علامت می‌زند، و تایم‌اوت آنجا هرگز
+   تغییری که شاید انجام شده حساب نمی‌شود. توکن ردشده وضعیتش را در کلمه‌های مالک می‌گوید: آن را با
+   <code dir="ltr">rejectedToken($httpStatus)</code> بسازید (یا به `AuthenticationException` خودتان `httpStatus` آن را بدهید).
 4. **ثبت آن** در `bootstrap/container.php`: <code dir="ltr">$c-&gt;get(&lt;Name&gt;Driver::class)</code> را به
    `panel.drivers` اضافه کنید.
 5. **توصیف درخواست‌هایش** در `resources/api/openapi.yaml`: یک `Server<Name>Request` در `oneOf` مربوط به `ServerRequest`
@@ -244,7 +248,9 @@
   است که منتقل می‌شود (<code dir="ltr">ThreeXui\Support\ExpiryTime</code>). وضعیت ندارد (API کلیدش آمار هاست ندارد) و
   تغییر لینک هم ندارد؛ لینکی که ادعا می‌شود را خود پنل جستجو می‌کند و فقط با یکی از رازهای کلاینت — توکن، Sub ID یا
   UUID آن — حساب می‌شود، هرگز با نامش. کلید به‌طور پیش‌فرض در دقیقه 60 درخواست جواب می‌گیرد: پاسخ 429 خطای
-  نوع `HmPanelApiException` است که پنل را دور از دسترس حساب می‌کند، پس سرور مدتی کنار گذاشته می‌شود.
+  نوع `HmPanelApiException` است که پنل را دور از دسترس حساب می‌کند، پس سرور مدتی کنار گذاشته می‌شود — ولی اگر به افزودن
+  سرویس با لینک یک کاربر بخورد، فقط همان درخواست را بی‌سروصدا ناموفق می‌کند: درخواست کاربر هیچ سروری را کنار نمی‌گذارد.
+  شناسه کلاینتی که پیش از یک تغییر پیدا می‌شود از راه <code dir="ltr">readBefore()</code> خوانده می‌شود.
 - کانکتور **Marzban** (`Drivers/Marzban`، 0.8+): `MarzbanClient` (نام کاربری و رمز یک ادمین، تنها راه ورود — API آن
   کلید ندارد، پس فرمش فیلدهای رمز <code dir="ltr">PanelCredentials::fields()</code> است زیر یک انتخاب که فقط همین راه را
   عرضه می‌کند —، که در <code dir="ltr">POST /api/admin/token</code> با یک توکن Bearer معاوضه می‌شود) و `MarzbanProvider`.
@@ -272,9 +278,12 @@
   خوانده می‌شود، همان‌طور که خود پنل می‌خواند. حذف اول کاربر را می‌خواند: کاربری که مال هیچ ادمینی نیست (`admin` برابر null —
   ساخته‌شده با ادمین sudo فایل <code dir="ltr">.env</code>، یا ادمینش حذف شده) پیش از حذف خاموش می‌شود، چون Marzban 0.8.2 تا 0.8.4 چنین کاربری را
   از دیتابیسش حذف می‌کند و بعد پیش از برداشتنش از Xray با خطای 5xx ناموفق می‌شود (issue شماره 1634 آن)؛ خطای 5xx که بعدش
-  کاربر دیگر نباشد (یک `NotFoundException` در خواندن دوباره) یعنی حذف انجام شده. ریست حجم وضعیت کاربر را همان‌طور که بود
-  برمی‌گرداند — ریست خود Marzban کاربر on hold را فعال و بی‌پایان می‌کند، و در 0.8.x کاربر خاموش را هم فعال (یک آزمون وضعیت
-  اشتباه، که در شاخه توسعه منتشرنشده آن درست شده). محدودیت IP برای هر کاربر ندارد؛ نام کاربری ۳ تا ۳۲ از <code dir="ltr">A-Za-z0-9_</code> است (Marzban بعد از سه تا از
+  کاربر دیگر نباشد (یک `NotFoundException` در خواندن دوباره) یعنی حذف انجام شده. اگر پنل حذف را رد کند، یا با خطای 5xx
+  جواب دهد و کاربر هنوز باشد، کاربری که برای حذف خاموش شده همان‌طور که بود دوباره روشن می‌شود؛ اگر پنل روشنش نکند، خاموش
+  می‌ماند و آن رد خطای بعد از نوشتن حساب می‌شود (<code dir="ltr">ProviderException::afterWrite()</code>). ریست حجم وضعیت
+  کاربر را همان‌طور که بود برمی‌گرداند — ریست خود Marzban کاربر on hold را فعال و بی‌پایان می‌کند، و در 0.8.x کاربر خاموش
+  را هم فعال (یک آزمون وضعیت اشتباه، که در شاخه توسعه منتشرنشده آن درست شده)؛ وضعیتی که نتواند برگرداند خطای بعد از نوشتن
+  است. محدودیت IP برای هر کاربر ندارد؛ نام کاربری ۳ تا ۳۲ از <code dir="ltr">A-Za-z0-9_</code> است (Marzban بعد از سه تا از
   این‌ها <code dir="ltr">- . @</code> را هم می‌گیرد، که نام‌های فروشگاه بدون آن‌ها هستند)؛ تغییر لینک `revoke_sub` است. لینک
   همان `subscription_url` است، کامل‌شده روی آدرس پنل؛ لینکی که ادعا می‌شود به <code dir="ltr">…/{token}/info</code> خود پنل
   نشان داده می‌شود — مسیر اشتراک از روی لینک یک کاربر پیدا می‌شود، و وقتی بیشتر باشد سه پوشه آخر پیش از توکن امتحان
@@ -563,9 +572,9 @@
 ### درگاه آنلاین
 
 کاربر در صفحه درگاه می‌پردازد — صفحه CubePay (`Drivers\CubePay`)، Zarinpal (`Drivers\Zarinpal`)، مینی‌اپ AtlasPay در
-تلگرام (`Drivers\AtlasPay`)، AbanGateway (`Drivers\Aban`)، Plisio (`Drivers\Plisio`)، AqayePardakht
-(`Drivers\AqayePardakht`)، Variza (`Drivers\Variza`)، Bluepal (`Drivers\Bluepal`)، Rialit (`Drivers\Rialit`)، فاکتور
-رمزارزی ریختم (`Drivers\Rikhtam`)، NOWPayments (`Drivers\NowPayments`)، یازده درگاهی که همراه برنامه می‌آیند — و درگاه می‌گوید نتیجه چه شد.
+تلگرام (`Drivers\AtlasPay`)، AbanGateway (`Drivers\Aban`)، AqayePardakht (`Drivers\AqayePardakht`)، Variza
+(`Drivers\Variza`)، Bluepal (`Drivers\Bluepal`)، Rialit (`Drivers\Rialit`)، فاکتور رمزارزی ریختم (`Drivers\Rikhtam`)،
+NOWPayments (`Drivers\NowPayments`)، ده درگاهی که همراه برنامه می‌آیند — و درگاه می‌گوید نتیجه چه شد.
 درگاهش `Contracts\OnlineGateway` را پیاده‌سازی می‌کند (نوع `online`):
 
 - متد <code dir="ltr">open($payment, $request)</code> پرداخت را روی درگاه باز می‌کند — شناسه پرداخت آنجا
@@ -595,7 +604,7 @@
   <code dir="ltr">settle()</code> با شماره مرجع پرداخت پاسخ مثبت می‌دهد (درگاه پیش از اجرای آن گفته که پرداخت شده).
 
 متدهای <code dir="ltr">open()</code> و <code dir="ltr">check()</code> از راه
-<code dir="ltr">Drivers\GatewayHttp::call()</code> با درگاه حرف می‌زنند — بدون دنبال کردن ریدایرکت، با درخواست JSON، و
+<code dir="ltr">Drivers\GatewayHttp::call()</code> با درگاه حرف می‌زنند — بدون دنبال کردن ریدایرکت، با درخواست JSON، بی‌آنکه پاسخ بزرگ‌تر از ۱ مگابایت خوانده شود، و
 با برگرداندن وضعیت و شیء JSON آن — و وقتی درگاه در دسترس نیست یا رد می‌کند، `GatewayUnavailableException` را با آنچه
 گفته به‌عنوان جزئیات پرتاب می‌کنند (جزئیات مال لاگ است؛ کاربر متن خود exception را می‌خواند) — متن خود درگاه هم به
 همان شکل با <code dir="ltr">GatewayHttp::said()</code> کوتاه می‌شوند —، و وقتی پاسخش با پرداخت جور نیست (سفارش یا
@@ -613,13 +622,12 @@
 و وب‌سایت برای کاربر و بررسی پنل‌ها برای پشتیبانی؛ پرداخت پرداخت‌شده سفارشش را یک بار تسویه می‌کند و یک بار به کاربر خبر
 می‌دهد، و پولی که درگاه پس از بسته شدن سفارشش گرفته به کیف پول کاربر می‌رود. تست، نسخه‌ای فیک از API درگاه را زیر
 کلاینت خروجی فروشگاه می‌گذارد، همان‌طور که `Tests\Support\FakeCubePay`، `FakeZarinpal`، `FakeAtlasPay`، `FakeAban`،
-`FakePlisio`، `FakeAqayePardakht`، `FakeVariza`، `FakeBluepal`، `FakeRialit`، `FakeRikhtam` و `FakeNowPayments` می‌کنند. درگاهی که مرورگر
-کاربر را به آن آدرس برمی‌گرداند (Zarinpal، AbanGateway، Plisio، AqayePardakht، Variza، Bluepal، NOWPayments؛ و ریختم در فروشگاهی که
+`FakeAqayePardakht`، `FakeVariza`، `FakeBluepal`، `FakeRialit`، `FakeRikhtam` و `FakeNowPayments` می‌کنند. درگاهی که مرورگر
+کاربر را به آن آدرس برمی‌گرداند (Zarinpal، AbanGateway، AqayePardakht، Variza، Bluepal، NOWPayments؛ و ریختم در فروشگاهی که
 آدرسش <code dir="ltr">https://</code> است، تنها آدرسی که می‌پذیرد) برای مرورگر صفحه‌ای از نتیجه می‌گیرد (`Controllers\ReturnPage`، تنها صفحه‌ای
 که PHP پاسخ می‌دهد، با سیاستی که هیچ اسکریپتی اجرا نمی‌کند) — چه با یک لینک بیاید چه با فرمی که صفحه بانک می‌فرستد: هر
 درخواستی که HTML بخواهد مرورگر است —؛ به فراخوانی‌های سرور آن درگاه با JSON پاسخ داده می‌شود.
-درگاهی که کلیدش را در query آدرس می‌گیرد (Plisio) کلید را به <code dir="ltr">GatewayHttp::call()</code> می‌دهد تا از
-پیام‌هایش بیرون نگه داشته شود. درگاهی که صفحه‌اش فقط برای بازدیدکننده‌ای از دامنه فروشگاه باز می‌شود (AqayePardakht:
+درگاهی که صفحه‌اش فقط برای بازدیدکننده‌ای از دامنه فروشگاه باز می‌شود (AqayePardakht:
 شاپرک Referrer را بررسی می‌کند) <code dir="ltr">$request-&gt;viaShop()</code> را به‌عنوان صفحه‌اش پاسخ می‌دهد و صفحه
 خودش را در جزئیات فاکتور به‌صورت `page` نگه می‌دارد: آدرس Callback با <code dir="ltr">?go=1</code>، تا وقتی درگاه پول
 می‌گیرد، صفحه‌ای به کاربر نشان می‌دهد که او را به آن صفحه می‌برد (<code dir="ltr">ReturnPage::go()</code>، که دکمه‌اش

@@ -173,7 +173,7 @@ final class NxPanelClient
         $said = $hide(self::said($body));
 
         throw match (true) {
-            $status === 401 => new AuthenticationException("The panel refused the API token (HTTP 401): {$said}", AuthenticationFailure::Token, $said, self::HINT_TOKEN),
+            $status === 401 => new AuthenticationException("The panel refused the API token (HTTP 401): {$said}", AuthenticationFailure::Token, $said, self::HINT_TOKEN, httpStatus: 401),
             $status === 403 && preg_match(self::SCOPE, $said) === 1 => AuthenticationException::insufficientScope($said, self::scopeHint([])),
             $status === 404 && preg_match(self::USER_ROUTE, $path) === 1 => new NotFoundException("NX-Panel {$method} {$path}: {$said}"),
             // Another route the panel does not answer: a wrong address, or a panel without the API's v1 contract.

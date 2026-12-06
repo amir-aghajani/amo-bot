@@ -18,7 +18,8 @@ use Psr\Log\LoggerInterface;
  */
 final class PremiumCheck
 {
-    public const NOTHING_TO_TEST = 'ربات هنوز ایموجی پرمیومی نمی‌شناسد که با آن بررسی کند: یک بار /emoji را در ربات بفرستید و بعد پیامی با ایموجی پرمیوم؛ همان پیام بررسی را هم انجام می‌دهد.';
+    // A left-to-right mark (U+200E) before the command after Persian words: bare, «/emoji» reads «emoji/».
+    public const NOTHING_TO_TEST = "ربات هنوز ایموجی پرمیومی نمی‌شناسد که با آن بررسی کند: یک بار \u{200E}/emoji را در ربات بفرستید و بعد پیامی با ایموجی پرمیوم؛ همان پیام بررسی را هم انجام می‌دهد.";
 
     private const WORDS = '🔍 بررسی ایموجی پرمیوم: %s' . "\n" . 'این پیام آزمایشی است و خودکار پاک می‌شود.';
 

@@ -199,8 +199,10 @@ final class Updater
                 };
             } catch (UpdateRefusedException $e) {
                 $this->logger->warning('Updating AmoBot to {version} was refused at {step}: {message}', ['version' => $run->version, 'step' => $run->step->value, 'message' => $e->getMessage()]);
-                // The run as its step last saved it: an install's records what it did before it was refused.
-                $this->workspace->save(($this->workspace->run() ?? $run)->refused($e->getMessage()));
+                // The run as its step last saved it: an install's records what it did before it was refused. Never another
+                // run's: the one for files put in place by hand is saved first here, over the last update's.
+                $kept = $this->workspace->run();
+                $this->workspace->save(($kept !== null && $kept->version === $run->version && $kept->step === $run->step ? $kept : $run)->refused($e->getMessage()));
 
                 throw $e;
             }

@@ -67,18 +67,21 @@ final class ServerSelector
     }
 
     /**
-     * Whether the plan may be offered: always in the main shop; in an agent's, while their traffic (read afresh) covers
-     * its quota and their selling is not suspended. Delivery does not ask — it draws the traffic itself (TrafficPool::draw()).
+     * Whether the plan may be offered: always in the main shop; in an agent's, while their traffic covers its quota and
+     * their selling is not suspended — both read afresh (Bot::sellsNow()), as a gift or a prize of the plan reads the
+     * shop (Rewards\Services\Eligibility, Rewards::give()), so a shop just suspended or let sell again is the same shop to
+     * each. Delivery does not ask — it draws the traffic itself (TrafficPool::draw()).
      */
     public function covers(Plan $plan): bool
     {
-        $balances = [];
+        $bot = $plan->shop();
 
-        return self::covered($plan, $balances);
+        return $bot->isMain() || ($bot->sellsNow() && self::coveredBy($plan, $bot->trafficBalance()));
     }
 
     /**
-     * covers() of several plans at once, by id, each shop's traffic read once.
+     * covers() of several plans at once, by id, each shop's traffic read once (its suspension as the shop's row has it:
+     * covered()).
      *
      * @param iterable<Plan> $plans
      * @return array<int, bool>
@@ -251,8 +254,8 @@ final class ServerSelector
     }
 
     /**
-     * covers(), caching each shop's traffic in `$balances` (by bot id) over a list. A shop whose selling is suspended
-     * covers nothing.
+     * covers() over a list, caching each shop's traffic in `$balances` (by bot id). A shop whose selling is suspended
+     * covers nothing — as its row was read (Bot::sells()), not asked again for each plan of the list.
      *
      * @param array<int, int> $balances
      */

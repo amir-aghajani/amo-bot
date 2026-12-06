@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Panel\Config;
 
+use App\Modules\Telegram\Admin\AdminSeat;
+use App\Modules\Telegram\Admin\Sections\Panel\Access;
 use App\Modules\Telegram\Admin\Sections\Panel\Forms\DraftForm;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
@@ -15,13 +17,20 @@ use App\Modules\Telegram\Admin\Ui\View;
 /**
  * «ایمیل» of config.php: how the shop sends email (the websites' codes and resets, notices to customers Telegram cannot
  * reach) — none or a mail driver drawn from its description — and the sender; a kept SMTP password is bound to its
- * server and account. «📧 ارسال ایمیل تست» sends one by the settings saved.
+ * server and account. «📧 ارسال ایمیل تست» sends one by the settings saved. The owner's themselves alone: one of the main
+ * shop's admins is not offered it.
  *
  * Actions besides the form's: `mt` (asks the address), its answer.
  */
 final class MailScreen extends ConfigScreen
 {
     public const ID = 'ppm';
+
+    /** The owner themselves: whoever sets how email goes receives every code the shop emails (ConfigSettings refuses anyone else). */
+    public function allows(AdminSeat $seat): bool
+    {
+        return Access::theOwner($seat);
+    }
 
     /** No email at all: the first choice, and what it means. */
     private const NONE = [

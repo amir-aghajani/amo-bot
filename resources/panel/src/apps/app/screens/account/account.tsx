@@ -51,11 +51,13 @@ export default function AccountScreen() {
   const { customer, loyalty } = account.data
   const { shop: about, support } = shop.data
   const bot = about.bot
+  const perks = perksReach(account.data)
   const linked = <Badge tone="success">وصل است</Badge>
 
   return (
     <Screen title="حساب من" bottom="tabs">
-      <ProfileCard customer={customer} tier={about.programs.loyalty ? (loyalty.tier?.name ?? null) : null} />
+      {/* The tier only while the club shows it: tiers run, and the perks reach the customer. */}
+      <ProfileCard customer={customer} tier={about.programs.loyalty && perks ? (loyalty.tier?.name ?? null) : null} />
 
       <PhoneSection phone={customer.phone} required={about.phone_required} moments={about.phone_moments} exempt={customer.phone_exempt} iranOnly={about.phone_iran_only} botUrl={bot?.url ?? null} />
 
@@ -86,7 +88,7 @@ export default function AccountScreen() {
       </Section>
 
       <Section>
-        {clubOpen(shop.data, perksReach(account.data)) && <Row icon={Crown} tint="#ff2d55" title="باشگاه مشتریان" to="/club" />}
+        {clubOpen(shop.data, perks) && <Row icon={Crown} tint="#ff2d55" title="باشگاه مشتریان" to="/club" />}
         <Row icon={Headset} tint="#1fa5e0" title="پشتیبانی" subtitle="تیکت‌های شما" to="/support" />
         <Row icon={BookOpen} tint="#af52de" title="آموزش" to="/tutorial" />
         {reviewsOpen(shop.data) && <Row icon={MessageSquareQuote} tint="#e6a100" title="نظرات مشتریان" to="/reviews" />}

@@ -117,6 +117,29 @@ final class AdminKeyboardsApiTest extends HttpTestCase
         self::assertSame('5368324170671202286', $this->service(KeyboardLayouts::class)->get('start')->buttons()[0]['icon'], 'a refused layout changes nothing');
     }
 
+    /**
+     * A button's text is one line, as the panel's button dialog saves it: a line break with the spaces around it is one
+     * space, any other control character a space, the ends trimmed — so two labels the dialog reads as one are refused
+     * as one here too, and a row kept with a break reads back on one line.
+     */
+    public function testALabelIsOneLineWhateverCameWithIt(): void
+    {
+        $response = $this->putJson('/api/admin/keyboards/start', ['type' => 'reply', 'rows' => [[
+            ['action' => 'buy', 'label' => " 🛒 خرید  \r\n  سرویس\u{FEFF}\n"],
+            ['action' => 'services', 'label' => "سرویس\x00‌ها\tمن"],
+        ]]]);
+
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        self::assertSame(['🛒 خرید سرویس', 'سرویس ‌ها من'], array_column($this->decode($response)['keyboard']['rows'][0], 'label'));
+
+        $twice = $this->putJson('/api/admin/keyboards/start', ['type' => 'reply', 'rows' => [[['action' => 'buy', 'label' => "خرید\nسرویس"], ['action' => 'services', 'label' => 'خرید سرویس']]]]);
+        self::assertSame(422, $twice->getStatusCode());
+        self::assertStringContainsString('یک متن', $this->decode($twice)['errors']['rows.0.1'][0], 'the same label once on one line');
+
+        $this->service(Settings::class)->set('bot.keyboard.start', ['type' => 'reply', 'rows' => [[['action' => 'buy', 'label' => "خرید\nسرویس", 'style' => null, 'icon' => null]]]]);
+        self::assertSame('خرید سرویس', $this->service(KeyboardLayouts::class)->get('start')->buttons()[0]['label'], 'a row kept from before reads back on one line');
+    }
+
     public function testAStoredLayoutTheEditorWouldRefuseIsNotTheMenu(): void
     {
         $log = $this->logs();

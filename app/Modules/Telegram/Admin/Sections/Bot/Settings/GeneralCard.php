@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Bot\Settings;
 
+use App\Modules\Telegram\Admin\Sections\Bot\SwitchesScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
@@ -52,13 +53,17 @@ final class GeneralCard extends BotCard
     protected function fields(): array
     {
         $moment = static fn(string $name, string $label): FieldDef => FieldDef::toggle($name, $label)->when('phone_required', [true])->when('phone_scope', ['moments']);
+        // Switching the bot off or the phone rule on holds customers back: asked first, in the switches' words
+        // (SwitchesScreen::asking()); the other way is one tap.
+        $asked = static function (FieldDef $field, bool $on): FieldDef {
+            $ask = SwitchesScreen::asking($field->name, $on);
+
+            return $ask === null ? $field : $field->asks($on, $ask['question'], $ask['yes'], $ask['detail']);
+        };
 
         return [
-            // Switching the bot off or the phone rule on holds customers back: asked first; the other way is one tap.
-            FieldDef::toggle('enabled', 'ربات فعال باشد', 'خاموش که باشد، ربات به هر پیام مشتری فقط یک اطلاعیه غیرفعال بودن می‌دهد و منو را برمی‌دارد، و وب‌سایت فروشگاه هم سفارش نمی‌گیرد. برای تعطیلی موقت یا وقتی سرورها در دسترس نیستند.')
-                ->asks(false, 'ربات خاموش شود؟', Words::yes('خاموش شود', '⏸'), 'مشتری‌ها به جای منو فقط پیام «ربات فعلا غیرفعال است» می‌بینند و وب‌سایت فروشگاه سفارش نمی‌گیرد، تا دوباره روشنش کنید. مدیریت فروشگاه (مالک، نماینده و مدیران ربات) همچنان از ربات استفاده می‌کند.'),
-            FieldDef::toggle('phone_required', 'تایید شماره موبایل', 'مشتری باید شماره تلگرامش را با دکمه «ارسال شماره موبایل» بفرستد؛ شماره تایپ‌شده یا شماره دیگران پذیرفته نمی‌شود. کسی که یک بار تایید کرده دوباره پرسیده نمی‌شود. از مدیرهای ربات و مشتری‌هایی که در صفحه‌شان «معاف از ارسال شماره موبایل» روشن است هیچ‌وقت پرسیده نمی‌شود.')
-                ->asks(true, 'تایید شماره موبایل روشن شود؟', Words::yes('روشن شود', '✅'), 'مشتری‌ای که شماره‌اش را تایید نکرده، تا شماره را با دکمه «ارسال شماره موبایل» نفرستد، در ربات جلو نمی‌رود (یا فقط سر کارهایی که انتخاب می‌کنید). کجا پرسیده شود را بعد از روشن شدن انتخاب کنید.'),
+            $asked(FieldDef::toggle('enabled', 'ربات فعال باشد', 'خاموش که باشد، ربات به هر پیام مشتری فقط یک اطلاعیه غیرفعال بودن می‌دهد و منو را برمی‌دارد، و وب‌سایت فروشگاه هم سفارش نمی‌گیرد. برای تعطیلی موقت یا وقتی سرورها در دسترس نیستند.'), false),
+            $asked(FieldDef::toggle('phone_required', 'تایید شماره موبایل', 'مشتری باید شماره تلگرامش را با دکمه «ارسال شماره موبایل» بفرستد؛ شماره تایپ‌شده یا شماره دیگران پذیرفته نمی‌شود. کسی که یک بار تایید کرده دوباره پرسیده نمی‌شود. از مدیرهای ربات و مشتری‌هایی که در صفحه‌شان «معاف از ارسال شماره موبایل» روشن است هیچ‌وقت پرسیده نمی‌شود.'), true),
             FieldDef::choice('phone_scope', 'کجا پرسیده شود', ['everywhere' => 'کل ربات', 'moments' => 'فقط موقع این کارها'], '«کل ربات»: ' . self::SCOPE['everywhere'] . "\n«فقط موقع این کارها»: " . self::SCOPE['moments'])->when('phone_required', [true]),
             $moment('phone_on_purchase', 'شماره برای خرید سرویس'),
             $moment('phone_on_renewal', 'شماره برای تمدید (و حجم، زمان یا کاربر اضافه)'),

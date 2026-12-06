@@ -29,11 +29,12 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * is read as this one keeps it (upgrade()).
  *
  * Actions: `new`, `edit` (id), `sum` (the review), `ask` (i: asked from the review), `prev` (i: the step before step
- * i), `skip` (i: step i left as it is), `clr` (i: emptied), `pick` (i, n: choice n; a switch's 0 on, 1 off), `mt` (i,
- * n, 1|0: choice n ticked or not), `all` (i), `done` (i: the ticks done — none ticked refused where Step::refusesNone()
- * says so), `q` (i, n: quick value n), `pg` (i, n: the choices' page n), `save`; the answer to a typed field is `v` (i).
- * A button carries the step it is on — and a tick the state it sets —, so a second tap, or one from an older window,
- * lands where the first did.
+ * i), `skip` (i: step i left as it is), `clr` (i: emptied), `pick` (i, n, mark: choice n; a switch's 0 on, 1 off), `mt`
+ * (i, n, 1|0, mark: choice n ticked or not), `all` (i), `done` (i: the ticks done — none ticked refused where
+ * Step::refusesNone() says so), `q` (i, n: quick value n), `pg` (i, n: the choices' page n), `save`; the answer to a
+ * typed field is `v` (i). A button carries the step it is on — a tick the state it sets, a choice a mark of it (mark()):
+ * the rows read afresh, a plan added or deleted since never makes it another —, so a second tap, or one from an older
+ * window, lands where the first did.
  */
 abstract class FormScreen extends BaseScreen
 {
@@ -185,7 +186,8 @@ abstract class FormScreen extends BaseScreen
             return $this->review($admin, $steps);
         }
         $index = self::id($args);
-        $step = $steps[$index] ?? null;
+        // A field's button names its field: data that names none changes no field 0.
+        $step = isset($args[0]) && ctype_digit($args[0]) ? $steps[$index] ?? null : null;
         $draft = $this->draft($admin);
         if ($step === null || !$step->shown($draft)) {
             return $this->review($admin, $steps);
@@ -201,14 +203,20 @@ abstract class FormScreen extends BaseScreen
             case 'skip':
                 return $this->after($admin, $steps, $index);
             case 'clr':
+                if (!$step->optional) {
+                    break;
+                }
                 $this->put($admin, $step, null);
 
                 return $this->after($admin, $steps, $index);
             case 'pick':
-                $keys = $step->type === Step::TOGGLE ? [1, 0] : array_keys($step->options());
-                $key = $keys[self::id($args, 1)] ?? null;
-                if ($key === null) {
+                if ($step->type === Step::MULTI) {
                     break;
+                }
+                $key = $step->type === Step::TOGGLE ? ([1, 0][self::id($args, 1)] ?? null) : $this->option($admin, $step, $args, 2);
+                if ($key === null) {
+                    // A choice gone since its button was drawn: the step asked again, as it stands.
+                    return $step->type === Step::TOGGLE ? $this->review($admin, $steps) : $this->ask($admin, $steps, $index);
                 }
                 $this->put($admin, $step, $step->type === Step::TOGGLE ? $key === 1 : ($key === '' ? null : $key));
 
@@ -220,8 +228,11 @@ abstract class FormScreen extends BaseScreen
 
                 return $this->ask($admin, $steps, $index);
             case 'mt':
+                if ($step->type !== Step::MULTI) {
+                    break;
+                }
                 $keys = array_keys($step->options());
-                $key = $keys[self::id($args, 1)] ?? null;
+                $key = $this->option($admin, $step, $args, 3);
                 if ($key !== null) {
                     $chosen = is_array($draft[$step->key] ?? null) ? $draft[$step->key] : [];
                     // Ticked (1) or not (0) as the button said — a tap twice is one; an older window's carries neither and
@@ -234,6 +245,9 @@ abstract class FormScreen extends BaseScreen
 
                 return $this->ask($admin, $steps, $index);
             case 'all':
+                if ($step->type !== Step::MULTI) {
+                    break;
+                }
                 $this->put($admin, $step, $step->all !== '' ? null : []);
 
                 return $this->ask($admin, $steps, $index);
@@ -440,7 +454,7 @@ abstract class FormScreen extends BaseScreen
                 foreach (array_keys($step->options()) as $n => $key) {
                     $chosen = $value === null ? $key === '' : (string) $key === (string) (is_scalar($value) ? $value : '');
                     $at = $chosen ? $n : $at;
-                    $chips[] = Button::to(($chosen ? Words::PICKED : '') . $step->options()[$key], $this->screen(), 'pick', $index, $n);
+                    $chips[] = Button::to(($chosen ? Words::PICKED : '') . $step->options()[$key], $this->screen(), 'pick', $index, $n, self::mark($key));
                 }
             } else {
                 $chosen = is_array($value) ? $value : null;
@@ -449,7 +463,7 @@ abstract class FormScreen extends BaseScreen
                 }
                 foreach (array_keys($step->options()) as $n => $key) {
                     $ticked = $chosen !== null && in_array($key, $chosen, true);
-                    $chips[] = Button::to(Words::tick($ticked) . $step->options()[$key], $this->screen(), 'mt', $index, $n, $ticked ? 0 : 1);
+                    $chips[] = Button::to(Words::tick($ticked) . $step->options()[$key], $this->screen(), 'mt', $index, $n, $ticked ? 0 : 1, self::mark($key));
                 }
             }
             if ($chips === []) {
@@ -482,6 +496,39 @@ abstract class FormScreen extends BaseScreen
         $admin->here($trail);
 
         return $admin->ask($prompt->choices(...$quick)->ways($previous, $onward));
+    }
+
+    /**
+     * A choice's mark (crc32b of its value), which its button carries beside its place among the step's choices.
+     */
+    public static function mark(int|string $key): string
+    {
+        return hash('crc32b', (string) $key);
+    }
+
+    /**
+     * The choice of `$step` a button names: the one at its place (`$args[1]`) while it is still the one its mark
+     * (`$args[$at]`) names, else the marked one wherever it is now — the step's rows read afresh, a plan added or deleted
+     * since the button was drawn —; null, said so, once it is gone. A button of an older version, with no mark: its place.
+     *
+     * @param list<string> $args
+     */
+    private function option(Admin $admin, Step $step, array $args, int $at): int|string|null
+    {
+        $keys = array_keys($step->options());
+        $key = $keys[self::id($args, 1)] ?? null;
+        $mark = $args[$at] ?? null;
+        if ($mark === null || ($key !== null && self::mark($key) === $mark)) {
+            return $key;
+        }
+        foreach ($keys as $one) {
+            if (self::mark($one) === $mark) {
+                return $one;
+            }
+        }
+        $admin->alert('این گزینه دیگر در فهرست نیست؛ دوباره انتخاب کنید.');
+
+        return null;
     }
 
     /**

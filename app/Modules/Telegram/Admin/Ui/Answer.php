@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Ui;
 
+use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Api\BotApi;
+use App\Modules\Telegram\Api\TelegramApiException;
 use App\Modules\Telegram\Update\Update;
 use App\Support\Input;
 use App\Support\Persian;
@@ -53,6 +55,22 @@ final class Answer
     }
 
     /**
+     * An amount of `$unit` that may have a fraction («۱٫۵», «۱٫۵ گیگ», «۲۰ گیگابایت» — a fraction with its unit as a
+     * card says it), as amount() reads a whole one, an Arabic keyboard's «ي» and «ك» too; null for anything else.
+     */
+    public function fraction(Unit $unit): ?string
+    {
+        $whole = $this->amount($unit);
+        if ($whole !== null) {
+            return (string) $whole;
+        }
+        $text = str_replace(['ي', 'ك'], ['ی', 'ک'], $this->latin());
+        $number = preg_replace('/[\s\x{200C}]*(?:' . $unit->words() . ')$/iu', '', $text) ?? '';
+
+        return Input::decimalOf(str_replace('/', '.', $number));
+    }
+
+    /**
      * The numbers typed, in order (a list: "50000, 100000"); a part that is no whole number is left out.
      *
      * @return list<int>
@@ -66,11 +84,12 @@ final class Answer
      * The picture sent, its largest size: bytes, type and a name; null for none, or one past what Telegram hands a bot.
      *
      * @return array{bytes: string, mime: string, name: string}|null
+     * @throws ApiRefusal Telegram out of reach (bytes())
      */
     public function picture(): ?array
     {
         $id = $this->pictureId();
-        $bytes = $id === null ? null : $this->api->fileBytes($id);
+        $bytes = $id === null ? null : $this->bytes($id);
         if ($bytes === null) {
             return null;
         }
@@ -88,11 +107,12 @@ final class Answer
      * Telegram hands a bot (20 MB).
      *
      * @return array{bytes: string, mime: string, name: string}|null
+     * @throws ApiRefusal Telegram out of reach (bytes())
      */
     public function document(): ?array
     {
         $document = ($this->update->message() ?? [])['document'] ?? null;
-        $bytes = is_array($document) && is_string($document['file_id'] ?? null) ? $this->api->fileBytes($document['file_id']) : null;
+        $bytes = is_array($document) && is_string($document['file_id'] ?? null) ? $this->bytes($document['file_id']) : null;
         if (!is_array($document) || $bytes === null) {
             return null;
         }
@@ -112,6 +132,25 @@ final class Answer
     public function message(): array
     {
         return $this->update->message() ?? [];
+    }
+
+    /**
+     * The bytes of file `$id`; null for one Telegram hands no bot — past 20 MB its getFile refuses it (a 400), as
+     * BotApi::fileBytes() leaves out one past its size.
+     *
+     * @throws ApiRefusal Telegram out of reach, or the download failing: said over the question, which still waits
+     */
+    private function bytes(string $id): ?string
+    {
+        try {
+            return $this->api->fileBytes($id);
+        } catch (TelegramApiException $e) {
+            if ($e->errorCode === 400) {
+                return null;
+            }
+
+            throw new ApiRefusal(502, 'تلگرام فایل را به ربات نداد؛ کمی بعد دوباره بفرستید.');
+        }
     }
 
     private function pictureId(): ?string

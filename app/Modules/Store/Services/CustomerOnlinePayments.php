@@ -7,7 +7,6 @@ namespace App\Modules\Store\Services;
 use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Security\RateLimiter;
-use App\Modules\Payments\Enums\GatewayKind;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Exceptions\PaymentHeldException;
 use App\Modules\Payments\GatewayRegistry;
@@ -59,7 +58,7 @@ final class CustomerOnlinePayments
     public function check(User $customer, int $paymentId): array
     {
         $payment = Payment::query()->with('method')->whereRelation('order', 'user_id', $customer->id)->findOrFail($paymentId);
-        if ($this->gateways->kind($payment->method->driver) !== GatewayKind::Online) {
+        if (!$this->gateways->isOnline($payment)) {
             throw ValidationException::on('status', self::NOT_ONLINE);
         }
         if (OnlinePayments::awaitsSupport($payment)) {

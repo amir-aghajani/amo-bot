@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Catalog;
 
+use App\Modules\Catalog\DTO\Package;
+use App\Modules\Subscriptions\Services\ExtrasSettings;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Bot\Settings\ExtrasCard;
 use App\Modules\Telegram\Admin\Ui\Admin;
@@ -26,13 +28,13 @@ use App\Support\Unit;
  * of a unit, the amounts offered as buttons (each at its own price or the unit's), the least and the most a customer may
  * type, and what the bot then offers. The plan's list is kept while the shop's prices are chosen, as the panel keeps it.
  *
- * Actions: `mode` (shop|own), `k` (kind), `f` (kind, field: price|options|min|max), `x` (kind, field: emptied).
+ * Actions: `mode` (shop|own), `k` (kind), `f` (kind, field: price|options|min|max), `x` (kind, price|options: emptied).
  */
 final class PlanExtrasScreen extends BaseScreen
 {
     public const ID = 'plx';
 
-    /** Each extra in the panel's words. */
+    /** Each extra in the panel's words, and the most a customer may type of it (ExtrasSettings' bounds). */
     private const KINDS = [
         'traffic' => [
             'title' => '📶 حجم اضافه',
@@ -41,6 +43,7 @@ final class PlanExtrasScreen extends BaseScreen
             'options' => 'حجم‌های پیشنهادی',
             'unit' => 'گیگابایت',
             'typed' => 'حجم دلخواه',
+            'most' => Package::MAX_GB,
             'none' => 'با این قیمت‌ها حجم اضافه فروخته نمی‌شود.',
         ],
         'time' => [
@@ -50,6 +53,7 @@ final class PlanExtrasScreen extends BaseScreen
             'options' => 'زمان‌های پیشنهادی',
             'unit' => 'روز',
             'typed' => 'زمان دلخواه',
+            'most' => Package::MAX_DAYS,
             'none' => 'با این قیمت‌ها زمان اضافه فروخته نمی‌شود.',
         ],
         'devices' => [
@@ -59,6 +63,7 @@ final class PlanExtrasScreen extends BaseScreen
             'options' => 'تعدادهای پیشنهادی',
             'unit' => 'کاربر',
             'typed' => 'تعداد دلخواه',
+            'most' => ExtrasSettings::MAX_DEVICES,
             'none' => 'با این قیمت‌ها کاربر اضافه فروخته نمی‌شود.',
         ],
     ];
@@ -129,9 +134,11 @@ final class PlanExtrasScreen extends BaseScreen
             return $this->show($admin, []);
         }
 
-        return match ($action) {
-            'f' => $this->ask($admin, $own, $kind, $field),
-            'x' => $this->kept($admin, $own, $kind, [$field === 'options' ? "{$kind}_options" : "{$kind}_price" => $field === 'options' ? [] : '']),
+        return match (true) {
+            $action === 'f' => $this->ask($admin, $own, $kind, $field),
+            // Only what its question offers to empty: the unit price, or the amounts offered.
+            $action === 'x' && $field === 'price' => $this->kept($admin, $own, $kind, ["{$kind}_price" => '']),
+            $action === 'x' && $field === 'options' => $this->kept($admin, $own, $kind, ["{$kind}_options" => []]),
             default => $this->kind($admin, $own, $kind),
         };
     }
@@ -211,7 +218,7 @@ final class PlanExtrasScreen extends BaseScreen
             ->example($example)
             ->limits(match ($field) {
                 'options' => 'حداکثر ' . Persian::number(self::MOST) . ' مقدار',
-                'min', 'max' => 'بیش از صفر؛ بیشترین نه کمتر از کمترین',
+                'min', 'max' => 'از ۱ تا ' . Persian::number($words['most']) . ' ' . $words['unit'] . '؛ بیشترین نه کمتر از کمترین',
                 default => '',
             });
         if (($field === 'price' && $priced) || ($field === 'options' && (array) ($own["{$kind}_options"] ?? []) !== [])) {

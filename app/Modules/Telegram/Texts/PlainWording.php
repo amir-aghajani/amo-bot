@@ -18,8 +18,11 @@ use App\Support\Text;
  */
 final class PlainWording
 {
-    /** A premium emoji as the wording carries it: its id, and the plain emoji Telegram shows where the premium one cannot be. */
-    private const TAG = '~<tg-emoji emoji-id="(\d{1,20})">([^<]*)</tg-emoji>~u';
+    /**
+     * A premium emoji as the wording carries it: its id — ASCII digits alone, as Telegram reads it (`\d` under `u` takes
+     * Persian digits too) —, and the plain emoji Telegram shows where the premium one cannot be.
+     */
+    private const TAG = '~<tg-emoji emoji-id="([0-9]{1,20})">([^<]*)</tg-emoji>~u';
 
     /** What Telegram would show as typed: any tag at all, a premium emoji written another way among them. */
     private const ANY_TAG = '/<\/?[a-z][a-z-]*[^>]*>/i';

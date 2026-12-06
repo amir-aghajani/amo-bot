@@ -30,10 +30,11 @@
   --fg-3: #73716c;
   --on-primary: #ffffff;
 
-  /* Hairlines and fills, as alpha over the surface beneath. */
+  /* Hairlines and fills, as alpha over the surface beneath. The strongest stands at 3:1 on a card — a checkbox's edge,
+     the one thing it draws when unticked. */
   --line: rgb(11 11 11 / 10%);
   --line-strong: rgb(11 11 11 / 20%);
-  --line-stronger: rgb(11 11 11 / 40%);
+  --line-stronger: rgb(11 11 11 / 45%);
   --fill: rgb(11 11 11 / 5%);
   --fill-hover: rgb(11 11 11 / 9%);
   --fill-active: rgb(11 11 11 / 10%);

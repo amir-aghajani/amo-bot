@@ -7,6 +7,9 @@ namespace Tests\Feature;
 use App\Core\Exceptions\TooManyAttemptsException;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Bot;
+use App\Modules\Orders\Enums\OrderStatus;
+use App\Modules\Orders\Enums\OrderType;
+use App\Modules\Orders\Models\Order;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\DTO\Expiry;
@@ -16,6 +19,7 @@ use App\Modules\Settings\Services\Settings;
 use App\Modules\Subscriptions\Enums\ClaimRefusal;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Exceptions\ServiceClaimRefusedException;
+use App\Modules\Subscriptions\Models\MigrationLeftover;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Services\ServiceClaims;
@@ -382,6 +386,67 @@ final class ServiceClaimsTest extends DatabaseTestCase
         self::assertSame(ClaimRefusal::NoLink, $this->refused(fn() => $this->claims()->claim($this->ali, 'vless://' . self::UUID . '@de.example.com:443'))->reason);
         self::assertSame(SubscriptionStatus::Deleted, Subscription::query()->find($stale->id)?->status, 'the record kept as it was: nothing comes in its place');
         self::assertSame(1, Subscription::query()->count());
+    }
+
+    public function testTheirOwnServiceListedAsGoneStaysWhileAnOrderOfItIsOpen(): void
+    {
+        $plan = $this->plan([], $this->germany);
+        $stale = $this->claimedSubscription($this->ali, $this->germany, 'manual_1', ['plan_id' => $plan->id]);
+        $stale->forceFill(['status' => SubscriptionStatus::Deleted, 'ended_at' => now()->subDay()])->save();
+        // Its renewal failed as its client had gone, and waits for support's retry.
+        $renewal = Order::query()->create(['user_id' => $this->ali->id, 'type' => OrderType::Renewal, 'status' => OrderStatus::Failed, 'plan_id' => $plan->id, 'subscription_id' => $stale->id, 'amount' => $plan->price]);
+        $this->client($this->germany, 'manual_1');
+
+        $refused = $this->refused(fn() => $this->claims()->claim($this->ali, self::LINK));
+
+        self::assertSame(ClaimRefusal::Yours, $refused->reason);
+        self::assertSame($stale->id, $refused->service?->id, 'the record its order is for');
+        self::assertSame(SubscriptionStatus::Deleted, Subscription::query()->find($stale->id)?->status, 'kept as it was');
+        self::assertSame($stale->id, $renewal->refresh()->subscription_id, 'the order still has its service to be delivered to');
+        self::assertSame(1, Subscription::query()->count());
+    }
+
+    public function testTheOldClientAMoveLeftOnItsPanelIsNotAddedAsASecondService(): void
+    {
+        $moved = $this->claimedSubscription($this->ali, $this->france, 'manual_1');
+        // Its old client, left on the panel it moved from until that panel answers again.
+        $this->client($this->germany, 'manual_1');
+        MigrationLeftover::query()->create(['server_id' => $this->germany->id, 'subscription_id' => $moved->id, 'remote_name' => 'manual_1']);
+
+        $refused = $this->refused(fn() => $this->claims()->claim($this->ali, self::LINK));
+
+        self::assertSame(ClaimRefusal::Yours, $refused->reason);
+        self::assertSame($moved->id, $refused->service?->id, 'the service it moved as');
+        self::assertSame(1, Subscription::query()->count());
+    }
+
+    public function testTheOldClientAMoveLeftOfAnotherCustomersServiceIsTaken(): void
+    {
+        $reza = $this->customer(['telegram_id' => 7003, 'username' => 'reza']);
+        $moved = $this->claimedSubscription($reza, $this->france, 'reza_1');
+        $this->client($this->germany, 'reza_1');
+        MigrationLeftover::query()->create(['server_id' => $this->germany->id, 'subscription_id' => $moved->id, 'remote_name' => 'reza_1']);
+
+        self::assertSame(ClaimRefusal::Taken, $this->refused(fn() => $this->claims()->claim($this->ali, self::LINK))->reason);
+        self::assertSame(1, Subscription::query()->count());
+    }
+
+    public function testTheOldClientAMoveLeftOfAServiceDeletedSinceIsNotFound(): void
+    {
+        $this->client($this->germany, 'manual_1');
+        MigrationLeftover::query()->create(['server_id' => $this->germany->id, 'subscription_id' => null, 'remote_name' => 'manual_1']);
+
+        self::assertSame(ClaimRefusal::NotFound, $this->refused(fn() => $this->claims()->claim($this->ali, self::LINK))->reason);
+        self::assertSame(0, Subscription::query()->count());
+    }
+
+    public function testAClientAMoveLeftAndRemovedSinceIsNoLeftover(): void
+    {
+        $this->client($this->germany, 'manual_1');
+        MigrationLeftover::query()->create(['server_id' => $this->germany->id, 'subscription_id' => null, 'remote_name' => 'manual_1'])
+            ->forceFill(['removed_at' => now()->subDay()])->save();
+
+        self::assertSame('manual_1', $this->claims()->claim($this->ali, self::LINK)->remote_name, 'one made under that name since');
     }
 
     public function testTheirOwnTestListedAsGoneComesBackATest(): void

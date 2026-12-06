@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Sales;
 
+use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
@@ -76,9 +77,10 @@ final class OrdersScreen extends SalesList
         return 'شماره سفارش، نام پلن، نام کاربری سرویس، یا نام، یوزرنیم، ایمیل یا شناسه تلگرام مشتری.';
     }
 
+    /** What the listed sales kept: a prorated refund taken off (the panel's words). */
     protected function figures(array $meta): array
     {
-        return $this->sold($meta, 'sold', 'sold_amount', 'سفارش فروخته‌شده', 'در این روزها سفارشی فروخته نشده است.');
+        return $this->sold($meta, 'sold', 'sold_amount', 'سفارش فروخته‌شده', 'در این روزها سفارشی فروخته نشده است.', '(بعد از بازپرداخت)');
     }
 
     protected function empty(): string
@@ -102,6 +104,8 @@ final class OrdersScreen extends SalesList
             OrderScreen::ID,
             'show',
             $id,
+            // Opened afresh from the shop's list: its way back is the list (CustomerRowsScreen::opened()).
+            CustomerRowsScreen::FROM . self::ID,
         );
     }
 }

@@ -203,7 +203,8 @@ function ServerChoice({ value, onChange, error }: { value: number[]; onChange: (
   const query = useQuery(serversQuery)
   const servers = query.data?.servers ?? []
   const options = servers.map((server) => ({ value: server.id, label: server.name, hint: server.unsellable_reason === null ? undefined : 'الان نمی‌فروشد' }))
-  // A server ticked before it was deleted stays ticked until the next save drops it.
+  // A server ticked before it was deleted is shown unticked: kept until the list is changed, its id names no server the
+  // builder offers.
   const known = value.filter((id) => servers.some((server) => server.id === id))
 
   return (

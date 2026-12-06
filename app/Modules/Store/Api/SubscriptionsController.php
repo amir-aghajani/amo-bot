@@ -96,7 +96,7 @@ final class SubscriptionsController extends ApiController
      * @param array<string, string> $args
      * @throws ModelNotFoundException 404
      * @throws ValidationException 422: nothing sent; on `auto_renew`: no switch; on `label`
-     * @throws AutoRenewUnavailableException 422 on `auto_renew`: not offered
+     * @throws AutoRenewUnavailableException 422 on `auto_renew`: switched on while not offered
      */
     public function update(Request $request, Response $response, array $args): Response
     {

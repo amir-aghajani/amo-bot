@@ -41,6 +41,11 @@ interface WalletPanelProps {
   invalidates?: readonly QueryKey[]
   /** Leave without a change — the dialog's «انصراف»; the card on the customer's page has none. */
   onCancel?: () => void
+  /**
+   * Whether the one asking may credit or debit it (the customer's page reads it, `wallet_adjustable`): not, the balance
+   * and the ledger alone. The users table's row does not say: its dialog offers the change, and a refusal says why.
+   */
+  adjustable?: boolean
 }
 
 /**
@@ -53,8 +58,11 @@ function debtAfter(direction: Direction, balance: string, amount: string): strin
   return direction === 'remove' && isDebt(after) ? `موجودی پس از کاهش: ${formatBalance(after)}` : undefined
 }
 
-/** A customer's wallet — in its dialog, or on their page: the balance, a manual credit or debit with a note, and the ledger. */
-export function WalletPanel({ user, onChanged, invalidates, onCancel }: WalletPanelProps) {
+/**
+ * A customer's wallet — in its dialog, or on their page: the balance, a manual credit or debit with a note (only where
+ * it is `adjustable`), and the ledger.
+ */
+export function WalletPanel({ user, onChanged, invalidates, onCancel, adjustable = true }: WalletPanelProps) {
   const queryClient = useQueryClient()
   const read = useQuery({ queryKey: queryKeys.userWallet(user.id), queryFn: () => api.get<UserWalletResponse>(`/users/${user.id}/wallet`) })
   const transactions = read.data?.transactions ?? []
@@ -62,27 +70,37 @@ export function WalletPanel({ user, onChanged, invalidates, onCancel }: WalletPa
 
   return (
     <div className="grid gap-5">
-      <BalanceAdjust
-        balanceLabel="موجودی فعلی"
-        balance={<Balance balance={balance} />}
-        fields={{ amount: 'amount', note: 'description' }}
-        amountLabel="مبلغ (تومان)"
-        amountPlaceholder="50000"
-        whole
-        amountHint={amountHint}
-        preview={(direction, amount) => debtAfter(direction, balance, amount)}
-        noteHint="مشتری این متن را در تاریخچه کیف پولش می‌بیند."
-        notePlaceholders={{ add: 'مثلا: هدیه، جبران قطعی', remove: 'مثلا: اصلاح اشتباه' }}
-        submitLabels={{ add: 'افزایش موجودی', remove: 'کاهش موجودی' }}
-        send={(direction, amount, description, key) => api.post(`/users/${user.id}/wallet`, { type: direction === 'add' ? 'credit' : 'debit', amount, description }, { idempotencyKey: key })}
-        invalidates={invalidates}
-        onDone={(result, direction) => {
-          queryClient.setQueryData<UserWalletResponse>(queryKeys.userWallet(user.id), { user: result.user, transactions: result.transactions })
-          onChanged(result.user)
-          toast.success(`${direction === 'add' ? 'افزایش' : 'کاهش'} موجودی ثبت شد · موجودی جدید: ${formatBalance(result.user.balance)}`)
-        }}
-        onCancel={onCancel}
-      />
+      {!adjustable ? (
+        // The balance as the adjusting form draws it, with no form under it.
+        <div className="flex items-baseline justify-between gap-3 rounded-xl bg-fill px-4 py-3">
+          <span className="text-body text-muted-foreground">موجودی فعلی</span>
+          <span className="text-title font-medium tabular">
+            <Balance balance={balance} />
+          </span>
+        </div>
+      ) : (
+        <BalanceAdjust
+          balanceLabel="موجودی فعلی"
+          balance={<Balance balance={balance} />}
+          fields={{ amount: 'amount', note: 'description' }}
+          amountLabel="مبلغ (تومان)"
+          amountPlaceholder="50000"
+          whole
+          amountHint={amountHint}
+          preview={(direction, amount) => debtAfter(direction, balance, amount)}
+          noteHint="مشتری این متن را در تاریخچه کیف پولش می‌بیند."
+          notePlaceholders={{ add: 'مثلا: هدیه، جبران قطعی', remove: 'مثلا: اصلاح اشتباه' }}
+          submitLabels={{ add: 'افزایش موجودی', remove: 'کاهش موجودی' }}
+          send={(direction, amount, description, key) => api.post(`/users/${user.id}/wallet`, { type: direction === 'add' ? 'credit' : 'debit', amount, description }, { idempotencyKey: key })}
+          invalidates={invalidates}
+          onDone={(result, direction) => {
+            queryClient.setQueryData<UserWalletResponse>(queryKeys.userWallet(user.id), { user: result.user, transactions: result.transactions })
+            onChanged(result.user)
+            toast.success(`${direction === 'add' ? 'افزایش' : 'کاهش'} موجودی ثبت شد · موجودی جدید: ${formatBalance(result.user.balance)}`)
+          }}
+          onCancel={onCancel}
+        />
+      )}
 
       <section className="grid gap-2.5">
         <h3 className="text-body font-medium">تراکنش‌ها</h3>

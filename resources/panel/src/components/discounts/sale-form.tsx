@@ -1,7 +1,7 @@
 import type { QueryKey } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { OrderKindsField, PlanReachField, targetsRead } from '@/components/discounts/targets'
-import { windowEnd, windowRequest, type WindowEnd } from '@/components/discounts/window'
+import { keptWindowEnd, windowRequest, type WindowEnd } from '@/components/discounts/window'
 import { WindowField } from '@/components/discounts/window-field'
 import { Field } from '@/components/field'
 import { FormActions } from '@/components/form-footer'
@@ -26,8 +26,9 @@ interface Draft {
   /** With `category_ids`: both null for every plan, else both lists (either may be empty). */
   plan_ids: number[] | null
   category_ids: number[] | null
-  starts: WindowEnd
-  ends: WindowEnd
+  /** The window's ends, under the names the server refuses them by; a saved end kept to the minute (keptWindowEnd()). */
+  starts_at: WindowEnd
+  ends_at: WindowEnd
   enabled: boolean
 }
 
@@ -38,8 +39,8 @@ function requestOf(draft: Draft): SaleRequest {
     order_types: draft.order_types,
     plan_ids: draft.plan_ids,
     category_ids: draft.category_ids,
-    starts_at: windowRequest(draft.starts),
-    ends_at: windowRequest(draft.ends),
+    starts_at: windowRequest(draft.starts_at),
+    ends_at: windowRequest(draft.ends_at),
     enabled: draft.enabled,
   }
 }
@@ -65,8 +66,8 @@ export function SaleForm({ sale, invalidates, onSaved, onCancel }: SaleFormProps
       order_types: sale ? sale.order_types : null,
       plan_ids: everyPlan ? null : (sale.plans ?? []).map((plan) => plan.id),
       category_ids: everyPlan ? null : (sale.categories ?? []).map((category) => category.id),
-      starts: windowEnd(sale?.starts_at ?? null),
-      ends: windowEnd(sale?.ends_at ?? null, '23'),
+      starts_at: keptWindowEnd(sale?.starts_at ?? null),
+      ends_at: keptWindowEnd(sale?.ends_at ?? null, '23'),
       enabled: sale?.enabled ?? true,
     },
     { reads: readOf },
@@ -100,8 +101,8 @@ export function SaleForm({ sale, invalidates, onSaved, onCancel }: SaleFormProps
       />
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <WindowField id="sale_starts" label="شروع" value={values.starts} onChange={(starts) => set('starts', starts)} error={error('starts_at')} open="از همین حالا" />
-        <WindowField id="sale_ends" label="پایان" value={values.ends} onChange={(ends) => set('ends', ends)} error={error('ends_at')} open="بدون پایان" />
+        <WindowField id="sale_starts" label="شروع" value={values.starts_at} onChange={(starts) => set('starts_at', starts)} error={error('starts_at')} open="از همین حالا" />
+        <WindowField id="sale_ends" label="پایان" value={values.ends_at} onChange={(ends) => set('ends_at', ends)} error={error('ends_at')} open="بدون پایان" />
       </div>
 
       <SwitchRow label="فعال" hint="فروش ویژه غیرفعال روی قیمتی اثر ندارد." checked={values.enabled} onCheckedChange={(checked) => set('enabled', checked)} error={error('enabled')} bordered={false} />

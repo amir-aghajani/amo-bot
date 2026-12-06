@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Marketing\GiftCodes;
 
+use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
 use App\Modules\Telegram\Admin\Sections\Marketing\Links;
 use App\Modules\Telegram\Admin\Sections\Marketing\Words as Marketing;
 use App\Modules\Telegram\Admin\Ui\Admin;
@@ -18,7 +19,8 @@ use App\Modules\Telegram\Admin\Ui\Words;
 /**
  * One gift code (from the list's kept page, GiftCodeListScreen): its summary card — the code to copy, its state and the
  * day an unused one stops working, what it is worth, its batch, who took it, when and by which order —, the code copied
- * at a tap, links to the customer and the order, and «🗑 حذف» for one nobody took — asked first, with the panel's words.
+ * at a tap, links to the customer and the order (whose «⬅️ بازگشت» comes back here), and «🗑 حذف» for one nobody took —
+ * asked first, with the panel's words.
  *
  * Actions: `del` (id: asks), `gone` (id: deletes).
  */
@@ -77,7 +79,8 @@ final class GiftCodeScreen extends BaseScreen
             ->row(Button::copy(Words::copy('کد'), $code))
             ->row(
                 $customer > 0 ? Links::to($admin, Icons::CUSTOMERS . ' مشتری', Links::CUSTOMER, 'show', $customer) : null,
-                $order > 0 ? Links::to($admin, Icons::ORDERS . ' سفارش ' . Fmt::id($order), Links::ORDER, 'show', $order) : null,
+                // The order's «⬅️ بازگشت» comes back here (CustomerRowsScreen::origin()).
+                $order > 0 ? Links::to($admin, Icons::ORDERS . ' سفارش ' . Fmt::id($order), Links::ORDER, 'show', $order, ...CustomerRowsScreen::origin($admin, self::ID, $id, Links::ORDER, $order)) : null,
             )
             ->row($status !== 'redeemed' ? Button::to(Words::DELETE, self::ID, 'del', $id)->danger() : null)
             ->back(GiftCodeListScreen::ID);

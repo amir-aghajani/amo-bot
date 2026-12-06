@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Support;
 
+use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
@@ -125,6 +126,8 @@ final class TicketsScreen extends ListScreen
             TicketScreen::ID,
             Nav::SHOW,
             (int) ($row['id'] ?? 0),
+            // Opened afresh from this list: its way back is the list (CustomerRowsScreen::opened()).
+            CustomerRowsScreen::FROM . self::ID,
         );
     }
 

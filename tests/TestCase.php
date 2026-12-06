@@ -48,7 +48,6 @@ use Tests\Support\FakeCubePay;
 use Tests\Support\FakeGoogleLogin;
 use Tests\Support\FakeNowPayments;
 use Tests\Support\FakePanel;
-use Tests\Support\FakePlisio;
 use Tests\Support\FakeRialit;
 use Tests\Support\FakeRikhtam;
 use Tests\Support\FakeTelegram;
@@ -61,7 +60,7 @@ use Tests\Support\FakeZarinpal;
  * The base of every test: one booted application per process, kept off this machine (its own config.php, files and
  * no network). A test gets its doubles by swapping a leaf, never what was built around it: a fake transport under the
  * HTTP clients (panelHttp(), telegramLogin(), googleLogin(), turnstile(), cubePay(), zarinpal(), atlasPay(), aban(),
- * plisio(), aqayePardakht(), variza(), bluepal(), rialit(), rikhtam(), nowPayments() — outgoingFake() for any other —,
+ * aqayePardakht(), variza(), bluepal(), rialit(), rikhtam(), nowPayments() — outgoingFake() for any other —,
  * telegram()), the mail server (mail()), a log handler (logs()), config.php (configFile()), a database probe
  * (probedDatabase()), configuration (config()). Everything is put back in tearDown.
  */
@@ -409,12 +408,6 @@ abstract class TestCase extends BaseTestCase
     protected function aban(): FakeAban
     {
         return $this->outgoingFake(FakeAban::class);
-    }
-
-    /** Plisio's API as the outgoing client's transport for this test. */
-    protected function plisio(): FakePlisio
-    {
-        return $this->outgoingFake(FakePlisio::class);
     }
 
     /** AqayePardakht's API (live and sandbox) as the outgoing client's transport for this test. */

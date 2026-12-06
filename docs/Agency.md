@@ -38,7 +38,8 @@ which asks a few words about them (500 characters) — one request at a time. It
   minimum (the program's by default), and approves with «تایید و نماینده کردن»; «رد» asks an optional note the customer
   reads.
 - **The main bot's report group, «نمایندگی»**: «✅ تایید» offers a button per level and approves with the program's
-  credit; «❌ رد» rejects without a note. For the bot's admins alone. An approval refused as it stands — the program's
+  credit; «❌ رد» rejects without a note. For whoever manages the main shop from its bot alone: its admins and your
+  linked Telegram account. An approval refused as it stands — the program's
   «مدت نمایندگی» would end it after 17 January 2038 («۲۸ دی ۱۴۱۶»), the last day the shop can keep — says why in a popup
   and keeps the request's buttons: shorten the term in «تنظیمات», or approve it in the panel with an end of your own.
 

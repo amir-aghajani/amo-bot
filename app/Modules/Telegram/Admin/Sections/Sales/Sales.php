@@ -403,7 +403,8 @@ final class Sales
 
         return array_map(static fn(array $server): array => [
             'id' => (int) ($server['id'] ?? 0),
-            'name' => (string) ($server['name'] ?? ''),
+            // As every line and button shows it (Fmt::name()): its id is what a button carries.
+            'name' => Fmt::name((string) ($server['name'] ?? '')),
             'reason' => Json::text($server, 'unsellable_reason'),
             'active' => $owner && is_numeric(Json::part($server, 'counts')['active_subscriptions'] ?? null) ? (int) Json::part($server, 'counts')['active_subscriptions'] : null,
         ], $servers);

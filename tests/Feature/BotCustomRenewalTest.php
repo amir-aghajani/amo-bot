@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Modules\Catalog\Services\CustomServices;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
+use App\Modules\Orders\Services\Pricing;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\PaymentActions;
 use App\Modules\Providers\Models\Server;
@@ -159,7 +161,7 @@ final class BotCustomRenewalTest extends BotTestCase
         self::assertStringContainsString('🔖 سرویس: <code>ali_1</code> · سرویس دلخواه · ۵۰ گیگ · ۳۰ روز · آلمان', ReportMessage::query()->where('topic', Topic::Renewals->value)->sole()->text);
 
         $this->send($this->tap(SubscriptionHandler::serviceCallback($this->built->id)));
-        self::assertNotContains(SubscriptionHandler::serviceCallback($this->built->id, 'autorenew'), $this->callbacks(0), '«تمدید خودکار»: no plan to renew it on');
+        self::assertNotContains(SubscriptionHandler::autoRenewCallback($this->built->id, true), $this->callbacks(0), '«تمدید خودکار»: no plan to renew it on');
 
         $this->service(PaymentActions::class)->refund($order->payments()->firstOrFail(), $this->panelActor(), null);
         $service->refresh();
@@ -298,6 +300,20 @@ final class BotCustomRenewalTest extends BotTestCase
         $this->send($this->tap($this->pay($this->wallet)));
         self::assertSame(OrderStatus::Fulfilled, $order->refresh()->status, 'paying it found that very order');
         self::assertSame(1, Order::query()->count());
+    }
+
+    public function testPayAgainOfARenewalBuiltKeepsTheCodeItWasOrderedWith(): void
+    {
+        $this->discountCode('NOWRUZ', 20);
+        $quote = $this->service(Pricing::class)->renewal($this->ali, $this->built, $this->service(CustomServices::class)->quote(50, 30), 'NOWRUZ');
+        $order = $this->service(OrderService::class)->openCustomRenewal($this->ali, $this->built, 50, 30, RenewalMethod::Extend, quote: $quote);
+
+        $this->send($this->tap(PurchaseHandler::reopenCallback($order->id)));
+        self::assertStringContainsString('<b>' . Money::format('136000') . '</b>', $this->said()[0], 'at the price it was ordered at');
+        self::assertContains(DiscountCodeHandler::removeCallback($this->checkout(50, 30)), $this->callbacks(0), 'its code applied');
+
+        $this->send($this->tap($this->pay($this->wallet)));
+        self::assertSame([OrderStatus::Fulfilled, 1], [$order->refresh()->status, Order::query()->count()], 'paying it found that very order');
     }
 
     /** The GB step, renewing ali_1 as the builder of customServicesOn() words it. */

@@ -27,8 +27,9 @@ use Illuminate\Database\Eloquent\Relations\Relation;
  * price for them (Pricing), paid through the checkout (OrderService::openPreviewed()) and delivered like every renewal
  * (ProvisioningService::renew()).
  *
- * A service may be renewed while active or ended — not one support switched off (a renewal would switch it back on),
- * nor one gone from its panel — on a plan that still exists and gives something (a term or traffic). A plan taken off
+ * A service may be renewed while active or ended — not one support switched off (a renewal would switch it back on; one
+ * switched off after its renewal was ordered fails at delivery, ProvisioningService::renew()), nor one gone from its
+ * panel — on a plan that still exists and gives something (a term or traffic). A plan taken off
  * sale still renews what was sold on it. In an agent's bot the agent's traffic must cover the plan, as for a sale
  * (ServerSelector::covers()), since the delivery draws it. The bot and the website show the same preview first (preview()).
  *
@@ -179,8 +180,10 @@ final class CustomerRenewal
      * is within the window's days, or once at most the window's percent of its traffic is left: one whose clock has not
      * started has no deadline to come near yet, and only its traffic lets it in before then. One that never ends by time
      * has no deadline to wait for: only its traffic holds it back — with no percent for it (none set, or no quota), it is
-     * let in at once, the window's days being nothing it could come within. A service switched off or gone is no matter of
-     * the window (planFor() refuses it). Automatic renewal goes by its own days.
+     * let in at once, the window's days being nothing it could come within. One whose traffic never runs out has no share
+     * of it to fall to: with no days set, the percent counts the share of its term left instead — let in once at most that
+     * much of its term (`duration_hours`) is left before its deadline (a term not known, at once). A service switched off
+     * or gone is no matter of the window (planFor() refuses it). Automatic renewal goes by its own days.
      */
     public function window(Subscription $subscription): RenewalWindow
     {
@@ -188,18 +191,34 @@ final class CustomerRenewal
         $percent = $this->settings->windowPercent();
         $runs = $subscription->isActive() && !$subscription->isExpiredByTime() && !$subscription->isExpiredByTraffic();
         $limit = $subscription->traffic_limit_bytes;
+        $byDays = $days > 0 && $subscription->hasTerm();
         $byTraffic = $percent > 0 && $limit > 0;
-        if (!$runs || ($days === 0 && $percent === 0) || (!$subscription->hasTerm() && !$byTraffic)) {
+        // Unlimited traffic leaves the percent nothing to count but the term: its share, in seconds before the deadline.
+        $termShare = $percent > 0 && $limit === 0 && $days === 0 ? intdiv($subscription->duration_hours * ServiceTerms::HOUR * $percent, 100) : 0;
+        if (!$runs || (!$byDays && !$byTraffic && $termShare === 0)) {
             return new RenewalWindow(true);
         }
 
         $deadline = $subscription->expires_at;
-        $opensAt = $days > 0 && $deadline !== null ? $deadline->copy()->subDays($days) : null;
+        $opensAt = match (true) {
+            $deadline === null => null,
+            $byDays => $deadline->copy()->subDays($days),
+            $termShare > 0 => $deadline->copy()->subSeconds($termShare),
+            default => null,
+        };
         if (($opensAt !== null && $opensAt->lessThanOrEqualTo(now())) || ($byTraffic && ($subscription->remainingBytes() ?? 0) * 100 <= $limit * $percent)) {
             return new RenewalWindow(true);
         }
 
-        return new RenewalWindow(false, $opensAt, $days > 0 && $subscription->awaitsFirstUse() ? $days : null, $byTraffic ? $percent : null);
+        // Waiting for its first connection: so many days before the deadline it will have — the term's share in whole
+        // days, rounded down, so it is never said to open before it does.
+        $daysBefore = match (true) {
+            !$subscription->awaitsFirstUse() => null,
+            $byDays => $days,
+            default => $termShare >= ServiceTerms::DAY ? intdiv($termShare, ServiceTerms::DAY) : null,
+        };
+
+        return new RenewalWindow(false, $opensAt, $daysBefore, $byTraffic ? $percent : null);
     }
 
     /**

@@ -68,15 +68,16 @@ read.
 ### Its database
 
 «اتصال به دیتابیس» — the other bot's MySQL database, read and never written: «هاست», «پورت» (3306), «نام دیتابیس»,
-«نام کاربری» and «رمز عبور», then «اتصال و خواندن». The connection is tried at once, 5 seconds at most, and a refusal is
-said under the field at fault ([when it fails](#when-it-is-refused-or-fails)).
+«نام کاربری» and «رمز عبور», then «اتصال و خواندن». The connection is tried at once — 5 seconds to reach the server, 25 for it to
+answer —, and a refusal is said under the field at fault ([when it fails](#when-it-is-refused-or-fails)).
 
 - Faoxima and MirzaBot keep them in their `config.php`: `$dbhost`, `$dbname`, `$usernamedb` and `$passworddb` (a
   Docker install of Faoxima, in its `.env`).
 - On the same host, the host is usually `localhost`. A database on another host must take connections from this shop's
   host: in that host's cPanel, *Remote MySQL*, allow this shop's server. Faoxima's Docker install publishes no port for
   its database: upload its backup instead.
-- Each query may take 20 seconds; a database too slow for that breaks the reading off ([when it fails](#when-it-is-refused-or-fails)).
+- Each query may take 20 seconds, and a server silent for 25 seconds (an address that is no MySQL server's, say) is given
+  up on; a database too slow for that breaks the reading off ([when it fails](#when-it-is-refused-or-fails)).
 
 The connection is kept encrypted with `APP_KEY` until the reading ends.
 
@@ -563,8 +564,8 @@ Only with «روش‌های پرداخت», in three stages after the cards: the
   that slot held a Tronado key as well, and the review says to add CubePay yourself if the key is its.
 - **Rialit** still sends its notices to the other bot: press «جایگزین کردن با آدرس فروشگاه» in its dialog before you
   switch it on ([Rialit](Payment-Methods.md#rialit)).
-- **NOWPayments and Plisio never come**: neither bot keeps the dollar rate their forms need (nor MirzaBot NOWPayments'
-  IPN secret); the review names what is missing — add them in «روش‌های پرداخت». A gateway the shop has no driver for —
+- **NOWPayments never comes**: neither bot keeps the dollar rate its form needs (nor MirzaBot its IPN secret); the
+  review names what is missing — add it in «روش‌های پرداخت». A gateway the shop has no driver for — either bot's Plisio;
   MirzaBot's Tetra98, its rial gateway (melorinabeauty), direct TRX payments and Telegram Stars; Faoxima's Tronado,
   TonPay, Tetraminator, BluPal (`blupal.net`, another service than the shop's Bluepal), TRX deposits and Telegram Stars;
   either bot's «ریالی بدون تایید», a rial gateway nothing verifies — is named under what stays behind.
@@ -710,7 +711,7 @@ Codes, gift codes, cards and channels are known by their code, number or link; s
 the other bot called it. Whatever an import brought is brought once: a customer, a service, a plan, a group, a code, a
 card, a channel, a payment method, a customer's rule on one, a cashback rule, a guide, a ticket or a premium emoji you
 deleted from the shop since stays deleted — a later import counts it as «بعد از انتقال قبلی از فروشگاه حذف شده بود؛
-دوباره آورده نشد» and brings nothing of it, a deleted customer's balance, services, tests and tickets included. A
+دوباره آورده نشد» and brings nothing of it, a deleted customer's balance, services, tests, rules on the payment methods and tickets included. A
 setting, too, comes once: your change of it since stays, and so does a premium emoji you gave another. The exceptions
 are what something new needs to sit in — a category or a tutorials' device is made again for a plan or a guide that
 comes, and the card-to-card method for a card not brought before, the shop having none — and a server: choose
@@ -731,7 +732,7 @@ comes, and the card-to-card method for a card not brought before, the shop havin
   disagreed (one with a connector here not selling it among them), and the agents' own prices of a panel —, and the products' options no plan keeps: a device limit its
   panels held apart (or Faoxima's HWID limit on 3X-UI or
   PasarGuard), one purchase each, only for customers who never bought (MirzaBot's), traffic reset on a schedule.
-- Gateways the shop has no driver for (the unverified «ریالی بدون تایید» among them), NOWPayments and Plisio, a
+- Gateways the shop has no driver for (Plisio and the unverified «ریالی بدون تایید» among them), NOWPayments, a
   gateway without a value its form needs, payment bounds that took no amount, card-to-card's automatic approval and a
   help in pictures, AbanGateway's daily cap, cashback on top-ups or only for a first payment or newcomers, the regular
   customers' renewal cashback while an agent level had less, and Faoxima's cards shown to chosen customers alone or
@@ -859,7 +860,9 @@ An owner whose host has a shell may also work an import's steps from it: `php bi
 | «افزونه zip روی این هاست فعال نیست؛ …» | The host's PHP cannot open a zip: upload the `.sql` inside it, or a `.gz` of it |
 | «این فایل فشرده باز که شود از … بزرگ‌تر است؛ …» | It unpacks to more than 1 GB — far more than a bot's database |
 | «فضای خالی هاست برای نگه داشتن و باز کردن این فایل کافی نیست؛ …» | Keeping and unpacking it would leave less than 256 MB of the host's disk free |
-| «این فایل ناقص است یا خراب شده و تا آخر خوانده نشد؛ …» | Cut short or damaged — an upload broken off, a dump that ends half-way through a statement, a row of more than 16 MB: take the backup again |
+| «این فایل ناقص است یا خراب شده و تا آخر خوانده نشد؛ …» | Cut short or damaged — an upload broken off, a dump that ends half-way through a statement, a row of more than 16 MB: take the backup again. |
+| «یک ردیف داده‌های ربات قبلی از سقفی که دیتابیس این هاست در یک دستور می‌پذیرد (max_allowed_packet) بزرگ‌تر است؛ …» | A row — of the backup or of the other bot's database — larger than this host's database takes in one statement (its `max_allowed_packet`), which a new backup does not mend: ask your host to raise it, then try again |
+| «این فایل بیش از ۱٬۰۰۰ جدول دارد؛ فقط پشتیبان دیتابیس ربات قبلی را بارگذاری کنید، نه همه دیتابیس‌های هاست.» | A dump of more than 1,000 tables — a whole host's databases: upload the bot's own database alone |
 | «این فایل فقط داده‌های جدول‌ها را دارد، بدون ساختارشان (…)؛ …» | An export of the data alone: export again with the tables' structure, or upload the bot's own backup |
 | «این داده‌ها مال … نیست؛ جدول‌هایی که این ربات دارد پیدا نشد (…).» | Not that bot's database, nor another's AmoBot reads, or not the whole of it: the tables looked for are named |
 | «این داده‌های … است، نه …؛ …» | Another bot's data, one AmoBot reads too — Faoxima's with MirzaBot picked, say, or MirzaBot's with Faoxima: the import fails; start again with «انتقال تازه», picking the bot it names |

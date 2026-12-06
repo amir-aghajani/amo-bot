@@ -74,7 +74,7 @@ final class CustomerServicesScreen extends CustomerRowsScreen
             Sales::mark(Sales::SUBSCRIPTION_STATUS, $row['status'] ?? '') . ' ' . implode(' · ', array_filter([
                 // The name and the plan cut, so what is left of it stays whole on the button.
                 Customer::isolate(Fmt::cut((string) ($row['name'] ?? ''), 16)),
-                Json::on($row, 'is_test') ? 'اکانت تست' : Fmt::cut($plan ?? 'بدون پلن', 14),
+                Json::on($row, 'is_test') ? 'اکانت تست' : ($plan === null ? 'بدون پلن' : Fmt::name($plan, 14)),
                 $left === null ? null : Fmt::plain($left),
             ])),
             'sbv',

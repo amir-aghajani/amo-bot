@@ -66,8 +66,15 @@ final class CatalogCategoriesTest extends BotTestCase
         $second = $this->category(['name' => 'سه‌ماهه']);
         $plan = $this->plan(['category_id' => $second->id], $this->sellingServer());
 
-        $this->tapAs(Nav::to('ctv', 'up', $second->id));
+        $this->tapAs(Nav::to('ctv', 'show', $second->id));
+        self::assertContains(Nav::to('ctv', 'up', $second->id, 2), $this->callbacks(0), 'the button carries the place it moves from');
+        $this->tapAs(Nav::to('ctv', 'up', $second->id, 2));
         self::assertSame(['سه‌ماهه', 'ماهانه'], PlanCategory::query()->oldest('sort')->pluck('name')->all());
+        $this->tapAs(Nav::to('ctv', 'up', $second->id, 2));
+        self::assertSame(['سه‌ماهه', 'ماهانه'], PlanCategory::query()->oldest('sort')->pluck('name')->all(), 'a double tap moves it once');
+        self::assertNull($this->popup(), 'and says nothing of the second');
+        $this->tapAs(Nav::to('ctv', 'down', $first->id, 1));
+        self::assertSame(['سه‌ماهه', 'ماهانه'], PlanCategory::query()->oldest('sort')->pluck('name')->all(), 'nor does an older window\'s button, drawn at another place');
 
         $this->tapAs(Nav::to('ctv', 'plans', $second->id));
         self::assertContains(Nav::to('plv', 'show', $plan->id), $this->callbacks(0), 'its plans, the list narrowed to it');

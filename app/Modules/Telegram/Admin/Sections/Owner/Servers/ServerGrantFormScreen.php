@@ -55,7 +55,7 @@ final class ServerGrantFormScreen extends FormScreen
 
     protected function path(array $state): array
     {
-        return [Words::ROOT, Fmt::bare(ServersScreen::TITLE), (string) ($state['name'] ?? '')];
+        return [Words::ROOT, Fmt::bare(ServersScreen::TITLE), Fmt::name((string) ($state['name'] ?? ''))];
     }
 
     protected function saveLabel(array $state): string
@@ -79,7 +79,7 @@ final class ServerGrantFormScreen extends FormScreen
         $unstarted = (int) ($state['reach']['unstarted'] ?? 0);
         $total = $this->reach($state);
         $untouched = 'سرویس‌های تمام‌شده و غیرفعال‌شده دست نمی‌خورند.';
-        $view->line('به سرویس‌های «' . Fmt::e((string) ($state['name'] ?? '')) . '»');
+        $view->line('به سرویس‌های «' . Fmt::e(Fmt::name((string) ($state['name'] ?? ''))) . '»');
         $view->line($total > 0
             ? ($running + $unstarted > $total ? 'از ' . Fmt::number($running + $unstarted) . ' سرویس فعال روی این سرور، به ' . Fmt::number($total) . ' سرویس' : 'به ' . Fmt::number($total) . ' سرویس روی این سرور') . ' اضافه می‌شود؛ ' . $untouched
             : 'فعلا سرویسی روی این سرور نیست که این به آن اضافه شود؛ ' . $untouched . ($unstarted > 0 ? ' سرویس‌های در انتظار اولین اتصال را پایین‌تر می‌شود شامل کرد.' : ''));

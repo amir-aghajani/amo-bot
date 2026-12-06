@@ -152,7 +152,7 @@ function RuleList({ method, rule }: { method: PaymentMethodRow; rule: MethodRule
       {failure.error ? (
         <ErrorState variant="inline" what={words.title} error={failure.error} onRetry={() => void users.refetch()} retrying={failure.retrying} />
       ) : users.data === undefined ? (
-        <Skeleton className="h-14 w-full rounded-lg" />
+        <Skeleton className="h-14 w-full rounded-lg" aria-busy="true" aria-label={`در حال بارگذاری ${words.title}`} />
       ) : rows.length === 0 ? (
         <p className="rounded-lg border border-dashed border-border px-3 py-3 text-footnote text-muted-foreground">{search === '' ? words.empty : 'مشتری‌ای با این جستجو در این لیست نیست.'}</p>
       ) : (
@@ -341,7 +341,7 @@ function AddToList({ method, rule, listed, onDone }: { method: PaymentMethodRow;
         <Button type="button" size="sm" variant="ghost" onClick={onDone} aria-disabled={add.isPending}>
           انصراف
         </Button>
-        <Button type="button" size="sm" variant={rule === 'block' ? 'danger-outline' : 'default'} busy={add.isPending} disabled={!known || unchanged} onClick={send}>
+        <Button type="button" size="sm" variant={rule === 'block' ? 'danger-outline' : 'default'} busy={add.isPending} aria-disabled={!known || unchanged} onClick={send}>
           {already === undefined ? `افزودن به ${words.title}` : 'ذخیره یادداشت'}
         </Button>
       </div>

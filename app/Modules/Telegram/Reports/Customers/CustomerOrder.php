@@ -37,7 +37,8 @@ use Illuminate\Database\Eloquent\Collection;
  * paid («🎁 رایگان», «👛 از کیف پول» or «💵 پرداخت بیرون از فروشگاه» at the plan's price, or «✍️ مبلغ دیگر» typed in
  * reply), then the summary asked again. «✔️ بله، ساخته شود» carries a nonce drawn with it: the order's key, so the same
  * button pressed twice — by anyone — makes one order. The result says the service's name once delivered (the customer is
- * told), or that it waits for its retry. Never the admin's own account nor an agent's; every refusal in a popup.
+ * told), or that it waits for its retry. Never the admin's own account, an agent's nor a seat of the management; every
+ * refusal in a popup.
  */
 final class CustomerOrder implements GroupHandler, AnswersPrompts
 {
@@ -102,7 +103,7 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
         private readonly PaymentMethods $methods,
     ) {}
 
-    /** A press on one of the section's buttons: never on the admin's own account nor an agent's; a refusal in a popup. */
+    /** A press on one of the section's buttons: never on a locked card (CustomerCards::mayChange()); a refusal in a popup. */
     public function handle(Update $update): void
     {
         $press = $this->cards->press($update, self::PREFIX);
@@ -118,7 +119,7 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
         $plan = (int) $press->int(0);
         $server = (int) $press->int(1);
         try {
-            CustomerCards::mayChange($press->user, $press->admin);
+            $this->cards->mayChange($press->user, $press->admin);
             match ($press->action) {
                 self::SERVERS => $this->servers($press, $plan),
                 self::PAYMENT => $this->payment($press, $plan, $server),
@@ -148,7 +149,7 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
         if ($reply->kind !== self::AMOUNT || $plan === null || $server === null || $payment === null || $payment === ManualPayment::Free) {
             return;
         }
-        CustomerCards::mayChange($reply->user, $reply->admin);
+        $this->cards->mayChange($reply->user, $reply->admin);
 
         // «۱۵۰٬۰۰۰», «150000», «۱۵۰ هزار تومان».
         $amount = CustomerCards::number($reply->text) ?? Input::amountOf($reply->text, Unit::Toman);

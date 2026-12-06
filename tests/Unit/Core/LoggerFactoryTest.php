@@ -122,10 +122,22 @@ final class LoggerFactoryTest extends TestCase
         self::assertStringNotContainsString(self::TOKEN, $written);
     }
 
-    /** The app's logger, as LoggerFactory makes it, writing to the suite's log (never rotating anything away). */
-    private function logger(string $level): Logger
+    /** LOG_FILE is a name in storage/logs, never a path: a folder it names is dropped, a name left with nothing is app.log. */
+    public function testTheLogStaysInTheLogsFolderWhateverLogFileSays(): void
     {
-        $logger = (new LoggerFactory())($this->app(), new Config(['logging' => ['level' => $level, 'file' => 'tests.log', 'max_files' => 0]]));
+        $logs = str_replace('\\', '/', $this->app()->storagePath('logs'));
+        foreach (['../../public/tests-evil.log' => 'tests-evil', '..\\..\\tests-evil.log' => 'tests-evil', '/tmp/tests-evil.log' => 'tests-evil', '..' => 'app', '' => 'app'] as $configured => $name) {
+            $file = str_replace('\\', '/', (string) $this->handlerOf($this->logger('info', $configured))->getUrl());
+
+            self::assertSame($logs, dirname($file), $configured);
+            self::assertStringStartsWith($name, basename($file), $configured);
+        }
+    }
+
+    /** The app's logger, as LoggerFactory makes it, writing to the suite's log (never rotating anything away). */
+    private function logger(string $level, string $file = 'tests.log'): Logger
+    {
+        $logger = (new LoggerFactory())($this->app(), new Config(['logging' => ['level' => $level, 'file' => $file, 'max_files' => 0]]));
         self::assertInstanceOf(Logger::class, $logger);
 
         return $logger;

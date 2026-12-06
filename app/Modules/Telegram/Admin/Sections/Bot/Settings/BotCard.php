@@ -122,8 +122,8 @@ abstract class BotCard extends SettingsScreen
     {
         if ($action === 'e') {
             $this->here = $admin;
+            $field = self::field($this->fields(), $args);
             $index = self::id($args);
-            $field = $this->fields()[$index] ?? null;
             $values = $field === null ? [] : $this->source()->load($admin);
             if ($field !== null && $field->shown($values)) {
                 $this->focus($admin, $field);
@@ -169,7 +169,7 @@ abstract class BotCard extends SettingsScreen
     protected function action(Admin $admin, string $action, array $args, array $values): View
     {
         $index = self::id($args);
-        $field = $this->fields()[$index] ?? null;
+        $field = self::field($this->fields(), $args);
         $picks = in_array($action, ['pk', 'pkp'], true) && $field !== null && $field->shown($values) ? $this->picks($admin, $field, $values) : null;
         if ($field === null || $picks === null) {
             return $this->card($admin, $values);
@@ -184,6 +184,18 @@ abstract class BotCard extends SettingsScreen
         }
 
         return $this->store($admin, $field, $values, $value === self::NONE ? null : (ctype_digit($value) ? (int) $value : $value));
+    }
+
+    /**
+     * The field a button's first argument names, as SettingsScreen reads it: data that names none (a forged or mangled
+     * button) is no field 0.
+     *
+     * @param list<FieldDef> $fields
+     * @param list<string> $args
+     */
+    private static function field(array $fields, array $args): ?FieldDef
+    {
+        return isset($args[0]) && ctype_digit($args[0]) ? $fields[(int) $args[0]] ?? null : null;
     }
 
     /**

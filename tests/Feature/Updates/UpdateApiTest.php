@@ -14,6 +14,8 @@ use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Updates\AppFolders;
 use App\Modules\Updates\Manifest;
 use App\Modules\Updates\Updater;
+use App\Modules\Updates\UpdateRun;
+use App\Modules\Updates\UpdateStep;
 use App\Modules\Updates\Workspace;
 use App\Modules\Users\Models\User;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
@@ -258,6 +260,30 @@ final class UpdateApiTest extends UpdateTestCase
         self::assertSame(self::OLDER, $this->service(Installation::class)->version());
 
         self::assertSame('done', $this->stepUntil('done')['run']['step'], 'tried again, the upgrade goes');
+        self::assertSame(self::CURRENT, $this->service(Installation::class)->version());
+    }
+
+    /**
+     * Files put in place by hand after an update the panel installed: a refusal of their upgrades is kept with their own
+     * run — never written onto the last update's, which the screen no longer shows —, so the screen still says why.
+     */
+    public function testARefusalOfFilesByHandIsKeptWithTheirRunNotTheLastUpdates(): void
+    {
+        (new Workspace($this->work))->save(new UpdateRun(self::OLDER, '0.0.1', UpdateStep::Done, 100, paths: ['app'], finishedAt: time()));
+        $this->service(Installation::class)->moveTo(self::OLDER);
+        $this->place($this->folder, ['database/upgrades/' . self::CURRENT . '.php' => $this->upgrade()]);
+        $scheduler = FileLock::take($this->schedulerLock);
+
+        try {
+            $response = $this->postJson(self::SCREEN . '/step');
+        } finally {
+            $scheduler?->release();
+        }
+
+        self::assertSame([409, Updater::SCHEDULER_BUSY], [$response->getStatusCode(), $this->decode($response)['message']]);
+        $run = $this->screen($this->get(self::SCREEN))['run'];
+        self::assertSame([self::CURRENT, self::OLDER, 'install', Updater::SCHEDULER_BUSY], [$run['version'], $run['from'], $run['step'], $run['error']]);
+        self::assertSame('done', $this->stepUntil('done')['run']['step'], 'once the run ended, the upgrades go');
         self::assertSame(self::CURRENT, $this->service(Installation::class)->version());
     }
 

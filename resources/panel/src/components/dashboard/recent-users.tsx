@@ -23,7 +23,7 @@ export function RecentUsers({ users, loading }: { users: RecentUser[] | undefine
       </div>
       <Card className="p-2">
         {loading ? (
-          <div className="grid gap-1.5 p-2">
+          <div className="grid gap-1.5 p-2" aria-busy="true" aria-label="در حال بارگذاری مشتریان جدید">
             {Array.from({ length: 4 }).map((_, i) => (
               <Skeleton key={i} className="h-11 w-full" />
             ))}

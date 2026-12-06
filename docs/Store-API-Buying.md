@@ -396,6 +396,8 @@ code, the `amount` of its check ([the price shown](#the-price-shown)). The previ
   offered, or — in an agent's shop — more than the agent's traffic covers;
 - `برای سرویس ali_1 یک تمدید در حال بررسی یا انجام است.` — another renewal of it is with support or being delivered.
 
+As it is delivered, a service support switched off since fails the order, for support to finish or give the money back.
+
 Both refuse a renewal that would end the service after 17 January 2038 («۲۸ دی ۱۴۱۶»), the last day the shop's dates
 hold, with a `422` of no field (`تاریخ پایان سرویس نمی‌تواند بعد از ۲۸ دی ۱۴۱۶ باشد؛ مدت کوتاه‌تری انتخاب کنید.`). The
 `POST` is refused as `POST /orders` is, too ([refusals and what to do](#refusals-and-what-to-do)): in an agent's shop
@@ -407,7 +409,9 @@ while the service's `renewable` is true — or, for a service without a plan, wh
 opens it — `opens_at` (the moment its end date comes near enough), `days_before` (for one whose clock waits for its first
 connection: so many days before the end date it will have), `traffic_percent` (once that share of its traffic or less
 is left); whichever comes first, and with none of them its end. A service that never ends by time waits on its traffic
-alone, and is let in at once while the shop sets no percent or it has no quota. Until the window opens, the preview, the
+alone, and is let in at once while the shop sets no percent or it has no quota. One whose traffic never runs out, while
+the shop sets no days, waits for that share of its term instead: `opens_at` is when that much of it is left (before its
+first connection, `days_before`). Until the window opens, the preview, the
 renewal and a code's check are `422` on `status` saying from when: `تمدید این سرویس از ۲۳ مهر ۱۴۰۵، ۱۵:۳۰ یا وقتی ۲۰٪
 از حجم یا کمتر مانده باشد ممکن است.` Keep the renewal button and show the same words beside it. An ended service may
 always be renewed.
@@ -696,7 +700,7 @@ the whole of it lands on the balance once approved.
 
 Paid online, the gateway's page may ask more than `amount` — a few Toman of the gateway's own, to tell its transfers
 apart, and the gateway's fee the shop passes on to customers (`link.fee`): show `link.amount` as what to pay (Variza's,
-Plisio's, NOWPayments' and Rikhtam's pages ask in their own terms: [paying online](#paying-online)). `amount` — the order's, and its
+NOWPayments' and Rikhtam's pages ask in their own terms: [paying online](#paying-online)). `amount` — the order's, and its
 payment's — is what lands on the balance once the gateway says it was paid; the rest is the gateway's.
 
 ## What a checkout answers
@@ -1095,13 +1099,12 @@ gateway's own page, and the gateway tells the shop. Its checkout answers `link`,
 ```
 
 - `url` — where the customer pays. Open it for them in a new tab, so the order's page stays behind it. It is one of:
-  - the gateway's own page (CubePay, Zarinpal, AbanGateway, Plisio, Variza, Bluepal, Rialit, Rikhtam's crypto,
-    NOWPayments);
+  - the gateway's own page (CubePay, Zarinpal, AbanGateway, Variza, Bluepal, Rialit, Rikhtam's crypto, NOWPayments);
   - for AqayePardakht, a short page on the shop's own address, whose button leads on to the bank's page: the bank opens
     its page only for a visitor coming from the domain registered for the gateway — the shop's —, which your site is not;
   - a Telegram link (`https://t.me/…`, AtlasPay's mini app): the customer pays in Telegram.
 
-  Once they have paid (or given up), Zarinpal, AqayePardakht, Variza and Bluepal — and AbanGateway, Plisio,
+  Once they have paid (or given up), Zarinpal, AqayePardakht, Variza and Bluepal — and AbanGateway,
   NOWPayments (which takes only such a shop) and Rikhtam's crypto, on a shop served over `https://` — send the customer's browser back to the shop's own address (by
   a link or a posted form alike), never to a page of your choosing (Rialit sends them back nowhere: your page, behind,
   is where they return). That
@@ -1109,9 +1112,9 @@ gateway's own page, and the gateway tells the shop. Its checkout answers `link`,
   to look at their account on the site, and given no link. Your own page, behind, learns the outcome with
   `POST /payments/{id}/check` or `GET /orders/{id}`.
 - `amount` — what to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell its transfers
-  apart (above: 37) or passes on its fee (`fee`). Show this one as what they pay. Four gateways' pages ask in their own
-  terms: Variza's asks a few Toman more of its own, and Plisio's, NOWPayments' and Rikhtam's ask the sum in the coin the
-  customer picks. The order's
+  apart (above: 37) or passes on its fee (`fee`). Show this one as what they pay. Three gateways' pages ask in their own
+  terms: Variza's asks a few Toman more of its own, and NOWPayments' and Rikhtam's ask the sum in the coin the customer
+  picks. The order's
   `amount` is what they bought, and what a top-up adds to the wallet. `amount_rial` is the same in Rial (ten to the Toman),
   the digits a banking app takes: copy it for a transfer to `card`.
 - `fee` — of `amount`, the gateway's fee the customer pays, in Toman (`null` for none): the one the shop passes on

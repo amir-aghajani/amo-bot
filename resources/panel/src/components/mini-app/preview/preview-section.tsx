@@ -153,7 +153,7 @@ export function PreviewSection({ miniApp, saves }: PreviewSectionProps) {
               <PageTabs as="choice" value={device} onChange={setDevice} tabs={SIZES} aria-label="اندازه گوشی" size="sm" className="w-fit" />
             </div>
             <div className="grid gap-2">
-              <Button variant="secondary" icon={RefreshCw} busy={opening.isPending && customer !== null} disabled={customer === null} onClick={again} className="w-fit">
+              <Button variant="secondary" icon={RefreshCw} busy={opening.isPending && customer !== null} aria-disabled={customer === null} onClick={again} className="w-fit">
                 باز کردن دوباره
               </Button>
               {session !== null && <FormError message={failure} failure={opening.error} />}

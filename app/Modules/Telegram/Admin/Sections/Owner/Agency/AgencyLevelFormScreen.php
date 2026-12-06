@@ -42,7 +42,7 @@ final class AgencyLevelFormScreen extends FormScreen
 
     protected function title(array $state): string
     {
-        return self::isNew($state) ? UiWords::add('سطح') : UiWords::EDIT . ' «' . (string) ($state['name'] ?? '') . '»';
+        return self::isNew($state) ? UiWords::add('سطح') : UiWords::EDIT . ' «' . Fmt::name((string) ($state['name'] ?? '')) . '»';
     }
 
     protected function path(array $state): array

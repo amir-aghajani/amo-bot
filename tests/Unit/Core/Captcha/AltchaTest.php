@@ -91,12 +91,13 @@ final class AltchaTest extends TestCase
      */
     public function testASolutionSplitAnotherWayPassesNothing(): void
     {
+        // A number with a split to try: one whose digits after the first are all zeros (300, 5000) has none.
         do {
             $challenge = $this->altcha->challenge([], null);
             $payload = json_decode((string) base64_decode(AltchaWidget::solve($challenge), true), true);
             self::assertIsArray($payload);
             $digits = (string) $payload['number'];
-        } while (strlen($digits) < 3);
+        } while (strlen($digits) < 3 || trim(substr($digits, 1), '0') === '');
 
         $splits = 0;
         foreach ([0, 30] as $days) {

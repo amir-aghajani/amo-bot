@@ -249,7 +249,7 @@ final class PlanPricesScreen extends BaseScreen
             ->total(count($plans), 'پلن', Fmt::number(count($ids)) . ' انتخاب‌شده')
             ->note('پلن‌هایی را که قیمتشان تغییر می‌کند علامت بزنید.');
         foreach ($rows as $plan) {
-            $view->row(Button::to(Words::tick(in_array((int) $plan['id'], $ids, true)) . Fmt::cut((string) $plan['name'], 26) . ' · ' . Fmt::plain(Fmt::money(is_scalar($plan['price'] ?? null) ? (string) $plan['price'] : '0')), self::ID, 'tg', (int) $plan['id'], $page));
+            $view->row(Button::to(Words::tick(in_array((int) $plan['id'], $ids, true)) . CatalogFmt::name((string) $plan['name'], 26) . ' · ' . Fmt::plain(CatalogFmt::price(is_scalar($plan['price'] ?? null) ? (string) $plan['price'] : null)), self::ID, 'tg', (int) $plan['id'], $page));
         }
         $view->row(Button::to(Words::tick(count($ids) === count($plans)) . 'همه پلن‌ها', self::ID, 'all', $page));
         $view->pager($page, $pages, self::ID, 'plans');
@@ -405,7 +405,7 @@ final class PlanPricesScreen extends BaseScreen
         ];
         $columns = array_map(strval(...), (array) (((array) ($preview['body'] ?? []))['prices'] ?? []));
         foreach ($rows as $change) {
-            $name = '<b>' . Fmt::e(Fmt::cut((string) ($change['name'] ?? ''), 60)) . '</b>';
+            $name = '<b>' . Fmt::e(CatalogFmt::name((string) ($change['name'] ?? ''), 60)) . '</b>';
             $amounts = array_map(static fn(string $field): string => self::priceChange($change, $field), $columns);
             if (count($columns) === 1) {
                 $lines[] = '• ' . $name . ': ' . $amounts[0];

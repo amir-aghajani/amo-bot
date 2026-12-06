@@ -39,7 +39,7 @@ export function SellingBanner() {
   return (
     <PageStrip tone={suspended ? 'danger' : 'warning'} icon={suspended ? Ban : CalendarClock} role="status">
       {words}
-      <Link to={ACCOUNT} className="font-medium underline underline-offset-2">
+      <Link to={ACCOUNT} className="rounded-sm font-medium underline underline-offset-2 outline-none focus-visible:focus-ring">
         حساب نمایندگی
       </Link>
     </PageStrip>

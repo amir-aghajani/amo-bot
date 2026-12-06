@@ -122,7 +122,6 @@ export const KEYWORDS: Partial<Record<string, string[]>> = {
     'cubepay',
     'atlaspay',
     'aban',
-    'plisio',
     'aqayepardakht',
     'آقای پرداخت',
     'variza',

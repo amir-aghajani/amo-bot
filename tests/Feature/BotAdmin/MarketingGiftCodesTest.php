@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Feature\BotAdmin;
 
+use App\Modules\Catalog\Models\Plan;
 use App\Modules\Rewards\Models\GiftCode;
 use App\Modules\Rewards\Services\GiftCodes;
 use App\Modules\Rewards\Services\GiftCodeSettings;
+use App\Modules\Telegram\Admin\Sections\Marketing\Form\FormScreen;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Support\LocalTime;
 use GuzzleHttp\Psr7\Response;
@@ -144,29 +146,62 @@ final class MarketingGiftCodesTest extends BotTestCase
         self::assertStringContainsString('🎟 کدهای هدیه', $this->said()[0], 'the form left for the codes\' menu');
     }
 
+    public function testAPlansButtonPicksItsOwnPlanThoughThePlansChangedSinceItWasDrawn(): void
+    {
+        $first = $this->plan(['name' => 'یک‌ماهه', 'sort' => 1]);
+        $second = $this->plan(['name' => 'سه‌ماهه', 'sort' => 2]);
+        $this->tapAs(Nav::to('gcf', 'new'));
+        $this->tapAs(Nav::to('gcf', 'pick', 0, 1));
+        $button = Nav::to('gcf', 'pick', 2, 1, FormScreen::mark($second->id));
+        self::assertContains($button, $this->buttons());
+
+        // A plan put first meanwhile, in the panel: the button drawn before still picks its own plan, not the one now in
+        // its place.
+        $this->plan(['name' => 'هفتگی', 'sort' => 0]);
+        $this->tapAs($button);
+        self::assertStringContainsString('چند کد ساخته شود؟', $this->said()[0], 'picked: the next field');
+        $this->tapAs(Nav::to('gcf', 'q', 3, 0));
+        $this->send($this->message('جابه‌جا', chat: self::OWNER));
+        $this->tapAs(Nav::to('gcf', 'skip', 5));
+        $this->tapAs(Nav::to('gcf', 'skip', 6));
+        $this->tapAs(Nav::to('gcf', 'save'));
+        self::assertSame(10, GiftCode::query()->where('plan_id', $second->id)->count());
+
+        // A plan deleted meanwhile: said so, and its step asked again — never another plan in its place.
+        $this->tapAs(Nav::to('gcf', 'new'));
+        $this->tapAs(Nav::to('gcf', 'pick', 0, 1));
+        $button = Nav::to('gcf', 'pick', 2, 1, FormScreen::mark($first->id));
+        self::assertContains($button, $this->buttons());
+        Plan::query()->whereKey($first->id)->delete();
+        $this->tapAs($button);
+        self::assertStringContainsString('این گزینه دیگر در فهرست نیست', (string) $this->popup());
+        self::assertStringContainsString('سرویس رایگان از کدام پلن؟', $this->said()[0], 'the plan asked again');
+    }
+
     public function testAShopOfManyPlansPicksAPlanFromItsPages(): void
     {
         $plans = [];
         for ($n = 1; $n <= 45; $n++) {
             $plans[] = $this->plan(['name' => 'پلن ' . $n]);
         }
+        $pick = static fn(int $n): string => Nav::to('gcf', 'pick', 2, $n, FormScreen::mark($plans[$n]->id));
         $this->tapAs(Nav::to('gcf', 'new'));
         $this->tapAs(Nav::to('gcf', 'pick', 0, 1));
-        self::assertContains(Nav::to('gcf', 'pick', 2, 39), $this->buttons());
-        self::assertNotContains(Nav::to('gcf', 'pick', 2, 40), $this->buttons(), 'forty plans a page');
+        self::assertContains($pick(39), $this->buttons());
+        self::assertNotContains($pick(40), $this->buttons(), 'forty plans a page');
         self::assertContains(Nav::to('gcf', 'pg', 2, 2), $this->buttons(), 'the way to the next page');
 
         $this->tapAs(Nav::to('gcf', 'pg', 2, 2));
-        self::assertContains(Nav::to('gcf', 'pick', 2, 44), $this->buttons());
-        self::assertNotContains(Nav::to('gcf', 'pick', 2, 0), $this->buttons());
-        $this->tapAs(Nav::to('gcf', 'pick', 2, 44));
+        self::assertContains($pick(44), $this->buttons());
+        self::assertNotContains($pick(0), $this->buttons());
+        $this->tapAs($pick(44));
         self::assertStringContainsString('چند کد ساخته شود؟', $this->said()[0], 'picked: the next field');
         $this->tapAs(Nav::to('gcf', 'q', 3, 0));
         $this->send($this->message('آخر', chat: self::OWNER));
         $this->tapAs(Nav::to('gcf', 'skip', 5));
         $this->tapAs(Nav::to('gcf', 'skip', 6));
         $this->tapAs(Nav::to('gcf', 'ask', 2));
-        self::assertContains(Nav::to('gcf', 'pick', 2, 44), $this->buttons(), 'asked again: on the page of its plan');
+        self::assertContains($pick(44), $this->buttons(), 'asked again: on the page of its plan');
 
         $this->tapAs(Nav::to('gcf', 'save'));
         self::assertSame(10, GiftCode::query()->where('plan_id', $plans[44]->id)->count());

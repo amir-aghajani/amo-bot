@@ -38,13 +38,16 @@ final class UsersController extends ApiController
     }
 
     /**
-     * GET /users/{id} — the customer's page: their row, their referral facts and an agent's agency (CustomerProfile)
+     * GET /users/{id} — the customer's page: their row, their referral facts and an agent's agency (CustomerProfile), and
+     * whether the one asking may change their wallet (`wallet_adjustable`, UserActions::mayAdjustWallet())
      *
      * @param array<string, string> $args
      */
     public function show(Request $request, Response $response, array $args): Response
     {
-        return $this->json($response, $this->profile->present($this->load(User::class, $args)));
+        $user = $this->load(User::class, $args);
+
+        return $this->json($response, $this->profile->present($user) + ['wallet_adjustable' => $this->actions->mayAdjustWallet($user, Principal::of($request)->actor())]);
     }
 
     /**
@@ -158,7 +161,7 @@ final class UsersController extends ApiController
      * one: the line written (201), or the key's line written before (200), and the wallet as it is now.
      *
      * @param array<string, string> $args
-     * @throws ActorRefusedException 403 one of the shop's admins' own wallet
+     * @throws ActorRefusedException 403 one of the shop's admins' own wallet; from the website, an agent's
      * @throws ValidationException 422 under the field refused, or on `idempotency_key` (malformed)
      * @throws KeyReusedException 422 on `idempotency_key`: the key wrote another line
      */

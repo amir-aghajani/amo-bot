@@ -7,6 +7,7 @@ namespace Tests\Unit\Core;
 use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Security\RateLimiter;
 use App\Core\Security\ThrottleUnavailableException;
+use Tests\Fakes\FullDisk;
 use Tests\TestCase;
 
 /**
@@ -183,6 +184,25 @@ final class RateLimiterTest extends TestCase
             self::fail('an attempt went uncounted');
         } catch (ThrottleUnavailableException $e) {
             self::assertStringContainsString($dir, $e->getMessage());
+        }
+    }
+
+    /** A full disk (or a spent quota) takes the count's file and writes none of it: every attempt would be the first. */
+    public function testAnAttemptOnADiskWithNoRoomIsRefusedNotCountedAsTheFirst(): void
+    {
+        FullDisk::mount();
+        try {
+            $limiter = new RateLimiter(FullDisk::SCHEME . '://throttle');
+            foreach ([1, 2] as $try) {
+                try {
+                    $limiter->attempt([['login|1.1.1.1', 1, 900]]);
+                    self::fail("attempt {$try} went through uncounted");
+                } catch (ThrottleUnavailableException) {
+                    self::addToAssertionCount(1);
+                }
+            }
+        } finally {
+            FullDisk::unmount();
         }
     }
 }

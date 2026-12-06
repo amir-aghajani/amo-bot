@@ -6,11 +6,20 @@ namespace Tests\Unit\Providers;
 
 use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Exceptions\ConnectionException;
+use App\Modules\Providers\Exceptions\ResponseTooLargeException;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelHttp;
+use GuzzleHttp\Client;
 use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Promise\RejectedPromise;
+use GuzzleHttp\Psr7\FnStream;
 use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Response;
+use GuzzleHttp\Psr7\Utils;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\RequestInterface;
 use Psr\Log\NullLogger;
 use Tests\Support\FakePanel;
 
@@ -73,6 +82,53 @@ final class PanelHttpTest extends TestCase
         self::assertSame('cURL error 97: proxy [address] refused the login', $failure->detail);
         self::assertStringNotContainsString('s3cret', $failure->getMessage());
         self::assertStringNotContainsString('shop:', $failure->getMessage());
+    }
+
+    /**
+     * An answer past ANSWER_MOST is never read: cURL stops it as soon as the size it announces or what came of it passes
+     * the cap (the progress callback says so), and a transport that cannot stop it has it refused once it came — by its
+     * Content-Length, or by what it holds. Up to the cap it is read as any other.
+     */
+    public function testAnAnswerPastTheCapIsRefusedBeforeItIsRead(): void
+    {
+        $most = PanelHttp::ANSWER_MOST;
+        $panel = new FakePanel();
+        $panel->raw(
+            new Response(200, ['Content-Length' => (string) $most], 'ok'),
+            new Response(200, ['Content-Length' => (string) ($most + 1)], '{}'),
+            new Response(200, [], FnStream::decorate(Utils::streamFor('{}'), ['getSize' => static fn(): int => $most + 1])),
+        );
+        $http = new PanelHttp($panel->client(), new NullLogger());
+
+        self::assertSame('ok', (string) $http->send(new PanelConnection(self::PANEL), 'GET', '/panel/api/inbounds/list')->getBody(), 'up to the cap');
+        $progress = $panel->options(0)['progress'] ?? null;
+        self::assertIsCallable($progress);
+        self::assertFalse($progress($most, $most, 0, 0), 'at the cap: on');
+        self::assertTrue($progress($most + 1, 0, 0, 0), 'an announced size past it stops cURL at once');
+        self::assertTrue($progress(0, $most + 1, 0, 0), 'and so does an answer that brings more than it, announced or not');
+
+        foreach (['its Content-Length', 'what it holds'] as $case) {
+            try {
+                $http->send(new PanelConnection(self::PANEL), 'GET', '/panel/api/inbounds/list');
+                self::fail("{$case}: past the cap");
+            } catch (ResponseTooLargeException $e) {
+                self::assertSame($most, $e->most, $case);
+                self::assertTrue($e->mayHaveBeenDone(), "{$case}: an answer came, the write it followed may be done");
+            }
+        }
+    }
+
+    public function testATransferCurlStoppedPastTheCapIsSaidAsThatNotAsAnUnreachablePanel(): void
+    {
+        $transport = static function (RequestInterface $request, array $options): RejectedPromise {
+            $options['progress'](PanelHttp::ANSWER_MOST + 1, 1024, 0, 0);
+
+            return new RejectedPromise(new RequestException('The transfer was aborted by the progress callback', $request));
+        };
+        $http = new PanelHttp(new Client(['handler' => HandlerStack::create($transport)]), new NullLogger());
+
+        $this->expectException(ResponseTooLargeException::class);
+        $http->send(new PanelConnection(self::PANEL), 'GET', '/panel/api/inbounds/list');
     }
 
     private function failure(string $message, bool $proxied): ConnectionException

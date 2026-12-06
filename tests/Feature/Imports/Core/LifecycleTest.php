@@ -20,6 +20,7 @@ use App\Modules\Imports\Models\ImportRow;
 use App\Modules\Imports\Records\ImportedCustomer;
 use App\Modules\Imports\Records\ImportedPanel;
 use App\Modules\Imports\Sources\RowWriter;
+use App\Modules\Imports\Staging\Schema;
 use App\Modules\Imports\Tasks\PruneImportsTask;
 use App\Modules\Users\Models\User;
 use Illuminate\Support\Carbon;
@@ -78,6 +79,37 @@ final class LifecycleTest extends ImportTestCase
 
         self::assertSame([ImportPhase::Failed, ImportRefusedException::BROKEN], [$import->phase, $import->error]);
         self::assertSame(0, ImportRow::query()->where('import_id', $import->id)->count());
+    }
+
+    /**
+     * A row larger than this host's database takes in one statement (its max_allowed_packet) would stop every step the
+     * same way: the import fails saying so — the host's limit is what helps, never a server error at each step.
+     */
+    public function testARowLargerThanTheDatabaseTakesFailsTheImportSayingItsHostsLimit(): void
+    {
+        // SQLite has no packet: a trigger refuses a large staged row in MySQL's words.
+        $table = $this->db()->getTablePrefix() . 'import_rows';
+        $this->db()->statement("CREATE TRIGGER past_packet BEFORE INSERT ON {$table} WHEN length(NEW.data) > 4000 BEGIN SELECT RAISE(ABORT, 'Got a packet bigger than ''max_allowed_packet'' bytes'); END");
+        $import = $this->uploaded("CREATE TABLE `members` (`id` int, `name` text, `secret` varchar(9));\nINSERT INTO `members` VALUES (1, 'Ali', NULL), (2, '" . str_repeat('x', 5000) . "', NULL);\n");
+
+        $import = $this->step($import, Budget::unlimited());
+
+        self::assertSame([ImportPhase::Failed, ImportRefusedException::ROW_TOO_LARGE], [$import->phase, $import->error]);
+        self::assertSame(0, ImportRow::query()->where('import_id', $import->id)->count(), 'discarded');
+    }
+
+    /** A file of more tables than any bot has — a whole host's databases — is refused before its schema swells the import. */
+    public function testAFileOfMoreTablesThanAnyBotHasIsRefused(): void
+    {
+        $tables = '';
+        for ($i = 0; $i <= Schema::TABLES_MOST; $i++) {
+            $tables .= "CREATE TABLE `t{$i}` (`id` int);\n";
+        }
+        $import = $this->uploaded(self::DUMP . $tables);
+
+        $import = $this->step($import, Budget::unlimited());
+
+        self::assertSame([ImportPhase::Failed, sprintf(ImportRefusedException::TOO_MANY_TABLES, '۱٬۰۰۰')], [$import->phase, $import->error]);
     }
 
     public function testAReadingWhoseStagedRowsAreGoneSinceFailsRatherThanGoOnWithoutThem(): void

@@ -165,7 +165,8 @@ final class DumpReader
     /**
      * The rows of the INSERT next() returned, each its values in order — text as it stands unescaped, a number as
      * written, a hex or bit literal as its bytes or its number, NULL as null —, the statement read to its end once they
-     * are through.
+     * are through. While a row is handed on, the reader stands past it and the comma after it: offset() is where the
+     * next row starts, which a reading stopped there goes on from (seek()).
      *
      * @return \Generator<int, list<?string>>
      * @throws ValidationException BROKEN under `file`: a row the file ends in, or one that is no row
@@ -188,14 +189,34 @@ final class DumpReader
                     throw self::broken();
                 }
             }
+            $more = $this->symbol(',');
 
             yield $values;
 
-            if (!$this->symbol(',')) {
+            if (!$more) {
                 break;
             }
         }
         $this->finish();
+    }
+
+    /**
+     * Go on inside the INSERT next() returned from `$offset`: where a row of it started for an earlier reading (offset()
+     * as rows() handed on the row before), so the rows before are not read again — a large table's one INSERT, as a
+     * bot's own backup writes it, would otherwise be read from its start at every step. False, and nothing done, for an
+     * offset not past where the reader stands in the INSERT's rows.
+     */
+    public function seek(int $offset): bool
+    {
+        if (!$this->open || $offset <= $this->offset() || fseek($this->file, $offset) !== 0) {
+            return false;
+        }
+        $this->buffer = '';
+        $this->at = 0;
+        $this->base = $offset;
+        $this->ended = false;
+
+        return true;
     }
 
     /** The rest of the INSERT next() returned passed over — the rows not read too —, so the reader stands after it. */

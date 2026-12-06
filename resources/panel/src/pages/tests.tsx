@@ -45,6 +45,7 @@ export function TestsPage({ serverPage }: TestsPageProps) {
   return (
     <SectionedPage
       sections={TEST_SECTIONS}
+      widths={{ settings: 'narrow' }}
       header={(current) => ({ ...HEADERS[current.value], info: PROGRAM })}
       above={(current) => (
         <>

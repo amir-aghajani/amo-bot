@@ -8,6 +8,7 @@ use App\Core\Database\Transitions;
 use App\Core\Scheduling\Intervals;
 use App\Core\Scheduling\Scheduler;
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Bots\Exceptions\SellingSuspendedException;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Orders\Enums\OrderStatus;
@@ -149,14 +150,15 @@ final class AutoRenewal
     }
 
     /**
-     * Set the customer's switch (the bot's button, the website's), only while it is offered (offeredFor()) and the
-     * service is still theirs: one handed to another customer since it was read is the new owner's wallet to commit.
+     * Set the customer's switch (the bot's button, the website's) while the service is still theirs: one handed to
+     * another customer since it was read is the new owner's wallet to commit. It is switched on only while it is offered
+     * (offeredFor()); off always — a switch left on is never held there by what stopped offering it.
      *
      * @throws AutoRenewUnavailableException 422 on `auto_renew`
      */
     public function set(Subscription $subscription, bool $on): void
     {
-        if (!$this->offeredFor($subscription)) {
+        if ($on && !$this->offeredFor($subscription)) {
             throw new AutoRenewUnavailableException();
         }
         if ($subscription->newModelQuery()->whereKey($subscription->id)->where('user_id', $subscription->user_id)->update(['auto_renew' => $on]) !== 1) {
@@ -168,14 +170,14 @@ final class AutoRenewal
     /**
      * The services to renew now, nearest deadline first: switch on, deadline within the admin's days, customer not
      * banned, on a plan whose term is at least the window — by ResetTime, renew() lets them wait for the last run. None
-     * in an agent's shop whose selling is suspended (a renewal is a sale): they wait, and are renewed once it sells again
-     * if still within their days.
+     * in an agent's shop whose selling is suspended (a renewal is a sale), as the database has it now (Bot::sellsNow(),
+     * once a run): they wait, and are renewed once it sells again if still within their days.
      *
      * @return list<Subscription>
      */
     public function due(): array
     {
-        if (!CurrentBot::get()->sells()) {
+        if (!CurrentBot::get()->sellsNow()) {
             return [];
         }
 
@@ -193,7 +195,8 @@ final class AutoRenewal
      * asked first — its deadline is the truth (an admin may have extended the client there) —; a panel out of reach or
      * in backoff waits for the next run with nothing charged. A renewal by ResetTime waits for the last run before the
      * deadline (renewsNow()), its panel not asked meanwhile. A customer whose wallet cannot pay is notified once per
-     * renewal window, from its start whatever the method, and one whose delivery broke on a bug (paid, the order failed
+     * renewal window, from its start whatever the method — while the service and its shop still stand as the run read
+     * them (stillDue(), Bot::sellsNow()) —, and one whose delivery broke on a bug (paid, the order failed
      * for support's retry) too; that exception goes on up for the run to log.
      */
     public function renew(Subscription $subscription): void
@@ -233,7 +236,11 @@ final class AutoRenewal
             return;
         }
         if (!$pays) {
-            $this->short($subscription, $deadline, $price);
+            // Told only while the run would still renew it, as claim() asks: not one switched off, handed on or its switch
+            // turned off since the run read it, nor in a shop whose selling was suspended since — nothing to top up for.
+            if ($this->stillDue($subscription) && CurrentBot::get()->sellsNow()) {
+                $this->short($subscription, $deadline, $price);
+            }
 
             return;
         }
@@ -298,6 +305,14 @@ final class AutoRenewal
         return true;
     }
 
+    /** Whether the service's row as it is now is still the run's to renew: switch on, owner as read, running and due (dueDeadline()). */
+    private function stillDue(Subscription $subscription): bool
+    {
+        $row = $subscription->newModelQuery()->whereKey($subscription->id)->first();
+
+        return $row !== null && $row->auto_renew && (int) $row->user_id === (int) $subscription->user_id && $this->dueDeadline($row) !== null;
+    }
+
     /** The deadline of a service that is running and within the admin's days of it; null for any other. */
     private function dueDeadline(Subscription $subscription): ?Carbon
     {
@@ -333,7 +348,8 @@ final class AutoRenewal
      * this task's or the customer's own): one that left the deadline where it was (a panel that kept its own) is not
      * followed by another. So a deadline is renewed once, and two runs never both charge. One a previous owner left is
      * never delivered onto it, so it holds nothing — and a service handed to another customer since the run read it is
-     * not ordered for the one it read, whose wallet would pay for someone else's service.
+     * not ordered for the one it read, whose wallet would pay for someone else's service. A shop whose selling was
+     * suspended since the run began (createRenewal() asks afresh) orders nothing: the service waits, as due() leaves it.
      */
     private function claim(Subscription $subscription, Plan $plan, RenewalMethod $method): ?Order
     {
@@ -353,7 +369,13 @@ final class AutoRenewal
                 return null;
             }
 
-            return $this->orders->createRenewal($subscription->user, $subscription, $plan, $method);
+            try {
+                return $this->orders->createRenewal($subscription->user, $subscription, $plan, $method);
+            } catch (SellingSuspendedException) {
+                $this->logger->info('Auto-renewal of subscription {id} waits: its shop\'s selling is suspended', ['id' => $subscription->id]);
+
+                return null;
+            }
         });
     }
 

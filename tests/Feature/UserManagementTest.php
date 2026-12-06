@@ -6,10 +6,16 @@ namespace Tests\Feature;
 
 use App\Modules\Auth\Actor;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Enums\SellingSuspension;
+use App\Modules\Bots\Models\Bot;
+use App\Modules\Discounts\Services\PersonalDiscounts;
 use App\Modules\Payments\Enums\PaymentStatus;
+use App\Modules\Settings\Services\Settings;
+use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Models\ReportMessage;
+use App\Modules\Telegram\Reports\Customers\CustomerCards;
 use App\Modules\Telegram\Reports\GroupButtons;
 use App\Modules\Telegram\Reports\ReceiptReview;
 use App\Modules\Telegram\Reports\ReportSender;
@@ -29,9 +35,9 @@ use Tests\BotTestCase;
  * and ban or lift the ban — each asked again first —, and switch the customer's groups one by one (each switch naming
  * the state it asks for, so it stands however often it is pressed), every press rewriting the card as the account now
  * stands; the front lists as many groups as fit. Only in the shop's report group, only for its bot admins; never the
- * admin's own account nor an agent's, never an admin banned nor put in a «همکار» group, never an admin made of someone
- * with their own discount or in a «همکار» group. A customer gone takes their own button off a report — no other — for
- * good.
+ * admin's own account, an agent's nor a seat of the management, never an admin banned nor put in a «همکار» group,
+ * never an admin made of someone with their own discount or in a «همکار» group. A customer gone takes their own button
+ * off a report — no other — for good.
  */
 final class UserManagementTest extends BotTestCase
 {
@@ -353,11 +359,56 @@ final class UserManagementTest extends BotTestCase
         self::assertSame(UserStatus::Active, $agent->refresh()->status);
     }
 
+    /**
+     * A seat of the management that is no admin by role — the owner's linked account, the agent's own in their bot — is
+     * the panel's, as UserActions refuses it: its card only reads (a message still goes), and a forged press is refused.
+     */
+    public function testASeatOfTheManagementIsShownNotChanged(): void
+    {
+        $this->service(Settings::class)->set(OwnerLinks::IDS, [7005], Bot::MAIN);
+        $amir = $this->customer(['telegram_id' => 7005, 'username' => 'amir']);
+
+        $this->send($this->groupText('/manage @amir'));
+        self::assertStringEndsWith("\n\n🔒 حساب تلگرام مالک فروشگاه است؛ فقط از پنل یا «⚙️ مدیریت» ربات تغییر می‌کند.", $this->params(0)['text']);
+        $callbacks = $this->callbacks(0);
+        self::assertContains("ux:a:{$amir->id}", $callbacks, 'a message changes nothing of the account');
+        foreach (['um:r:', 'um:b:', 'um:g:', 'ud:o:', 'uo:o:'] as $change) {
+            self::assertNotContains($change . $amir->id, $callbacks, 'only what reads');
+        }
+
+        $this->send($this->press("um:bs:{$amir->id}:banned"));
+        self::assertSame(ActorRefusedException::ADMIN_ACCOUNT, $this->popup());
+        $this->send($this->press("ud:s:{$amir->id}:10"));
+        self::assertSame(ActorRefusedException::ADMIN_ACCOUNT, $this->popup());
+        $amir->refresh();
+        self::assertSame([UserStatus::Active, 0], [$amir->status, $amir->discount_percent]);
+
+        CurrentBot::run($this->agentBot(), function (): void {
+            $agents = $this->customer(['telegram_id' => self::AGENT_TELEGRAM_ID]);
+            $admin = $this->admin(['telegram_id' => 9494, 'username' => 'shop_admin']);
+            $cards = $this->service(CustomerCards::class);
+            self::assertSame('🔒 حساب خود نماینده در این ربات است؛ فقط از پنل یا «⚙️ مدیریت» ربات تغییر می‌کند.', $cards->lockOf($agents, $admin));
+            try {
+                $cards->mayChange($agents, $admin);
+                self::fail('the agent\'s own account was changed from the report group');
+            } catch (ActorRefusedException $e) {
+                self::assertSame(ActorRefusedException::AGENT_ACCOUNT, $e->getMessage());
+            }
+            try {
+                $this->service(PersonalDiscounts::class)->set($agents, Actor::groupAdmin($admin), ['percent' => 10]);
+                self::fail('the agent\'s own account was given a discount from the report group');
+            } catch (ActorRefusedException $e) {
+                self::assertSame(ActorRefusedException::AGENT_ACCOUNT, $e->getMessage());
+            }
+            self::assertSame(0, $agents->refresh()->discount_percent);
+        });
+    }
+
     public function testACustomerGoneMeanwhileTakesTheButtonsAway(): void
     {
         $id = $this->ali->id;
         $admin = User::query()->where('telegram_id', self::GROUP_ADMIN)->sole();
-        self::assertSame([], UserManagement::kept(UserManagement::main($this->ali, $admin)), 'nothing of a card stays: only a report\'s «⚙️ مدیریت کاربر» does');
+        self::assertSame([], UserManagement::kept($this->service(UserManagement::class)->main($this->ali, $admin)), 'nothing of a card stays: only a report\'s «⚙️ مدیریت کاربر» does');
         $this->ali->delete();
 
         $this->send($this->press("um:o:{$id}"));
@@ -391,7 +442,7 @@ final class UserManagementTest extends BotTestCase
         $agent = $this->agent(overrides: ['telegram_id' => 9292]);
 
         foreach ([[$other, 'another admin: the rule never asks them'], [$agent, "an agent's: only what reads"], [$boss, 'their own: only what reads']] as [$user, $why]) {
-            $callbacks = array_column(array_merge(...UserManagement::main($user, $boss)), 'callback_data');
+            $callbacks = array_column(array_merge(...$this->service(UserManagement::class)->main($user, $boss)), 'callback_data');
             self::assertSame([], array_values(array_filter($callbacks, static fn(string $data): bool => str_starts_with($data, 'um:ps:'))), $why);
         }
 

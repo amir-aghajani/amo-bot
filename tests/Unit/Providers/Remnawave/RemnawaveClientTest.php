@@ -530,6 +530,27 @@ final class RemnawaveClientTest extends TestCase
         self::assertSame('GET /api/users/by-short-uuid/' . self::SHORT, $this->panel->calls()[0], 'asked as it is');
     }
 
+    /** The panel's own words may repeat the value it refused: a short id in them is masked too. */
+    public function testAShortIdThePanelsWordsRepeatIsMasked(): void
+    {
+        $this->panel->raw(
+            self::refusal(404, 'User with short uuid ' . self::SHORT . ' not found', 'A063', '/api/users/by-short-uuid/' . self::SHORT),
+            self::json(400, ['message' => 'Validation failed', 'errors' => [['path' => ['shortUuid'], 'message' => 'Invalid value ' . self::SHORT]], 'statusCode' => 400]),
+        );
+
+        $missing = self::failure(fn() => $this->client()->get('/api/users/by-short-uuid/' . self::SHORT));
+        $refused = self::failure(fn() => $this->client()->get('/api/users/by-short-uuid/' . self::SHORT));
+
+        self::assertInstanceOf(NotFoundException::class, $missing);
+        self::assertInstanceOf(RemnawaveApiException::class, $refused);
+        self::assertSame('Validation failed: shortUuid: Invalid value …', $refused->panelMessage);
+        foreach ([$missing, $refused] as $failure) {
+            foreach ([$failure->getMessage(), ProviderErrorPresenter::describe($failure)] as $words) {
+                self::assertStringNotContainsString(self::SHORT, $words);
+            }
+        }
+    }
+
     /**
      * What else answers may repeat the path asked for — a portal's login redirect carries it back (TinyAuth's does), a web
      * server's page names it —: the short id is masked there too, as it is and URL-encoded.

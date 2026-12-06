@@ -92,7 +92,7 @@ function telegramForm(url: URL): string | null {
  * Where a link may lead: a web address (http, https — telegram.me and http t.me as https://t.me), or a tg:// one by its
  * t.me form. Null for anything else (javascript:, data:, a path of the page), which then shows as words alone.
  */
-export function linkTarget(href: string | null): string | null {
+function linkTarget(href: string | null): string | null {
   if (href === null) return null
   let url: URL
   try {

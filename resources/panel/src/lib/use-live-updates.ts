@@ -11,16 +11,18 @@ const POLL_MS = 4_000
 type Area = keyof ChangesResponse['versions']
 
 /**
- * The reads a change in each area refetches: every read whose rows or figures come from the area's tables. Not the
- * names a row borrows from another area (a customer's name on an order), which catch up with the next read. A new
- * table a screen shows needs its area here, and a screen that starts reading an area adds its key.
+ * The reads a change in each area refetches: every read whose rows or figures come from the area's tables, and every
+ * setting that names a row of the area (a cashback rule's payment method, a gift code's plan), which would otherwise go
+ * on naming it renamed or deleted. Not the names a record borrows from another area (a customer's name on an order),
+ * which catch up with the next read. A new table a screen shows needs its area here, and a screen that starts reading an
+ * area adds its key.
  */
 const AREA_QUERIES: Record<Area, readonly QueryKey[]> = {
   // Customers, their wallets and their groups: the users screen and its groups, a customer's page, a wallet, the referral
   // program's people, the agents (their level, credit and wallet) with the program's counts and each level's, the agent's
   // own account (their wallet), the dashboard's newcomers, whom a mass gift to a customer group would reach, the groups
-  // a card-to-card card is shown to (a group renamed or gone), each loyalty tier's customers (who pays agent prices may go
-  // without the perks: an agent, a «همکار» group's member).
+  // a card-to-card card is shown to and a cashback rule's group (a group renamed or gone), each loyalty tier's customers
+  // (who pays agent prices may go without the perks: an agent, a «همکار» group's member).
   users: [
     queryKeys.users,
     queryKeys.everyUser,
@@ -36,10 +38,12 @@ const AREA_QUERIES: Record<Area, readonly QueryKey[]> = {
     queryKeys.dashboards,
     queryKeys.massGrants,
     queryKeys.paymentMethods,
+    queryKeys.cashbackRules,
     queryKeys.loyaltyTiers,
   ],
   // The servers and their inbounds — and whether a plan's entry, a move or the plan form can sell on one —, the mass
-  // gift's servers, the dashboard's failing ones, each server's test terms and whether it gives a test now.
+  // gift's servers, the dashboard's failing ones, each server's test terms and whether it gives a test now, the servers a
+  // discount code is limited to.
   servers: [
     queryKeys.servers,
     queryKeys.serverChoices,
@@ -50,16 +54,29 @@ const AREA_QUERIES: Record<Area, readonly QueryKey[]> = {
     queryKeys.dashboards,
     queryKeys.everyServerTestAccount,
     queryKeys.testServers,
+    queryKeys.discountCodes,
   ],
   // A grant under way moves its cursor every second: its cards alone.
   grants: [queryKeys.everyServerGrants, queryKeys.massGrants],
   // A move of a server's services under way moves its cursor every second: its card, and one's failures.
   migrations: [queryKeys.everyServerMigrations, queryKeys.everyServerMigration],
   // The catalogue — and an agent's smallest plan on sale, which their traffic is held against (account, dashboard); the
-  // discount codes and sales limited to plans or categories, which a category renamed or removed changes.
-  plans: [queryKeys.plans, queryKeys.planCategories, queryKeys.planOptions, queryKeys.account, queryKeys.dashboards, queryKeys.discountCodes, queryKeys.sales],
-  // The methods, their cards, and who is on their allow and block lists — in a method's dialog and on a customer's page.
-  payment_methods: [queryKeys.paymentMethods, queryKeys.everyPaymentMethodUsers, queryKeys.everyUserPaymentMethods],
+  // discount codes and sales limited to plans or categories, which a category renamed or removed changes; the plan a
+  // wheel's slice or a gift code gives.
+  plans: [
+    queryKeys.plans,
+    queryKeys.planCategories,
+    queryKeys.planOptions,
+    queryKeys.account,
+    queryKeys.dashboards,
+    queryKeys.discountCodes,
+    queryKeys.sales,
+    queryKeys.wheelPrizes,
+    queryKeys.giftCodes,
+  ],
+  // The methods, their cards, and who is on their allow and block lists — in a method's dialog and on a customer's page;
+  // the method a cashback rule is limited to.
+  payment_methods: [queryKeys.paymentMethods, queryKeys.everyPaymentMethodUsers, queryKeys.everyUserPaymentMethods, queryKeys.cashbackRules],
   // The orders, the payments made for them, a customer's and an agent's bot's counts, each plan's sales, the dashboard,
   // the sidebar's count of the stuck ones, each discount code's uses, each loyalty tier's customers, whether a test's
   // customer bought after it.

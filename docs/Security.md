@@ -57,13 +57,17 @@ owner must do is the [checklist](Running-In-Production.md#checklist) of running 
   script.
 - A failure's details never reach a visitor. A JSON body is read to 1 MiB at most, and an upload to its own limit.
 - Every guard belongs to its route group: an address spelled another way is the same route behind the same guards (a
-  test walks every route). The panels' writes need a header a page of another site cannot send; the websites' API takes
+  test walks every route). The panels' writes need a header a page of another site cannot send, and their session cookie goes only under the
+  app's own path; the websites' API takes
   a bearer token, no cookie, and answers CORS for the website's own origins alone.
 
 ### Signing in
 
 - Every sign-in — the owner's, an agent's link, a website customer's password, code or provider — is limited per
-  address and per account, counted before it is judged, and fails closed when the limit cannot be counted. A texted
+  address and per account, and fails closed when the limit cannot be counted. What can be guessed — a password, a code
+  — is counted before it is judged, so requests sent at once never pass a limit together; a proof no guess finds — a
+  login link's code, the recovery key, a provider's token, the mini app's launch data — is refused while its address
+  must wait, and counted once it failed. A texted
   code is counted against its number only while one waits for it, so a stranger guessing at a number locks its holder
   out of nothing; wrong codes stop its codes being tried, never a new one going.
 - A code by SMS is weaker than Telegram or Google — a SIM swapped, or a number the carrier gave someone else, reads
@@ -84,7 +88,8 @@ The shop's admins on its website ([the shop's admins](Store-API-Admins.md)) are 
 They are asked for a strong sign-in (not a password, nor a code by SMS, alone) by default, and for a sign-in of the last
 12 hours always.
 They get nothing beyond the daily work but what the shop grants, and each grant, like approving a payment, asks for a
-sign-in of the last 15 minutes. They never decide about themselves, and never touch an admin's or an agent's account:
+sign-in of the last 15 minutes. They never decide about themselves, and never touch an admin's or an agent's account,
+nor an account linked as the owner or the agent's own account in their bot — an agent's wallet neither:
 they cannot put one in a customer group, nor switch a group an admin is in to «همکار», whose members buy at the agents'
 prices. Making or changing the customer groups, and putting a customer in a «همکار» group, need the catalogue's grant,
 as the plans do; and two accounts merged never bring a «همکار» group into an admin's or an agent's account. Every
@@ -106,11 +111,13 @@ so are the Bot API's address, any change of it, its path too (every bot's token 
 secret (whoever knows it could send updates in anyone's name), and what would hand an admin the main bot or the owner's
 seat — the site's address, any change (every bot's webhook is under it, its secret in the path), the main bot's token
 and username (the owner's one-time link opens in that bot), and the database, saved or even tested (whoever picks it
-picks who the owner is) —; the panels' session settings are the owner's alone too, being their own sign-in, and so is
+picks who the owner is) —; saving or testing email and SMS sending is the owner's alone, like the database settings:
+sign-in and password-reset codes go out that way; the panels' session settings are the owner's alone too, being their
+own sign-in, and so is
 rolling an update back, since the version before lacks the guards that came since; a backup made before 0.11.0, which
 holds the bots' webhook secrets, is neither listed, sent nor restored to an admin of the main bot or of an agent's bot;
-the bot shows these fields to an admin locked («🔒»), leaves the database's card out and tells them none of its
-settings; the panel's login changes in the panel alone; and an agent's own
+the bot shows these fields to an admin locked («🔒»), leaves the database's, email's and SMS's cards out and tells them
+none of the database's settings; the panel's login changes in the panel alone; and an agent's own
 account in their bot is banned by the agent or the owner alone. The owner's account is linked by a link that works once, for ten minutes, from the main bot alone, whose
 code the shop keeps only as a hash; the panel asks its password before it makes one — a wrong one counts as a failed
 sign-in —, so a session alone links no account, and a new panel login (changed, or recovered with the key) lets every
@@ -212,6 +219,9 @@ logged with who asked it.
   name.
 - A server's SOCKS5 proxy carries that panel's requests alone: Telegram, mail and every other outgoing call never go
   through it.
+- An outgoing call's answer is read to a size: a panel's up to 64 MiB, a gateway's and IPPanel's up to 1 MiB. Telegram
+  calls, long polls included, follow no redirect: a «آدرس API تلگرام» (`TELEGRAM_API_URL`) that redirects must be
+  replaced by the address that answers.
 
 ### The Telegram mini app
 

@@ -12,11 +12,13 @@ use App\Modules\Orders\Exceptions\OrderNotPayableException;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Drivers\CubePay\CubePayGateway;
+use App\Modules\Payments\Enums\CancelOutcome;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\Checkout;
 use App\Modules\Payments\Services\PaymentActions;
+use App\Modules\Payments\Services\PaymentMethods;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Handlers\PurchaseHandler;
@@ -495,6 +497,67 @@ final class AdminPaymentsApiTest extends HttpTestCase
         $row = $this->decode($response)['payment'];
         self::assertSame(['cancelled', 'fulfilled'], [$row['status'], $row['order']['status']]);
         self::assertSame([], $this->telegram()->calls(), 'it dropped nothing of theirs: tidied away quietly');
+    }
+
+    /**
+     * A cancel and an approval take the order's row before its payments', as an expiry, an online settlement and a
+     * refund do: one payment of an order cancelled while another is approved would otherwise each hold a row the other
+     * waits for.
+     */
+    public function testACancelAndAnApprovalLockTheOrderBeforeItsPayments(): void
+    {
+        $order = $this->topUpOrder($this->ali, '50000.00');
+        $stale = Payment::query()->findOrFail($this->cardPayment($order, $this->cardMethod('کارت اول'))->id);
+        $inReview = Payment::query()->findOrFail($this->receipt($this->cardPayment($order, $this->card))->id);
+        $payments = $this->service(PaymentService::class);
+
+        $first = function (\Closure $work): string {
+            $this->db()->enableQueryLog();
+            try {
+                $this->db()->flushQueryLog();
+                $work();
+                $queries = array_column($this->db()->getQueryLog(), 'query');
+            } finally {
+                $this->db()->disableQueryLog();
+                $this->db()->flushQueryLog();
+            }
+
+            return array_values(array_filter($queries, static fn(string $query): bool => preg_match('/^(select .* from|update) "\w*(orders|payments)"/', $query) === 1))[0] ?? self::fail('neither row was touched');
+        };
+
+        self::assertMatchesRegularExpression('/^select "id" from "\w*orders"/', $first(fn() => self::assertSame(CancelOutcome::Alone, $payments->cancel($stale, 'support', null))), 'the cancel: its order first');
+        self::assertMatchesRegularExpression('/^select "id" from "\w*orders"/', $first(fn() => self::assertTrue($payments->approve($inReview, 'support', receiptOnly: true))), 'the approval: its order first');
+        self::assertSame([PaymentStatus::Cancelled, PaymentStatus::Paid], [$stale->refresh()->status, $inReview->refresh()->status]);
+    }
+
+    /** As a cancel takes them: on MySQL the payment's foreign key would share the order's row, a lock taken over later. */
+    public function testAWalletPaymentLocksItsOrderBeforeItIsMade(): void
+    {
+        $server = $this->sellingServer();
+        $plan = $this->plan(['price' => '50000.00'], $server);
+        $this->wallet($this->ali, '200000');
+        $wallet = $this->service(PaymentMethods::class)->wallet();
+        $payments = $this->service(PaymentService::class);
+
+        $first = function (\Closure $work): string {
+            $this->db()->enableQueryLog();
+            try {
+                $this->db()->flushQueryLog();
+                $work();
+                $queries = array_column($this->db()->getQueryLog(), 'query');
+            } finally {
+                $this->db()->disableQueryLog();
+                $this->db()->flushQueryLog();
+            }
+
+            return array_values(array_filter($queries, static fn(string $query): bool => preg_match('/^(select .* from|update|insert into) "\w*(orders|payments)"/', $query) === 1))[0] ?? self::fail('neither row was touched');
+        };
+
+        $checkout = $this->purchaseOrder($this->ali, $plan, $server);
+        self::assertMatchesRegularExpression('/^select "id" from "\w*orders"/', $first(fn() => $payments->createForOrder($checkout, $wallet)), 'the checkout: its order first');
+        $bySupport = $this->purchaseOrder($this->ali, $plan, $server);
+        self::assertMatchesRegularExpression('/^select "id" from "\w*orders"/', $first(fn() => $payments->payBySupport($bySupport, $wallet, 'support')), 'support\'s order: its order first');
+        self::assertSame([OrderStatus::Fulfilled, OrderStatus::Fulfilled], [$checkout->refresh()->status, $bySupport->refresh()->status]);
     }
 
     public function testARefusalSaysWhatThePaymentCameTo(): void

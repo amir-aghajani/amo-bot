@@ -17,9 +17,11 @@ use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Modules\Telegram\Api\Refusal;
 use App\Modules\Telegram\Api\TelegramApiException;
 use App\Modules\Telegram\Texts\PlainWording;
 use App\Modules\Telegram\Texts\TelegramHtml;
+use App\Support\Persian;
 
 /**
  * One bot text (the panel's dialog of it): what it is for, its kind, its wording as the panel keeps it (Telegram HTML or
@@ -121,8 +123,11 @@ final class TextScreen extends BaseScreen
             default => Wording::of($answer->message(), Json::on($text, 'html')),
         };
         if (($text['kind'] ?? null) === 'part') {
-            // Telegram takes a message's leading line breaks off, typed code's too: the part keeps its own, its spacing.
-            $value = substr((string) ($text['value'] ?? ''), 0, strspn((string) ($text['value'] ?? ''), "\n")) . $value;
+            // Telegram takes a message's leading line breaks off, typed code's too: the part keeps its own, its spacing —
+            // an emptied one, which has none left, the default's.
+            $kept = (string) ($text['value'] ?? '');
+            $spaced = $kept !== '' ? $kept : (string) ($text['default'] ?? '');
+            $value = substr($spaced, 0, strspn($spaced, "\n")) . $value;
         }
 
         return $this->save($admin, $text, $value);
@@ -260,8 +265,23 @@ final class TextScreen extends BaseScreen
             }
             $admin->notice('👁 پیش‌نمایش زیر همین پیام فرستاده شد');
         } catch (TelegramApiException $e) {
-            $admin->alert('پیش‌نمایش فرستاده نشد: ' . $e->getMessage());
+            $admin->alert(self::unsent($e));
         }
+    }
+
+    /** Why the preview did not go, in the admin's words by the kind of Telegram's refusal — never its English description. */
+    private static function unsent(TelegramApiException $e): string
+    {
+        $retry = $e->retryAfter();
+
+        return 'پیش‌نمایش فرستاده نشد: ' . match ($e->refusal()) {
+            Refusal::Unreachable => 'تلگرام در دسترس نبود؛ کمی بعد دوباره امتحان کنید.',
+            Refusal::FloodWait => 'تلگرام فعلا پیام بیشتری نمی‌پذیرد؛ ' . ($retry === null ? 'کمی' : Persian::number($retry) . ' ثانیه') . ' بعد دوباره امتحان کنید.',
+            Refusal::Forbidden, Refusal::ChatGone => 'ربات نمی‌تواند به این گفتگو پیام بفرستد.',
+            Refusal::CustomEmoji => 'تلگرام یکی از ایموجی‌های پرمیوم متن را نپذیرفت.',
+            Refusal::Unparsable => 'تلگرام قالب متن را نخواند؛ متن را دوباره ذخیره کنید.',
+            default => 'تلگرام آن را نپذیرفت؛ متن را بررسی کنید.',
+        };
     }
 
     /** @param array<string, mixed> $text */

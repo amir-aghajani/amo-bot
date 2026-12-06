@@ -405,4 +405,5 @@ A sign-in by SMS offers a merge too, beside its token, when another account of t
 ([a code by SMS](Store-API-Sign-In.md#a-code-by-sms)): the same `merge`, taken the same way with the new token.
 
 The shop keeps a record of every merge — the account that stays, the merged one's former number and ways in, what
-moved —, which support sees on the customer's page in the panel.
+moved —, which support sees on the customer's page in the panel. The record also keeps the merged account's verified
+mobile; older records have none.

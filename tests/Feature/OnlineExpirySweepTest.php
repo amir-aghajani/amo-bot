@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Core\Http\Urls;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Notifications\Enums\NoticeType;
@@ -33,6 +34,9 @@ use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Models\User;
 use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Http\Message\ResponseInterface;
+use Slim\Psr7\Factory\ServerRequestFactory;
+use Slim\Psr7\Factory\StreamFactory;
 use Tests\HttpTestCase;
 
 /**
@@ -68,7 +72,7 @@ final class OnlineExpirySweepTest extends HttpTestCase
     /** @return iterable<string, array{string, int, int}> */
     public static function runs(): iterable
     {
-        foreach (['atlas-review', 'zarinpal', 'plisio', 'aban', 'cubepay-late', 'rikhtam-late'] as $scenario) {
+        foreach (['atlas-review', 'zarinpal', 'nowpayments', 'aban', 'cubepay-late', 'rikhtam-late'] as $scenario) {
             foreach ([10, 30] as $lifetime) {
                 foreach (range(0, 9) as $phase) {
                     yield "{$scenario} L{$lifetime} p{$phase}" => [$scenario, $lifetime, $phase];
@@ -81,7 +85,8 @@ final class OnlineExpirySweepTest extends HttpTestCase
      * - atlas-review: AtlasPay's 20-minute page, the transfer at 19:30 (after the last ask while it was open), a receipt
      *   AtlasPay reviews, confirmed at minute 50;
      * - zarinpal: paid at 14:30 of the 15 minutes the shop gives its page, the customer never back through the return;
-     * - plisio: the coin on the chain at 58:30 of its 60-minute invoice, confirmed at minute 80;
+     * - nowpayments: the coin on its chain at 58:30 of the 60-minute invoice, NOWPayments' one notice naming the payment
+     *   then (the only way it names one), finished at minute 80 with no notice;
      * - aban: paid at 29:30;
      * - cubepay-late: CubePay matches the bank's text at minute 33, after its 30-minute page closed (its late receipts);
      * - rikhtam-late: a coin picked at minute 55 of Rikhtam's 60-minute page, its address taking money until minute 90,
@@ -297,7 +302,7 @@ final class OnlineExpirySweepTest extends HttpTestCase
     {
         $this->phase = $phase;
         $this->lifetime($lifetime);
-        $this->config(['app.url' => in_array($scenario, ['cubepay-late', 'rikhtam-late', 'rikhtam-beyond'], true) ? 'https://shop.example' : 'http://shop.example', 'telegram.username' => 'amo_shop_bot']);
+        $this->config(['app.url' => in_array($scenario, ['cubepay-late', 'rikhtam-late', 'rikhtam-beyond', 'nowpayments'], true) ? 'https://shop.example' : 'http://shop.example', 'telegram.username' => 'amo_shop_bot']);
         switch ($scenario) {
             case 'rikhtam-late':
                 $rikhtam = $this->rikhtam();
@@ -326,10 +331,14 @@ final class OnlineExpirySweepTest extends HttpTestCase
                 $payment = $this->buyNow($this->zarinpalMethod());
                 $this->tick(60, [14 => fn() => $zarinpal->pay($zarinpal->onlyPayment())]);
                 break;
-            case 'plisio':
-                $plisio = $this->plisio();
-                $payment = $this->buyNow($this->plisioMethod());
-                $this->tick(110, [58 => fn() => $plisio->seen($plisio->onlyInvoice()), 80 => fn() => $plisio->pay($plisio->onlyInvoice())]);
+            case 'nowpayments':
+                $now = $this->nowPayments();
+                $payment = $this->buyNow($this->nowPaymentsMethod());
+                $this->tick(110, [58 => function () use ($now): void {
+                    $id = $now->pick($now->onlyInvoice());
+                    $now->confirming($id);
+                    self::assertSame(200, $this->notice($now->ipn($id))->getStatusCode());
+                }, 80 => fn() => $now->finish((int) array_key_first($now->payments))]);
                 break;
             case 'aban':
                 $aban = $this->aban();
@@ -343,6 +352,22 @@ final class OnlineExpirySweepTest extends HttpTestCase
         }
 
         return $payment->refresh();
+    }
+
+    /**
+     * NOWPayments' notice of one of its payments, posted to the shop's address for its notices as it sends it.
+     *
+     * @param array{body: string, headers: array<string, string>} $notice
+     */
+    private function notice(array $notice): ResponseInterface
+    {
+        $request = (new ServerRequestFactory())->createServerRequest('POST', 'http://localhost' . str_replace('{driver:[a-z0-9]+}', 'nowpayments', Urls::PAYMENT_WEBHOOK))
+            ->withBody((new StreamFactory())->createStream($notice['body']));
+        foreach ($notice['headers'] as $name => $value) {
+            $request = $request->withHeader($name, $value);
+        }
+
+        return $this->app()->http()->handle($request);
     }
 
     private function lifetime(int $minutes): void

@@ -11,6 +11,7 @@ use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Modules\Telegram\Messages;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Models\User;
 use App\Support\Traffic;
@@ -40,6 +41,16 @@ final class SalesSubscriptionsTest extends BotTestCase
         $this->ali = $this->customer(['first_name' => 'Ali', 'username' => 'ali_r']);
         $this->server = $this->fakeServer();
         $this->plan = $this->plan();
+    }
+
+    public function testAServiceWhoseTrafficRanOutSaysSoWhereItEnds(): void
+    {
+        $this->owner();
+        $service = $this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1', ['traffic_limit_bytes' => 1_000, 'download_bytes' => 1_000]);
+
+        $this->send($this->tap(Nav::to('sbv', 'show', $service->id), chat: 7001));
+        self::assertStringContainsString('پایان: <b>' . Messages::expiry($service->expires_at, (int) $service->duration_hours, depleted: true) . '</b>', $this->said()[0], 'as the customer\'s own card says it');
+        self::assertStringContainsString('(حجم تمام شده)', $this->said()[0]);
     }
 
     public function testAServiceIsSyncedSwitchedOffWithANoteAndOnAgain(): void
@@ -90,6 +101,34 @@ final class SalesSubscriptionsTest extends BotTestCase
         self::assertSame($ends?->copy()->addDays(7)->getTimestamp(), $service->expires_at?->getTimestamp(), 'extended through the panel\'s route');
         self::assertSame(35 * Traffic::GIGABYTE, (int) $service->traffic_limit_bytes);
         self::assertStringContainsString('زمان و حجم به سرویس', (string) $this->popup());
+
+        // The same yes again (a second tap, an old window): the draft went with the first, so nothing is added twice.
+        $this->send($this->tap(Nav::to('sbe', 'go', $service->id), chat: 7100));
+        $service->refresh();
+        self::assertSame($ends?->copy()->addDays(7)->getTimestamp(), $service->expires_at?->getTimestamp(), 'extended once');
+        self::assertSame(35 * Traffic::GIGABYTE, (int) $service->traffic_limit_bytes);
+        self::assertNotNull($this->popup(), 'refused, in the panel\'s words');
+    }
+
+    public function testAFractionOfAGigabyteIsTypedWithItsUnitAsTheCardSaysIt(): void
+    {
+        $this->staff();
+        $service = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1'));
+        $limit = (int) $service->traffic_limit_bytes;
+        $last = fn(): string => (string) (array_slice($this->said(), -1)[0] ?? '');
+
+        $this->send($this->tap(Nav::to('sbe', 'new', $service->id), chat: 7100));
+        foreach (['۱٫۵ گیگ' => '۱٫۵ گیگابایت', '2.5GB' => '۲٫۵ گیگابایت', '۰/۵ گیگابایت' => '۰٫۵ گیگابایت', '۳ گیگ' => '۳ گیگابایت', "۰٫۷۵ گ\u{064A}گ" => '۰٫۷۵ گیگابایت', '۱٫۲۵' => '۱٫۲۵ گیگابایت'] as $typed => $said) {
+            $this->send($this->tap(Nav::to('sbe', 'gt', $service->id), chat: 7100));
+            $this->send($this->message($typed, chat: 7100));
+            self::assertStringContainsString($said, $last(), $typed);
+        }
+        $this->send($this->tap(Nav::to('sbe', 'gt', $service->id), chat: 7100));
+        $this->send($this->message('یک و نیم گیگ', chat: 7100));
+        self::assertStringContainsString('حجم را به گیگابایت بنویسید', $last(), 'words are no number');
+
+        $this->send($this->tap(Nav::to('sbe', 'go', $service->id), chat: 7100));
+        self::assertSame($limit + (int) (1.25 * Traffic::GIGABYTE), (int) $service->refresh()->traffic_limit_bytes, 'the last amount typed');
     }
 
     public function testAServiceMovesOnWithoutAPreviousServerThatDoesNotAnswer(): void
@@ -201,8 +240,8 @@ final class SalesSubscriptionsTest extends BotTestCase
         $this->send($this->tap(Nav::to('sbf', 's', 'server', $target->id), chat: 7001));
         $this->send($this->tap(Nav::to('sb'), chat: 7001));
         self::assertStringContainsString('سرور: هلند', $this->said()[0]);
-        self::assertContains(Nav::to('sbv', 'show', $there->id), $this->callbacks(0));
-        self::assertNotContains(Nav::to('sbv', 'show', $here->id), $this->callbacks(0));
+        self::assertContains(Nav::to('sbv', 'show', $there->id, 'from.sb'), $this->callbacks(0));
+        self::assertNotContains(Nav::to('sbv', 'show', $here->id, 'from.sb'), $this->callbacks(0));
     }
 
     public function testTheListIsOrderedEveryWayThePanelOrdersIt(): void
@@ -215,7 +254,7 @@ final class SalesSubscriptionsTest extends BotTestCase
         $second->forceFill(['expires_at' => now()->addDays(5), 'download_bytes' => 1 * Traffic::GIGABYTE])->save();
         $third->forceFill(['expires_at' => now()->addDays(40), 'download_bytes' => 9 * Traffic::GIGABYTE])->save();
         $rows = fn(): array => array_values(array_filter($this->callbacks($this->windowCall()), static fn(string $data): bool => str_starts_with($data, 'a:sbv:')));
-        $ids = static fn(Subscription ...$services): array => array_map(static fn(Subscription $service): string => Nav::to('sbv', 'show', $service->id), $services);
+        $ids = static fn(Subscription ...$services): array => array_map(static fn(Subscription $service): string => Nav::to('sbv', 'show', $service->id, 'from.sb'), $services);
 
         $this->send($this->tap(Nav::to('sbf'), chat: 7001));
         foreach (['created.asc', 'expires.asc', 'expires.desc', 'used.desc', 'used.asc'] as $order) {
@@ -377,6 +416,46 @@ final class SalesSubscriptionsTest extends BotTestCase
     private function copied(): array
     {
         return array_values(array_filter(array_map(static fn(array $button): ?string => $button['copy_text']['text'] ?? null, array_merge(...$this->inlineKeyboard($this->windowCall())))));
+    }
+
+    public function testAShopsManyServersArePickedFortyAPage(): void
+    {
+        $this->owner();
+        $service = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1'));
+        $last = $this->server;
+        foreach (range(1, 45) as $n) {
+            $last = $this->fakeServer('سرور ' . $n);
+            $this->inbound($last, '7');
+        }
+        $buttons = fn(): int => count(array_merge(...$this->inlineKeyboard($this->windowCall())));
+
+        // The list's filter: the servers' chips forty a page, the rest a tap away; the other groups as they were.
+        $this->send($this->tap(Nav::to('sbf'), chat: 7001));
+        self::assertContains(Nav::to('sbf', 'sp', 'server', 2), $this->callbacks(0));
+        self::assertNotContains(Nav::to('sbf', 's', 'server', $last->id), $this->callbacks(0));
+        self::assertContains(Nav::to('sbf', 's', 'kind', 'test'), $this->callbacks(0));
+        self::assertLessThanOrEqual(100, $buttons());
+        $this->send($this->tap(Nav::to('sbf', 'sp', 'server', 2), chat: 7001));
+        self::assertContains(Nav::to('sbf', 's', 'server', $last->id), $this->callbacks(0), 'the next page of servers');
+        $this->send($this->tap(Nav::to('sbf', 's', 'server', $last->id), chat: 7001));
+        self::assertContains('● سرور 45', $this->buttonLabels(0), 'picked, the page it is on kept');
+
+        // A service moved: the servers it may go to, forty a page.
+        $this->send($this->tap(Nav::to('sbv', 'mv', $service->id), chat: 7001));
+        self::assertContains(Nav::to('sbv', 'mv', $service->id, 2), $this->callbacks(0));
+        self::assertNotContains(Nav::to('sbv', 'mvs', $service->id, $last->id), $this->callbacks(0));
+        $this->send($this->tap(Nav::to('sbv', 'mv', $service->id, 2), chat: 7001));
+        self::assertContains(Nav::to('sbv', 'mvs', $service->id, $last->id), $this->callbacks(0));
+
+        // Several moved at once (the list no longer narrowed to that server): the same.
+        $this->send($this->tap(Nav::to('sb', 'unx'), chat: 7001));
+        $this->send($this->tap(Nav::to('sbm'), chat: 7001));
+        $this->send($this->tap(Nav::to('sbm', 't', $service->id), chat: 7001));
+        $this->send($this->tap(Nav::to('sbm', 'pick'), chat: 7001));
+        self::assertContains(Nav::to('sbm', 'pick', 2), $this->callbacks(0));
+        self::assertNotContains(Nav::to('sbm', 'to', $last->id), $this->callbacks(0));
+        $this->send($this->tap(Nav::to('sbm', 'pick', 2), chat: 7001));
+        self::assertContains(Nav::to('sbm', 'to', $last->id), $this->callbacks(0));
     }
 
     /** A second server services may move to. */

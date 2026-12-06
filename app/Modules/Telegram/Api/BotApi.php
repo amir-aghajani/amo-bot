@@ -55,6 +55,12 @@ final class BotApi
      */
     public const LONG_POLL_SLACK = 60;
 
+    /**
+     * How every request goes: Telegram's refusals read from its envelope rather than thrown on a 4xx, and a redirect never
+     * followed — the token is in the address's path, and goes to the Bot API's own address alone.
+     */
+    private const REQUEST = ['http_errors' => false, 'allow_redirects' => false];
+
     /** A premium emoji in a text or a caption: its tag, the plain emoji inside it (`$1`). */
     private const PREMIUM_EMOJI = '~<tg-emoji\b[^>]*>(.*?)</tg-emoji\s*>~is';
 
@@ -281,12 +287,12 @@ final class BotApi
         $token = $this->requireToken();
 
         try {
-            $response = $this->http->request('GET', "{$this->apiUrl}/file/bot{$token}/" . ltrim($filePath, '/'), ['http_errors' => false]);
+            $response = $this->http->request('GET', "{$this->apiUrl}/file/bot{$token}/" . ltrim($filePath, '/'), self::REQUEST);
         } catch (GuzzleException $e) {
             throw new TelegramApiException('Telegram file download failed: ' . Redact::text($e->getMessage()), 0, [], $e);
         }
         if ($response->getStatusCode() !== 200) {
-            throw new TelegramApiException("Telegram file download failed (HTTP {$response->getStatusCode()}).");
+            throw new TelegramApiException(self::isRedirect($response) ? self::redirected('file download', $response) : "Telegram file download failed (HTTP {$response->getStatusCode()}).");
         }
 
         return (string) $response->getBody();
@@ -522,8 +528,7 @@ final class BotApi
 
         try {
             try {
-                $response = $this->http->request('GET', "{$this->apiUrl}/file/bot{$token}/" . ltrim($filePath, '/'), [
-                    'http_errors' => false,
+                $response = $this->http->request('GET', "{$this->apiUrl}/file/bot{$token}/" . ltrim($filePath, '/'), self::REQUEST + [
                     'timeout' => self::uploadTimeout($declared > 0 ? $declared : $maxBytes),
                     'sink' => $temporary,
                     'on_headers' => static function (ResponseInterface $response) use ($maxBytes, &$tooBig): void {
@@ -544,7 +549,7 @@ final class BotApi
             // The sink's handle let go of first: a file still open is not renamed on Windows.
             $response->getBody()->close();
             if ($response->getStatusCode() !== 200) {
-                throw new TelegramApiException("Telegram file download failed (HTTP {$response->getStatusCode()}).");
+                throw new TelegramApiException(self::isRedirect($response) ? self::redirected('file download', $response) : "Telegram file download failed (HTTP {$response->getStatusCode()}).");
             }
             clearstatcache(true, $temporary);
             $size = is_file($temporary) ? @filesize($temporary) : false;
@@ -579,8 +584,7 @@ final class BotApi
         $options = [
             'form_params' => self::encode(['offset' => $offset, 'timeout' => $timeout, 'limit' => 100, 'allowed_updates' => $allowedUpdates]),
             'timeout' => $timeout + self::LONG_POLL_SLACK,
-            'http_errors' => false,
-        ];
+        ] + self::REQUEST;
 
         return $this->http->requestAsync('POST', "{$this->apiUrl}/bot{$token}/getUpdates", $options)->then(
             static fn(ResponseInterface $response): array => array_values((array) self::unwrap('getUpdates', self::decode('getUpdates', $response))),
@@ -926,7 +930,7 @@ final class BotApi
     {
         try {
             // Telegram describes failures in the JSON envelope (error_code/description); read it instead of throwing on 4xx.
-            $response = $this->http->request('POST', $url, $options + ['http_errors' => false]);
+            $response = $this->http->request('POST', $url, $options + self::REQUEST);
         } catch (GuzzleException $e) {
             throw new TelegramApiException("Telegram request {$method} failed: " . Redact::text($e->getMessage()), 0, [], $e);
         }
@@ -940,9 +944,28 @@ final class BotApi
      */
     private static function decode(string $method, ResponseInterface $response): array
     {
+        if (self::isRedirect($response)) {
+            throw new TelegramApiException(self::redirected($method, $response));
+        }
         $body = json_decode((string) $response->getBody(), true);
 
         return is_array($body) ? $body : throw new TelegramApiException("Telegram returned a non-JSON response for {$method} (HTTP {$response->getStatusCode()}).");
+    }
+
+    private static function isRedirect(ResponseInterface $response): bool
+    {
+        return $response->getStatusCode() >= 300 && $response->getStatusCode() < 400;
+    }
+
+    /**
+     * A redirect where the Bot API should have answered, not followed (REQUEST): said with the host it leads to alone —
+     * its whole address would carry the token.
+     */
+    private static function redirected(string $what, ResponseInterface $response): string
+    {
+        $host = parse_url($response->getHeaderLine('Location'), PHP_URL_HOST);
+
+        return sprintf('Telegram %s was answered with a redirect (HTTP %d%s), not followed: the Bot API address (TELEGRAM_API_URL) must be the one that answers.', $what, $response->getStatusCode(), is_string($host) && $host !== '' ? " to {$host}" : '');
     }
 
     /**

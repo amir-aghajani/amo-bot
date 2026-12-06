@@ -76,7 +76,13 @@ final class AdminUsersApiTest extends HttpTestCase
         self::assertSame(['علی رضایی'], $names('@ali'), 'a pasted handle');
         self::assertSame(['Sara'], $names('+98935'), 'a phone prefix');
         self::assertSame(['علی رضایی'], $names('9120'), 'four digits are a piece of a phone number');
+        self::assertSame(['Sara'], $names('09350000002'), 'a number as Iranians write it, the «+98…» kept found by it');
+        self::assertSame(['Sara'], $names('0935 000 0002'), 'spaces and all');
+        self::assertSame(['Sara'], $names('+98 935-000-0002'));
+        self::assertSame(['Sara'], $names('00989350000002'), 'or dialled from abroad');
         self::assertSame([], $names('912'), 'three are an id, and none is ours');
+        self::assertSame(['علی رضایی'], $names('0001'), 'a number\'s end, zeros and all');
+        self::assertSame([], $names('0912'), 'a local start of three digits is no piece of every 912… number');
         self::assertSame(['Sara'], $names('777002'), 'a Telegram id');
         self::assertSame(['علی رضایی'], $names('۷۷۷۰۰۱'), 'Persian digits too');
         self::assertSame(['علی رضایی'], $names((string) $ali->id), 'or our own id');
@@ -149,6 +155,9 @@ final class AdminUsersApiTest extends HttpTestCase
         self::assertSame(200, $sent->getStatusCode(), (string) $sent->getBody());
         self::assertSame(['delivery' => 'told'], $this->decode($sent));
         self::assertSame(["📩 پیام از طرف پشتیبانی:\n\nسلام\nسرویس شما فعال شد."], $this->telegram()->sentTo(1001), 'trimmed, its line breaks kept');
+        $this->telegram()->reset();
+        $this->postJson("/api/admin/users/{$ali->id}/message", ['text' => "سلام\rخداحافظ"]);
+        self::assertSame(["📩 پیام از طرف پشتیبانی:\n\nسلام\nخداحافظ"], $this->telegram()->sentTo(1001), 'an old Mac\'s line break is one too');
 
         foreach (['', str_repeat('ا', UserActions::MESSAGE_MAX + 1)] as $text) {
             $refused = $this->unchecked()->postJson("/api/admin/users/{$ali->id}/message", ['text' => $text]);
@@ -266,9 +275,11 @@ final class AdminUsersApiTest extends HttpTestCase
         self::assertCount(1, $wallet['transactions']);
         self::assertSame(['type' => 'credit', 'amount' => '20000.00', 'balance_after' => '20000.00', 'description' => 'هدیه', 'reviewer' => null], array_intersect_key($wallet['transactions'][0], array_flip(['type', 'amount', 'balance_after', 'description', 'reviewer'])), 'a line the shop wrote itself is nobody\'s');
 
+        $logs = $this->logs();
         $credited = $this->postJson("/api/admin/users/{$ali->id}/wallet", ['type' => 'credit', 'amount' => '۵۰٬۰۰۰', 'description' => 'جبران قطعی']);
         self::assertSame(201, $credited->getStatusCode(), (string) $credited->getBody());
         $data = $this->decode($credited);
+        self::assertTrue($logs->hasInfoThatContains("A credit of 50000.00 on the wallet of customer #{$ali->id} by " . self::ADMIN_USERNAME . " (line #{$data['transaction']['id']})"), 'logged with who did it, as every decision about an account');
         self::assertSame('70000.00', $data['user']['balance']);
         self::assertSame('جبران قطعی', $data['transaction']['description']);
         self::assertSame('70000.00', $data['transaction']['balance_after']);
@@ -318,6 +329,7 @@ final class AdminUsersApiTest extends HttpTestCase
     public function testAnAgentIsDebitedByHandPastTheirCredit(): void
     {
         $reza = $this->wallet($this->agent(credit: '100000', overrides: ['telegram_id' => 1002]), '20000');
+        self::assertTrue($this->decode($this->get("/api/admin/users/{$reza->id}"))['wallet_adjustable'], "the panel changes an agent's wallet, as the website does not");
 
         $debited = $this->postJson("/api/admin/users/{$reza->id}/wallet", ['type' => 'debit', 'amount' => 300000]);
 

@@ -36,10 +36,18 @@ interface GrantCardProps<Row extends GrantRowBase> {
   add: { title: string; description?: string; form: (close: () => void) => ReactNode }
   /** What stopping one leaves as it is. */
   stopDetails: string
+  /**
+   * The page's own card (the mass gift's section), its title at a settings card's size; a detail page's side card (a
+   * server's) keeps the compact one.
+   */
+  heading?: boolean
 }
 
-/** A grants card (a server's, or the mass gift): issue one (not while one runs), the latest with their progress, and stop one. */
-export function GrantCard<Row extends GrantRowBase>({ title, description, noun, addLabel, listLabel, read, running, cancel, item, add, stopDetails }: GrantCardProps<Row>) {
+/**
+ * A grants card (a server's, or the mass gift): issue one (not while one runs, nor before the card is read — held, so the
+ * focus the dialog gives back stays on it), the latest with their progress, and stop one.
+ */
+export function GrantCard<Row extends GrantRowBase>({ title, description, noun, addLabel, listLabel, read, running, cancel, item, add, stopDetails, heading = false }: GrantCardProps<Row>) {
   const [adding, setAdding] = useState(false)
   const [stopping, setStopping] = useState<Row | null>(null)
   const failure = useReadFailure(read)
@@ -48,12 +56,12 @@ export function GrantCard<Row extends GrantRowBase>({ title, description, noun, 
     <Card>
       <CardHeader>
         <CardHeading>
-          <CardTitle>{title}</CardTitle>
+          <CardTitle className={heading ? 'text-heading' : undefined}>{title}</CardTitle>
           <CardDescription>{description}</CardDescription>
         </CardHeading>
       </CardHeader>
       <CardContent className="grid gap-3">
-        <Button variant="secondary" icon={Gift} className="w-fit" onClick={() => setAdding(true)} disabled={!read.data || running !== null}>
+        <Button variant="secondary" icon={Gift} className="w-fit" onClick={() => setAdding(true)} aria-disabled={!read.data || running !== null}>
           {addLabel}
         </Button>
         {failure.error && <ErrorState what="لیست" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />}
@@ -65,7 +73,7 @@ export function GrantCard<Row extends GrantRowBase>({ title, description, noun, 
                 ))}
               </ul>
             )
-          : !failure.error && <Skeleton className="h-20 w-full" />}
+          : !failure.error && <Skeleton className="h-20 w-full" aria-busy="true" aria-label={`در حال بارگذاری ${listLabel}`} />}
       </CardContent>
 
       <Modal open={adding} onClose={() => setAdding(false)} size="md" title={add.title} description={add.description}>

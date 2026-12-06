@@ -54,8 +54,8 @@ The owner's panel edits most of it, in «تنظیمات» at the foot of the sid
 | «پیشرفته» | `LOG_LEVEL`, `SESSION_LIFETIME`, `SESSION_SECURE_COOKIE`, `OUTGOING_HTTP_TIMEOUT`, `CRON_TOKEN` |
 
 The rest is set by hand: `APP_KEY`, `TRUSTED_PROXIES`, `APP_BASE_PATH`, `LOG_FILE`, `LOG_MAX_FILES`, `SESSION_NAME`,
-`SESSION_DOMAIN` and `SESSION_SAVE_PATH`. While the web server may not write `config.php` (or the folder it is in), the
-panel says what to fix and saves nothing.
+`SESSION_DOMAIN` and `SESSION_SAVE_PATH` — `LOG_FILE` a file name only: the log always stays in `storage/logs`. While the
+web server may not write `config.php` (or the folder it is in), the panel says what to fix and saves nothing.
 
 ## Secrets
 

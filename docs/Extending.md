@@ -41,7 +41,8 @@ Every shop feature is an API endpoint and a screen:
    ([below](#a-setting)).
 4. Its tests: an `HttpTestCase` for the endpoint — and a new list's reads in `ListQueriesTest`, which holds every list to
    a few queries however many rows it has; a route that takes a row's id gets its kind in `RouteGuardsTest`'s
-   `ROW_KINDS`, which tries it with another shop's row — and a Vitest test beside the page.
+   `ROW_KINDS`, which tries it with another shop's row — and a Vitest test beside any logic it adds to `src/lib`;
+   the page itself is checked by looking at it ([Testing](Testing.md#the-panels)).
 
 A table the panels show joins the change feed — its area in `ChangeFeed::AREAS` and `ChangesResponse`, and the queries
 it moves in `AREA_QUERIES` (`lib/use-live-updates.ts`) —, so open screens follow it. A write counts for the shop it is

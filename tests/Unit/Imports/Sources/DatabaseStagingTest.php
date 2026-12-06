@@ -10,6 +10,7 @@ use App\Modules\Imports\Enums\ImportSource;
 use App\Modules\Imports\Exceptions\ImportRefusedException;
 use App\Modules\Imports\Models\Import;
 use App\Modules\Imports\Staging\Table;
+use Illuminate\Database\QueryException;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
@@ -202,6 +203,32 @@ final class DatabaseStagingTest extends StagingTestCase
 
         self::assertSame(['connection'], array_keys($errors));
         self::assertStringStartsWith('خواندن دیتابیس ربات قبلی نیمه‌کاره ماند (', $errors['connection'][0]);
+    }
+
+    /** A row larger than this host's database takes in one statement is refused saying so — the host's limit is what helps. */
+    public function testRefusesARowLargerThanThisHostsDatabaseTakesSayingSo(): void
+    {
+        // SQLite has no packet: a trigger refuses a large staged row in MySQL's words.
+        $table = $this->db()->getTablePrefix() . 'import_rows';
+        $this->db()->statement("CREATE TRIGGER past_packet BEFORE INSERT ON {$table} WHEN length(NEW.data) > 4000 BEGIN SELECT RAISE(ABORT, 'Got a packet bigger than ''max_allowed_packet'' bytes'); END");
+        $this->other()->exec('UPDATE "user" SET "username" = \'' . str_repeat('x', 5000) . '\' WHERE rowid = 1');
+        $import = $this->keptConnection();
+
+        self::assertSame(['connection' => [ImportRefusedException::ROW_TOO_LARGE]], $this->refusedWith(fn() => $this->stager()->stage($import, TablesMigrator::bot(), Budget::unlimited())));
+    }
+
+    /**
+     * This host's own database failing a write is no reading of the other one broken off: never worded for the owner,
+     * as its message quotes the statement, staged rows and secrets in it.
+     */
+    public function testNeverWordsThisHostsOwnDatabaseFailingAWrite(): void
+    {
+        $table = $this->db()->getTablePrefix() . 'import_rows';
+        $this->db()->statement("CREATE TRIGGER no_room BEFORE INSERT ON {$table} BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END");
+        $import = $this->keptConnection();
+
+        $this->expectException(QueryException::class);
+        $this->stager()->stage($import, TablesMigrator::bot(), Budget::unlimited());
     }
 
     public function testNeverWritesToTheOtherDatabase(): void

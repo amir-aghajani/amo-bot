@@ -20,6 +20,13 @@ final class ImportRefusedException
     public const NO_SQL_IN_ZIP = "در این فایل zip هیچ فایل \u{2068}.sql\u{2069} پیدا نشد.";
     public const ENCRYPTED_ZIP = "این فایل zip رمز دارد؛ آن را با رمزش باز کنید و فایل \u{2068}.sql\u{2069} داخلش را بارگذاری کنید، یا از phpMyAdmin خروجی بگیرید.";
     public const BROKEN = 'این فایل ناقص است یا خراب شده و تا آخر خوانده نشد؛ پشتیبان را دوباره بگیرید و بارگذاری کنید.';
+    /**
+     * A row — of a backup or of the other bot's database — past this host database's max_allowed_packet: a new backup
+     * is the same file, the host's limit is what helps.
+     */
+    public const ROW_TOO_LARGE = 'یک ردیف داده‌های ربات قبلی از سقفی که دیتابیس این هاست در یک دستور می‌پذیرد (max_allowed_packet) بزرگ‌تر است؛ از پشتیبانی هاست بخواهید این سقف را بالا ببرد و دوباره امتحان کنید.';
+    /** %s: Schema::TABLES_MOST — a file of a whole host's databases, or no bot's. */
+    public const TOO_MANY_TABLES = 'این فایل بیش از %s جدول دارد؛ فقط پشتیبان دیتابیس ربات قبلی را بارگذاری کنید، نه همه دیتابیس‌های هاست.';
     public const NO_ZIP = "افزونه zip روی این هاست فعال نیست؛ فایل \u{2068}.sql\u{2069} را از داخل zip دربیاورید و همان را بارگذاری کنید.";
     public const NO_SPACE = 'فضای خالی هاست برای نگه داشتن و باز کردن این فایل کافی نیست؛ کمی جا باز کنید و دوباره امتحان کنید.';
     /** %s: the most a backup may unpack to (Messages::bytes()). */

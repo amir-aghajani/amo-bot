@@ -36,6 +36,7 @@ use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Payments\Tasks\OnlinePaymentsTask;
 use App\Modules\Settings\Services\ScheduleSettings;
 use App\Modules\Settings\Services\Settings;
+use App\Modules\Store\Services\CustomerOnlinePayments;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Users\Models\User;
@@ -269,6 +270,66 @@ final class OnlinePaymentsTest extends HttpTestCase
         // Asked again: paid already, nothing twice.
         self::assertSame(OnlineState::Paid, $this->service(OnlinePayments::class)->check($payment));
         self::assertSame('50000.00', $this->customer->balance());
+    }
+
+    /**
+     * Money that came after its order closed is marked so on the payment's invoice as it stands as it is settled: what
+     * another call kept on it while its gateway was being asked stays beside the mark, never written over.
+     */
+    public function testMoneyAfterItsOrderClosedKeepsWhatItsInvoiceGotMeanwhile(): void
+    {
+        $payment = $this->topUp('50000')->payment();
+        $this->service(PaymentService::class)->cancelWithOrder($payment, 'admin', null);
+        $this->cubePay->pay((string) $payment->reference);
+        $this->meanwhileVerify(static function () use ($payment): void {
+            $fresh = Payment::query()->findOrFail($payment->id);
+            $fresh->forceFill(['invoice' => ['heard' => ['status' => 'paid']] + ($fresh->invoice ?? [])])->save();
+        });
+
+        self::assertSame(OnlineState::Paid, $this->service(OnlinePayments::class)->check($payment->refresh()));
+
+        $payment->refresh();
+        self::assertTrue($payment->wentToWallet());
+        self::assertSame(['status' => 'paid'], $payment->invoice['heard'] ?? null, 'kept beside the mark');
+        self::assertSame('50000.00', $this->customer->balance());
+        // Its money the customer's: a cancel is not pointed to a refund there is none of.
+        $refusals = array_map(fn(string $action): string => $this->service(PaymentActions::class)->refusal($payment, $action), ['cancel', 'refund']);
+        self::assertSame($refusals[1], $refusals[0]);
+        self::assertStringNotContainsString('بازپرداختش کنید', $refusals[0]);
+    }
+
+    /**
+     * A payment whose gateway's driver was taken out of the shop since (Plisio, gone in 0.11.5): nothing can ask it. Asked
+     * by the customer or support, a pending one is held for support — reported once, the customer told nothing of money
+     * —; one closed already is answered closed.
+     */
+    public function testAPaymentWhoseGatewayIsNoLongerInstalledIsHeldWhenAskedNeverAskedOfIt(): void
+    {
+        $this->reportGroup();
+        $pending = $this->topUp('50000')->payment()->refresh();
+        $closed = $this->topUp('30000', $this->cubePayMethod('CubePay 2'))->payment()->refresh();
+        $closed->forceFill(['status' => PaymentStatus::Failed])->save();
+        PaymentMethod::query()->whereKey([$pending->payment_method_id, $closed->payment_method_id])->update(['driver' => 'plisio']);
+        $calls = count($this->cubePay->calls);
+        $sent = count($this->telegram()->sentTo((int) $this->customer->telegram_id));
+
+        // The customer's ask (the website's; the bot's «🔄 بررسی پرداخت» the same): held, and said so.
+        try {
+            $this->service(CustomerOnlinePayments::class)->check($this->customer, $pending->id);
+            self::fail('a payment no gateway can be asked of is not answered');
+        } catch (PaymentHeldException) {
+        }
+        $pending->refresh();
+        self::assertSame([PaymentStatus::Pending, true], [$pending->status, OnlinePayments::awaitsSupport($pending)]);
+        self::assertStringContainsString('(plisio) is no longer installed in this shop', (string) $pending->invoice['held']);
+        self::assertSame(1, ReportMessage::query()->where('topic', Topic::Errors->value)->count(), 'support told once');
+
+        // Support's «استعلام از درگاه», offered still: one closed already is answered closed.
+        self::assertTrue($this->service(PaymentActions::class)->allowed($closed->refresh())['check']);
+        self::assertSame(OnlineState::Closed, $this->service(PaymentActions::class)->check($closed));
+        self::assertSame(PaymentStatus::Failed, $closed->refresh()->status);
+        self::assertSame($calls, count($this->cubePay->calls), 'no gateway asked');
+        self::assertSame($sent, count($this->telegram()->sentTo((int) $this->customer->telegram_id)), 'the customer told nothing unprompted');
     }
 
     public function testAGatewayThatWillNotOpenItFailsThePaymentAndLeavesTheOrderOpen(): void

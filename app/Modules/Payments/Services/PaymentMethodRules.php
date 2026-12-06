@@ -10,7 +10,6 @@ use App\Core\Exceptions\ValidationException;
 use App\Modules\Auth\Actor;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Auth\Services\Reviewers;
-use App\Modules\Bots\Models\Bot;
 use App\Modules\Payments\Enums\MethodRule;
 use App\Modules\Payments\Enums\MethodState;
 use App\Modules\Payments\Exceptions\NoRulesException;
@@ -20,8 +19,8 @@ use App\Modules\Payments\Exceptions\RuleChangedException;
 use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Models\PaymentMethodUser;
-use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Users\Models\User;
+use App\Modules\Users\Services\UserActions;
 use App\Modules\Users\Services\UserDirectory;
 use App\Support\Input;
 use Illuminate\Database\Eloquent\Builder;
@@ -36,7 +35,8 @@ use Psr\Log\LoggerInterface;
  * (the wallet, the outside row), which take none: as missing as no row (404). Each rule keeps why (`note`, at most
  * NOTE_MAX) and who set it or last changed it (`created_by`, as a decision keeps its admin: Reviewers). Whose accounts an
  * actor may rule is UserActions' rule for changing an account (mayRule()): nobody their own, a website's admin no admin's
- * or agent's, a report group's admin no agent's, and an account linked as the owner the owner alone. A change drawn from
+ * or agent's, a report group's admin no agent's — nor either the agent's own account in their bot —, and an account
+ * linked as the owner the owner alone. A change drawn from
  * a screen may say what that screen showed (`rule` of a removal, `expected_rule` of a change): one that no longer holds
  * changes nothing (RuleChangedException). A block marks the customer's receipts in review for the method «by hand only»
  * (ReceiptsInReview::byHand()). Each change is logged with who made it.
@@ -61,7 +61,7 @@ final class PaymentMethodRules
         private readonly GatewayRegistry $gateways,
         private readonly Reviewers $reviewers,
         private readonly ReceiptsInReview $receipts,
-        private readonly OwnerLinks $owners,
+        private readonly UserActions $accounts,
         private readonly LoggerInterface $logger,
     ) {}
 
@@ -346,11 +346,12 @@ final class PaymentMethodRules
 
     /**
      * Whether the actor may put the customer on a list or take them off — UserActions' rule for changing an account:
-     * nobody their own; from the website, no admin's or agent's (the panels'); from the report group, no agent's; and an
-     * account linked as the owner (OwnerLinks), the owner themselves alone.
+     * nobody their own; from the website, no admin's or agent's (the panels'); from the report group, no agent's; an
+     * account linked as the owner (UserActions::isOwnersAccount()), the owner themselves alone; and from either, no other
+     * seat of the management — the agent's own account in their bot (UserActions::seatRefusal()).
      *
      * @throws OwnRuleException 403: their own account
-     * @throws ActorRefusedException 403: an admin's or an agent's, as above
+     * @throws ActorRefusedException 403: an admin's, an agent's or the agent's seat, as above
      * @throws OwnersRuleException 403: the owner's, by anyone else
      */
     private function mayRule(User $user, Actor $actor): void
@@ -364,8 +365,12 @@ final class PaymentMethodRules
         if ($actor->isStaff() && $user->isAdmin()) {
             throw ActorRefusedException::adminAccount();
         }
-        if (!$actor->isTheOwner() && (int) $user->bot_id === Bot::MAIN && $user->telegram_id !== null && $this->owners->isOwner((int) $user->telegram_id)) {
+        if (!$actor->isTheOwner() && $this->accounts->isOwnersAccount($user)) {
             throw new OwnersRuleException();
+        }
+        $seat = $actor->isStaff() || $actor->isGroupAdmin() ? $this->accounts->seatRefusal($user) : null;
+        if ($seat !== null) {
+            throw $seat;
         }
     }
 

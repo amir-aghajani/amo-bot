@@ -64,10 +64,9 @@ dialog says so in its place («پرداخت خارج از فروشگاه که پ
 shows:
 
 - its gateway, under the method: «درگاه CubePay», «درگاه زرین‌پال», «درگاه اطلس‌پی», «درگاه آبان گیت وی», «درگاه
-  Plisio», «درگاه آقای پرداخت», «درگاه واریزا», «درگاه بلو پال», «درگاه ریالیت», «درگاه ریختم (ارز دیجیتال)» or «درگاه NOWPayments»;
+  آقای پرداخت», «درگاه واریزا», «درگاه بلو پال», «درگاه ریالیت», «درگاه ریختم (ارز دیجیتال)» or «درگاه NOWPayments»;
 - its id there («شناسه در درگاه»): a CubePay card payment's authority, Zarinpal's authority (then its bank reference
-  once paid), AtlasPay's tracking code, AbanGateway's invoice id, Plisio's invoice id (the one paid, if the customer
-  switched coins), AqayePardakht's transaction id, Variza's link, Bluepal's track id, Rialit's token, Rikhtam's
+  once paid), AtlasPay's tracking code, AbanGateway's invoice id, AqayePardakht's transaction id, Variza's link, Bluepal's track id, Rialit's token, Rikhtam's
   invoice id, or NOWPayments' invoice id (once paid, the id of its payment that was paid);
 - while it waits, until when its page takes money («مهلت پرداخت در درگاه»);
 - when the gateway was last asked («آخرین استعلام»);
@@ -81,7 +80,7 @@ Then what may be done with it now:
 | «پیوست واریز ریختم» | What «تایید و تحویل» is offered for, while the shop's Rikhtam is connected ([Payment methods](Payment-Methods.md#through-rikhtam)) — the shop's admins: a receipt waiting for review | Lists the deposits Rikhtam holds that no payment took (the last 20 days, closest sum first; one short of the order's own price marked «کمتر از مبلغ سفارش», never picked); the one picked («پیوست و تایید») is attached to this payment at Rikhtam, which sends it back, and the payment is approved as by «تایید و تحویل» — when the deposit covers the order's own price. The toast gives Rikhtam's word and its fee. Asks for a recent sign-in, as an approval does |
 | «رد کردن» | A receipt waiting for review | Asks for a reason the customer reads («دلیل رد کردن»). The payment fails; the order stays open for them to pay again |
 | «لغو پرداخت» | Any payment not paid — and an online payment [held after its order closed](#a-payment-held-for-support), nobody's word on it yet | Asks for an optional note. Cancels this payment and — unless something else paid it — its order, with every other attempt to pay it; the customer is told when the order was cancelled. **But while another payment of the order may be the money** — a receipt waiting for review, or a card payment taken in [support's private chat](Bot-Settings.md#card-to-card-payments) —, this payment is cancelled alone: the order and that payment stay for you to decide, and the customer is told nothing. On an online payment [held after its order closed](#a-payment-held-for-support), it cancels nothing: it records that you settled it |
-| «یادآوری به مشتری» | A card payment waiting for its receipt, or rejected, its order open | At one press: a reminder with «ارسال رسید» and «پرداخت دوباره» (a rejected one: «پرداخت دوباره» alone; one taken in support's private chat, shown no card: the way there instead of «ارسال رسید»), and until when it may be paid while that is within a day. A reminder is news of the order: its idle time — what «مهلت سفارش پرداخت‌نشده» counts — starts again from it. The toast says whether it reached them |
+| «یادآوری به مشتری» | A card payment waiting for its receipt, or rejected, its order open | At one press: a reminder with «ارسال رسید» and «پرداخت دوباره» (a rejected one: «پرداخت دوباره» alone; one taken in support's private chat, shown no card: the way there instead of «ارسال رسید»; «پرداخت دوباره» opens the order's checkout, with its discount code while it holds), and until when it may be paid while that is within a day. A reminder is news of the order: its idle time — what «مهلت سفارش پرداخت‌نشده» counts — starts again from it. The toast says whether it reached them |
 | «استعلام از درگاه» | An online payment opened on its gateway and not paid — waiting, its page closed, or cancelled (the gateway may still take money on it) —, never one [held for support](#a-payment-held-for-support) | At one press: asks the gateway what came of it, as its callback, the customer's «🔄 بررسی پرداخت» and the scheduler do. Paid, it settles as an approval does — the order delivered, the customer told once —, or, its order closed meanwhile, goes [into the wallet](#money-that-came-after-its-order-closed). Still waiting, nothing changes. Its page closed unpaid, it fails («مهلت پرداخت در درگاه تمام شد»). The toast says which. An answer that does not fit the payment holds it, and a gateway that cannot be asked changes nothing: the dialog says so above its operations («درگاه این پرداخت را با سفارش یا مبلغ دیگری تایید کرد؛ …», «درگاه پرداخت الان جواب نمی‌دهد و چیزی تغییر نکرد؛ …»), and the log says why |
 | «تلاش دوباره برای تحویل» | A paid payment whose order's delivery failed or stalled ([Orders](#orders)) | At one press: the delivery again |
 | «بازپرداخت به کیف پول» («بازپرداخت شارژ» for a top-up) | A paid payment whose order is not being delivered right now — never one [gone to the wallet](#money-that-came-after-its-order-closed) | Asks first, with an optional note: [refunds](#refunds) |
@@ -180,17 +179,20 @@ refund would give the money twice. To give it back, take it out of their wallet 
 
 An online payment the shop would not settle on its gateway's word is held for you: one confirmed for another order or
 amount, an underpayment AtlasPay accepted, one on which the gateway kept money unsettled for 48 hours (by default,
-[«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)), or one the
-gateway closed after it said money had come in on it — held at once
-([Payment methods](Payment-Methods.md#a-payment-held-for-you)).
+[«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)), one the
+gateway closed after it said money had come in on it — held at once —, one whose gateway's signed notices named
+payments of its own the shop could not follow up, or one still waiting on a gateway no longer installed, once asked
+about ([Payment methods](Payment-Methods.md#a-payment-held-for-you)).
 
 - It keeps its state — «در انتظار پرداخت», as a rule; «ناموفق» for one its gateway closed —, marked «نگه داشته شده برای
   پشتیبانی» in the list, on the customer's page and among its order's payments. The tab «نگه داشته شده» lists those
   still waiting — and those held after their order closed, until you decide them (below) —, and the dashboard's
   «نیازمند توجه» counts them.
 - Its dialog's «بررسی پشتیبانی» says why («درگاه این پرداخت را با سفارش یا مبلغ دیگری تایید کرد؛ …», «درگاه پولی را
-  که برای این پرداخت رسیده بود تا پایان مهلت تسویه پس از بسته شدن صفحه هم تسویه نکرد؛ …», or «درگاه این پرداخت را بست، با اینکه
-  پیش‌تر گفته بود پولی برای آن رسیده است؛ …»), and the report group's «خطاها» heard of it once.
+  که برای این پرداخت رسیده بود تا پایان مهلت تسویه پس از بسته شدن صفحه هم تسویه نکرد؛ …», «درگاه این پرداخت را بست، با اینکه
+  پیش‌تر گفته بود پولی برای آن رسیده است؛ …», «درگاه برای این پرداخت از پرداخت‌هایی خبر داد که فروشگاه نتوانست نتیجه‌شان را
+  از آن بگیرد؛ …» or «درایور درگاه این پرداخت دیگر در فروشگاه نصب نیست و از درگاه پرسیده نمی‌شود؛ …»), and the report
+  group's «خطاها» heard of it once.
 - Nothing asks its gateway about it any more: «استعلام از درگاه» is not offered.
 - While it still waits — pending, or failed with its page —, its order does not expire and the customer cannot pay it
   another way: they are told to message support.
@@ -215,7 +217,9 @@ the held list («تسویه‌شده ثبت شد»).
 «سفارش‌ها»: every order. The tabs are «همه», **«نیازمند رسیدگی»**, «در انتظار پرداخت», «تکمیل‌شده», «لغوشده» and
 «بازپرداخت‌شده». Filter by «نوع», «تاریخ» (the days it was placed) and a customer; search by an order's number, a
 customer, a plan or a service's name (`#12` is order 12 alone); sort by «مبلغ» or «زمان». The line above the list says how
-many were sold, and their sum.
+many were sold — paid and not given back, a failed delivery waiting for its retry too — and what they kept, «(بعد از
+بازپرداخت)»: an order part of which a service's delete gave back counts what is left (its row shows its whole amount, with «بازپرداخت …» under it), as
+the daily report and loyalty count it.
 
 **«نیازمند رسیدگی»** — counted beside it and in the menu — holds the orders paid and not delivered, while the payment that
 paid them stands:
@@ -243,7 +247,8 @@ to the order:
   delivery another process is doing right now is not started twice.
 - **«لغو سفارش»** — for an order not paid yet, a receipt in review included. It asks for an optional note (the question
   counts the receipts waiting for review it will drop), cancels every attempt to pay the order, then the order. The
-  customer is told when they had started paying it, nobody otherwise.
+  customer is told when they had started paying it, nobody otherwise. An order paid at that very moment is not
+  cancelled: the dialog says what came of it, and nothing of it is dropped — a receipt in review stays yours to decide.
 
 **Why a delivery fails** is the order's «خطای تحویل»:
 
@@ -380,7 +385,8 @@ What "taken back" means, in detail:
 - **A queued renewal** — one waiting behind the current period — loses its traffic.
 - **Order does not matter.** A service's renewals and extras, refunded in any order, leave it where it was before them.
 - **Once.** What it gave is taken back once: a refund refused after it (decided meanwhile) takes nothing more the next
-  time. A service switched off stays off.
+  time. A service support switched off stays off; one its panel switched off as it ran out runs again when what the
+  refund gives back — what a reset had replaced — leaves it time and traffic.
 - **Nothing given, nothing taken.** One never delivered (its delivery failed) gave nothing, and nothing is taken back; a
   service gone already has nothing to take back either.
 

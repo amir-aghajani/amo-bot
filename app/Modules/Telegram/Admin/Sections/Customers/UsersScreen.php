@@ -168,13 +168,13 @@ final class UsersScreen extends ListScreen
     {
         $said = [];
         if (is_int($this->state['group'] ?? null)) {
-            $said[] = 'گروه: ' . (is_string($this->state['group_name'] ?? null) ? $this->state['group_name'] : self::GONE_GROUP);
+            $said[] = 'گروه: ' . (is_string($this->state['group_name'] ?? null) ? Fmt::name($this->state['group_name']) : self::GONE_GROUP);
         }
         $tier = self::tier($this->state);
         if ($tier !== null) {
             $said[] = 'سطح وفاداری: ' . match (true) {
                 $tier === self::NO_TIER => self::NO_TIER_LABEL,
-                is_string($this->state['loyalty_name'] ?? null) => $this->state['loyalty_name'],
+                is_string($this->state['loyalty_name'] ?? null) => Fmt::name($this->state['loyalty_name']),
                 default => self::GONE_TIER,
             };
         }

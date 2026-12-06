@@ -188,21 +188,24 @@ final class CustomServiceHandler implements Handler, RedrawableCheckout
 
     /**
      * The checkout of what an unpaid order built — the payment reminder's «پرداخت دوباره» (PurchaseHandler::reopen()) —
-     * as it is priced now: a purchase's with the name it asked for (so paying finds that order), or a renewal's by its
-     * method while its service may still be renewed so.
+     * as it is priced now, with the discount code it was made with while that holds (CheckoutScreen::keepOrderCode()): a
+     * purchase's with the name it asked for too (so paying finds that order), or a renewal's by its method while its
+     * service may still be renewed so.
      */
     public function reopen(Context $ctx, Order $order): void
     {
         $gb = intdiv((int) $order->traffic_bytes, Traffic::GIGABYTE);
         if ($order->type !== OrderType::Renewal) {
-            $this->screen->keepOrderName($ctx, self::checkoutCallback($gb, (int) $order->days, (int) $order->server_id), $order->client_name);
+            $at = self::checkoutCallback($gb, (int) $order->days, (int) $order->server_id);
+            $this->screen->keepOrderName($ctx, $at, $order->client_name);
+            $this->screen->keepOrderCode($ctx, $at, $order);
             $this->checkout($ctx, $gb, (int) $order->days, (int) $order->server_id);
 
             return;
         }
         $subscription = $this->renewing($ctx, (int) $order->subscription_id, 0);
         if ($subscription !== null) {
-            $this->renewalCheckout($ctx, $subscription, 0, $gb, (int) $order->days, $order->renewal_method);
+            $this->renewalCheckout($ctx, $subscription, 0, $gb, (int) $order->days, $order->renewal_method, reopened: $order);
         }
     }
 
@@ -353,15 +356,15 @@ final class CustomServiceHandler implements Handler, RedrawableCheckout
     }
 
     /**
-     * The renewal's checkout of `$gb` GB for `$days` days by `$method` (RenewalHandler::checkout()), while they may be
-     * built; the step to choose again shown when not.
+     * The renewal's checkout of `$gb` GB for `$days` days by `$method` (RenewalHandler::checkout(), with the code of the
+     * unpaid order `$reopened` when it is drawn for one), while they may be built; the step to choose again shown when not.
      *
      * @throws DiscountCodeRefusedException when `$code` does not hold
      */
-    private function renewalCheckout(Context $ctx, Subscription $subscription, int $from, int $gb, int $days, ?RenewalMethod $method = null, ?string $code = null): void
+    private function renewalCheckout(Context $ctx, Subscription $subscription, int $from, int $gb, int $days, ?RenewalMethod $method = null, ?string $code = null, ?Order $reopened = null): void
     {
         if ($this->sells($ctx, $gb, $days, $subscription, $from)) {
-            $this->renewals->checkout($ctx, $subscription, $from, $code, method: $method, built: $this->custom->quote($gb, $days));
+            $this->renewals->checkout($ctx, $subscription, $from, $code, method: $method, built: $this->custom->quote($gb, $days), reopened: $reopened);
         }
     }
 

@@ -63,6 +63,33 @@ final class ChatSessionTest extends BotTestCase
         self::assertNull($this->session()->state());
     }
 
+    public function testATapThatLosesTheClaimWritesNothingOverTheChat(): void
+    {
+        $session = $this->session();
+        $session->enter('flow.confirm');
+        $session->save();
+        $first = $this->session();
+        $second = $this->session();
+
+        // The tap that won goes on to a step of its own (a start refused at the last moment) and saves it.
+        self::assertTrue($first->claim('flow.confirm'));
+        $first->enter('flow.again', ['note' => 'kept']);
+        $first->save();
+        // The other, served at the same moment, finds the confirmation spent.
+        self::assertFalse($second->claim('flow.confirm'));
+        $second->save();
+
+        $stored = $this->session();
+        self::assertSame('flow.again', $stored->state(), 'the step the winner saved stays');
+        self::assertSame('kept', $stored->get('note'));
+
+        // A tap on an old confirmation, the chat at another step since: that step stays too.
+        $old = $this->session();
+        self::assertFalse($old->claim('flow.confirm'));
+        $old->save();
+        self::assertSame('flow.again', $this->session()->state(), 'the step the chat moved on to stays');
+    }
+
     public function testAHeldStartLinkOpensOnceWithinTheHour(): void
     {
         Carbon::setTestNow('2026-10-07 12:00:00');

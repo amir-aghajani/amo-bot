@@ -97,16 +97,16 @@ export function ProbeResult({ probe, driver }: { probe: Probe; driver?: DriverDe
             {inbounds.slice(0, 6).map((inbound) => (
               <li key={inbound.remote_key} className="flex items-center gap-2">
                 <StatusDot tone={inbound.enabled ? 'success' : 'neutral'} className="size-1.5" />
-                <span className="truncate font-medium" dir="auto">
+                <span className="min-w-0 truncate font-medium" dir="auto" title={inboundName(inbound)}>
                   {inboundName(inbound)}
                 </span>
-                <span className="text-muted-foreground" dir="ltr">
+                <span className="shrink-0 text-muted-foreground" dir="ltr">
                   {inbound.protocol}
                   {inbound.network && `/${inbound.network}`}
                   {inbound.security && inbound.security !== 'none' && `+${inbound.security}`}
                   {inbound.port !== null && ` :${inbound.port}`}
                 </span>
-                <span className="ms-auto text-muted-foreground tabular">{formatNumber(inbound.client_count)} کلاینت</span>
+                <span className="ms-auto shrink-0 text-muted-foreground tabular">{formatNumber(inbound.client_count)} کلاینت</span>
               </li>
             ))}
             {inbounds.length > 6 && <li className="text-muted-foreground">و {formatNumber(inbounds.length - 6)} اینباند دیگر…</li>}

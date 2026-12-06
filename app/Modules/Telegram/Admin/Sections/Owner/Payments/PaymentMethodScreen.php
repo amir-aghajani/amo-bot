@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Owner\Payments;
 
 use App\Core\Security\Encrypter;
+use App\Modules\Payments\Services\PaymentMethods;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Catalog\CatalogFmt;
 use App\Modules\Telegram\Admin\Ui\Admin;
@@ -18,6 +19,7 @@ use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use Illuminate\Database\Connection;
 
 /**
  * One payment method (the panel's row and its menu): why nobody is offered it — or, a card method's every card on limited
@@ -26,7 +28,8 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * place in checkout —, a card method's cards; «✏️ ویرایش» (PaymentMethodFormScreen, the main action; not for one whose
  * driver is gone) with the switch beside it, a card method's cards, moved up or down the checkout order, and «🗑 حذف» —
  * not the wallet, and not one payments were made with (switch it off instead, as the panel says), asked first, red.
- * The switch is said as the panel says it: «روشن», «خاموش» (PaymentWords::switch()).
+ * The switch is said as the panel says it: «روشن», «خاموش» (PaymentWords::switch()). One whose driver is gone says so
+ * and is only switched off or deleted: no «روشن کردن», which the API refuses (PaymentMethods::NOT_INSTALLED).
  *
  * Who may use it (the panel's «دسترسی»; MethodAccess), on every method but the wallet: the account age it asks
  * («حداقل عمر حساب»: set at a question, or cleared; saved with the whole form, Methods::saveWith()) and its two lists, a
@@ -42,9 +45,10 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * State: `hook` ({id, webhook, say, replaced}: the webhook as a save or a tap just left it, taken once by the next show;
  * `say` while what was done is to be said over it).
  *
- * Actions: `on` (id, 0/1), `up` (id), `down` (id), `del` (id: asks), `gone` (id: deletes), `hook` (id: the shop's
- * address registered), `swap` (id: asks), `swapped` (id: another site's address replaced), `look` (id: read again),
- * `age` (id: asks the account age; its answer too), `age0` (id: no age rule).
+ * Actions: `on` (id, 0/1), `up` / `down` (id, its place from 1 as drawn: moved only from there), `del` (id: asks),
+ * `gone` (id: deletes), `hook` (id: the shop's address registered), `swap` (id: asks), `swapped` (id: another site's
+ * address replaced), `look` (id: read again), `age` (id: asks the account age; its answer too), `age0` (id: no age
+ * rule).
  */
 final class PaymentMethodScreen extends BaseScreen
 {
@@ -62,7 +66,10 @@ final class PaymentMethodScreen extends BaseScreen
     /** The button that replaces another site's address. */
     private const SWAP = '🔁 جایگزین کردن با آدرس فروشگاه';
 
-    public function __construct(private readonly Encrypter $crypt) {}
+    public function __construct(
+        private readonly Encrypter $crypt,
+        private readonly Connection $db,
+    ) {}
 
     /**
      * The webhook `$webhook` (the API's GatewayWebhookState, or null for a method that registers none) as a save of
@@ -127,7 +134,9 @@ final class PaymentMethodScreen extends BaseScreen
                 break;
             case 'up':
             case 'down':
-                $ids = CatalogFmt::moved($methods, $id, $action === 'up' ? -1 : 1, static fn(array $row): bool => true);
+                // Only from the place its button was drawn at: a second tap (a double tap, an older window) moves nothing
+                // again, the method shown where it now is.
+                $ids = self::stillAt($args, 1, $index + 1) ? CatalogFmt::moved($methods, $id, $action === 'up' ? -1 : 1, static fn(array $row): bool => true) : null;
                 if ($ids !== null) {
                     $admin->api->post('/payment-methods/reorder', ['ids' => $ids]);
                     $admin->notice($action === 'up' ? Words::UP . ' یک جا بالاتر رفت' : Words::DOWN . ' یک جا پایین‌تر رفت');
@@ -250,7 +259,12 @@ final class PaymentMethodScreen extends BaseScreen
     private function aged(Admin $admin, array $method, ?string $days): View
     {
         $id = (int) ($method['id'] ?? 0);
-        $answer = Methods::saveWith($admin, $this->crypt, $method, ['min_account_days' => $days]);
+        $save = fn(array $method): array => Methods::saveWith($admin, $this->crypt, $method, ['min_account_days' => $days]);
+        // A card method read again under its lock and saved whole: its cards another admin changes at the same moment stay
+        // (Methods::locked()). A gateway's save, which may call the gateway (a webhook registered), holds no lock.
+        $answer = ($method['driver'] ?? null) === 'manual'
+            ? Methods::locked($this->db, $admin, static fn(): array => $save(Methods::find($admin, $id) ?? $method), $id)
+            : $save($method);
         $saved = self::days(Json::part($answer, 'method'));
         $admin->notice($saved > 0 ? '✅ فقط برای حساب‌های بالای ' . Fmt::plain(Fmt::number($saved)) . ' روز' : '✅ شرط عمر حساب برداشته شد');
         self::saved($admin, $id, $answer['webhook'] ?? null);
@@ -318,10 +332,20 @@ final class PaymentMethodScreen extends BaseScreen
             $view->line()->lines(...self::hookLines($webhook, $said));
         }
 
+        // One whose driver is gone has no form to edit and is only switched off or deleted: the API refuses it on.
+        $installed = ($method['kind'] ?? null) !== null;
+        if (!$installed) {
+            $view->note(Fmt::e(PaymentMethods::NOT_INSTALLED));
+        }
+
         // The main action first, the switch beside it; the ways about after; the delete last.
         $view->row(
-            ($method['kind'] ?? null) !== null ? Button::to(Words::EDIT, PaymentMethodFormScreen::ID, 'edit', $id)->primary() : null,
-            $on ? Button::to(Words::TURN_OFF, self::ID, 'on', $id, 0)->danger() : Button::to(Words::TURN_ON, self::ID, 'on', $id, 1)->success(),
+            $installed ? Button::to(Words::EDIT, PaymentMethodFormScreen::ID, 'edit', $id)->primary() : null,
+            match (true) {
+                $on => Button::to(Words::TURN_OFF, self::ID, 'on', $id, 0)->danger(),
+                $installed => Button::to(Words::TURN_ON, self::ID, 'on', $id, 1)->success(),
+                default => null,
+            },
         );
         if ($manual) {
             $view->row(Button::to(PaymentCardsScreen::TITLE . Fmt::badge(count($cards)), PaymentCardsScreen::ID, 'show', $id));
@@ -343,8 +367,8 @@ final class PaymentMethodScreen extends BaseScreen
             });
         }
         $view->row(
-            $index > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id) : null,
-            $index < count($methods) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id) : null,
+            $index > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $index + 1) : null,
+            $index < count($methods) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $index + 1) : null,
         );
         if (($method['builtin'] ?? false) !== true) {
             $view->row(Button::to(Words::DELETE . ' روش پرداخت', self::ID, 'del', $id)->danger());

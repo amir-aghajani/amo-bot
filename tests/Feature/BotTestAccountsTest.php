@@ -144,7 +144,7 @@ final class BotTestAccountsTest extends BotTestCase
         $taps = $this->callbacks(0);
         self::assertContains(SubscriptionHandler::serviceCallback($test->id, 'link'), $taps);
         self::assertNotContains(SubscriptionHandler::serviceCallback($test->id, 'renew'), $taps);
-        self::assertNotContains(SubscriptionHandler::serviceCallback($test->id, 'autorenew'), $taps);
+        self::assertNotContains(SubscriptionHandler::autoRenewCallback($test->id, true), $taps);
         self::assertSame([], array_filter($taps, static fn(string $data): bool => str_starts_with($data, ExtrasHandler::PREFIX)), 'no extras');
     }
 

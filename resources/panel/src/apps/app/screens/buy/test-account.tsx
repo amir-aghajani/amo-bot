@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router'
 import { keys, queryClient } from '@/apps/app/lib/query'
 import { fieldProblem, problemOf, store } from '@/apps/app/lib/store'
 import { Choices } from '@/apps/app/parts/checkout/choice'
+import { Outcome } from '@/apps/app/screens/pay/parts/outcome'
 import { result } from '@/apps/app/telegram/haptics'
 import { Button, MainAction } from '@/apps/app/ui/button'
 import { Screen } from '@/apps/app/ui/screen'
@@ -13,7 +14,7 @@ import { Empty, ErrorView, LoadingBlocks, Notice } from '@/apps/app/ui/states'
 import { IconTile } from '@/apps/app/ui/visuals'
 import { ApiError } from '@/lib/api'
 import type { StoreSubscription, StoreTestAccountResponse } from '@/lib/api-types'
-import { formatBytes, formatDeadline, formatDuration, MEGABYTE } from '@/lib/format'
+import { formatBytes, formatDeadline, formatDuration, MEGABYTE, UNLIMITED } from '@/lib/format'
 
 /*
  * «اکانت تست رایگان» (`/test`): the servers giving a free test now, each with its traffic and hours (counted from the
@@ -58,7 +59,7 @@ export default function TestAccountScreen() {
   const open = data !== undefined && data.refusal === null && offer !== null
 
   return (
-    <Screen back title="اکانت تست رایگان" bottom={open ? 'action' : 'none'}>
+    <Screen back title="اکانت تست رایگان">
       {closed ? (
         <Empty icon={FlaskConical} title="اکانت تست در این فروشگاه فعال نیست" action={<Button onClick={() => navigate('/buy', { replace: true })}>دیدن پلن‌ها</Button>} />
       ) : offers.isPending ? (
@@ -80,7 +81,7 @@ export default function TestAccountScreen() {
               label="سرور"
               value={offer.server.id}
               onChange={(serverId) => {
-                take.reset()
+                if (!take.isPending) take.reset()
                 setPicked(serverId)
               }}
               options={data.offers.map((candidate) => ({ value: candidate.server.id, title: candidate.server.name, detail: offerLine(candidate), icon: MapPin }))}
@@ -104,20 +105,16 @@ function Taken({ subscription }: { subscription: StoreSubscription }) {
   const { traffic, term } = subscription
 
   return (
-    <Screen back="/" bottom="action">
-      <section className="animate-rise flex flex-col items-center gap-2 px-6 pt-6 text-center">
-        <IconTile icon={CircleCheckBig} size="2xl" color="var(--app-success)" look="soft" round className="mb-2" />
-        <h2 className="text-title font-extrabold">اکانت تست شما آماده است</h2>
-        <p className="text-hint max-w-xs text-body">در صفحه سرویس، لینک اتصال را بردارید و در برنامه خود وارد کنید.</p>
-      </section>
+    <Screen back="/">
+      <Outcome tone="success" icon={CircleCheckBig} title="اکانت تست شما آماده است" text="در صفحه سرویس، لینک اتصال را بردارید و در برنامه خود وارد کنید." />
       <Section>
         <Fact label="نام سرویس">
           <span className="ltr">{subscription.name}</span>
         </Fact>
         <Fact label="سرور">{subscription.server.name}</Fact>
-        <Fact label="حجم">{traffic.limit_bytes > 0 ? formatBytes(traffic.limit_bytes) : 'نامحدود'}</Fact>
+        <Fact label="حجم">{traffic.limit_bytes > 0 ? formatBytes(traffic.limit_bytes) : UNLIMITED}</Fact>
         <Fact label="مدت">
-          {term.duration_hours > 0 ? formatDuration(term.duration_hours) : 'نامحدود'}
+          {term.duration_hours > 0 ? formatDuration(term.duration_hours) : UNLIMITED}
           {term.awaits_first_use && <span className="text-hint text-footnote"> (از اولین اتصال)</span>}
         </Fact>
         {term.expires_at !== null && <Fact label="پایان">{formatDeadline(term.expires_at)}</Fact>}

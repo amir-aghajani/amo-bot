@@ -109,7 +109,7 @@ final class ReportGroupConnectTest extends BotTestCase
         self::assertSame(self::REPORT_GROUP, $poller->chatId(), 'nothing kept from before the wait');
     }
 
-    public function testAGroupWithoutTopicsIsRefusedAndTheSameLinkWorksOnceTheyAreOn(): void
+    public function testAGroupWithoutTopicsIsRefusedSpendingTheCodeAndANewLinkWorksOnceTheyAreOn(): void
     {
         $code = $this->code();
         $this->botManagesTopics();
@@ -118,34 +118,41 @@ final class ReportGroupConnectTest extends BotTestCase
         self::assertSame(['sendMessage'], $this->calls(), 'nothing asked of a group without topics');
         self::assertStringStartsWith('⛔️', $this->params(0)['text']);
         self::assertStringContainsString(GroupProblem::ForumOff->message(), $this->params(0)['text']);
-
-        $this->send($this->groupText('/start@' . self::BOT . ' reports_' . $code, ['type' => 'group', 'is_forum' => null], -4455));
-        self::assertStringContainsString(GroupProblem::ForumOff->message(), $this->params(0)['text'], 'a plain group has no topics at all');
+        self::assertStringContainsString('لینک تازه بسازید', $this->params(0)['text'], 'the link is spent: a new one is made');
 
         $state = $this->service(ReportGroupState::class);
         self::assertNull($state->chatId());
+        self::assertNull($state->code(), 'everyone in that group read the code');
         self::assertSame(['title' => 'گزارش فروشگاه', 'problem' => GroupProblem::ForumOff], array_intersect_key((array) $state->attempt(), ['title' => 0, 'problem' => 0]), 'the screen says why');
 
+        // The same code again — in that group or another of whoever read it — connects nothing.
         $this->send($this->groupText('/start@' . self::BOT . ' reports_' . $code));
-        self::assertSame(self::REPORT_GROUP, $state->chatId(), 'the code was not used up by the refusals');
+        self::assertNull($state->chatId());
+        self::assertStringContainsString('معتبر نیست', $this->params(0)['text']);
+
+        $code = $this->code();
+        $this->send($this->groupText('/start@' . self::BOT . ' reports_' . $code, ['type' => 'group', 'is_forum' => null], -4455));
+        self::assertStringContainsString(GroupProblem::ForumOff->message(), $this->params(0)['text'], 'a plain group has no topics at all');
+
+        $this->send($this->groupText('/start@' . self::BOT . ' reports_' . $this->code()));
+        self::assertSame(self::REPORT_GROUP, $state->chatId(), 'a new link, once the topics are on');
         self::assertNull($state->attempt());
     }
 
     public function testABotThatIsNoAdminOrMayNotManageTopicsIsRefused(): void
     {
-        $code = $this->code();
-
+        // Each refusal spends its link: each try takes a new one.
         $this->botManagesTopics(status: 'member');
-        $this->send($this->groupText('/start@' . self::BOT . ' reports_' . $code));
+        $this->send($this->groupText('/start@' . self::BOT . ' reports_' . $this->code()));
         self::assertSame(['getChatMember', 'sendMessage'], $this->calls());
         self::assertStringContainsString(GroupProblem::NotAdmin->message(), $this->params(1)['text']);
 
         $this->botManagesTopics(right: false);
-        $this->send($this->groupText('/start@' . self::BOT . ' reports_' . $code));
+        $this->send($this->groupText('/start@' . self::BOT . ' reports_' . $this->code()));
         self::assertStringContainsString(GroupProblem::NoTopicsRight->message(), $this->params(1)['text']);
 
         $this->telegram()->on('getChatMember', static fn(): mixed => FakeTelegram::error(500, 'Internal Server Error'));
-        $this->send($this->groupText('/start@' . self::BOT . ' reports_' . $code));
+        $this->send($this->groupText('/start@' . self::BOT . ' reports_' . $this->code()));
         self::assertStringContainsString(GroupProblem::CheckFailed->message(), $this->params(1)['text']);
 
         self::assertNull($this->service(ReportGroupState::class)->chatId());

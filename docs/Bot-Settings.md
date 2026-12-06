@@ -39,7 +39,8 @@ wheel ([Gift codes and the lucky wheel](Gift-Codes-And-Lucky-Wheel.md)), and fre
   a pause, or when the servers are down.
 - **«تایید شماره موبایل»** (off) — on, a customer must send their own Telegram number — one tap of «📱 ارسال شماره موبایل»
   — before anything else: a number typed, or someone else's card, is refused. Asked once; the number shows on their
-  customer page. The bot's admins are not asked, nor a customer you excused from it («معاف از ارسال شماره موبایل» on
+  customer page. The bot's admins, and whoever manages the shop from the bot (your linked Telegram account, an agent in
+  their own bot), are not asked, at a moment or in the mini app either, nor a customer you excused from it («معاف از ارسال شماره موبایل» on
   their page or the report group's card — [Customers](Customers.md#excused-from-the-phone-number)). The
   [mini app](Mini-App.md) asks for it too, on «حساب من»: Telegram sends the customer's own number to the bot, which
   takes it as it takes one sent in the chat. A card sent while the shop asks for no number, or once the customer's is
@@ -266,6 +267,8 @@ payments](Orders-And-Payments.md#receipts)):
     - One waiting for its first connection has no end date yet: before it connects, only the traffic share lets it in.
     - One that never ends has no end date to wait for: only the traffic share holds it back — without one (none set, or
       an unlimited service), it may be renewed at any time.
+    - One with unlimited traffic, with no days set, waits for that share of its term instead: a 30-day service at 20%
+      from its last 6 days.
 
     Before then the bot's «♻️ تمدید سرویس» still lists it, and a tap says from when («⏳ تمدید این سرویس از … ممکن
     است.», a [bot text](Bot-Texts-And-Keyboards.md) you may reword). This threshold does not hold back automatic
@@ -476,7 +479,7 @@ Their decisions keep their own name, and none is about their own account — the
 service is another admin's, or yours —, but two admins can do those things for each other: give the role only to people
 you trust. Your Telegram accounts linked as the owner, the panel's login, and what would hand over the main bot or your
 seat — the site's address, the main bot's token, username and webhook secret, the Bot API's address, the database —
-are yours alone, and so are the panels' session settings and rolling an update back; a backup made before 0.11.0 is
+are yours alone, like saving or testing email and SMS sending, and so are the panels' session settings and rolling an update back; a backup made before 0.11.0 is
 yours, or an agent's in their own shop
 ([Managing the shop from the bot](Bot-Management.md#what-an-admin-may-not-do)). In the bot,
 «⚙️ تنظیمات › 🛡 مدیران ربات» lists the admins and makes another. The shop's website lets them in apart, with grants of

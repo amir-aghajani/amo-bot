@@ -68,7 +68,7 @@ final class LogoScreen extends BaseScreen
     public function input(Admin $admin, string $action, array $args, Answer $answer): View
     {
         if ($action === 'up') {
-            $picture = $answer->picture() ?? $answer->document() ?? throw new ApiRefusal(422, 'تصویری نرسید؛ یک عکس یا فایل تصویر بفرستید.');
+            $picture = $answer->picture() ?? $answer->document() ?? throw new ApiRefusal(422, 'تصویری نرسید؛ یک عکس یا فایل تصویر بفرستید. تلگرام فایل بزرگ‌تر از ۲۰ مگابایت را به ربات نمی‌دهد.');
             $admin->api->upload('/mini-app/logo', 'file', $picture['name'], $picture['bytes'], $picture['mime']);
             $admin->notice('✅ لوگوی مینی‌اپ ذخیره شد.');
         }

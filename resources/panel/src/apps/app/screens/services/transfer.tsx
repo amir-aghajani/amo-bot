@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { ArrowLeftRight, UserRound, WifiOff } from 'lucide-react'
+import { ArrowLeftRight, WifiOff } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router'
 import { keys, queryClient } from '@/apps/app/lib/query'
 import { withRecentSignIn } from '@/apps/app/lib/recent'
@@ -15,7 +15,6 @@ import { Screen } from '@/apps/app/ui/screen'
 import { Section } from '@/apps/app/ui/section'
 import { Empty, ErrorView, LoadingBlocks, Notice } from '@/apps/app/ui/states'
 import { told } from '@/apps/app/ui/toaster'
-import { IconTile } from '@/apps/app/ui/visuals'
 import { ApiError } from '@/lib/api'
 import type { StoreRecipient, StoreSubscription, StoreTransferRecipientResponse } from '@/lib/api-types'
 import { digitsOnly, initials } from '@/lib/format'
@@ -37,9 +36,9 @@ export default function TransferScreen() {
   const gone = Number.isNaN(id) || (query.error instanceof ApiError && query.error.status === 404)
 
   return (
-    <Screen back title="انتقال سرویس" subtitle={service === undefined ? undefined : serviceTitle(service)} bottom="action">
+    <Screen back title="انتقال سرویس" subtitle={service === undefined ? undefined : serviceTitle(service)}>
       {gone ? (
-        <Empty icon={WifiOff} title="این سرویس در حساب شما نیست" action={<Button onClick={() => navigate('/services', { replace: true })}>سرویس‌های من</Button>} />
+        <Empty icon={WifiOff} title="این سرویس در حساب شما نیست" text="شاید منتقل یا حذف شده باشد." action={<Button onClick={() => navigate('/services', { replace: true })}>سرویس‌های من</Button>} />
       ) : shop !== undefined && !shop.shop.service_transfers ? (
         <Empty icon={ArrowLeftRight} title="انتقال سرویس در این فروشگاه فعال نیست" />
       ) : service !== undefined ? (
@@ -86,10 +85,10 @@ function Transfer({ service }: { service: StoreSubscription }) {
       <form
         onSubmit={(event) => {
           event.preventDefault()
-          if (telegramId !== '') lookup.mutate(telegramId)
+          if (telegramId !== '' && !lookup.isPending && !hand.isPending) lookup.mutate(telegramId)
         }}
       >
-        <Field label="شناسه عددی تلگرام گیرنده" hint="گیرنده باید یک بار ربات فروشگاه را استارت کرده باشد." error={idProblem}>
+        <Field label="شناسه عددی تلگرام گیرنده" hint="گیرنده باید دست‌کم یک بار ربات فروشگاه را باز کرده باشد." error={idProblem}>
           {(fieldId) => (
             <TextInput
               id={fieldId}
@@ -98,11 +97,13 @@ function Transfer({ service }: { service: StoreSubscription }) {
               autoComplete="off"
               placeholder="123456789"
               value={typed}
+              // Not while the service is being handed over: the id it goes to stays the one shown.
+              readOnly={hand.isPending}
               invalid={idProblem !== undefined}
               onChange={(event) => {
                 setTyped(event.target.value)
                 lookup.reset()
-                hand.reset()
+                if (hand.isError) hand.reset()
               }}
             />
           )}
@@ -113,15 +114,12 @@ function Transfer({ service }: { service: StoreSubscription }) {
 
       {recipient !== null && (
         <Section title="گیرنده">
+          {/* As «انتقال موجودی» shows its recipient: their initials, their name, and their handle — here their id without one. */}
           <div className="animate-rise flex items-center gap-3 p-4">
-            {recipient.name !== null && initials(recipient.name) !== '' ? (
-              <span className="bg-accent text-on-accent inline-flex size-12 shrink-0 items-center justify-center rounded-full text-heading leading-none font-bold">{initials(recipient.name)}</span>
-            ) : (
-              <IconTile icon={UserRound} size="xl" round />
-            )}
-            <span className="flex min-w-0 flex-col gap-0.5">
-              <span className="truncate text-heading font-semibold">{recipient.name ?? 'بدون نام'}</span>
-              <span className="text-hint text-footnote">{recipient.username !== null ? <span className="ltr">@{recipient.username}</span> : <span className="ltr">{telegramId}</span>}</span>
+            <span className="bg-accent text-on-accent grid size-12 shrink-0 place-items-center rounded-full text-heading font-bold">{initials(recipient.name ?? recipient.username ?? '') || '؟'}</span>
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate text-body font-semibold">{nameOf(recipient)}</span>
+              <span className="ltr text-hint truncate text-right text-footnote">{recipient.name !== null && recipient.username !== null ? `@${recipient.username}` : telegramId}</span>
             </span>
           </div>
         </Section>
@@ -138,7 +136,7 @@ function Transfer({ service }: { service: StoreSubscription }) {
   )
 }
 
-/** The recipient as the customer knows them: their name, else their handle, else «گیرنده». */
+/** The recipient as the customer knows them: their name, else their handle (as «انتقال موجودی» names one). */
 function nameOf(recipient: StoreRecipient): string {
-  return recipient.name ?? (recipient.username === null ? 'گیرنده' : `@${recipient.username}`)
+  return recipient.name ?? (recipient.username === null ? 'کاربر بدون نام' : `@${recipient.username}`)
 }

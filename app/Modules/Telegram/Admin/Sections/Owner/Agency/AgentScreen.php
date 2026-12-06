@@ -255,7 +255,7 @@ final class AgentScreen extends BaseScreen
             'ربات' => $bot === null ? 'هنوز ندارد' : self::bot($bot),
             'حجم باقی‌مانده' => $bot === null ? null : Fmt::bytes((int) ($bot['traffic_balance'] ?? 0)),
             'پنهان' => (int) ($hidden['servers'] ?? 0) > 0 || (int) ($hidden['plans'] ?? 0) > 0 ? Fmt::number((int) ($hidden['servers'] ?? 0)) . ' سرور، ' . Fmt::number((int) ($hidden['plans'] ?? 0)) . ' پلن' : null,
-            'سطح' => Fmt::e((string) ($agent['level']['name'] ?? '')) . ' · هر گیگابایت ' . Fmt::money((string) ($agent['level']['price_per_gb'] ?? '0')),
+            'سطح' => Fmt::e(Fmt::name((string) ($agent['level']['name'] ?? ''))) . ' · هر گیگابایت ' . Fmt::money((string) ($agent['level']['price_per_gb'] ?? '0')),
             'موجودی کیف پول' => Fmt::e(Messages::balance($balance)),
             'اعتبار' => (float) ($agent['credit_limit'] ?? 0) > 0 ? Fmt::money((string) $agent['credit_limit']) : 'ندارد',
             'مشتری‌های ربات' => Fmt::number((int) ($counts['customers'] ?? 0)),

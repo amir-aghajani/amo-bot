@@ -109,7 +109,8 @@ final class Files
      *
      * @param \Closure(string): string $change
      * @return string What it holds now
-     * @throws \RuntimeException when it cannot be opened
+     * @throws \RuntimeException when it cannot be opened, or the next content not written whole (a full disk, a spent
+     *                           quota): a throttle's count lost so would make every attempt the first
      */
     public static function rewrite(string $path, \Closure $change): string
     {
@@ -125,10 +126,9 @@ final class Files
         try {
             flock($handle, LOCK_EX);
             $content = $change((string) stream_get_contents($handle));
-            ftruncate($handle, 0);
-            rewind($handle);
-            fwrite($handle, $content);
-            fflush($handle);
+            if (!ftruncate($handle, 0) || !rewind($handle) || @fwrite($handle, $content) !== strlen($content) || !fflush($handle)) {
+                throw new \RuntimeException("Cannot write {$path}.");
+            }
 
             return $content;
         } finally {

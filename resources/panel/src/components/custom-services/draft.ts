@@ -13,7 +13,7 @@ import { asAmount, asSet, asWhole } from '@/lib/use-form'
 export type TierDraft = PricedRowDraft<'from'>
 
 /** A tier as the server reads one typed: its start and its price, whole numbers. */
-export interface Tier {
+interface Tier {
   from: number
   price: number
 }
@@ -106,7 +106,7 @@ export function customServicesRead(draft: CustomServicesDraft): unknown {
 }
 
 /** The tiers as typed, read as the server reads them — smallest start first; null while a row says something unreadable. */
-export function tiersOf(rows: TierDraft[]): Tier[] | null {
+function tiersOf(rows: TierDraft[]): Tier[] | null {
   const tiers: Tier[] = []
   for (const row of said(rows)) {
     const from = wholeNumberOf(row.from)
@@ -119,12 +119,12 @@ export function tiersOf(rows: TierDraft[]): Tier[] | null {
 }
 
 /** The tier `quantity` falls into — the last whose start it reaches; null below the first (DTO\PriceTiers::unitPrice()). */
-export function tierOf(tiers: Tier[], quantity: number): Tier | null {
+function tierOf(tiers: Tier[], quantity: number): Tier | null {
   return tiers.filter((tier) => quantity >= tier.from).at(-1) ?? null
 }
 
 /** The amounts offered as buttons, as typed; null while one is no whole number. */
-export function optionsOf(typed: string): number[] | null {
+function optionsOf(typed: string): number[] | null {
   return wholesOf(typed)?.map(Number) ?? null
 }
 

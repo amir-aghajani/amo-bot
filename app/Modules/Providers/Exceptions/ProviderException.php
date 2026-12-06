@@ -58,6 +58,25 @@ class ProviderException extends \RuntimeException
         return $this;
     }
 
+    /**
+     * What `$read` answers — a read a connector makes before the write it is for: the client to change, the panel's
+     * inbounds —, a failure of it marked beforeWrite(): a timeout there sent no write, so a caller neither looks for one
+     * nor counts it as maybe given.
+     *
+     * @template T
+     * @param \Closure(): T $read
+     * @return T
+     * @throws self
+     */
+    public static function readBefore(\Closure $read): mixed
+    {
+        try {
+            return $read();
+        } catch (ProviderException $e) {
+            throw $e->beforeWrite();
+        }
+    }
+
     /** Whether beforeWrite() marked this failure: no write was sent. */
     protected function sentNoWrite(): bool
     {

@@ -250,4 +250,52 @@ final class BotChannelsTest extends BotTestCase
         $this->send($this->tap(JoinPrompt::CHECK));
         self::assertSame(['answerCallbackQuery', 'editMessageText', 'sendMessage'], $this->calls());
     }
+
+    public function testWhoeverManagesTheShopIsHeldToNoChannelOutsideTheChatEither(): void
+    {
+        // The mini app and the website ask missingFor(): the owner's linked account passes there as in the chat.
+        $owner = $this->customer();
+        $this->config(['telegram.username' => 'amo_shop_bot']);
+        $this->linkOwner(self::TELEGRAM_ID);
+        $membership = $this->service(ChannelMembership::class);
+
+        self::assertSame([], $membership->missingFor($owner));
+        self::assertSame([], $this->telegram()->calls(), 'never looked up');
+
+        $this->send($this->message('/start'));
+        self::assertSame(['sendMessage'], $this->calls(), 'nor in the chat');
+
+        $sara = $this->customer(['telegram_id' => 7002, 'first_name' => 'Sara']);
+        $this->telegram()->reply(['status' => 'left'], ['status' => 'member']);
+        self::assertSame([-1001], array_map(static fn(BotChannel $channel): int => $channel->chat_id, $membership->missingFor($sara)), 'a customer is');
+    }
+
+    public function testAMembershipConfirmedInTheChatOrOutsideItIsTrustedInBothForAWhile(): void
+    {
+        Carbon::setTestNow('2026-10-05 10:00:00');
+        $ali = $this->customer();
+        $membership = $this->service(ChannelMembership::class);
+
+        // Confirmed in the chat: the mini app asks Telegram nothing.
+        $this->telegram()->reply(['status' => 'member'], ['status' => 'member']);
+        $this->send($this->message('/start'));
+        self::assertSame(['getChatMember', 'getChatMember', 'sendMessage'], $this->calls());
+        $this->telegram()->reset();
+        self::assertSame([], $membership->missingFor($ali));
+        self::assertSame([], $this->telegram()->calls(), 'trusted outside the chat');
+
+        // Its while over, outside the chat asks again — and what it confirms the chat trusts.
+        Carbon::setTestNow(now()->addSeconds(ChannelMembership::RECHECK_AFTER + 1));
+        $this->telegram()->reply(['status' => 'member'], ['status' => 'member']);
+        self::assertSame([], $membership->missingFor($ali));
+        self::assertCount(2, $this->telegram()->calls(), 'asked again');
+        $this->send($this->message('hi'));
+        self::assertSame(['sendMessage'], $this->calls(), 'trusted in the chat');
+
+        // Each its own customer's.
+        $sara = $this->customer(['telegram_id' => 7002, 'first_name' => 'Sara']);
+        $this->telegram()->reset();
+        $this->telegram()->reply(['status' => 'left'], ['status' => 'member']);
+        self::assertCount(1, $membership->missingFor($sara));
+    }
 }

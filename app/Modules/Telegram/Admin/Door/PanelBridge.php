@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Door;
 
 use App\Core\Application;
+use App\Core\Http\AnswerCap;
 use App\Core\Session\Session;
 use App\Modules\Telegram\Admin\AdminSeat;
+use App\Modules\Telegram\Api\Limits;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Slim\Psr7\Factory\ServerRequestFactory;
@@ -21,6 +23,16 @@ use Slim\Psr7\UploadedFile;
  */
 final class PanelBridge
 {
+    /**
+     * The address a request of the bot comes from (TEST-NET-1, never anyone's): no loopback one, so a server failure's
+     * APP_DEBUG details — for the owner at the server's own keyboard alone (RequestOrigin::fromThisMachine()) — never
+     * reach a chat.
+     */
+    public const ADDRESS = '192.0.2.1';
+
+    /** Said of a file past what Telegram takes from a bot (file()). */
+    public const TOO_BIG = 'این فایل از ۵۰ مگابایت بزرگ‌تر است و تلگرام فایل بزرگ‌تر از آن را از ربات نمی‌گیرد؛ آن را از پنل دانلود کنید.';
+
     public function __construct(
         private readonly Application $app,
         private readonly ?AdminSeat $seat = null,
@@ -104,16 +116,22 @@ final class PanelBridge
     }
 
     /**
-     * A file a route answers (a receipt's picture, a backup): its bytes, type and name.
+     * A file a route answers (a receipt's picture, a backup): its bytes, type and name — refused, before it is read, past
+     * what Telegram takes from a bot (Limits::FILE_BYTES): a large shop's backup is never held whole in memory for nothing.
      *
      * @param array<string, scalar|list<scalar>|null> $query
-     * @throws ApiRefusal
+     * @throws ApiRefusal 413 past Telegram's limit: to be downloaded from the panel
      */
     public function file(string $path, array $query = []): ApiFile
     {
         $response = $this->send($this->request('GET', $path . self::query($query)));
         if ($response->getStatusCode() >= 300) {
             self::decode($response);
+        }
+        if (AnswerCap::past($response, Limits::FILE_BYTES)) {
+            $response->getBody()->close();
+
+            throw new ApiRefusal(413, self::TOO_BIG);
         }
         $mime = strtok($response->getHeaderLine('Content-Type'), ';') ?: 'application/octet-stream';
         $name = preg_match('/filename\*?=(?:UTF-8\'\')?"?([^";]+)"?/i', $response->getHeaderLine('Content-Disposition'), $match) === 1 ? rawurldecode($match[1]) : basename($path);
@@ -147,7 +165,7 @@ final class PanelBridge
     {
         $seat = $this->seat ?? throw new \LogicException('The panels\' API is asked for one seat: PanelBridge::for().');
         $base = rtrim((string) $this->app->container()->get('http.base_path'), '/');
-        $request = (new ServerRequestFactory())->createServerRequest($method, 'http://bot.internal' . $base . BotAdminDoor::PATH . '/' . $seat->kind->value . $path, ['REMOTE_ADDR' => '127.0.0.1'])
+        $request = (new ServerRequestFactory())->createServerRequest($method, 'http://bot.internal' . $base . BotAdminDoor::PATH . '/' . $seat->kind->value . $path, ['REMOTE_ADDR' => self::ADDRESS])
             ->withHeader('Accept', 'application/json')
             ->withAttribute(BotAdminDoor::SEAT, $seat);
         foreach ($headers as $name => $value) {

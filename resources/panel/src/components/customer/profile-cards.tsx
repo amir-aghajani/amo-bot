@@ -26,10 +26,15 @@ interface WalletCardProps {
   /** Where else the balance shows, read again after a change (WalletPanel's). */
   invalidates: readonly QueryKey[]
   onChanged: (customer: UserRow) => void
+  /** Whether the one asking may credit or debit it (`wallet_adjustable`): not, the balance and the ledger alone. */
+  adjustable: boolean
 }
 
-/** The wallet: the balance, a credit or debit by hand, the ledger — and an agent's credit, how far below zero it may go. */
-export function WalletCard({ customer, credit, invalidates, onChanged }: WalletCardProps) {
+/**
+ * The wallet: the balance, a credit or debit by hand (where the one asking may make one), the ledger — and an agent's
+ * credit, how far below zero it may go.
+ */
+export function WalletCard({ customer, credit, invalidates, onChanged, adjustable }: WalletCardProps) {
   return (
     <Card>
       <CardHeader>
@@ -38,12 +43,14 @@ export function WalletCard({ customer, credit, invalidates, onChanged }: WalletC
           <CardDescription>
             {credit !== null && Number(credit) > 0
               ? `اعتبار نمایندگی ${formatMoney(credit)}: موجودی تا این اندازه زیر صفر می‌رود.`
-              : 'افزایش یا کاهش دستی، با توضیحی که مشتری در تاریخچه کیف پولش می‌بیند.'}
+              : adjustable
+                ? 'افزایش یا کاهش دستی، با توضیحی که مشتری در تاریخچه کیف پولش می‌بیند.'
+                : 'موجودی و تاریخچه کیف پول؛ تغییر دستی آن از این‌جا انجام نمی‌شود.'}
           </CardDescription>
         </CardHeading>
       </CardHeader>
       <CardContent>
-        <WalletPanel user={customer} invalidates={invalidates} onChanged={onChanged} />
+        <WalletPanel user={customer} invalidates={invalidates} onChanged={onChanged} adjustable={adjustable} />
       </CardContent>
     </Card>
   )

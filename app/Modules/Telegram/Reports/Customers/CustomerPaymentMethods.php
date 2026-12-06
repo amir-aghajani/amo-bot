@@ -36,8 +36,8 @@ use Illuminate\Support\Carbon;
  * drawn before the rule changed (another admin, another copy of the card) never undo it unseen: «✅ مجاز» and «↩️ پیش‌فرض»
  * carry the rule they were drawn from — sent as `expected_rule`, so the rules refuse it too — and only show the method as
  * it now stands when it differs; «🚫 بدون توضیح» on a method already blocked keeps its note. For admins holding the payments grant (in the
- * report group, every bot admin); never their own account, an agent's nor a Telegram account linked as the owner (only the
- * owner rules theirs): those read only (lock()).
+ * report group, every bot admin); never their own account, an agent's, the agent's own in their bot nor a Telegram
+ * account linked as the owner (only the owner rules theirs): those read only (lock()).
  */
 final class CustomerPaymentMethods implements GroupHandler, AnswersPrompts
 {
@@ -176,23 +176,24 @@ final class CustomerPaymentMethods implements GroupHandler, AnswersPrompts
     }
 
     /**
-     * Whether the admin may rule this customer from the report group: CustomerCards::mayChange()'s rule, and never a
-     * Telegram account linked as the owner (OwnerLinks), which only the owner rules (PaymentMethodRules refuses it too).
+     * Whether the admin may rule this customer from the report group: CustomerCards::mayChange()'s rule — a seat of the
+     * management among what it refuses —, a Telegram account linked as the owner said in its own words: only the owner
+     * rules it, not even from the bot's management (PaymentMethodRules refuses it so).
      *
      * @throws DomainRuleException 403
      */
     private function mayChange(User $user, User $admin): void
     {
-        CustomerCards::mayChange($user, $admin);
-        if ($this->ownersAccount($user)) {
+        if ($user->id !== $admin->id && $this->ownersAccount($user)) {
             throw new OwnersRuleException();
         }
+        $this->cards->mayChange($user, $admin);
     }
 
     /** The section's word for why it offers no change (mayChange()); null when it offers them. */
     private function lock(User $user, User $admin): ?string
     {
-        return CustomerCards::lockOf($user, $admin) ?? ($this->ownersAccount($user) ? self::OWNERS : null);
+        return $user->id !== $admin->id && $this->ownersAccount($user) ? self::OWNERS : $this->cards->lockOf($user, $admin);
     }
 
     /** Whether `$user` is a Telegram account linked as the owner in the main shop. */

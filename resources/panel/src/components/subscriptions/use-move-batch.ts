@@ -97,6 +97,9 @@ export function useMoveBatch(subscriptions: SubscriptionRow[] | null, onMoved: (
     }
   }
 
+  // One batch at a time, from the press on: a second press before React shows the first held starts nothing.
+  const flying = useRef(false)
+
   // The batch, start to end — done, stopped or cancelled there. Every service's failure is its outcome's: the batch
   // itself fails at nothing.
   const batch = useMutation({
@@ -126,6 +129,9 @@ export function useMoveBatch(subscriptions: SubscriptionRow[] | null, onMoved: (
       }
     },
     meta: { invalidates: BATCH_CHANGES },
+    onSettled: () => {
+      flying.current = false
+    },
   })
   const running = batch.isPending
   useUnloadGuard(running)
@@ -147,7 +153,11 @@ export function useMoveBatch(subscriptions: SubscriptionRow[] | null, onMoved: (
     /** The service whose refusal stopped the batch (the target's, or the previous server's to be left out): its outcome says why. */
     stopped,
     question,
-    start: () => batch.mutate(),
+    start: () => {
+      if (flying.current) return
+      flying.current = true
+      batch.mutate()
+    },
     /** Stop after the service under way. */
     stopAfterThis: () => {
       stop.current = true

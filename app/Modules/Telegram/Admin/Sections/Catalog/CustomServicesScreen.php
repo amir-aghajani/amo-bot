@@ -48,16 +48,31 @@ final class CustomServicesScreen extends BaseScreen
     {
         $settings = BotGroupSource::settings($admin);
         $enabled = (bool) ($settings['custom_enabled'] ?? false);
-        $names = array_column(PlanEditScreen::options($admin)['servers'], 'name', 'id');
-        $servers = array_map(static fn(mixed $id): string => (string) ($names[(int) $id] ?? 'سرور ' . Persian::digits((string) $id)), (array) ($settings['custom_servers'] ?? []));
+        $known = array_column(PlanEditScreen::options($admin)['servers'], null, 'id');
+        // Each by its name, marked as the settings card marks it while it cannot take a client now.
+        $servers = array_map(static function (mixed $id) use ($known): string {
+            $server = $known[(int) $id] ?? null;
+
+            return is_array($server) ? CatalogFmt::name((string) ($server['name'] ?? '')) . (is_string($server['unsellable_reason'] ?? null) ? ' (الان نمی‌فروشد)' : '') : 'سرور ' . Persian::digits((string) $id);
+        }, (array) ($settings['custom_servers'] ?? []));
         $untiered = array_filter(array_keys(CustomPricing::QUANTITIES), static fn(string $quantity): bool => CustomPricing::tiers($settings, $quantity) === []);
+        // Priced, but nothing left to build: the least (never below the first tier) past the most.
+        $closed = array_filter(array_keys(CustomPricing::QUANTITIES), static function (string $quantity) use ($settings): bool {
+            [$least, $most] = CustomPricing::bounds($settings, $quantity);
+
+            return CustomPricing::tiers($settings, $quantity) !== [] && $least > $most;
+        });
+        $words = static fn(array $quantities): string => Fmt::e(implode(' و ', array_map(static fn(string $quantity): string => Fmt::bare(CustomPricing::QUANTITIES[$quantity]['title']), $quantities)));
 
         $view = View::make(self::TITLE, ...CatalogFmt::under());
         if ($enabled && $servers === []) {
             $view->line('⚠️ سروری انتخاب نشده؛ تا یکی از سرورهای انتخاب‌شده مشتری تازه نگیرد، سرویس دلخواه فروخته نمی‌شود.');
         }
         if ($enabled && $untiered !== []) {
-            $view->line('⚠️ ' . Fmt::e(implode(' و ', array_map(static fn(string $quantity): string => Fmt::bare(CustomPricing::QUANTITIES[$quantity]['title']), $untiered))) . ' پله قیمت ندارد؛ تا هر دو پله نداشته باشند، سرویس دلخواه فروخته نمی‌شود.');
+            $view->line('⚠️ ' . $words($untiered) . ' پله قیمت ندارد؛ تا هر دو پله نداشته باشند، سرویس دلخواه فروخته نمی‌شود.');
+        }
+        if ($enabled && $closed !== []) {
+            $view->line('⚠️ ' . $words($closed) . ': کمترین مقدار (یا شروع اولین پله) از بیشترین بیشتر است و چیزی برای ساختن نمی‌ماند؛ تا درست نشود، سرویس دلخواه فروخته نمی‌شود.');
         }
         $view->card([
             'وضعیت' => Fmt::onOff($enabled),

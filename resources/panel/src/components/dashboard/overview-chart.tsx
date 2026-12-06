@@ -98,7 +98,7 @@ export function OverviewChart({ series, kpis, loading }: OverviewChartProps) {
 
       <div className="px-2 pt-4 pb-1 sm:px-3">
         {loading ? (
-          <Skeleton className="mx-2 h-60" />
+          <Skeleton className="mx-2 h-60" aria-busy="true" aria-label={`در حال بارگذاری نمودار ${meta.label}`} />
         ) : !series ? (
           <div className="grid h-60 place-items-center">
             <Dash />

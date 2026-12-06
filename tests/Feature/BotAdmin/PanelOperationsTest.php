@@ -6,9 +6,13 @@ namespace Tests\Feature\BotAdmin;
 
 use App\Core\Scheduling\Scheduler;
 use App\Modules\Admin\Services\ScheduleScreen;
+use App\Modules\Backups\Backups;
 use App\Modules\Backups\Tasks\SendBackupsTask;
+use App\Modules\Telegram\Admin\Door\PanelBridge;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Modules\Telegram\Api\Limits;
+use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Models\User;
 use GuzzleHttp\Psr7\Response;
 use Tests\BotTestCase;
@@ -132,6 +136,16 @@ final class PanelOperationsTest extends BotTestCase
 
         $this->tapAs(Nav::to('ppbr', 'before'));
         self::assertContains('sendDocument', $this->calls(), 'the state before, as a file');
+
+        // A file past what Telegram takes from a bot is refused before it is read, with the way to get it.
+        $folder = (new \ReflectionProperty(Backups::class, 'folder'))->getValue($this->service(Backups::class));
+        $kept = (glob((is_string($folder) ? $folder : '') . '/kept/*/*.json.gz') ?: [])[0] ?? self::fail('no state kept');
+        $file = fopen($kept, 'r+') ?: self::fail('the state kept cannot be opened');
+        ftruncate($file, Limits::FILE_BYTES + 1);
+        fclose($file);
+        $this->tapAs(Nav::to('ppbr', 'before'));
+        self::assertSame(PanelBridge::TOO_BIG, $this->popup());
+        self::assertNotContains('sendDocument', $this->calls());
     }
 
     public function testTheSystemSaysHowTheBotsGetTheirMessages(): void
@@ -169,6 +183,11 @@ final class PanelOperationsTest extends BotTestCase
         self::assertStringContainsString('فقط روی آدرس https', $this->said()[0], 'Telegram takes no http address: said');
         self::assertNotContains(Nav::to('ppw', 'on'), $this->callbacks(0));
         self::assertContains(Nav::to('ppa'), $this->callbacks(0), 'the address a tap away');
+        // The address is the owner's themselves alone: an admin with the owner's seat is told whose it is.
+        $this->customer(['telegram_id' => 7100, 'role' => UserRole::Admin]);
+        $this->send($this->tap(Nav::to('ppw'), chat: 7100));
+        self::assertStringContainsString('آدرس سایت را فقط خود مالک عوض می‌کند.', $this->said()[0]);
+        self::assertNotContains(Nav::to('ppa'), $this->callbacks(0), 'no card offered to change it on');
 
         // In an agent's shop: its own bot, and the main bot's way apart.
         $this->tapAs(Nav::to('shop', 'pick', $this->agentBot()->id));

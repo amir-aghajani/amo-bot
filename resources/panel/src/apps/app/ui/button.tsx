@@ -8,8 +8,7 @@ import { cn } from '@/lib/utils'
  * The app's buttons: a filled one in the accent for the action a card is for, a tinted one beside it, a plain one in
  * the accent's text, and one that warns. A tap gives the phone a light touch. `busy` shows a spinner and takes no tap. A
  * small one (36px) is tapped over 44px all the same (app.css's tap-target). An icon given takes the button's icon size.
- * MainAction is the one action a whole screen is for: Telegram's own main button at the bottom of its screen, or —
- * without Telegram, in the tests — a filled one fixed there.
+ * MainAction is the one action a whole screen is for: Telegram's own main button at the bottom of its screen.
  */
 
 const VARIANTS = {
@@ -68,18 +67,9 @@ interface MainActionProps {
   shine?: boolean
 }
 
-/** The screen's one action at the bottom: Telegram's main button, or one of the page's own outside Telegram. */
+/** The screen's one action at the bottom: Telegram's main button, drawn by Telegram below the page (nothing of the page's own). */
 export function MainAction({ text, onClick, enabled = true, busy = false, shine = false }: MainActionProps) {
-  const native = useMainButton({ text, onClick, enabled, busy, shine })
-  if (native || text === null) return null
+  useMainButton({ text, onClick, enabled, busy, shine })
 
-  return (
-    <div className="glass fixed inset-x-0 bottom-0 z-30 px-4 pt-3 pb-[calc(var(--app-bottom)+0.75rem)]">
-      <div className="mx-auto max-w-xl">
-        <Button block busy={busy} disabled={!enabled} onClick={onClick}>
-          {text}
-        </Button>
-      </div>
-    </div>
-  )
+  return null
 }

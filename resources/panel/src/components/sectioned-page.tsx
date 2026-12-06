@@ -13,6 +13,8 @@ interface SectionedPageProps<T extends string> {
   /** The page's sections, the first at the page's own address (components/shell/nav). */
   sections: NavSection<T>[]
   width?: PageWidth
+  /** A section's own column, over the page's (a list page's settings: `narrow`) — its header in it too. */
+  widths?: Partial<Record<T, PageWidth>>
   /** The header for the shown section; a section's own actions come from inside it (SectionActions). */
   header: (current: NavSection<T>) => Omit<PageHeaderProps, 'actionsRef'>
   /** A section's label in the phone's picker, when it differs from its title (a count beside it). */
@@ -28,7 +30,7 @@ interface SectionedPageProps<T extends string> {
  * section the address names is on screen (any other address under the page goes to the first), with the header on top
  * and, on a phone, a section picker under it.
  */
-export function SectionedPage<T extends string>({ sections, width, header, labels, above, children }: SectionedPageProps<T>) {
+export function SectionedPage<T extends string>({ sections, width, widths, header, labels, above, children }: SectionedPageProps<T>) {
   const current = useSection(sections)
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
   const first = sections[0]
@@ -36,13 +38,15 @@ export function SectionedPage<T extends string>({ sections, width, header, label
   if (!current) return first ? <Navigate to={first.to} replace /> : null
 
   return (
-    <Page width={width}>
+    <Page width={widths?.[current.value] ?? width}>
       <PageHeader {...header(current)} actionsRef={setSlot} />
       <SectionPicker sections={sections} current={current} labels={labels} />
       {above?.(current)}
       {sections.map((section) => (
         <SectionContext.Provider key={section.value} value={{ slot, shown: section.value === current.value }}>
-          <section aria-label={section.title} hidden={section.value !== current.value} className="grid gap-4">
+          {/* One track no wider than the column (grid-cols-1 is minmax(0, 1fr)): a long row of tabs scrolls inside it
+              rather than widening the page on a phone. */}
+          <section aria-label={section.title} hidden={section.value !== current.value} className="grid min-w-0 grid-cols-1 gap-4">
             {children[section.value]}
           </section>
         </SectionContext.Provider>

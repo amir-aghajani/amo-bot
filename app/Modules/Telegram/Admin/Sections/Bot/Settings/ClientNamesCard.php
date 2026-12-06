@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Bot\Settings;
 
+use App\Modules\Subscriptions\DTO\ClientNamePattern;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
@@ -29,8 +30,8 @@ final class ClientNamesCard extends BotCard
     /** Where the panel's variables are kept among the card's values. */
     private const VARIABLES = '_name_variables';
 
-    /** What a pattern left empty is kept as. */
-    private const DEFAULTS = ['name_pattern' => '{username}_{seq}', 'test_name_pattern' => 'test_{username}_{seq}'];
+    /** What a pattern left empty is kept as (the panel's own defaults). */
+    private const DEFAULTS = ['name_pattern' => ClientNamePattern::DEFAULT, 'test_name_pattern' => ClientNamePattern::TEST_DEFAULT];
 
     protected function group(): string
     {

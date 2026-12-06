@@ -19,7 +19,7 @@ import { api, ApiError } from '@/lib/api'
 import type { SubscriptionRefundQuoteResponse, SubscriptionRow } from '@/lib/api-types'
 import { useMainShop } from '@/lib/auth'
 import { copyText } from '@/lib/clipboard'
-import { idLabel } from '@/lib/direction'
+import { idLabel, isolate } from '@/lib/direction'
 import { messageOf } from '@/lib/failure'
 import { formatBytes, formatDate, formatDevices, formatDuration, formatMoney, timeAgo } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
@@ -193,16 +193,19 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
         onDeleted(subscription)
         const back = credited(sentRefund.current)
         // Forced with no failed delete before it: the admin chose to keep a claimed service's client (KEEP_CLIENT).
-        if (force && panelDown === null) toast.success(`سرویس ${subscription.name} فقط از فروشگاه حذف شد؛ کلاینتش روی سرور «${subscription.server.name}» ماند تا صاحبش با لینکش اضافه‌اش کند${back}`)
+        if (force && panelDown === null)
+          toast.success(`سرویس ${isolate(subscription.name)} فقط از فروشگاه حذف شد؛ کلاینتش روی سرور «${isolate(subscription.server.name)}» ماند تا صاحبش با لینکش اضافه‌اش کند${back}`)
         else if (force)
-          toast.warning(`سرویس ${subscription.name} حذف شد؛ کلاینتش روی سرور «${subscription.server.name}» ماند و ${agentShop ? 'حذفش از سرور با پشتیبانی است' : 'باید خودتان حذفش کنید'}${back}`)
-        else toast.success(`سرویس ${subscription.name} ${OPERATIONS.delete.done}${back}`)
+          toast.warning(
+            `سرویس ${isolate(subscription.name)} حذف شد؛ کلاینتش روی سرور «${isolate(subscription.server.name)}» ماند و ${agentShop ? 'حذفش از سرور با پشتیبانی است' : 'باید خودتان حذفش کنید'}${back}`,
+          )
+        else toast.success(`سرویس ${isolate(subscription.name)} ${OPERATIONS.delete.done}${back}`)
         onClose()
         return
       }
       onChanged(fresh)
-      if (action === 'sync' && fresh.status === 'deleted') toast.warning(`کلاینت ${fresh.name} روی پنل پیدا نشد؛ اشتراک حذف‌شده علامت خورد`)
-      else toast.success(`سرویس ${fresh.name} ${OPERATIONS[action].done}`)
+      if (action === 'sync' && fresh.status === 'deleted') toast.warning(`کلاینت ${isolate(fresh.name)} روی پنل پیدا نشد؛ اشتراک حذف‌شده علامت خورد`)
+      else toast.success(`سرویس ${isolate(fresh.name)} ${OPERATIONS[action].done}`)
     },
     onStale,
     // A delete whose panel did not answer turns into the question whether to delete without it; deleting without it
@@ -311,7 +314,7 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
               onTransferred={(fresh) => {
                 ops.close()
                 onChanged(fresh)
-                toast.success(`سرویس ${fresh.name} به ${userLabel(fresh.user)} منتقل شد`)
+                toast.success(`سرویس ${isolate(fresh.name)} به ${userLabel(fresh.user)} منتقل شد`)
               }}
               onStale={onStale}
             />
@@ -324,7 +327,7 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
               onExtended={(fresh, gift) => {
                 ops.close()
                 onChanged(fresh)
-                toast.success(`${gift} به سرویس ${fresh.name} ${OPERATIONS.extend.done}`)
+                toast.success(`${gift} به سرویس ${isolate(fresh.name)} ${OPERATIONS.extend.done}`)
               }}
               onStale={onStale}
             />
@@ -334,7 +337,7 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
           panelDown && (
             <SkipServerPrompt
               reason={panelDown}
-              question={`سرویس بدون حذف از سرور، فقط در فروشگاه حذف شود؟ کلاینتش روی «${subscription.server.name}» می‌ماند و اگر سرور دوباره در دسترس باشد، تا ${agentShop ? 'پشتیبانی حذفش نکند' : 'خودتان حذفش نکنید'} کار می‌کند.`}
+              question={`سرویس بدون حذف از سرور، فقط در فروشگاه حذف شود؟ کلاینتش روی «${isolate(subscription.server.name)}» می‌ماند و اگر سرور دوباره در دسترس باشد، تا ${agentShop ? 'پشتیبانی حذفش نکند' : 'خودتان حذفش نکنید'} کار می‌کند.`}
               skipLabel="حذف فقط از فروشگاه"
               cancelLabel="لغو حذف"
               destructive

@@ -131,6 +131,18 @@ final class TutorialsAndTicketsTest extends TestCase
         );
     }
 
+    /** A row without a code is a thread of its own, known by its id — the same key whatever place a newer backup stages it at. */
+    public function testAThreadWithoutACodeIsKnownByItsRowsIdInEveryStaging(): void
+    {
+        $row = ['id' => 7, 'Tracking' => '', 'iduser' => '111', 'text' => 'سرویس من قطع است', 'status' => 'Unseen'];
+        $first = new ArrayStaged(['support_message' => [$row]]);
+        $later = new ArrayStaged(['user' => [['id' => '111'], ['id' => '112']], 'support_message' => [$row]]);
+
+        $keys = array_map(static fn(Staged $staged): array => array_map(static fn(ImportedTicket $ticket): string => $ticket->key, array_values(iterator_to_array(Tickets::tickets($staged)))), [$first, $later]);
+
+        self::assertSame([['#7|111'], ['#7|111']], $keys);
+    }
+
     public function testAThreadComesOnceItsLastRowIsReadAndNoMoreOfTheTableIsHeld(): void
     {
         $staged = new class (new ArrayStaged([

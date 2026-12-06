@@ -19,6 +19,7 @@ use App\Modules\Providers\Models\Server;
 use App\Modules\Settings\Services\ScheduleSettings;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
+use App\Modules\Subscriptions\Models\TestAccount;
 use App\Modules\Telegram\Api\Limits;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\DailyFigures;
@@ -229,6 +230,24 @@ final class DailyReportTest extends DatabaseTestCase
         $text = ReportMessage::query()->where('topic', Topic::Daily->value)->sole()->text;
         self::assertStringContainsString('📦 سرویس‌های فعال: ۱', $text, 'a test account is no service running, an ended one neither');
         self::assertStringContainsString('⏳ منتظر شما: ۱ رسید برای بررسی، ۱ سفارش گیرکرده، ۱ تیکت باز، ۱ نظر برای بررسی', $text);
+    }
+
+    /**
+     * The day's free tests are those given: a claim its panel never answered (left by a process that died midway, until
+     * the clean-up takes it back) is no test — as a test's own report counts them (ShopReports::testTaken()).
+     */
+    public function testTheDaysTestsAreThoseGivenNeverAClaimLeftMidway(): void
+    {
+        $this->reportGroup();
+        $evening = $this->at('1405-09-05', '23:50');
+        foreach ([$evening, null] as $issued) {
+            TestAccount::query()->create(['user_id' => $this->ali->id, 'server_id' => $this->server->id, 'traffic_bytes' => 1, 'duration_hours' => 24, 'on_hold' => false, 'issued_at' => $issued])
+                ->forceFill(['created_at' => $evening])->save();
+        }
+
+        $this->daily()->sendIfDue();
+
+        self::assertStringContainsString('اکانت تست: ۱', ReportMessage::query()->where('topic', Topic::Daily->value)->sole()->text);
     }
 
     /**

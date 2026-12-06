@@ -248,7 +248,9 @@ final class HmPanelProvider implements ProviderInterface
     /**
      * A subscription link's token or subscription id, or a config's UUID, looked up (/v1/clients/lookup: the panel
      * matching its own stored values) — at most LOOKUPS_MAX of them, the link's first. The client answered counts only
-     * when the value is one of its secrets (carries()): lookup matches a client's name too, and a name is no secret.
+     * when the value is one of its secrets (carries()): lookup matches a client's name too, and a name is no secret. The
+     * key's calls a minute run out meanwhile fail this claim alone — the panel answered —, never as the server out of
+     * use: customers' claims put no server in backoff.
      */
     public function findClientByLink(ClientLink $link): ?ClientInfo
     {
@@ -261,6 +263,8 @@ final class HmPanelProvider implements ProviderInterface
                 $client = $this->client->get(self::CLIENTS . '/lookup', ['key' => $value]);
             } catch (NotFoundException) {
                 continue;
+            } catch (HmPanelApiException $e) {
+                throw $e->httpStatus === 429 ? (new ProviderException('HMPanel refused a lookup of a link: the key\'s calls a minute ran out (HTTP 429).', 429, $e))->quiet() : $e;
             }
             if (self::carries($client, $value)) {
                 $this->ids[Raw::string($client, 'email')] = Raw::string($client, 'id');
@@ -314,8 +318,9 @@ final class HmPanelProvider implements ProviderInterface
     }
 
     /**
-     * `$call` with the id of the client by this name: the one kept, else looked up. A kept id the panel no longer knows
-     * (the client deleted and made again by hand) is looked up afresh once — unless the call failed after a write.
+     * `$call` with the id of the client by this name: the one kept, else looked up — a lookup that fails sent no write
+     * (ProviderException::readBefore()). A kept id the panel no longer knows (the client deleted and made again by hand)
+     * is looked up afresh once — unless the call failed after a write.
      *
      * @template T
      * @param \Closure(string): T $call
@@ -337,7 +342,7 @@ final class HmPanelProvider implements ProviderInterface
             }
         }
 
-        return $call($this->idOf($name));
+        return $call(ProviderException::readBefore(fn(): string => $this->idOf($name)));
     }
 
     /**

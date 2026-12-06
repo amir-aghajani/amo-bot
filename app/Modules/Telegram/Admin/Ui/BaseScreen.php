@@ -50,4 +50,17 @@ abstract class BaseScreen implements Screen
     {
         return min(max(1, self::id($args, $index)), self::PAGE_MOST);
     }
+
+    /**
+     * Whether a 🔼/🔽 tapped may move its row: the place its button carries (from 1, the argument at `$index`) is the one
+     * the row holds now (`$place`, from 1; null for a row not there). A second tap — a double tap, an older window —
+     * finds the row moved and moves nothing again, the row shown where it now is; a button of an older version, which
+     * carries no place, moves nothing either.
+     *
+     * @param list<string> $args
+     */
+    protected static function stillAt(array $args, int $index, ?int $place): bool
+    {
+        return $place !== null && self::id($args, $index) === $place;
+    }
 }

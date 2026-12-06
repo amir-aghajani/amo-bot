@@ -147,7 +147,7 @@ Two receipts are not taken, the chat back at the menu:
 ### Paying online
 
 An online gateway ([CubePay](Payment-Methods.md#cubepay), [Zarinpal](Payment-Methods.md#zarinpal),
-[AtlasPay](Payment-Methods.md#atlaspay), [AbanGateway](Payment-Methods.md#abangateway), [Plisio](Payment-Methods.md#plisio),
+[AtlasPay](Payment-Methods.md#atlaspay), [AbanGateway](Payment-Methods.md#abangateway),
 [AqayePardakht](Payment-Methods.md#aqayepardakht), [Variza](Payment-Methods.md#variza),
 [Bluepal](Payment-Methods.md#bluepal), [Rialit](Payment-Methods.md#rialit),
 [Rikhtam's crypto](Payment-Methods.md#rikhtams-crypto-payments), [NOWPayments](Payment-Methods.md#nowpayments)) shows its
@@ -166,7 +166,7 @@ page in place of the checkout:
 **No receipt is sent, and none is taken.** The order is delivered once the gateway says it was paid — when it calls the
 shop back, when the customer taps «🔄 بررسی پرداخت», or when the shop asks it, every few minutes by default; Variza's word comes by
 the webhook it signs, and NOWPayments' notice, which it signs, tells the shop which payment to ask it about. The
-customer gets the delivery as any approved payment's notice. Zarinpal, AbanGateway, Plisio, AqayePardakht, Variza,
+customer gets the delivery as any approved payment's notice. Zarinpal, AbanGateway, AqayePardakht, Variza,
 Bluepal and NOWPayments — and Rikhtam's crypto payments, on a shop at an `https://` address — send the
 customer's browser back to a page of the shop's saying what came of it, with «بازگشت به ربات»; from Rialit's page the
 customer comes back to the bot themselves.
@@ -224,7 +224,8 @@ the plans (or the categories), even when no plan is on sale:
    Then as any purchase: the service comes with no plan, named «سرویس دلخواه» where a plan's name would be.
 
 A step tapped after the bounds changed shows that step again; once nothing may be built, the bot says so, with
-«بازگشت» to the plans. A payment reminder's «پرداخت دوباره» opens the checkout of what was built, as it is priced now.
+«بازگشت» to the plans. A payment reminder's «پرداخت دوباره» opens the checkout of what was built, as it is priced now, with its discount code
+while it holds.
 
 ### First-purchase prices
 
@@ -301,7 +302,8 @@ understand. A picture's caption counts. While the shop takes no links, a link se
 ### A service's screen
 
 Its status, name, plan, location, quota, what is used and left, when it ends — «⏳ در انتظار اولین اتصال (n روز)» until
-the first connection starts its days —, how many devices may connect at once (with any «کاربر اضافه» bought, «👥 تعداد
+the first connection starts its days, «(حجم تمام شده)» in place of the days left once its traffic ran out before its
+date —, how many devices may connect at once (with any «کاربر اضافه» bought, «👥 تعداد
 کاربر: ۳ کاربر»), its last connection and whether it is online now. They are read from its panel as the screen opens; a
 panel that cannot be read shows the last numbers, said to be so. A service its panel no longer has shows as «❌ حذف
 شده», with only «⬅️ بازگشت به لیست سرویس‌ها» under it.
@@ -322,7 +324,8 @@ Its buttons:
 - «🔁 تمدید خودکار: روشن / خاموش» — the wallet renews it days before its end on its plan (shortly before the end where
   the shop renews automatically by «ریست زمان») — while the shop offers it
   ([Bot settings](Bot-Settings.md#renewal)) and it has a plan (not one added by its link or built, until a renewal on a
-  plan); turned on, it says when and how much;
+  plan) — and while on, to turn it off; turned on, it says when and how much; a double tap sets what the button says
+  once;
 - «⚠️ ارسال گزارش اختلال» — a support ticket about this service, its first message awaited;
 - «⚙️ تغییر لینک» — new credentials and a new link, asked first (every device on the old one drops), when its server can;
   the new link comes as a delivery;
@@ -385,7 +388,8 @@ under it too.
   agent's or a colleague's at its [agent price](#agent-prices).
 - **Not renewed**: a service switched off by support, one without a plan while neither a plan nor the builder is there
   to pick, or — in an agent's bot — one beyond the agent's traffic. One whose renewal is already with support or being
-  delivered says so. A checkout of a service that is no longer theirs (handed on, or gone) orders nothing and says so.
+  delivered says so. One support switched off after its renewal was paid is not renewed: the order fails, as an extra's
+  does, for support to refund. A checkout of a service that is no longer theirs (handed on, or gone) orders nothing and says so.
   A renewal that would end the service after 17 January 2038 («۲۸ دی ۱۴۱۶») is refused in a popup, «تاریخ پایان سرویس
   نمی‌تواند بعد از ۲۸ دی ۱۴۱۶ باشد؛ مدت کوتاه‌تری انتخاب کنید.» — and «تمدید خودکار» is not offered for it: its
   customer is reminded of its end instead.
@@ -495,7 +499,7 @@ transfers an hour.
 | A card payment approved, an online payment its gateway confirmed — or retried, or delivered after a restart | Their service (a QR card), its renewal or the traffic, time or devices it bought, the wallet charged or the agent's traffic added — or that the delivery failed and support will finish it |
 | An online payment that came in after its order had closed (paid another way, cancelled, expired) | «💳 پرداخت شما برای سفارش #… پس از بسته شدن آن سفارش رسید؛ …»: its money went to their wallet, with the balance now |
 | A receipt rejected, an order cancelled, a payment refunded | A word, with your note, as a reply to their receipt |
-| A payment reminder from the panel | A nudge, with «📎 ارسال رسید» and «🔄 پرداخت دوباره» |
+| A payment reminder from the panel | A nudge, with «📎 ارسال رسید» and «🔄 پرداخت دوباره» (the order's checkout again, with its discount code while it holds) |
 | A service switched off or on, deleted (while running, or with money back to the wallet), moved, given days or traffic | A word — a moved one with its new link, a delete with the amount that went back |
 | A service handed to them, by its previous customer or support — or handed on by support | A word — theirs now with «📊 مشاهده سرویس» |
 | Money another customer sent to their wallet («انتقال موجودی») | A word, with the balance now (the sender's own notice is kept on the website, in Telegram only when they sent it from there) |

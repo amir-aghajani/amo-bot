@@ -76,8 +76,9 @@ A restore puts the backup's rows in place of the ones there now: everything chan
 payments, customers, settings — is lost. On the card «بازگردانی», in the panel the backup belongs to:
 
 1. **«انتخاب فایل پشتیبان»** — pick the backup (`.json.gz`). A file larger than the host takes in one upload is refused
-   before it is sent («حجم این فایل … است؛ هاست فایل بزرگ‌تر از … را نمی‌پذیرد.») — [limits](#limits). Nothing changes
-   yet: the file is checked whole and described under «فایل انتخاب‌شده» — «زمان پشتیبان», «نسخه AmoBot», «محتوا» (the
+   before it is sent («حجم این فایل … است؛ هاست فایل بزرگ‌تر از … را نمی‌پذیرد.») — [limits](#limits). While it goes up
+   and is checked, the card says «فایل در حال بارگذاری و بررسی است؛ برای فایل بزرگ ممکن است چند دقیقه طول بکشد.» Nothing
+   changes yet: the file is checked whole and described under «فایل انتخاب‌شده» — «زمان پشتیبان», «نسخه AmoBot», «محتوا» (the
    whole installation, or which shop) and «ردیف‌ها», with each table's rows in the fold «ردیف‌های هر جدول». What a
    restore would leave out comes next, a line each under «پیش از بازگردانی بدانید:» ([a shop's restore](#a-shops-restore)),
    then a red note of what goes back to the backup's time and what is lost. «انتخاب فایل دیگر» picks another file.
@@ -85,7 +86,8 @@ payments, customers, settings — is lost. On the card «بازگردانی», i
    once the box is ticked. «انصراف» drops the file. A checked file waits 30 minutes (the page says until when); after
    that, pick it again.
 3. **The state now is kept first**, as a backup of the same kind, and then the file is restored in one transaction: all
-   of it, or — when anything fails — nothing. The card then says how many rows came back and names the state kept;
+   of it, or — when anything fails — nothing. While it runs, «بازگردانی در حال انجام است؛ ممکن است چند دقیقه طول بکشد.»
+   The card then says how many rows came back and names the state kept;
    «دریافت حالت قبل» saves it.
 
 The card «پیش از بازگردانی‌ها» lists the last three states kept from before a restore, newest first, each with «دریافت»:
@@ -240,6 +242,7 @@ The files you put back must belong to the user PHP runs as: the app makes its fi
 | The page says | Why |
 |---|---|
 | «فایل پشتیبان را انتخاب کنید.» | No file came with the request: choose the backup file again |
+| «آپلود فایل ناتمام ماند؛ دوباره تلاش کنید.» | The file did not arrive whole — the connection dropped on its way, or the host did not keep it: send it again |
 | «این فایل، فایل پشتیبان AmoBot نیست.» | It is no backup of AmoBot |
 | «این فایل پشتیبان ناقص است یا تغییر کرده، یا در نصب دیگری از AmoBot ساخته شده است؛ …» | Cut short, changed, or signed with another `APP_KEY`: only a file this installation made, unchanged, is restored. On a new host, put the old `config.php` back |
 | «این پشتیبان با AmoBot … ساخته شده که از نسخه این فروشگاه (…) تازه‌تر است؛ …» | Made by a newer version: update the shop first |

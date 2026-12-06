@@ -167,13 +167,14 @@ final class RemnawaveProvider implements ProviderInterface
      * time or traffic is switched off by its own action first: a PATCH switches off only an active user, and a higher
      * limit would put a limited one back on. Kept on, a switched-off one is sent back on, and one out of time or traffic
      * too when the new term gives it some (runs()) — otherwise the panel keeps it as it is, rather than turning it on for
-     * its next review to turn off again.
+     * its next review to turn off again. A PATCH that fails after that switch-off is one after a write.
      */
     public function updateClient(ClientSpec $spec): ClientInfo
     {
-        $user = $this->user($spec->name);
+        $user = $this->userBefore($spec->name);
         $status = Raw::string($user, 'status');
-        if (!$spec->enabled && in_array($status, [self::LIMITED, self::EXPIRED], true)) {
+        $switched = !$spec->enabled && in_array($status, [self::LIMITED, self::EXPIRED], true);
+        if ($switched) {
             $this->switched($user, enabled: false);
             $status = self::DISABLED;
         }
@@ -185,17 +186,23 @@ final class RemnawaveProvider implements ProviderInterface
             default => [],
         };
 
-        return $this->clientOf($this->client->patch(self::USERS, self::identity($user) + [
-            'trafficLimitBytes' => max(0, $spec->totalBytes),
-            'trafficLimitStrategy' => 'NO_RESET',
-            'hwidDeviceLimit' => max(0, $spec->ipLimit),
-        ] + ($end !== null ? ['expireAt' => self::iso($end)] : []) + $switch + self::contact($spec)), online: null);
+        try {
+            $answer = $this->client->patch(self::USERS, self::identity($user) + [
+                'trafficLimitBytes' => max(0, $spec->totalBytes),
+                'trafficLimitStrategy' => 'NO_RESET',
+                'hwidDeviceLimit' => max(0, $spec->ipLimit),
+            ] + ($end !== null ? ['expireAt' => self::iso($end)] : []) + $switch + self::contact($spec));
+        } catch (ProviderException $e) {
+            throw $switched ? $e->afterWrite() : $e;
+        }
+
+        return $this->clientOf($answer, online: null);
     }
 
     /** Its subscription revoked: a new short id — a new link —, uuid and passwords; every one handed out before stops working. */
     public function rotateClientCredentials(string $name): ClientInfo
     {
-        return $this->clientOf($this->client->post($this->path($this->user($name)) . '/actions/revoke'), online: null);
+        return $this->clientOf($this->client->post($this->path($this->userBefore($name)) . '/actions/revoke'), online: null);
     }
 
     /**
@@ -205,7 +212,7 @@ final class RemnawaveProvider implements ProviderInterface
      */
     public function setClientEnabled(string $name, bool $enabled): void
     {
-        $user = $this->user($name);
+        $user = $this->userBefore($name);
         if ((Raw::string($user, 'status') === self::DISABLED) === !$enabled) {
             return;
         }
@@ -216,7 +223,7 @@ final class RemnawaveProvider implements ProviderInterface
     /** Remnawave deletes a user for good: its name is free again. */
     public function deleteClient(string $name): void
     {
-        $this->client->delete($this->path($this->user($name)));
+        $this->client->delete($this->path($this->userBefore($name)));
     }
 
     /** Presence comes with the user: traffic seen within Remnawave's own window. */
@@ -278,7 +285,7 @@ final class RemnawaveProvider implements ProviderInterface
     /** Usage set to zero; Remnawave puts a user it had limited for its traffic back to active, and leaves any other as it was. */
     public function resetClientTraffic(string $name): void
     {
-        $this->client->post($this->path($this->user($name)) . '/actions/reset-traffic');
+        $this->client->post($this->path($this->userBefore($name)) . '/actions/reset-traffic');
     }
 
     /**
@@ -295,6 +302,18 @@ final class RemnawaveProvider implements ProviderInterface
         // Something in front of the panel answering with nothing is no user: read as one, it would be a client with no
         // name, limit or end, which the sync would write onto the service.
         return Raw::string($user, 'username') === $name ? $user : throw new UnexpectedResponseException(200, 'an answer without the user asked for');
+    }
+
+    /**
+     * The user `$name`, read before a write on it: a failure of the read sent no write (ProviderException::readBefore()).
+     *
+     * @return array<mixed>
+     * @throws NotFoundException when the panel has none
+     * @throws ProviderException
+     */
+    private function userBefore(string $name): array
+    {
+        return ProviderException::readBefore(fn(): array => $this->user($name));
     }
 
     /**

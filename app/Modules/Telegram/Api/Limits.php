@@ -39,6 +39,9 @@ final class Limits
     public const PHOTO_RATIO = 20;
     public const PHOTO_BYTES = 10 * 1024 * 1024;
 
+    /** A file a bot sends (a document, a video): Telegram takes no more from a bot. */
+    public const FILE_BYTES = 50 * 1024 * 1024;
+
     /** Whether a picture of this size goes as a photo (sendPhoto): Telegram refuses one past its sides or its ratio. */
     public static function isPhoto(int $width, int $height): bool
     {

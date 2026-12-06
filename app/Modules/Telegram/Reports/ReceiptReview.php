@@ -45,7 +45,7 @@ final class ReceiptReview implements GroupHandler
     private const PROMPT_REF = 'prompt:';
     private const PROMPT = "✍️ دلیل رد رسید پرداخت \u{200E}#%d را در پاسخ به همین پیام بنویسید؛ مشتری آن را به عنوان توضیح پشتیبانی می‌بیند.%s";
 
-    /** What only the bot's admins may do here, as the refusal says it (GroupButtons::onlyAdmins()). */
+    /** What only the shop's managers may do here, as the refusal says it (GroupButtons::onlyAdmins()). */
     private const MAY = 'رسید را تایید یا رد کنند';
     private const NOT_FOUND = 'این پرداخت پیدا نشد.';
     private const APPROVED = '✅ رسید تایید شد.';
@@ -209,7 +209,8 @@ final class ReceiptReview implements GroupHandler
     /**
      * «رد با نوشتن دلیل»: the bot asks under the receipt for the reason as a reply to its prompt (a ForceReply that
      * mentions the admin when they have a @username — after a left-to-right mark, or the Persian words before it would
-     * show it «sara@»), recorded so the reply can be told apart; the receipt keeps its two buttons meanwhile.
+     * show it «sara@» —, the reply field theirs alone; anyone's when it names nobody, as Telegram's `selective` would
+     * open it for no one), recorded so the reply can be told apart; the receipt keeps its two buttons meanwhile.
      */
     private function askReason(Update $update, Payment $payment, User $admin): void
     {
@@ -221,11 +222,11 @@ final class ReceiptReview implements GroupHandler
         $chatId = (int) $update->chatId();
         $messageId = (int) $update->messageId();
 
-        $mention = $admin->handle() === null ? '' : " \u{200E}@" . $admin->handle();
-        $text = sprintf(self::PROMPT, $payment->id, $mention);
+        $handle = $admin->handle();
+        $text = sprintf(self::PROMPT, $payment->id, $handle === null ? '' : " \u{200E}@" . $handle);
         $promptId = $this->groupButtons->say($chatId, $messageId, GroupButtons::threadOf($update->message() ?? []), $text, [
             'force_reply' => true,
-            'selective' => true,
+            ...($handle === null ? [] : ['selective' => true]),
             'input_field_placeholder' => 'دلیل رد رسید',
         ]);
         if ($promptId !== null) {

@@ -62,8 +62,10 @@ final class SystemScreen extends BaseScreen
             $view->line("⚠️ <b>\u{2068}PHP\u{2069} این هاست (" . Fmt::ltr((string) ($system['php'] ?? '')) . ") حفره امنیتی جدی دارد.</b> آن را از تنظیمات هاست (مثلا «\u{2068}Select PHP Version\u{2069}» در \u{2068}cPanel\u{2069}) به " . Fmt::ltr('PHP ' . (string) ($system['php_required'] ?? '')) . ' یا بالاتر ببرید؛ تا آن وقت به‌روزرسانی فروشگاه نصب نمی‌شود.');
         }
         $https = $appUrl === null || str_starts_with($appUrl, 'https://');
+        // The site's address is the owner's themselves alone (AppScreen::ownersOnly()): an admin is told whose it is.
+        $fixes = $admin->seat->principal->isTheOwner();
         if (!$https) {
-            $view->line("⚠️ تلگرام \u{2068}Webhook\u{2069} را فقط روی آدرس https می‌پذیرد و آدرس فروشگاه " . Fmt::ltr($appUrl === '' ? null : $appUrl) . ' است؛ آن را در «' . AppScreen::TITLE . '» درست کنید.');
+            $view->line("⚠️ تلگرام \u{2068}Webhook\u{2069} را فقط روی آدرس https می‌پذیرد و آدرس فروشگاه " . Fmt::ltr($appUrl === '' ? null : $appUrl) . ' است؛ ' . ($fixes ? 'آن را در «' . AppScreen::TITLE . '» درست کنید.' : 'آدرس سایت را فقط خود مالک عوض می‌کند.'));
         }
 
         $isMain = ($bot['id'] ?? null) === Bot::MAIN;
@@ -94,7 +96,7 @@ final class SystemScreen extends BaseScreen
             $https ? Button::to($mainMode === 'webhook' ? '🔗 ثبت دوباره Webhook' : '🔗 ثبت Webhook', self::ID, 'on')->success() : null,
             $mainMode === 'webhook' ? Button::to('⛓ برداشتن Webhook', self::ID, 'off')->danger() : null,
         );
-        if (!$https && Access::main($admin->seat)) {
+        if (!$https && $fixes) {
             $view->row(Button::to(AppScreen::TITLE, AppScreen::ID)->primary());
         }
         if (Access::main($admin->seat)) {

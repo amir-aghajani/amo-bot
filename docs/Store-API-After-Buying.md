@@ -95,8 +95,8 @@ price: within the wallet's least and most amount (a service whose renewal it doe
 reminded of its end) — and while that renewal would end it by 17 January 2038 («۲۸ دی ۱۴۱۶»), the last day the shop's
 dates hold (one that would end later is not offered the switch, and its customer is reminded of its end). A service
 without a plan — added by its link, or built and renewed with packages built — is never renewed by itself until a
-renewal on a plan gives it one. While it is not offered, the switch cannot be changed either way — turning it off is
-refused too: `422` on `auto_renew` (`تمدید خودکار برای این سرویس در دسترس نیست.`). Anything but a boolean is `422` on it
+renewal on a plan gives it one. While it is not offered, the switch cannot be turned on: `422` on `auto_renew`
+(`تمدید خودکار برای این سرویس در دسترس نیست.`); turning it off is always taken. Anything but a boolean is `422` on it
 as well. With it on, the shop renews the service from the wallet `auto_renew.days_before` days before its end, on its
 plan at that plan's price. The customer hears of it: `auto_renewed`, `auto_renew_short` (the wallet does not cover it —
 said once, and tried again until it does), or `renewal_failed`.
@@ -457,8 +457,12 @@ one before everything or before a free test (`shop.phone_required`, or `shop.pho
 `اول در ربات فروشگاه شماره موبایل خود را تایید کنید و بعد دوباره امتحان کنید.`) — an Iranian one while the shop takes
 those alone (`shop.phone_iran_only`; another country's on file: `این فروشگاه فقط شماره‌های ایران (‎+98) را می‌پذیرد؛ …`)
 — and the shop's required channels joined, as Telegram says now (`اول در «…» عضو شوید و بعد دوباره امتحان کنید.`).
-The shop's admins pass, and a customer support excused from the number (`GET /me`'s `phone_exempt`) is not asked it.
+The shop's admins pass, and whoever manages the shop from the bot (the owner's linked account, an agent in their own
+bot), and a customer support excused from the number (`GET /me`'s `phone_exempt`) is not asked it.
 Short of any, `GET` answers it as `refusal` with no offers, and `POST` as a `422` on `status` in the same words.
+While the shop asks for its channels, a customer's requests that check them — these, a spin of the wheel and, in the
+mini app, an order, a gift code or a service added by its link — are held to 20 a minute, counted only as Telegram is
+asked (a membership confirmed a few minutes ago asks it nothing): past them, a `429` (`درخواست زیادی فرستاده‌اید؛ …`) with `Retry-After`.
 
 `POST /test-account` `{ "server_id": 1 }` takes one there: `201` with `{ "subscription": … }`, the service as
 [services](#services) shows it, `is_test` true, made at once and counted against the quota. Nothing is sent in

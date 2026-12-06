@@ -4,29 +4,34 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Gates;
 
+use App\Modules\Telegram\Admin\AdminSeats;
 use App\Modules\Telegram\BotSettings;
 use App\Modules\Users\Models\User;
 
 /**
  * The shop's phone rule, one answer for every door: while it is on (BotSettings::phoneRequired()), a customer without
  * a verified number is asked for it — before the bot serves anything at all (the whole bot, PhoneGate), or only at the
- * moments the shop chose (PhoneMoment: a purchase, a renewal, a free test, a card-to-card payment). Never asked: the
- * bot's admins, and a customer support excused (`users.phone_exempt`, set from the panels, the website's admin side or
- * the report group's card). While the shop takes Iranian numbers alone (BotSettings::phoneIranOnly()), another
- * country's is refused as it is sent (accepts()), and one on file from before counts as none: its customer is asked
- * again (foreign()).
+ * moments the shop chose (PhoneMoment: a purchase, a renewal, a free test, a card-to-card payment). Never asked:
+ * whoever manages the shop (AdminSeats::exempt(): a bot admin, the owner's linked account in the main bot, the agent in
+ * their own bot — at a moment and in the mini app as before everything), and a customer support excused
+ * (`users.phone_exempt`, set from the panels, the website's admin side or the report group's card). While the shop
+ * takes Iranian numbers alone (BotSettings::phoneIranOnly()), another country's is refused as it is sent (accepts()),
+ * and one on file from before counts as none: its customer is asked again (foreign()).
  */
 final class PhoneRequirement
 {
     /** An Iranian number, as numbers are kept (User::verifyPhone(): "+98…"). */
     private const IRAN = '+98';
 
-    public function __construct(private readonly BotSettings $settings) {}
+    public function __construct(
+        private readonly BotSettings $settings,
+        private readonly AdminSeats $seats,
+    ) {}
 
-    /** Whether the rule could ever ask `$user`: it is on, they have no number it takes, are no admin, nor excused. */
+    /** Whether the rule could ever ask `$user`: it is on, they have no number it takes, manage nothing, nor are excused. */
     public function applies(User $user): bool
     {
-        return $this->settings->phoneRequired() && !$this->verified($user) && !$user->isAdmin() && !$user->phone_exempt;
+        return $this->settings->phoneRequired() && !$this->verified($user) && !$user->phone_exempt && !$this->seats->exempt($user);
     }
 
     /** Whether the rule takes `$number` (as a contact card or the row has it): any, or an Iranian one alone. */

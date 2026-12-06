@@ -102,15 +102,22 @@ final class ConfigFile
             throw new \RuntimeException("{$this->path} is not writable.");
         }
 
-        // Writers one after the other; none to hold while storage/ cannot be written yet (the installer's first step).
+        // Writers one after the other; none to hold while storage/ cannot be written yet (the installer's first step). The
+        // settings kept are the file as the last writer left it — another process's (a console command) too, which PHP's
+        // opcode cache here may not have seen yet —, and the next read takes this write.
         $lock = FileLock::wait($this->lock);
         try {
+            $this->forgetCompiled();
             Files::writeAtomically($this->path, self::render(array_replace($this->all(), $values)));
         } finally {
             $lock?->release();
         }
+        $this->forgetCompiled();
+    }
 
-        // The next read goes through PHP's opcode cache, which may still hold the file as it was.
+    /** Drop the file from PHP's opcode cache, which may hold it as it was before a write. */
+    private function forgetCompiled(): void
+    {
         if (function_exists('opcache_invalidate') && Files::mayUseOpcache()) {
             opcache_invalidate($this->path, true);
         }

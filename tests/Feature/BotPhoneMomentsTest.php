@@ -36,8 +36,8 @@ use Tests\BotTestCase;
  * The phone rule asked only at the moments the shop chose: the bot is open to everyone, and the number is asked — in
  * place of the checkout, nothing ordered — when a purchase, a renewal or an extra, a free test or a card-to-card payment
  * that is switched on is about to happen; the customer's own card is taken whenever it comes, and they start again from
- * the menu. Asked before everything, the bot is held back as it always was. A customer support excused, a bot admin
- * and a customer with a number are never asked.
+ * the menu. Asked before everything, the bot is held back as it always was. A customer support excused, whoever manages
+ * the shop (a bot admin, the owner's linked account) and a customer with a number are never asked.
  */
 final class BotPhoneMomentsTest extends BotTestCase
 {
@@ -204,6 +204,9 @@ final class BotPhoneMomentsTest extends BotTestCase
             'an excused customer, asked at moments' => ['excused', BotSettings::PHONE_MOMENTS],
             'a bot admin, asked before everything' => ['admin', BotSettings::PHONE_EVERYWHERE],
             'a bot admin, asked at moments' => ['admin', BotSettings::PHONE_MOMENTS],
+            // Whoever manages the shop passes the gates (AdminSeats::exempt()): at a moment as before everything.
+            "the owner's linked account, asked before everything" => ['owner', BotSettings::PHONE_EVERYWHERE],
+            "the owner's linked account, asked at moments" => ['owner', BotSettings::PHONE_MOMENTS],
             'a customer with a number, asked before everything' => ['verified', BotSettings::PHONE_EVERYWHERE],
             'a customer with a number, asked at moments' => ['verified', BotSettings::PHONE_MOMENTS],
         ];
@@ -212,11 +215,16 @@ final class BotPhoneMomentsTest extends BotTestCase
     #[DataProvider('neverAsked')]
     public function testSomeAreNeverAskedAtAll(string $who, string $scope): void
     {
-        $this->ali->forceFill(match ($who) {
-            'excused' => ['phone_exempt' => true],
-            'admin' => ['role' => UserRole::Admin],
-            default => ['phone' => '+989350000000'],
-        })->save();
+        if ($who === 'owner') {
+            $this->config(['telegram.username' => 'amo_shop_bot']);
+            $this->linkOwner(self::TELEGRAM_ID);
+        } else {
+            $this->ali->forceFill(match ($who) {
+                'excused' => ['phone_exempt' => true],
+                'admin' => ['role' => UserRole::Admin],
+                default => ['phone' => '+989350000000'],
+            })->save();
+        }
         $this->testsOn();
         $this->phoneRule($scope, PhoneMoment::cases());
 

@@ -140,7 +140,7 @@ final class BotWalletTransferTest extends BotTestCase
         self::assertSame(['80000.00', '20000.00'], [$this->ali->balance(), $this->sara->balance()]);
     }
 
-    public function testAQuestionTappedOutOfTurnEndsTheStep(): void
+    public function testAQuestionTappedOutOfTurnSendsNothingAndLeavesTheOneOnScreen(): void
     {
         $this->walletTransfersOn();
         $this->send($this->tap(WalletTransferHandler::PREFIX));
@@ -150,9 +150,13 @@ final class BotWalletTransferTest extends BotTestCase
 
         $this->send($this->tap(WalletTransferHandler::PREFIX . $this->sara->id . ':30000'));
         self::assertSame(self::text(BotText::WalletSendExpired), $this->popup(), 'the question about 30,000 is over');
+        self::assertSame(['100000.00', '0.00'], [$this->ali->balance(), $this->sara->balance()], 'nothing sent');
+
         $this->send($this->tap(WalletTransferHandler::PREFIX . $this->sara->id . ':20000'));
-        self::assertSame(self::text(BotText::WalletSendExpired), $this->popup(), 'and the step with it');
-        self::assertSame(['100000.00', '0.00'], [$this->ali->balance(), $this->sara->balance()]);
+        self::assertSame(['80000.00', '20000.00'], [$this->ali->balance(), $this->sara->balance()], 'the question on screen still stands (ChatSession::claim() changes nothing it does not win)');
+        $this->send($this->tap(WalletTransferHandler::PREFIX . $this->sara->id . ':20000'));
+        self::assertSame(self::text(BotText::WalletSendExpired), $this->popup(), 'once');
+        self::assertSame(['80000.00', '20000.00'], [$this->ali->balance(), $this->sara->balance()]);
     }
 
     public function testCancellingShowsTheWalletAgainAndSendsNothing(): void

@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Core\Exceptions\ValidationException;
 use App\Modules\Agency\Services\AgencyActions;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Exceptions\OrderNotPayableException;
 use App\Modules\Payments\Enums\PaymentStatus;
@@ -19,6 +20,7 @@ use App\Modules\Support\Models\TicketMessage;
 use App\Modules\Support\Services\Tickets;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Notifications\ServiceCard;
+use App\Modules\Telegram\Reports\GroupButtons;
 use App\Modules\Telegram\Reports\ReceiptReview;
 use App\Modules\Telegram\Reports\ReportSender;
 use App\Modules\Telegram\Reports\ShopReports;
@@ -115,7 +117,7 @@ final class ReceiptReviewTest extends BotTestCase
 
             self::assertSame(['answerCallbackQuery'], $this->calls(), "{$who} may not: the press is only answered");
             self::assertSame('true', $this->params(0)['show_alert']);
-            self::assertStringContainsString('فقط مدیرهای ربات', (string) $this->popup());
+            self::assertStringContainsString('فقط مدیران فروشگاه', (string) $this->popup());
         }
 
         $this->service(UserActions::class)->setStatus($this->boss, $this->panelActor(), ['status' => 'banned']);
@@ -123,6 +125,24 @@ final class ReceiptReviewTest extends BotTestCase
         self::assertSame(['answerCallbackQuery'], $this->calls(), 'nor a banned admin');
 
         self::assertSame(PaymentStatus::AwaitingReview, $this->payment->refresh()->status);
+    }
+
+    /** As in the bot's private chat: the owner's linked account in the main bot, the agent in their own bot. */
+    public function testWhoeverManagesTheShopFromItsBotDecidesInItsGroupToo(): void
+    {
+        $this->config(['telegram.username' => 'amo_shop_bot']);
+        $this->owner();
+        $this->send($this->press('ok', self::OWNER));
+        self::assertSame([PaymentStatus::Paid, 'tg:' . self::OWNER], [$this->payment->refresh()->status, $this->payment->reviewer], 'the owner\'s linked account, under its own Telegram name');
+
+        $bot = $this->agentBot();
+        $buttons = $this->service(GroupButtons::class);
+        $agent = CurrentBot::run($bot, fn(): User => $this->customer(['telegram_id' => self::AGENT_TELEGRAM_ID]));
+        self::assertSame($agent->id, CurrentBot::run($bot, static fn(): ?User => $buttons->admin(['id' => self::AGENT_TELEGRAM_ID]))?->id, 'the agent, in their own bot');
+        self::assertNull($buttons->admin(['id' => self::AGENT_TELEGRAM_ID]), 'not in the main bot');
+
+        $this->service(UserActions::class)->setStatus($agent, $this->panelActor(), ['status' => 'banned']);
+        self::assertNull(CurrentBot::run($bot, static fn(): ?User => $buttons->admin(['id' => self::AGENT_TELEGRAM_ID])), 'never one banned');
     }
 
     public function testRejectingAsksFirstAndBackReturnsToTheTwoButtons(): void
@@ -177,15 +197,31 @@ final class ReceiptReviewTest extends BotTestCase
         self::assertSame(1, ReportMessage::query()->where('reply_ref', "receipt:{$payment->id}")->where('text', 'like', '%مبلغ واریزی کمتر از سفارش است%')->count());
     }
 
+    /**
+     * Telegram's `selective` opens the reply field only for those the text @mentions: for an admin without a handle the
+     * prompt names nobody, so the field opens for anyone in the topic rather than for no one — as a card's question does.
+     */
+    public function testThePromptOfAnAdminWithoutAUsernameOpensTheReplyFieldForAnyone(): void
+    {
+        $this->admin(['telegram_id' => 7070, 'username' => null]);
+        $this->telegram()->reply(['message_id' => self::PROMPT_POST]);
+
+        $this->send($this->press('nw', 7070));
+
+        $prompt = $this->params(0);
+        self::assertSame(['force_reply' => true, 'input_field_placeholder' => 'دلیل رد رسید'], FakeTelegram::markupOf($prompt));
+        self::assertStringNotContainsString('@', $prompt['text']);
+    }
+
     public function testAReasonFromSomeoneElseAnonymouslyOrNotInWordsDecidesNothing(): void
     {
         $prompt = $this->promptText();
 
         $this->send($this->reason($prompt, 'تایید نکنید', self::GROUP_MEMBER));
-        self::assertStringContainsString('فقط مدیرهای ربات', $this->said()[0]);
+        self::assertStringContainsString('فقط مدیران فروشگاه', $this->said()[0]);
 
         $this->send($this->reason($prompt, 'تایید نکنید', extra: ['from' => ['id' => 8008, 'is_bot' => true, 'first_name' => 'OtherBot']]));
-        self::assertStringContainsString('فقط مدیرهای ربات', $this->said()[0], 'nor another bot');
+        self::assertStringContainsString('فقط مدیران فروشگاه', $this->said()[0], 'nor another bot');
 
         $this->send($this->reason($prompt, 'ناشناس', extra: ['sender_chat' => ['id' => self::REPORT_GROUP, 'type' => 'supergroup']]));
         self::assertStringContainsString('ناشناس', $this->said()[0]);

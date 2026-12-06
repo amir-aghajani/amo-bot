@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Info } from 'lucide-react'
 import { BroadcastsList } from '@/components/broadcasts/broadcasts-list'
 import { Callout } from '@/components/callout'
+import type { PageWidth } from '@/components/page'
 import { SectionedPage } from '@/components/sectioned-page'
 import { BOT_GROUP, BROADCAST_MESSAGES, type NavSection } from '@/components/shell/nav'
 import { useMainShop } from '@/lib/auth'
@@ -9,11 +10,12 @@ import { useMainShop } from '@/lib/auth'
 /** The page's own name, the menu's: what a page of the messages alone (an agent's) is called. */
 const PAGE_TITLE = BOT_GROUP.items.find((item) => item.to === BROADCAST_MESSAGES.to)?.title ?? BROADCAST_MESSAGES.title
 
-/** A section a panel adds beside the messages — the owner's «هدیه همگانی»: its address, its header's words, what it shows. */
+/** A section a panel adds beside the messages — the owner's «هدیه همگانی»: its address, its header's words, what it shows and its column (a form's: `narrow`). */
 export interface BroadcastsSection {
   section: NavSection
   description: string
   content: ReactNode
+  width?: PageWidth
 }
 
 /**
@@ -33,6 +35,7 @@ export function BroadcastsPage({ more = [] }: { more?: BroadcastsSection[] }) {
   return (
     <SectionedPage
       sections={[BROADCAST_MESSAGES, ...more.map((extra) => extra.section)]}
+      widths={Object.fromEntries(more.map((extra) => [extra.section.value, extra.width]))}
       header={(current) => {
         const extra = more.find((section) => section.section.value === current.value)
         return extra ? { title: extra.section.title, description: extra.description } : messages

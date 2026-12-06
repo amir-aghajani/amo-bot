@@ -94,7 +94,9 @@ final class OrderActions
 
     /**
      * Cancels an unpaid order through its newest open payment (PaymentService::cancelWithOrder()), or alone when no
-     * payment was ever started. The customer is notified about that payment; an order never paid for goes quietly.
+     * payment was ever started. The customer is notified about that payment; an order never paid for goes quietly. One
+     * paid in that same moment is refused with what it came to, as one already paid is, and nothing of it is dropped — a
+     * receipt in review that its payment left open neither; one cancelled in that same moment stands cancelled.
      *
      * @throws ValidationException 422 on `status`
      */
@@ -103,20 +105,30 @@ final class OrderActions
         $this->allow($order, 'cancel');
 
         $newest = $this->db->transaction(function () use ($order, $actor, $note): ?Payment {
+            $newest = null;
             // Newest first: one decided otherwise in the same moment leaves it to the next.
             foreach ($order->payments as $payment) {
                 if ($payment->status->isOpen() && $this->payments->cancelWithOrder($payment, $actor->name(), $note) !== CancelOutcome::Lost) {
-                    return $payment;
+                    $newest = $payment;
+                    break;
                 }
             }
             // None open: the customer never picked a way to pay — or each was decided otherwise in the same moment.
-            $this->orders->cancel($order, $note ?? OrderService::NOTE_CANCELLED_BY_SUPPORT);
+            if ($newest === null) {
+                $this->orders->cancel($order, $note ?? OrderService::NOTE_CANCELLED_BY_SUPPORT);
+            }
+            // Not cancelled — paid in that same moment —: refused, and the rollback takes back what was dropped above. Read
+            // under its lock: as it is now, never as an earlier read of this transaction saw it.
+            $state = Order::query()->whereKey($order->id)->lockForUpdate()->value('status');
+            if ($state !== OrderStatus::Cancelled) {
+                throw ValidationException::on('status', self::uncancellable($state));
+            }
 
-            return null;
+            return $newest;
         });
 
         $order->refresh();
-        if ($newest !== null && $order->status === OrderStatus::Cancelled) {
+        if ($newest !== null) {
             $this->notifier->orderCancelled($newest);
         }
     }
@@ -138,14 +150,14 @@ final class OrderActions
     private function allow(Order $order, string $action): void
     {
         if (!$this->allowed($order)[$action]) {
-            throw ValidationException::on('status', $action === 'cancel' ? self::uncancellable($order) : self::unretriable($order));
+            throw ValidationException::on('status', $action === 'cancel' ? self::uncancellable($order->status) : self::unretriable($order));
         }
     }
 
-    /** Why the order is not cancelled: somebody paid it, or it is over already. */
-    private static function uncancellable(Order $order): string
+    /** Why an order in `$status` is not cancelled: somebody paid it, or it is over already. */
+    private static function uncancellable(?OrderStatus $status): string
     {
-        return match ($order->status) {
+        return match ($status) {
             OrderStatus::Cancelled => 'این سفارش لغو شده است.',
             OrderStatus::Refunded => 'مبلغ این سفارش بازپرداخت شده است.',
             default => 'این سفارش پرداخت شده است و لغو نمی‌شود؛ برای برگرداندن مبلغ، پرداختش را بازپرداخت کنید.',

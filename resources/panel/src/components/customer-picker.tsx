@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Search } from 'lucide-react'
 import { useSectionShown } from '@/components/sectioned-page'
@@ -11,7 +11,9 @@ import type { UserRow, UsersResponse, UserStatus } from '@/lib/api-types'
 import { messageOf } from '@/lib/failure'
 import { formatNumber } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
+import { PHONE } from '@/lib/use-media-query'
 import { useSettled } from '@/lib/use-settled'
+import { cn } from '@/lib/utils'
 
 /** How many customers the picker lists: a search narrows the rest. */
 const SHOWN = 6
@@ -32,7 +34,9 @@ interface CustomerPickerProps {
  * «مشتری», one of the shop's customers picked for something (the mini app's preview, a payment method's lists): the
  * newest while nothing is typed, else those the search finds by name, @username, Telegram id or email (the users list's
  * own search, `GET /users`) — of `status` alone where it is given —, one picked with a press, then shown with «تغییر»
- * to pick another, each listed with `mark`'s word if it has one. Read only while its section is on screen.
+ * to pick another, each listed with `mark`'s word if it has one. Read only while its section is on screen. The control
+ * pressed goes with the press — a customer listed, «تغییر» —, so the focus goes to what takes its place: «تغییر», or
+ * the search field — on a phone the picker itself, whose keyboard would cover the customers listed (it comes on a tap).
  */
 export function CustomerPicker({ id, picked, onPick, status, error, mark }: CustomerPickerProps) {
   const [typed, setTyped] = useState('')
@@ -44,6 +48,20 @@ export function CustomerPicker({ id, picked, onPick, status, error, mark }: Cust
     enabled: shown && picked === null,
     placeholderData: keepPreviousData,
   })
+  const change = useRef<HTMLButtonElement>(null)
+  const searching = useRef<HTMLDivElement>(null)
+  const field = useRef<HTMLInputElement>(null)
+  // A press here changed the pick: once drawn, the focus goes to what took the pressed control's place.
+  const pressed = useRef(false)
+  useLayoutEffect(() => {
+    if (!pressed.current) return
+    pressed.current = false
+    ;(picked !== null ? change : window.matchMedia(PHONE).matches ? searching : field).current?.focus()
+  }, [picked])
+  const pick = (customer: UserRow | null) => {
+    pressed.current = true
+    onPick(customer)
+  }
   const line = error ? (
     <p id={`${id}-error`} className="text-footnote text-danger">
       {error}
@@ -56,7 +74,7 @@ export function CustomerPicker({ id, picked, onPick, status, error, mark }: Cust
         <span className="text-body font-medium">مشتری</span>
         <div className="flex items-center gap-2 rounded-lg border border-border bg-fill p-2 ps-2.5">
           <UserIdentity user={picked} avatar status={picked.status} className="flex-1" />
-          <Button variant="ghost" size="sm" onClick={() => onPick(null)}>
+          <Button ref={change} variant="ghost" size="sm" onClick={() => pick(null)}>
             تغییر
           </Button>
         </div>
@@ -69,11 +87,14 @@ export function CustomerPicker({ id, picked, onPick, status, error, mark }: Cust
   const more = (found.data?.meta.total ?? 0) - Math.min(users.length, SHOWN)
 
   return (
-    <div className="grid gap-1.5">
-      <Label htmlFor={id}>مشتری</Label>
+    <div ref={searching} role="group" aria-labelledby={`${id}-label`} tabIndex={-1} className="grid gap-1.5 outline-none">
+      <Label id={`${id}-label`} htmlFor={id}>
+        مشتری
+      </Label>
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" aria-hidden />
         <Input
+          ref={field}
           id={id}
           type="search"
           dir={typed === '' ? 'rtl' : 'auto'}
@@ -95,7 +116,8 @@ export function CustomerPicker({ id, picked, onPick, status, error, mark }: Cust
       ) : users.length === 0 ? (
         <p className="text-footnote text-muted-foreground">{search === '' ? 'این فروشگاه هنوز مشتری‌ای ندارد.' : 'مشتری‌ای با این جستجو پیدا نشد.'}</p>
       ) : (
-        <div className="grid gap-1">
+        // The last search's customers while the next one's are read: dimmed, as a list's rows are.
+        <div aria-busy={found.isPlaceholderData || undefined} className={cn('grid gap-1 transition-opacity duration-150', found.isPlaceholderData && 'opacity-60')}>
           <span className="text-caption text-faint">{search === '' ? 'تازه‌ترین مشتری‌ها' : 'مشتری‌های پیدا شده'}</span>
           <ul aria-label="مشتری‌ها" className="grid gap-0.5 rounded-lg border border-border p-1">
             {users.slice(0, SHOWN).map((user) => {
@@ -104,7 +126,7 @@ export function CustomerPicker({ id, picked, onPick, status, error, mark }: Cust
                 <li key={user.id}>
                   <button
                     type="button"
-                    onClick={() => onPick(user)}
+                    onClick={() => pick(user)}
                     className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start transition-colors outline-none hover:bg-fill-hover focus-visible:focus-ring"
                   >
                     <UserIdentity user={user} avatar status={user.status} className="min-w-0 flex-1" />

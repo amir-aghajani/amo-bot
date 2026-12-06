@@ -574,6 +574,40 @@ final class MarzbanProviderTest extends TestCase
         }
     }
 
+    /**
+     * A read made before a write — the panel's inbounds before a new user, the user before an update or a switch — that
+     * times out sent no write: never one that may have landed, so a sale looks for no client of that name and a gift
+     * waits for the panel instead of counting the service failed.
+     */
+    public function testAReadBeforeAWriteThatTimesOutSaysNothingWasWritten(): void
+    {
+        foreach ([
+            'the inbounds before a new user' => static function (ProviderInterface $panel): void {
+                $panel->createClient(['VLESS TCP REALITY'], new ClientSpec('amir_1'));
+            },
+            'the user before an update' => static function (ProviderInterface $panel): void {
+                $panel->updateClient(new ClientSpec('amir_1', 10 * 1024 ** 3));
+            },
+            'the user before a switch' => static function (ProviderInterface $panel): void {
+                $panel->setClientEnabled('amir_1', false);
+            },
+        ] as $case => $write) {
+            $provider = $this->provider([]);
+            $this->panel->refuse(new ConnectException('cURL error 28: Operation timed out after 5001 milliseconds with 0 bytes received', new Request('GET', 'https://mz.example:8000/api/user/amir_1')));
+
+            $thrown = null;
+            try {
+                $write($provider);
+            } catch (ProviderException $e) {
+                $thrown = $e;
+            }
+            self::assertNotNull($thrown, "{$case}: nothing answered");
+            self::assertFalse($thrown->mayHaveBeenDone(), "{$case}: no write was sent");
+            self::assertTrue($thrown->unavailable(), "{$case}: the panel out of reach, tried again later");
+            self::assertCount(1, $this->sent(), "{$case}: the read alone");
+        }
+    }
+
     public function testSwitchingReadsTheUserAndSwitchingOnKeepsATermThatNeverStarted(): void
     {
         $provider = $this->provider([
@@ -730,6 +764,24 @@ final class MarzbanProviderTest extends TestCase
         }
     }
 
+    /** An ownerless user switched off for its delete and still there after a 5xx is switched back on as it was. */
+    public function testAnOwnerlessUserStillThereAfterAServerErrorIsSwitchedBackOn(): void
+    {
+        $ownerless = self::user(['status' => 'active', 'admin' => null, 'on_hold_expire_duration' => null, 'expire' => 1893456000]);
+        $off = ['status' => 'disabled'] + $ownerless;
+        $provider = $this->provider([self::json(200, $ownerless), self::json(200, $off), self::plainError(), self::json(200, $off), self::json(200, $ownerless)]);
+
+        try {
+            $provider->deleteClient('amir_1');
+            self::fail('the user is still there');
+        } catch (UnexpectedResponseException $e) {
+            self::assertSame(500, $e->httpStatus);
+            self::assertTrue($e->mayHaveBeenDone(), 'as it came');
+        }
+        self::assertSame(['GET /api/user/amir_1', 'PUT /api/user/amir_1', 'DELETE /api/user/amir_1', 'GET /api/user/amir_1', 'PUT /api/user/amir_1'], $this->sent());
+        self::assertSame(['status' => 'active', 'data_limit' => 30 * 1024 ** 3, 'expire' => 1893456000], array_intersect_key($this->body(4), ['status' => 0, 'data_limit' => 0, 'expire' => 0]), 'switched back on as it was');
+    }
+
     /**
      * KNOWN DEFECT (MarzbanProvider::deleteClient(), the look after a 5xx): a look that fails otherwise than "User not
      * found" — the panel restarting after its 500, its port refusing — is thrown in place of the delete's 5xx, and a
@@ -769,6 +821,44 @@ final class MarzbanProviderTest extends TestCase
                 self::assertFalse($e->mayHaveBeenDone(), "{$case}: a 4xx is no delete");
             }
             self::assertSame(['GET /api/user/amir_1', 'DELETE /api/user/amir_1'], $this->sent(), $case);
+        }
+    }
+
+    /**
+     * An ownerless user is switched off before its delete: a delete refused — not done — switches it back on as it was
+     * (back on hold with its term, or active with its limit and deadline sent back), so the refusal changed nothing. One
+     * the panel will not switch back on is left off: the refusal still says why, a failure after the write.
+     */
+    public function testARefusedDeleteSwitchesAnOwnerlessUserBackOn(): void
+    {
+        $plan = ['data_limit' => 1, 'expire' => 2, 'add_remaining_traffic' => false, 'fire_on_either' => true];
+        foreach ([
+            'on hold' => [['status' => 'on_hold'], ['status' => 'on_hold', 'on_hold_expire_duration' => self::MONTH]],
+            'active' => [['status' => 'active', 'on_hold_expire_duration' => null, 'expire' => 1893456000], ['status' => 'active', 'data_limit' => 30 * 1024 ** 3, 'expire' => 1893456000]],
+        ] as $case => [$status, $back]) {
+            $ownerless = self::user($status + ['admin' => null, 'next_plan' => $plan]);
+            $provider = $this->provider([self::json(200, $ownerless), self::json(200, ['status' => 'disabled'] + $ownerless), self::json(403, ['detail' => "You're not allowed"]), self::json(200, $ownerless)]);
+
+            try {
+                $provider->deleteClient('amir_1');
+                self::fail("{$case}: refused");
+            } catch (MarzbanApiException $e) {
+                self::assertSame(403, $e->httpStatus, $case);
+                self::assertFalse($e->mayHaveBeenDone(), "{$case}: nothing changed");
+            }
+            self::assertSame(['GET /api/user/amir_1', 'PUT /api/user/amir_1', 'DELETE /api/user/amir_1', 'PUT /api/user/amir_1'], $this->sent(), $case);
+            self::assertSame($back + ['next_plan' => $plan], $this->body(3), "{$case}: switched back on as it was");
+        }
+
+        $ownerless = self::user(['status' => 'active', 'admin' => null]);
+        $provider = $this->provider([self::json(200, $ownerless), self::json(200, ['status' => 'disabled'] + $ownerless), self::json(403, ['detail' => "You're not allowed"]), self::plainError()]);
+
+        try {
+            $provider->deleteClient('amir_1');
+            self::fail('refused');
+        } catch (MarzbanApiException $e) {
+            self::assertSame(403, $e->httpStatus, 'the refusal still says why');
+            self::assertTrue($e->mayHaveBeenDone(), 'left switched off: a failure after the write');
         }
     }
 
@@ -840,6 +930,25 @@ final class MarzbanProviderTest extends TestCase
         $provider = $this->provider([self::json(200, self::user(['status' => 'disabled'])), self::json(200, self::user(['status' => 'disabled']))]);
         $provider->resetClientTraffic('amir_1');
         self::assertCount(2, $this->sent());
+    }
+
+    /** The reset was taken: a status the panel will not put back after it is a failure after the write, never one before. */
+    public function testAStatusNotPutBackAfterTheResetFailsAfterTheWrite(): void
+    {
+        $provider = $this->provider([
+            self::json(200, self::user(['status' => 'disabled'])),
+            self::json(200, self::user(['status' => 'active', 'used_traffic' => 0])),
+            self::json(400, ['detail' => 'User is not editable']),
+        ]);
+
+        try {
+            $provider->resetClientTraffic('amir_1');
+            self::fail('the status was not put back');
+        } catch (MarzbanApiException $e) {
+            self::assertSame(400, $e->httpStatus);
+            self::assertTrue($e->mayHaveBeenDone(), 'the reset itself went through');
+        }
+        self::assertSame(['GET /api/user/amir_1', 'POST /api/user/amir_1/reset', 'PUT /api/user/amir_1'], $this->sent());
     }
 
     public function testRotatingRevokesTheSubscriptionAndAnswersTheNewLink(): void

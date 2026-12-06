@@ -6,6 +6,7 @@ namespace Tests\Feature\Store;
 
 use App\Modules\Accounts\Models\AuthChallenge;
 use App\Modules\Accounts\Models\CustomerSession;
+use App\Modules\Accounts\Oidc\Jwks;
 use App\Modules\Auth\Exceptions\SignInRefusedException;
 use App\Modules\Auth\Services\SignInThrottle;
 use App\Modules\Notifications\Enums\NoticeType;
@@ -234,6 +235,7 @@ final class GoogleSignInTest extends HttpTestCase
         self::assertTrue($logs->hasWarningThatContains('could not ask Google'), "the owner's to look into");
 
         $this->googleLogin()->down(false);
+        Carbon::setTestNow(now()->addSeconds(Jwks::REFRESH_SECONDS));
         for ($i = 1; $i <= SignInThrottle::WEBSITE_ATTEMPTS; $i++) {
             self::assertSame(401, $this->signIn(['aud' => 'another'])->getStatusCode(), "failure {$i}: Google's silence was counted for nothing");
         }

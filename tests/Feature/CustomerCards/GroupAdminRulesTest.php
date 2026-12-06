@@ -5,8 +5,13 @@ declare(strict_types=1);
 namespace Tests\Feature\CustomerCards;
 
 use App\Modules\Accounts\Services\CustomerSessions;
+use App\Modules\Auth\Actor;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
+use App\Modules\Auth\Principal;
+use App\Modules\Auth\PrincipalKind;
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Discounts\Services\PersonalDiscounts;
+use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\UserActions;
@@ -123,6 +128,47 @@ final class GroupAdminRulesTest extends DatabaseTestCase
         self::assertSame(1, $sessions->count($ali));
         $actions->endSessions($ali, $boss);
         self::assertSame(0, $sessions->count($ali), 'a customer\'s devices are signed out from the group');
+    }
+
+    /**
+     * A seat of the management that is no admin by role — the agent's own account in their bot, an account linked as the
+     * owner whose role went back to customer — is the panels' to change: neither the website's admins nor the report
+     * group's touch it, its wallet included; the panels do.
+     */
+    public function testNeitherTheWebsiteNorTheGroupTouchesASeatOfTheManagement(): void
+    {
+        $actions = $this->service(UserActions::class);
+        $this->config(['telegram.username' => 'amo_shop_bot']);
+        $linked = $this->customer(['telegram_id' => 7001, 'first_name' => 'Amir']);
+        $links = $this->service(OwnerLinks::class);
+        $link = $links->link() ?? self::fail('No owner link.');
+        self::assertTrue($links->redeem(substr($link['url'], (int) strpos($link['url'], '=') + 1), 7001));
+        $linked->refresh()->forceFill(['role' => UserRole::Customer])->save();
+        $bot = $this->agentBot();
+
+        $seats = [
+            [$linked, null, ActorRefusedException::ADMIN_ACCOUNT],
+            [CurrentBot::run($bot, fn(): User => $this->customer(['telegram_id' => self::AGENT_TELEGRAM_ID])), $bot, ActorRefusedException::AGENT_ACCOUNT],
+        ];
+        foreach ($seats as [$seat, $shop, $why]) {
+            CurrentBot::run($shop ?? CurrentBot::main(), function () use ($actions, $seat, $why): void {
+                $admin = $this->admin(['telegram_id' => 7100 + (int) CurrentBot::id(), 'username' => 'sara' . CurrentBot::id()]);
+                $actors = ['website' => (new Principal(PrincipalKind::Staff, '@sara', CurrentBot::get(), $admin, []))->actor(), 'group' => Actor::groupAdmin($admin)];
+                foreach ($actors as $from => $actor) {
+                    self::assertRefused($why, static fn() => $actions->setPhoneExempt($seat, $actor, ['phone_exempt' => true]), "{$from}: phone");
+                    self::assertRefused($why, static fn() => $actions->assignGroups($seat, $actor, []), "{$from}: groups");
+                    self::assertRefused($why, static fn() => $actions->disableTwoFactor($seat, $actor), "{$from}: two-factor");
+                    self::assertRefused($why, static fn() => $actions->endSessions($seat, $actor), "{$from}: devices");
+                    self::assertRefused($why, static fn() => $actions->adjustWallet($seat, $actor, ['type' => 'credit', 'amount' => 1000]), "{$from}: wallet");
+                    self::assertFalse($actions->mayAdjustWallet($seat, $actor), "{$from}: the wallet not offered");
+                }
+                self::assertRefused($why, static fn() => $actions->message($seat, $actors['website'], ['text' => 'سلام']), 'website: a message');
+
+                self::assertTrue($actions->mayAdjustWallet($seat, $this->panelActor()), 'the panel changes it');
+                $actions->adjustWallet($seat, $this->panelActor(), ['type' => 'credit', 'amount' => 1000]);
+                self::assertSame('1000.00', $seat->balance());
+            });
+        }
     }
 
     private static function assertRefused(string $why, \Closure $decision, string $message = ''): void

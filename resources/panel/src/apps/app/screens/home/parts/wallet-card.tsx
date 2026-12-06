@@ -6,7 +6,8 @@ import { formatBalance } from '@/lib/format'
 
 /*
  * The wallet on the home screen: the balance large on the shop's colour, lit from a corner, the card itself leading to
- * the wallet and «شارژ» beside it straight to a top-up.
+ * the wallet and «شارژ» beside it straight to a top-up — under it when a long balance (۹٬۹۹۹٬۹۹۹٬۹۹۹ تومان) leaves it no
+ * room: the figure keeps its size and is never cut.
  */
 
 export function WalletCard({ balance }: { balance: string | undefined }) {
@@ -17,13 +18,13 @@ export function WalletCard({ balance }: { balance: string | undefined }) {
   return (
     <section
       aria-label="کیف پول"
-      className="text-on-accent animate-rise rounded-card relative isolate flex min-h-26 items-center gap-4 overflow-hidden p-5 shadow-[0_16px_36px_-20px_var(--app-accent)]"
+      className="text-on-accent animate-rise rounded-card relative isolate flex min-h-26 flex-wrap items-center gap-4 overflow-hidden p-5 shadow-[0_16px_36px_-20px_var(--app-accent)]"
       style={{ background: 'linear-gradient(130deg, color-mix(in srgb, var(--app-accent) 80%, white) 0%, var(--app-accent) 45%, color-mix(in srgb, var(--app-accent) 62%, black) 100%)' }}
     >
       <span aria-hidden className="absolute -start-10 -top-16 -z-10 size-44 rounded-full bg-white/25 blur-2xl" />
       <span aria-hidden className="absolute -end-8 -bottom-20 -z-10 size-44 rounded-full bg-black/20 blur-3xl" />
 
-      <Link to="/wallet" onClick={() => tap()} className="flex min-w-0 flex-1 flex-col gap-1">
+      <Link to="/wallet" onClick={() => tap()} className="flex flex-1 flex-col gap-1">
         <span className="flex items-center gap-1.5 text-footnote font-medium opacity-90">
           <Wallet aria-hidden className="size-4" />
           موجودی کیف پول

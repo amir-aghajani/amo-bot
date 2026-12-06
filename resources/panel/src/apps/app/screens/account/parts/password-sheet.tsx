@@ -75,7 +75,7 @@ export function PasswordSheet({ open, onClose, customer }: PasswordSheetProps) {
                 value={current}
                 invalid={currentProblem !== undefined}
                 onChange={(event) => {
-                  save.reset()
+                  if (!save.isPending) save.reset()
                   setCurrent(event.target.value)
                 }}
               />
@@ -92,7 +92,7 @@ export function PasswordSheet({ open, onClose, customer }: PasswordSheetProps) {
               value={password}
               invalid={passwordProblem !== undefined}
               onChange={(event) => {
-                save.reset()
+                if (!save.isPending) save.reset()
                 setPassword(event.target.value)
               }}
             />

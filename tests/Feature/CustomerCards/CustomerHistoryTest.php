@@ -53,7 +53,8 @@ final class CustomerHistoryTest extends BotTestCase
         $service = $this->subscription($this->ali, $plan, $server, 'ali_vpn');
         $bought = $this->purchaseOrder($this->ali, $plan, $server, ['status' => OrderStatus::Fulfilled]);
         $topUp = $this->topUpOrder($this->ali, '50000', ['status' => OrderStatus::Fulfilled]);
-        $renewal = $this->order(OrderType::Renewal, OrderStatus::Fulfilled, '120000', ['plan_id' => $plan->id, 'server_id' => $server->id, 'subscription_id' => $service->id]);
+        // Part of it given back with a service's delete: counted at what it kept, its row its whole amount.
+        $renewal = $this->order(OrderType::Renewal, OrderStatus::Fulfilled, '120000', ['plan_id' => $plan->id, 'server_id' => $server->id, 'subscription_id' => $service->id, 'refunded_amount' => '45000.00']);
         $extra = $this->order(OrderType::ExtraTraffic, OrderStatus::Failed, '30000', ['server_id' => $server->id, 'subscription_id' => $service->id, 'traffic_bytes' => 10 * Traffic::GIGABYTE]);
         $built = $this->order(OrderType::Purchase, OrderStatus::Pending, '90000', ['server_id' => $server->id, 'traffic_bytes' => 50 * Traffic::GIGABYTE, 'days' => 30]);
         $refunded = $this->purchaseOrder($this->ali, $plan, $server, ['status' => OrderStatus::Refunded]);
@@ -77,8 +78,8 @@ final class CustomerHistoryTest extends BotTestCase
             "سفارش \u{200E}#{$topUp->id} · شارژ کیف پول · ۵۰٬۰۰۰ تومان · تکمیل‌شده · {$today}",
             "سفارش \u{200E}#{$bought->id} · خرید یک‌ماهه · ۱۲۰٬۰۰۰ تومان · تکمیل‌شده · {$today}",
             '',
-            '💰 خریدها: ۲۷۰٬۰۰۰ تومان در ۳ سفارش پرداخت‌شده، جدا از شارژ کیف پول',
-        ]), $this->params(0)['text'], 'newest first; what they bought: paid and kept, the top-up\'s money spent in the others');
+            '💰 خریدها: ۲۲۵٬۰۰۰ تومان در ۳ سفارش پرداخت‌شده، جدا از شارژ کیف پول',
+        ]), $this->params(0)['text'], 'newest first; what they bought: paid and kept, each at what it kept, the top-up\'s money spent in the others');
         self::assertSame([['💳 پرداخت‌ها', '• سفارش‌ها'], ['👥 زیرمجموعه‌ها', '🎫 تیکت‌ها'], ['⬅️ بازگشت']], $this->labels(), 'the tab shown marked, each row\'s first on the right');
         self::assertSame(["uh:p:{$this->ali->id}", "uh:o:{$this->ali->id}", "uh:r:{$this->ali->id}", "uh:t:{$this->ali->id}", "um:o:{$this->ali->id}"], $this->callbacks(0));
     }

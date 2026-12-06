@@ -24,8 +24,8 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * (PUT /keyboards/{name}, the whole layout, as the panel's save): the bot shows it from then on.
  *
  * Opened with: the keyboard's name. Actions (the name first): `type`, `kind` (reply|inline), `add`, `addr` (row: n, or
- * the number of rows for a new one), `adda` (row, action), `rows`, `mr` (row, u|d), `dr` (row: asks), `drd` (row, its
- * first button's action: the row asked about), `rs` (asks), `rsd`.
+ * the number of rows for a new one), `adda` (row, action), `rows`, `mr` (row, u|d, its first button's action: the row
+ * drawn there), `dr` (row: asks), `drd` (row, its first button's action: the row asked about), `rs` (asks), `rsd`.
  */
 final class KeyboardScreen extends BaseScreen
 {
@@ -84,7 +84,9 @@ final class KeyboardScreen extends BaseScreen
                 return $this->rows($data);
             case 'mr':
                 $target = ($args[2] ?? '') === 'u' ? $row - 1 : $row + 1;
-                if (isset($rows[$row], $rows[$target])) {
+                // The button carries the row's first button, as «🗑» does: a second tap (a double tap, an older window)
+                // finds another row at that place and moves nothing, never the row the first tap moved back.
+                if (isset($rows[$row], $rows[$target]) && ($rows[$row][0]['action'] ?? null) === ($args[3] ?? '')) {
                     [$rows[$row], $rows[$target]] = [$rows[$target], $rows[$row]];
                     $data = self::put($admin, $data, $data['keyboard']['type'], $rows);
                     $admin->notice('✅ جای ردیف عوض شد');
@@ -364,8 +366,8 @@ final class KeyboardScreen extends BaseScreen
             $number = Fmt::plain(Fmt::number($r + 1));
             $view->line('<b>ردیف ' . Fmt::e($number) . '</b>: ' . Fmt::e(self::labels($row)));
             $view->row(
-                $r > 0 ? Button::to(Words::UP . ' ' . $number, self::ID, 'mr', $name, $r, 'u') : null,
-                $r < count($rows) - 1 ? Button::to(Words::DOWN . ' ' . $number, self::ID, 'mr', $name, $r, 'd') : null,
+                $r > 0 ? Button::to(Words::UP . ' ' . $number, self::ID, 'mr', $name, $r, 'u', (string) ($row[0]['action'] ?? '')) : null,
+                $r < count($rows) - 1 ? Button::to(Words::DOWN . ' ' . $number, self::ID, 'mr', $name, $r, 'd', (string) ($row[0]['action'] ?? '')) : null,
                 Button::to('🗑 ردیف ' . $number, self::ID, 'dr', $name, $r)->danger(),
             );
         }

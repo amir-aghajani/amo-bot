@@ -26,8 +26,8 @@ use App\Support\Persian;
  * formatting kept, or as HTML code; emptied), a link's address and button label (put back as it comes), a place up or
  * down among the guide's, and «🗑 حذف رسانه», asked first — its file goes with it.
  *
- * Actions (the id first): `cap`, `caph`, `url`, `lbl` (ask), `capx`, `lblr`, `up`, `down`, `del` (asks), `gone`. The
- * answers: `cap`, `caph`, `url`, `lbl`.
+ * Actions (the id first): `cap`, `caph`, `url`, `lbl` (ask), `capx`, `lblr`, `up` / `down` (its place from 1 as drawn:
+ * moved only from there), `del` (asks), `gone`. The answers: `cap`, `caph`, `url`, `lbl`.
  */
 final class MediaScreen extends BaseScreen
 {
@@ -95,7 +95,10 @@ final class MediaScreen extends BaseScreen
                 break;
             case 'up':
             case 'down':
-                $ids = CatalogFmt::moved(Json::rows($guide, 'media'), $id, $action === 'up' ? -1 : 1, static fn(array $row): bool => true);
+                // Only from the place its button was drawn at: a second tap (a double tap, an older window) moves nothing
+                // again, the row shown where it now is.
+                $all = Json::rows($guide, 'media');
+                $ids = self::stillAt($args, 1, CatalogFmt::placeOf($all, $id, static fn(array $row): bool => true)) ? CatalogFmt::moved($all, $id, $action === 'up' ? -1 : 1, static fn(array $row): bool => true) : null;
                 if ($ids !== null) {
                     $admin->api->post("/tutorials/guides/{$guideId}/media/reorder", ['ids' => $ids]);
                     $admin->notice($action === 'up' ? Words::UP . ' یک جا بالاتر رفت' : Words::DOWN . ' یک جا پایین‌تر رفت');
@@ -182,8 +185,8 @@ final class MediaScreen extends BaseScreen
             $view->row(Button::to(Words::edit('آدرس لینک'), self::ID, 'url', $id), Button::to(Words::edit('نام دکمه'), self::ID, 'lbl', $id));
         }
         $view->row(
-            $at !== false && $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id) : null,
-            $at !== false && $at < count($all) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id) : null,
+            $at !== false && $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $at + 1) : null,
+            $at !== false && $at < count($all) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $at + 1) : null,
         )
             ->row(Button::to(Words::DELETE . ' رسانه', self::ID, 'del', $id)->danger());
 

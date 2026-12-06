@@ -34,6 +34,7 @@ final class CustomerMessage implements GroupHandler, AnswersPrompts
     public function __construct(
         private readonly CustomerCards $cards,
         private readonly UserActions $actions,
+        private readonly UserManagement $front,
     ) {}
 
     public function handle(Update $update): void
@@ -72,7 +73,7 @@ final class CustomerMessage implements GroupHandler, AnswersPrompts
         }
 
         $delivery = $this->actions->message($reply->user, Actor::groupAdmin($reply->admin), ['text' => $reply->text]);
-        $this->cards->done($reply, self::outcome($delivery, $reply->user), UserManagement::card($reply->user, $reply->admin), UserManagement::main($reply->user, $reply->admin));
+        $this->cards->done($reply, self::outcome($delivery, $reply->user), $this->front->card($reply->user, $reply->admin), $this->front->main($reply->user, $reply->admin));
     }
 
     /**

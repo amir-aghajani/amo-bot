@@ -304,10 +304,13 @@ final class PaymentActions
     {
         $status = $payment->status;
         $order = $payment->order;
-        $online = $this->isOnline($payment);
+        // Worded as an online payment: its gateway's an online one — or its driver is no longer installed, as only an online
+        // gateway's ever is (the card's and the built-ins' are part of the shop), opened on it or not.
+        $kind = $this->gateways->kind($payment->method->driver);
+        $online = $kind === GatewayKind::Online || $kind === null;
 
-        // Held for support — what its gateway said does not fit it, it kept the money unsettled, or closed it with money
-        // in —: its own note says which.
+        // Held for support — what its gateway said does not fit it, it kept the money unsettled, closed it with money in,
+        // or its driver is no longer installed —: its own note says which.
         if ($action === 'check' && OnlinePayments::isHeld($payment)) {
             return (in_array($payment->note, PaymentService::HELD_NOTES, true) ? $payment->note : PaymentService::NOTE_HELD) . '.';
         }
@@ -317,9 +320,10 @@ final class PaymentActions
         }
         if ($status === PaymentStatus::Paid) {
             return match (true) {
+                // Its money the customer's already: no refund to point a cancel to either.
+                in_array($action, ['cancel', 'retry', 'refund'], true) && $payment->wentToWallet() => 'این پرداخت بعد از بسته شدن سفارشش رسید و مبلغش به کیف پول مشتری رفت؛ نه تحویلی دارد نه بازپرداختی.',
                 $action === 'cancel' => 'این پرداخت انجام شده است و لغو نمی‌شود؛ برای برگرداندن مبلغ، بازپرداختش کنید.',
                 in_array($action, ['remind', 'check'], true) => 'این پرداخت انجام شده است.',
-                in_array($action, ['retry', 'refund'], true) && $payment->wentToWallet() => 'این پرداخت بعد از بسته شدن سفارشش رسید و مبلغش به کیف پول مشتری رفت؛ نه تحویلی دارد نه بازپرداختی.',
                 $action === 'refund' && $order->refunded_amount !== null => self::settled($order->refunded_amount),
                 $action === 'retry' => $order->status === OrderStatus::Fulfilled
                     ? 'سفارش این پرداخت تحویل شده است.'
@@ -369,9 +373,9 @@ final class PaymentActions
         return $payment->receipt_at !== null ? 'رسید این پرداخت رد شده است.' : 'این پرداخت ناموفق بوده است.';
     }
 
-    /** Made on an online gateway (GatewayKind::Online): paid on its page, and only its word settles it. */
+    /** Made on an online gateway (GatewayRegistry::isOnline()): paid on its page, and only its word settles it. */
     private function isOnline(Payment $payment): bool
     {
-        return $this->gateways->kind($payment->method->driver) === GatewayKind::Online;
+        return $this->gateways->isOnline($payment);
     }
 }

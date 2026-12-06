@@ -39,6 +39,7 @@ use App\Modules\Subscriptions\Enums\RenewalMethod;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Exceptions\ExtraUnavailableException;
 use App\Modules\Subscriptions\Exceptions\MoveException;
+use App\Modules\Subscriptions\Exceptions\RenewalUnavailableException;
 use App\Modules\Subscriptions\Exceptions\ServiceBusyException;
 use App\Modules\Subscriptions\Exceptions\ServiceNotReadException;
 use App\Modules\Subscriptions\Exceptions\TermTooLongException;
@@ -373,11 +374,12 @@ final class ProvisioningService
      * `$complete` — and, for a prorated refund, what it delivered, what the traffic count it ended (a reset) had used, and
      * on the row a service that had ended brought back (revived()). A service handed to another customer since the order
      * was claimed for delivery gets nothing: a transfer holds the service as this does (ServiceTransfers::transfer()), so
-     * the owner read under the hold stands.
+     * the owner read under the hold stands. One support switched off since fails with the reason, as an extra does
+     * (addExtra()) — renewed, it would run again —, no panel asked: support refunds it, or retries once it is on.
      *
      * @param \Closure(Subscription): void $complete
      * @throws NotFoundException when the panel no longer has the client: there is nothing to renew
-     * @throws ServiceChangedHandsException|TermTooLongException
+     * @throws RenewalUnavailableException|ServiceChangedHandsException|TermTooLongException
      * @throws ProviderException|ServiceBusyException
      */
     public function renew(Order $order, \Closure $complete): Subscription
@@ -386,6 +388,9 @@ final class ProvisioningService
 
         return $this->delivering($order, fn(): Subscription => $this->holding($subscription, function (Lease $lease) use ($order, $subscription, $complete): Subscription {
             self::stillTheirs($order, $subscription);
+            if ($subscription->status === SubscriptionStatus::Disabled) {
+                throw new RenewalUnavailableException(CustomerExtras::NOT_RUNNING);
+            }
             $package = $order->package() ?? $subscription->plan?->package() ?? throw new \LogicException("Renewal order #{$order->id} has nothing to give.");
             // Ended as the row knew it before the panel is read: a retry after a half-applied try reads counters reset.
             $over = $subscription->hasEnded();
@@ -420,7 +425,8 @@ final class ProvisioningService
      * quota a renewal ended (undone()). Once: the order is marked taken back — with what it hands on to the orders after
      * it — in the transaction that writes the row, and read again under the service's hold, so a second refund of it
      * takes nothing and one handed something by another refund meanwhile takes that too. Its client stays switched on or
-     * off as the panel has it, and the panel is not asked when nothing changes. True when something was taken back, now
+     * off as the panel has it — but one the panel switched off as it ran out is switched on again when what is given back
+     * runs it again (onAfter()) —, and the panel is not asked when nothing changes. True when something was taken back, now
      * or before; false when nothing was — nothing of it left on the service, or the panel no longer has the client.
      *
      * @throws ProviderException|ServiceBusyException
@@ -457,7 +463,7 @@ final class ProvisioningService
                 return false;
             }
 
-            $this->applyTerms($subscription, $terms, $lease, $own + $terms->columns(), enabled: $client->enabled, complete: $complete);
+            $this->applyTerms($subscription, $terms, $lease, $own + $terms->columns(), enabled: self::onAfter($subscription, $client, $terms), complete: $complete);
             $this->logger->info('Subscription {id} gave back what refunded order {order} gave it', ['id' => $subscription->id, 'order' => $order->id]);
 
             return true;
@@ -643,6 +649,22 @@ final class ProvisioningService
             (int) $extras->sum(static fn(Order $extra): int => $extra->type === OrderType::ExtraTime ? $extra->given_hours ?? (int) $extra->days * ServiceTerms::HOURS_A_DAY : 0),
             (int) $extras->sum(static fn(Order $extra): int => $extra->type === OrderType::ExtraTraffic ? (int) $extra->traffic_bytes : 0),
         ];
+    }
+
+    /**
+     * Whether the client is switched on once a take-back's `$terms` are sent: as the panel has it — but one the panel
+     * switched off by itself as it ran out (used up by its own numbers: usedUp()), not support (status disabled), runs
+     * again when the terms bring it back, past neither its deadline nor its quota (what a reset replaced given back).
+     */
+    private static function onAfter(Subscription $subscription, ClientInfo $client, ServiceTerms $terms): bool
+    {
+        if ($client->enabled || $subscription->status === SubscriptionStatus::Disabled || !self::usedUp($client)) {
+            return $client->enabled;
+        }
+        $deadline = $terms->expiry->deadline();
+
+        return ($deadline === null || $deadline->getTimestamp() > Carbon::now()->getTimestamp())
+            && ($terms->totalBytes === 0 || $client->uploadBytes + $client->downloadBytes < $terms->totalBytes);
     }
 
     /**
@@ -1066,7 +1088,8 @@ final class ProvisioningService
      * while the target's panel has a client by that name already (named()) —, then the old client deleted and the row
      * pointed at the new one. The old panel is read first so what is left is current. With `$leavePrevious` (that panel
      * is out of reach) it is not contacted: the row's last numbers are carried over and the old client stays there. A
-     * delete the old panel refuses takes the new client back — nothing moved.
+     * delete the old panel refuses takes the new client back — nothing moved —, unless the old client is found switched
+     * off all the same: then the move stands and the old one is left behind, written down.
      *
      * A call that may have been done though no answer came (ProviderException::mayHaveBeenDone(): a timeout) is asked
      * about on its panel, so a customer is never left with no service, nor a client made twice: the old client's delete —
@@ -1105,9 +1128,10 @@ final class ProvisioningService
             $inbounds = $this->selector->moveTarget($subscription->plan, $target);
 
             // What is left, as the old panel says now.
+            $was = null;
             if (!$leavePrevious) {
                 try {
-                    $this->read($subscription, $lease, required: false);
+                    $was = $this->read($subscription, $lease, required: false);
                 } catch (ProviderException $e) {
                     throw MoveException::previousServer($source, $e);
                 }
@@ -1141,18 +1165,30 @@ final class ProvisioningService
                 throw MoveException::targetServer($target, 'برای کلاینت لینک اشتراک نساخت؛ ' . ServerReadiness::noLinks($this->providers->capabilities($target->driver)));
             }
 
-            // The old client off its panel; if that panel refuses, the new one goes again and nothing moved. A delete
-            // that may have been done all the same is asked about there: gone, the move stands; still there, the new one
-            // goes again; no answer, the move stands and the old client is left behind (taking the new one back could
-            // leave the customer with neither).
+            // The old client off its panel. A delete the panel refused in its own words, or that may have been done though
+            // no answer came, has the panel asked once: gone, the move stands; there as it was, the new one goes again and
+            // nothing moved; there but switched off though it ran (a connector that switches a client off before deleting
+            // it got that far), the move stands and the old one is left behind — taking the new one back would leave the
+            // customer with no working service; no answer, a refusal changed nothing as far as is known, and a delete
+            // maybe done leaves the move standing and the old client behind (taking the new one back could leave the
+            // customer with neither). Any other failure — the panel out of reach, a read before the delete that sent no
+            // write (ProviderException::beforeWrite()) — left the old client as it was: the new one goes again, unasked.
             $leftBehind = $leavePrevious;
+            $offNotDeleted = false;
             if (!$leavePrevious) {
                 try {
                     $this->held($lease, $source, static fn(ProviderInterface $panel) => $panel->deleteClient($previous));
                 } catch (NotFoundException) {
                     // Gone from the old panel already.
                 } catch (ProviderException|ServiceBusyException $e) {
-                    $still = $e instanceof ProviderException && $e->mayHaveBeenDone() ? $this->stillOn($source, $previous) : true;
+                    $maybe = $e instanceof ProviderException && $e->mayHaveBeenDone();
+                    $found = $maybe || $e instanceof PanelApiException ? $this->lookFor($source, $previous) : false;
+                    $offNotDeleted = $found instanceof ClientInfo && !$found->enabled && ($was->enabled ?? $subscription->isActive());
+                    $still = match (true) {
+                        $found === null => false,
+                        $offNotDeleted, $found === false && $maybe => null,
+                        default => true,
+                    };
                     if ($still === true) {
                         $this->takeBack($target, $client->name, $left);
 
@@ -1200,11 +1236,13 @@ final class ProvisioningService
                 'left' => $leavePrevious ? ' (the old client was left on the previous server)' : '',
             ]);
             if ($leftBehind && !$leavePrevious) {
-                $this->logger->warning('{server} did not say whether it deleted client {name} of moved subscription {id}; it is removed once that panel answers', [
-                    'server' => $source->name,
-                    'name' => $previous,
-                    'id' => $subscription->id,
-                ]);
+                $this->logger->warning($offNotDeleted
+                    ? '{server} did not delete client {name} of moved subscription {id} but switched it off; it is removed once that panel answers'
+                    : '{server} did not say whether it deleted client {name} of moved subscription {id}; it is removed once that panel answers', [
+                        'server' => $source->name,
+                        'name' => $previous,
+                        'id' => $subscription->id,
+                    ]);
             }
         }, $target);
     }
@@ -1273,14 +1311,17 @@ final class ProvisioningService
         }
     }
 
-    /** Whether the server's panel still has a client by that name; null when it cannot say (the contact recorded on the server). */
-    private function stillOn(Server $server, string $name): ?bool
+    /**
+     * The client by that name on the server's panel now; null when it has none, false when it cannot say (the contact
+     * recorded on the server).
+     */
+    private function lookFor(Server $server, string $name): ClientInfo|false|null
     {
         // The client itself asked about, not the name (taken()): a panel that refuses to show it cannot say.
         try {
-            return $this->onPanel($server, static fn(ProviderInterface $panel): bool => $panel->findClient($name) !== null);
+            return $this->onPanel($server, static fn(ProviderInterface $panel): ?ClientInfo => $panel->findClient($name));
         } catch (ProviderException) {
-            return null;
+            return false;
         }
     }
 

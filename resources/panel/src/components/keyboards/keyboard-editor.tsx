@@ -112,7 +112,7 @@ export function KeyboardEditor({ keyboard, actions, styles, limits, welcome, ico
 
   return (
     <Card>
-      <CardHeader className="border-b border-border pb-4">
+      <CardHeader className="pb-4">
         <CardHeading>
           <CardTitle className="text-heading">
             {keyboard.title}
@@ -125,7 +125,7 @@ export function KeyboardEditor({ keyboard, actions, styles, limits, welcome, ico
         </CardHeading>
       </CardHeader>
 
-      <CardContent className="grid gap-6 pt-5 lg:grid-cols-[1fr_320px]">
+      <CardContent className="grid gap-6 pb-5 lg:grid-cols-[1fr_320px]">
         <div className="grid content-start gap-4">
           <div className="grid gap-2">
             <PageTabs as="choice" value={type} onChange={(value) => form.set('type', value)} tabs={TYPES} aria-label="نوع کیبورد" />
@@ -223,6 +223,8 @@ export function KeyboardEditor({ keyboard, actions, styles, limits, welcome, ico
         title="بازگشت به چیدمان پیش‌فرض"
         description="چیدمان فعلی کنار گذاشته می‌شود و کیبورد به حالت اولیه برمی‌گردد."
         confirmLabel="بازگشت به پیش‌فرض"
+        // The layout saved goes for good.
+        destructive
         pending={resetToDefault.isPending}
         onConfirm={() => resetToDefault.mutate()}
       >

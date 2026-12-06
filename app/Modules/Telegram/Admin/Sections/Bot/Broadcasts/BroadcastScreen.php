@@ -11,6 +11,7 @@ use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
+use App\Modules\Telegram\Admin\Ui\ListScreen;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 
@@ -164,10 +165,7 @@ final class BroadcastScreen extends BaseScreen
      */
     private function row(Admin $admin, int $id): ?array
     {
-        $rows = (array) ($admin->state(BroadcastsScreen::ID)['rows'] ?? []);
-        $row = $rows[$id] ?? $rows[(string) $id] ?? null;
-
-        return is_array($row) ? $row : null;
+        return ListScreen::keptRow($admin, BroadcastsScreen::ID, $id);
     }
 
     /**

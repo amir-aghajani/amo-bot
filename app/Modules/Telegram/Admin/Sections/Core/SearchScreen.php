@@ -7,6 +7,7 @@ namespace App\Modules\Telegram\Admin\Sections\Core;
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Customers\Customer;
+use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
 use App\Modules\Telegram\Admin\Sections\Customers\CustomerScreen;
 use App\Modules\Telegram\Admin\Sections\Customers\UsersScreen;
 use App\Modules\Telegram\Admin\Sections\Panel\Search\SettingsSearchScreen;
@@ -34,7 +35,8 @@ use App\Support\Persian;
  * «🔎 جستجو» (the home's): one value — a number or «#number», a @username, a phone number, a service's link or name —
  * looked for at once among the customers, the orders, the payments and the services, through each list's own search
  * (the panel's search box: «#12» is row 12 alone, a bare number any row it names). Each found row is a button to its
- * own page; past SHOWN of one kind, a button opens that list with the search in it. A list the seat may not open, or
+ * own page, whose «⬅️ بازگشت» comes back to what was found (show() with FOUND); past SHOWN of one kind, a button opens
+ * that list with the search in it. A list the seat may not open, or
  * the panel refuses, is left out. Its other mode is «⚙️ جستجوی تنظیمات» (a setting found by its words:
  * Panel\Search\SettingsSearchScreen), offered beside the question and under the results.
  *
@@ -44,6 +46,9 @@ use App\Support\Persian;
 final class SearchScreen extends BaseScreen
 {
     private const ID = Screens::SEARCH;
+
+    /** show()'s argument for what the search found, shown again (a found row's way back). */
+    private const FOUND = 'found';
 
     /** The rows of one kind shown here; more are the list's to show. */
     private const SHOWN = 5;
@@ -71,6 +76,11 @@ final class SearchScreen extends BaseScreen
 
     public function show(Admin $admin, array $args): View
     {
+        // Back from a row it found (CustomerRowsScreen::FROM): what it found, while its words are kept.
+        $term = (string) ($admin->state(self::ID)['q'] ?? '');
+        if (($args[0] ?? '') === self::FOUND && $term !== '') {
+            return $this->results($admin, $term);
+        }
         $admin->forget(self::ID);
         $prompt = (new Prompt(
             'جستجو',
@@ -169,11 +179,14 @@ final class SearchScreen extends BaseScreen
         $id = (int) ($row['id'] ?? 0);
         $who = Sales::customer(Json::part($row, 'user'));
 
+        // A row's way back is what was found (show()); a payment found is no part of the review queue.
+        $from = CustomerRowsScreen::FROM . self::ID . '.' . self::FOUND;
+
         return match ($list) {
             UsersScreen::ID => Button::to(Customer::label($row), CustomerScreen::ID, 'show', $id),
-            OrdersScreen::ID => Button::to(Icons::ORDERS . ' ' . Fmt::id($id) . ' · ' . Fmt::money(Json::text($row, 'amount')) . ' · ' . $who, OrderScreen::ID, 'show', $id),
-            PaymentsScreen::ID => Button::to(Icons::PAYMENTS . ' ' . Fmt::id($id) . ' · ' . Fmt::money(Json::text($row, 'amount')) . ' · ' . $who, PaymentScreen::ID, 'show', $id),
-            default => Button::to(Icons::SERVICES . ' ' . implode(' · ', array_filter([(string) ($row['name'] ?? ''), $who])), SubscriptionScreen::ID, 'show', $id),
+            OrdersScreen::ID => Button::to(Icons::ORDERS . ' ' . Fmt::id($id) . ' · ' . Fmt::money(Json::text($row, 'amount')) . ' · ' . $who, OrderScreen::ID, 'show', $id, $from),
+            PaymentsScreen::ID => Button::to(Icons::PAYMENTS . ' ' . Fmt::id($id) . ' · ' . Fmt::money(Json::text($row, 'amount')) . ' · ' . $who, PaymentScreen::ID, 'show', $id, $from),
+            default => Button::to(Icons::SERVICES . ' ' . implode(' · ', array_filter([(string) ($row['name'] ?? ''), $who])), SubscriptionScreen::ID, 'show', $id, $from),
         };
     }
 

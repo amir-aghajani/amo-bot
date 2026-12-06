@@ -116,6 +116,9 @@ final class OwnerLinks
 
             return false;
         }
+        // The accounts as the database has them now, not as this process read them (bot:poll re-reads its settings every few
+        // seconds): one the panel let go meanwhile stays let go.
+        $this->settings->refresh();
         $this->settings->set(self::CODE, null, Bot::MAIN);
         $this->settings->set(self::EXPIRES, null, Bot::MAIN);
         $ids = array_values(array_diff($this->ids(), [$telegramId]));

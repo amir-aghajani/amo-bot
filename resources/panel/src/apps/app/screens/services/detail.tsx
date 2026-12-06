@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { ArrowLeftRight, BatteryCharging, KeyRound, LifeBuoy, Pencil, RefreshCw, Repeat, WifiOff } from 'lucide-react'
+import { ArrowLeftRight, BatteryCharging, Download, KeyRound, LifeBuoy, Pencil, RefreshCw, Repeat, WifiOff } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router'
 import { keys, queryClient } from '@/apps/app/lib/query'
 import { useShop } from '@/apps/app/lib/session'
@@ -10,7 +10,7 @@ import { QuickConnect } from '@/apps/app/screens/services/parts/connect'
 import { ServiceRings } from '@/apps/app/screens/services/parts/rings'
 import { devicesWords, leftoverWords, removalWords, serviceId, windowWords } from '@/apps/app/screens/services/parts/service'
 import { backTo } from '@/apps/app/screens/support/parts/words'
-import { confirmBox, inPreview, inTelegram } from '@/apps/app/telegram/webapp'
+import { confirmBox, inPreview, onPhone } from '@/apps/app/telegram/webapp'
 import { Button, MainAction } from '@/apps/app/ui/button'
 import { CopyValue, Field, TextInput } from '@/apps/app/ui/fields'
 import { Screen } from '@/apps/app/ui/screen'
@@ -29,7 +29,8 @@ import { cn } from '@/lib/utils'
  * the shop's word on what comes (its removal, its renewal window, a period queued), its numbers, its link with the
  * shop's QR card and the apps to add it to, and what may be done with it now — read it from its server again, name it,
  * renew it by itself, change its link, renew it (the main button), buy it extras, hand it on, ask support about it. Each
- * action is offered only while the service and the shop allow it. Opening the page reads the service from its server
+ * action is offered only while the service and the shop allow it — but a renewal by itself left on may always be
+ * switched off. Opening the page reads the service from its server
  * once (`POST …/refresh`), which also says whether it is connected — not in a panel's preview, which shows the last copy.
  */
 
@@ -47,7 +48,7 @@ export default function ServiceScreen() {
   const gone = Number.isNaN(id) || (query.error instanceof ApiError && query.error.status === 404)
 
   return (
-    <Screen back={backTo('/services')} bottom="action">
+    <Screen back={backTo('/services')}>
       {gone ? (
         <Gone />
       ) : query.data !== undefined ? (
@@ -98,6 +99,9 @@ function ServicePage({ service }: { service: StoreSubscription }) {
         window.setTimeout(() => setResting(false), (error.facts.retryAfter ?? 60) * 1000)
       } else if (error instanceof ApiError && error.status === 502) {
         setUnread(problemOf(error))
+      } else if (error instanceof ApiError && error.status === 404) {
+        // Not theirs any more (handed on from the bot meanwhile): read again, the page says so.
+        void queryClient.invalidateQueries({ queryKey: keys.subscription(id), exact: true })
       }
     },
   })
@@ -199,12 +203,15 @@ function ServicePage({ service }: { service: StoreSubscription }) {
           />
         )}
         <Row icon={Pencil} tint="#5856d6" title="نام دلخواه" value={service.label || 'ندارد'} onClick={() => setNaming(true)} />
-        {service.auto_renew.offered && (
+        {/* While offered — or while it is on, to switch it off (the shop always lets it go off, as the bot does). */}
+        {(service.auto_renew.offered || service.auto_renew.on) && (
           <SwitchRow
             icon={Repeat}
             tint="#34c759"
             title="تمدید خودکار"
-            subtitle={`${formatNumber(service.auto_renew.days_before)} روز پیش از پایان، از کیف پول تمدید می‌شود`}
+            subtitle={
+              service.auto_renew.offered ? `${formatNumber(service.auto_renew.days_before)} روز پیش از پایان، از کیف پول تمدید می‌شود` : 'الان برای این سرویس روشن نمی‌شود؛ می‌توانید آن را خاموش کنید'
+            }
             on={service.auto_renew.on}
             busy={autoRenew.isPending}
             onChange={(on) => autoRenew.mutate(on)}
@@ -322,13 +329,19 @@ function QrCard({ id, link }: { id: number; link: string }) {
       <button type="button" onClick={() => setOpen(true)} className="press rounded-control size-16 shrink-0 overflow-hidden bg-white shadow-card" aria-label="نمایش بزرگ QR">
         <img src={picture.url} alt="QR لینک اشتراک" className="size-16 object-cover" />
       </button>
+      {/* Kept as the invoice's picture is: a long press on a phone, a download on a computer. */}
       <Sheet open={open} onClose={() => setOpen(false)} title="QR لینک اشتراک">
         <div className="flex flex-col items-center gap-3">
           <img src={picture.url} alt="QR لینک اشتراک" className="rounded-card w-full max-w-sm bg-white" />
-          <p className="text-hint text-center text-footnote">{inTelegram() ? 'برای ذخیره، انگشت را روی تصویر نگه دارید؛ یا آن را با دستگاه دیگری اسکن کنید.' : 'آن را با دستگاه دیگری اسکن کنید.'}</p>
-          {!inTelegram() && (
-            <a href={picture.url} download="qr.jpg" className="text-accent-text inline-flex h-11 items-center px-4 text-body leading-none font-semibold">
-              ذخیره تصویر
+          <p className="text-hint text-center text-footnote">{onPhone() ? 'برای ذخیره، انگشت را روی تصویر نگه دارید؛ یا آن را با دستگاه دیگری اسکن کنید.' : 'آن را با دستگاه دیگری اسکن کنید.'}</p>
+          {!onPhone() && (
+            <a
+              href={picture.url}
+              download="qr.jpg"
+              className="press rounded-control bg-accent text-on-accent flex h-12 w-full max-w-sm items-center justify-center gap-2 px-5 text-body leading-none font-semibold"
+            >
+              <Download aria-hidden className="size-5 shrink-0" />
+              دانلود تصویر
             </a>
           )}
         </div>
@@ -353,7 +366,8 @@ function RenameSheet({ open, onClose, service }: { open: boolean; onClose: () =>
     <Sheet
       open={open}
       onClose={() => {
-        rename.reset()
+        // A refusal is forgotten; a change still under way is not (opened again, its sheet waits for it).
+        if (rename.isError) rename.reset()
         onClose()
       }}
       title="نام دلخواه سرویس"

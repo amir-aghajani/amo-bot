@@ -40,8 +40,9 @@ use App\Support\Traffic;
  *   plan:{plan}:srv:{server}          → the checkout of the plan on that server
  *   plan:{plan}:srv:{server}:{method} → pay: the order is made now, or the open one of the same is found
  *   checkout:{order}                  → a payment reminder's «پرداخت دوباره» (and «بازگشت» from an online page whose time
- *                                       ran out): the checkout of whatever that order buys (a purchase's with the name it
- *                                       asked for, so paying finds that order)
+ *                                       ran out): the checkout of whatever that order buys, with the discount code it was
+ *                                       made with while that holds (a purchase's with the name it asked for too), so
+ *                                       paying finds that order
  * The price shown and charged is the customer's own (Pricing: a first-purchase or agent price, less their automatic
  * discount and the code they typed).
  */
@@ -239,7 +240,8 @@ final class PurchaseHandler implements Handler, RedrawableCheckout
 
     /**
      * «پرداخت دوباره»: the checkout of what the order buys, while the customer may still pay it — not once it was paid,
-     * cancelled or its receipt is with support.
+     * cancelled or its receipt is with support —, with the discount code it was made with while the code still holds
+     * (CheckoutScreen::keepOrderCode()), so paying finds that very order at its price.
      */
     private function reopen(Context $ctx, int $orderId): void
     {
@@ -259,28 +261,35 @@ final class PurchaseHandler implements Handler, RedrawableCheckout
         };
     }
 
-    /** A plan's purchase: its checkout with the name the order asked for, so paying it finds that very order. */
+    /** A plan's purchase: its checkout with the name and the code the order asked for, so paying it finds that very order. */
     private function purchase(Context $ctx, Order $order): void
     {
-        $this->screen->keepOrderName($ctx, self::serverCallback((int) $order->plan_id, (int) $order->server_id), $order->client_name);
+        $at = self::serverCallback((int) $order->plan_id, (int) $order->server_id);
+        $this->screen->keepOrderName($ctx, $at, $order->client_name);
+        $this->screen->keepOrderCode($ctx, $at, $order);
         $this->checkout($ctx, (int) $order->plan_id, (int) $order->server_id);
     }
 
-    /** A renewal's checkout by the order's method (a service without a plan on the order's), unless its service went meanwhile. */
+    /**
+     * A renewal's checkout by the order's method (a service without a plan on the order's), with its code, unless its
+     * service went meanwhile.
+     */
     private function renewal(Context $ctx, Order $order): void
     {
         $subscription = $this->services->find($ctx, (int) $order->subscription_id);
         if ($subscription !== null) {
-            $this->renewals->checkout($ctx, $subscription, planId: (int) $order->plan_id, method: $order->renewal_method);
+            $this->renewals->checkout($ctx, $subscription, planId: (int) $order->plan_id, method: $order->renewal_method, reopened: $order);
         }
     }
 
-    /** An extra's checkout for as much as the order buys, unless its service went meanwhile. */
+    /** An extra's checkout for as much as the order buys, with its code, unless its service went meanwhile. */
     private function extra(Context $ctx, Order $order, ExtraKind $kind): void
     {
         $subscription = $this->services->find($ctx, (int) $order->subscription_id);
         if ($subscription !== null) {
-            $this->extras->checkout($ctx, $subscription, $kind, $kind->quantityOf($order));
+            $quantity = $kind->quantityOf($order);
+            $this->screen->keepOrderCode($ctx, ExtrasHandler::checkoutCallback($subscription->id, $kind, $quantity), $order);
+            $this->extras->checkout($ctx, $subscription, $kind, $quantity);
         }
     }
 

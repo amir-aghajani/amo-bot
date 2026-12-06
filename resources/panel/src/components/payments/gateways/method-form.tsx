@@ -117,18 +117,21 @@ export function MethodForm({ driver, method, onSaved, onCancel, webhookFirst = f
     ...(access ? { [ACCESS_FIELD]: text(draft, ACCESS_FIELD) } : {}),
     ...(cards ? { cards: cardsPayload(cardsOf(draft)) } : {}),
   })
-  const { values, set, revert, error, errors, formError, busy, dirty, submit, handleSubmit } = useForm<MethodDraft>(
-    {
-      ...driverDraft(driver, stored),
-      label: method?.label ?? driver.label,
-      enabled: method?.enabled ?? true,
-      min_amount: method?.min_amount ? amountDraft(method.min_amount) : '',
-      max_amount: method?.max_amount ? amountDraft(method.max_amount) : '',
-      // No age rule is a blank field, whether the row keeps null or 0.
-      ...(access ? { [ACCESS_FIELD]: method.min_account_days ? String(method.min_account_days) : '' } : {}),
-      // A new card method starts with one blank card to fill in.
-      ...(cards ? { cards: method && 'cards' in method ? cardsDraft(method.cards) : [newCard([])] } : {}),
-    },
+  // The form's start: the method as kept (none: a new one) — and again as saved, should the view stay open on it (a
+  // webhook to decide), a secret typed then the method's, its field blank again.
+  const draftOf = (row: PaymentMethodRow | undefined): MethodDraft => ({
+    ...driverDraft(driver, row ? { ...row.config } : undefined),
+    label: row?.label ?? driver.label,
+    enabled: row?.enabled ?? true,
+    min_amount: row?.min_amount ? amountDraft(row.min_amount) : '',
+    max_amount: row?.max_amount ? amountDraft(row.max_amount) : '',
+    // No age rule is a blank field, whether the row keeps null or 0.
+    ...(access ? { [ACCESS_FIELD]: row?.min_account_days ? String(row.min_account_days) : '' } : {}),
+    // A new card method starts with one blank card to fill in.
+    ...(cards ? { cards: row && 'cards' in row ? cardsDraft(row.cards) : [newCard([])] } : {}),
+  })
+  const { values, set, reset, revert, error, errors, formError, busy, dirty, submit, handleSubmit } = useForm<MethodDraft>(
+    () => draftOf(method),
     // What the server would read otherwise: the bounds, the cards' caps and the days by their digits («۵۰٬۰۰۰» is 50000).
     {
       reads: (draft) =>
@@ -150,6 +153,7 @@ export function MethodForm({ driver, method, onSaved, onCancel, webhookFirst = f
       { onInvalid: (refused) => show(Object.keys(refused).length > 0 && Object.keys(refused).every((field) => field === ACCESS_FIELD) ? 'access' : 'settings') },
     )
     if (!data) return
+    reset(draftOf(data.method))
     // A Rialit method's save registers the shop's address when Rialit has none, and never puts it over another site's:
     // that is news only when this view did not say so already (the same address), or the owner is nagged on every save.
     const { webhook } = data

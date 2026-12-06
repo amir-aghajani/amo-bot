@@ -220,6 +220,34 @@ final class DepositWebhookTest extends HttpTestCase
         self::assertSame(200, $this->forward(['id' => 'sms-12', 'amount' => 1500000, 'is_deposit' => true])->getStatusCode(), 'the new key opens the webhook');
     }
 
+    /**
+     * A request knocking with a key, while the one kept no longer decrypts, is refused — said in the log — and makes no
+     * key: the panel does, as it reads it.
+     */
+    public function testAKeyThatNoLongerDecryptsIsNotMadeAnewByAWebhookRequest(): void
+    {
+        $logs = $this->logs();
+        $this->service(Settings::class)->set('deposits.key', 'kept-under-another-app-key');
+
+        self::assertSame(401, $this->forward(['id' => 'sms-13', 'amount' => 1500000, 'is_deposit' => true], key: 'guessed')->getStatusCode());
+        self::assertSame(401, $this->forward(['id' => 'sms-13', 'amount' => 1500000, 'is_deposit' => true])->getStatusCode(), 'nor the old one');
+
+        self::assertSame('kept-under-another-app-key', $this->service(Settings::class)->get('deposits.key'), 'nothing written');
+        self::assertTrue($logs->hasWarningThatContains('A deposit was refused: the deposits key of shop ' . Bot::MAIN . ' cannot be decrypted'));
+        self::assertSame(0, Deposit::query()->count());
+    }
+
+    /** A sum of more digits than a whole number holds is no sum ForApp read: refused, nothing kept. */
+    public function testASumPastAWholeNumberIsRefused(): void
+    {
+        $answer = $this->forward(['id' => 'sms-14', 'amount' => str_repeat('9', 19), 'is_deposit' => true]);
+
+        self::assertSame(422, $answer->getStatusCode());
+        self::assertArrayHasKey('amount', $this->decode($answer)['errors']);
+        self::assertSame(0, Deposit::query()->count());
+        self::assertSame(200, $this->forward(['id' => 'sms-15', 'amount' => str_repeat('9', 18), 'is_deposit' => true])->getStatusCode(), '18 digits are a sum');
+    }
+
     public function testThePanelShowsWhereToSendThemAndWhatCame(): void
     {
         $this->loginAsAdmin();

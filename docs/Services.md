@@ -31,7 +31,8 @@ less than a day before its end the bot and the panels give its hour too, and the
   «مصرف» from their headers.
 - **A row**: the service's name with its plan (a free test's «تست» badge, or a «با لینک» badge beside the plan of one
   added by its link), the customer, the server, the traffic used («X از Y», amber at 80%, red when used up) and its end
-  («۵ روز مانده», amber within three days), its status, and «جزئیات».
+  («۵ روز مانده», amber within three days), its status, and «جزئیات». A service whose traffic is used up says
+  «حجم تمام شده» under its end, in place of the days left.
 
 Tick services to [move them](#moving-services) together: the selection stays while you page and sort, and is cleared
 by another tab, server, «نوع», customer or search.
@@ -91,7 +92,9 @@ already, are left as they are.
 For each: the old panel is read, one client is made on the target — the same name unless the target has it, the traffic
 left as its quota, the same end (or the same term still waiting for its first connection) —, then the old client is
 deleted, and the customer gets the new link (a QR card, or text). If the target gives no link, or the old panel refuses
-the delete, the new client is taken back and the service stays where it was. A panel that stops answering half-way is
+the delete and still has the old client as it was, the new client is taken back and the service stays where it was. An
+old client the panel switched off yet would not delete leaves the service moved: taking the new one back would leave
+the customer no working service, so the old one is left behind like the ones below. A panel that stops answering half-way is
 asked again before anything is undone; a client it may still have — the old one, or one the target may have made — is
 listed on that server's page and removed by itself once the panel answers ([Servers](Servers.md#the-clients-a-rescue-left)),
 so the customer never keeps two working services.

@@ -433,6 +433,19 @@ final class CustomerServicesTest extends BotTestCase
         self::assertSame(SubscriptionStatus::Active, $theirs->refresh()->status);
     }
 
+    public function testAServiceWhoseTrafficRanOutSaysSoInPlaceOfItsDaysLeft(): void
+    {
+        $service = $this->owned('ali_1', ['traffic_limit_bytes' => 1_000, 'download_bytes' => 1_000]);
+        $ends = Messages::expiry(now()->addHours(720), 720, depleted: true);
+        self::assertStringContainsString('(حجم تمام شده)', $ends, 'as the customer\'s own card says it');
+
+        $this->send($this->press("us:o:{$this->ali->id}"));
+        self::assertStringContainsString("<code>ali_1</code> · یک‌ماهه · آلمان · {$ends}", $this->params(0)['text']);
+
+        $this->send($this->press("us:v:{$this->ali->id}:{$service->id}"));
+        self::assertStringContainsString("\n📅 پایان: {$ends}\n", implode("\n", $this->said()));
+    }
+
     public function testOnlyTheReportGroupsBotAdminsPress(): void
     {
         $service = $this->mirrored($this->owned('ali_1'));

@@ -205,7 +205,7 @@ export default function InvoiceScreen() {
   const payable = invoice.status === 'pending' && !reviewing && !held
 
   return (
-    <Screen back title="فاکتور" subtitle={`سفارش ${invoiceNumber(invoice)}`} bottom={payable ? 'action' : 'none'}>
+    <Screen back title="فاکتور" subtitle={`سفارش ${invoiceNumber(invoice)}`}>
       {invoice.failure !== null && <Notice tone="danger">{FAILURE[invoice.failure]}</Notice>}
       {payable && <Notice tone="warning">این سفارش هنوز پرداخت نشده است؛ سفارشی که مدتی پرداخت نشود لغو می‌شود.</Notice>}
       {reviewing && <Notice>رسید پرداخت این سفارش نزد پشتیبانی است و به زودی بررسی می‌شود.</Notice>}
@@ -229,8 +229,10 @@ export default function InvoiceScreen() {
         {picture !== null && (
           <div className="flex flex-col gap-3">
             <img src={picture} alt={`فاکتور ${invoiceNumber(invoice)}`} className="rounded-card w-full shadow-sm" />
-            <p className="text-hint text-center text-footnote">برای ذخیره، روی تصویر نگه دارید.</p>
-            {!onPhone() && (
+            {/* Kept by a long press on a phone, by its download on a computer (as a service's QR card is). */}
+            {onPhone() ? (
+              <p className="text-hint text-center text-footnote">برای ذخیره، انگشت را روی تصویر نگه دارید.</p>
+            ) : (
               <a
                 href={picture}
                 download={`invoice-${invoice.id}.png`}

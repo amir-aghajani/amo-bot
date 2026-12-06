@@ -61,7 +61,7 @@ export function SystemCard() {
           failure.error ? (
             <ErrorState what="وضعیت سیستم" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} className="mb-2" />
           ) : (
-            <div className="grid gap-2 pb-2">
+            <div className="grid gap-2 pb-2" aria-busy="true" aria-label="در حال بارگذاری وضعیت سیستم">
               {Array.from({ length: 2 }).map((_, i) => (
                 <Skeleton key={i} className="h-10 w-full" />
               ))}

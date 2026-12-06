@@ -262,11 +262,12 @@ final class Checkout
     /**
      * An open order's card payment (the one with a receipt in review, else a pending one) and the card it was shown — the
      * same card every time —, or support's private chat for one shown none; or its latest online payment's page — never
-     * one held for support.
+     * one held for support, nor one of a method whose driver is no longer installed (nothing shows its page).
      */
     private function awaiting(Order $order): CheckoutResult
     {
-        $open = $order->payments()->whereIn('status', [PaymentStatus::AwaitingReview->value, PaymentStatus::Pending->value])->latest('id')->get()->reject(OnlinePayments::isHeld(...));
+        $open = $order->payments()->with('method')->whereIn('status', [PaymentStatus::AwaitingReview->value, PaymentStatus::Pending->value])->latest('id')->get()
+            ->reject(fn(Payment $payment): bool => OnlinePayments::isHeld($payment) || $this->gateways->find($payment->method->driver) === null);
         $payment = $open->first(static fn(Payment $payment): bool => $payment->status === PaymentStatus::AwaitingReview) ?? $open->first();
         $initiation = $payment === null ? null : $this->gateways->forPayment($payment)->initiate($payment);
 

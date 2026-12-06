@@ -23,7 +23,8 @@ Each area's rules and the decisions behind them are on its developer page — [A
 function that is not obvious says in a short comment what it does. In brief:
 
 - **Every change of behaviour comes with its tests**, in the suites' own way ([Testing](Testing.md)): strict, in random
-  order, off the network, their rows from `Tests\Support\Fixtures`.
+  order, off the network, their rows from `Tests\Support\Fixtures`. In the panels that is the logic in `src/lib`; a
+  screen is checked by looking at it, with no rendering test ([Testing](Testing.md#the-panels)).
 - **The API is described once.** A change to a request or an answer changes `resources/api/openapi.yaml` too, then
   `pnpm api:types`: every HTTP test, and every request a panel's test sends, is checked against it.
 - **Nothing without a caller.** Dead code fails the analysis (PHPStan's dead-code check, knip), and a test is no caller.

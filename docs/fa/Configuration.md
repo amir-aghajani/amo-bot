@@ -58,7 +58,7 @@
 | «پیشرفته» | `LOG_LEVEL`، `SESSION_LIFETIME`، `SESSION_SECURE_COOKIE`، `OUTGOING_HTTP_TIMEOUT`، `CRON_TOKEN` |
 
 بقیه را دستی تنظیم می‌کنید: `APP_KEY`، `TRUSTED_PROXIES`، `APP_BASE_PATH`، `LOG_FILE`، `LOG_MAX_FILES`، `SESSION_NAME`،
-`SESSION_DOMAIN` و `SESSION_SAVE_PATH`. تا وقتی وب‌سرور اجازه نوشتن در `config.php` (یا پوشه‌ای که در آن است) را نداشته
+`SESSION_DOMAIN` و `SESSION_SAVE_PATH`؛ `LOG_FILE` فقط نام فایل است و لاگ همیشه در `storage/logs` می‌ماند. تا وقتی وب‌سرور اجازه نوشتن در `config.php` (یا پوشه‌ای که در آن است) را نداشته
 باشد، پنل می‌گوید چه چیزی را باید درست کرد و چیزی ذخیره نمی‌کند.
 
 ## اطلاعات محرمانه

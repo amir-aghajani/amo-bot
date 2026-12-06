@@ -14,6 +14,7 @@ use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Json;
+use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
@@ -344,7 +345,7 @@ final class SubscriptionRefund
         $seen = self::stamp($quote);
 
         return $admin->ask((new Prompt('مبلغ بازگشت به کیف پول', SubscriptionScreen::ID, 'dea', [$id, ...($seen === null ? [] : [$seen])], Fmt::e('به تومان؛ مبلغ محاسبه‌شده ' . Fmt::money(self::whole($quote, 'amount')) . ' است. ۰ یعنی بدون بازگشت وجه. بعد از آن، حذف یک بار دیگر پرسیده می‌شود.'), Button::to(Words::CANCEL, SubscriptionScreen::ID, 'de', $id)))
-            ->example('50000')
+            ->example('۵۰۰۰۰')
             ->limits('از ۰ تا ' . Fmt::money($paid)));
     }
 
@@ -427,7 +428,7 @@ final class SubscriptionRefund
     private static function deleted(Admin $admin, int $id, ?string $note, bool $leave, int $refund = 0, ?string $stamp = null, bool $panelDown = false): View
     {
         $service = SubscriptionScreen::service($admin, $id);
-        $server = (string) (Json::part($service, 'server')['name'] ?? '');
+        $server = Fmt::name((string) (Json::part($service, 'server')['name'] ?? ''));
         $agentShop = !$admin->seat->shop()->isMain();
         try {
             $admin->api->post("/subscriptions/{$id}/delete", ['note' => $note ?? '', 'leave_panel' => $leave, ...($refund > 0 ? ['refund_amount' => $refund, ...($stamp === null ? [] : ['refund_fingerprint' => $stamp])] : [])]);
@@ -454,7 +455,7 @@ final class SubscriptionRefund
                 Button::to(Words::CANCEL, SubscriptionScreen::ID, 'show', $id),
             );
         }
-        $list = CustomerRowsScreen::back($admin, SubscriptionScreen::ID, $id, SubscriptionsScreen::ID);
+        [$list, $at] = CustomerRowsScreen::back($admin, SubscriptionScreen::ID, $id, SubscriptionsScreen::ID);
         $admin->forget(SubscriptionScreen::ID);
         $back = $refund > 0 ? '؛ ' . Fmt::plain(Fmt::money($refund)) . ' به کیف پول مشتری برگشت' : '';
         $admin->notice(match (true) {
@@ -463,6 +464,6 @@ final class SubscriptionRefund
             default => '🗑 سرویس ' . SubscriptionScreen::name($service) . ' حذف شد' . $back,
         });
 
-        return $admin->open($list);
+        return $admin->open($list, Nav::SHOW, $at);
     }
 }

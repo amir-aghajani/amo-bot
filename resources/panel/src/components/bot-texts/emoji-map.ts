@@ -110,15 +110,16 @@ const TRIMMED = /^[ \t\n\r\0\v]+|[ \t\n\r\0\v]+$/g
 
 /**
  * A button's label, its variables filled, with the wording's leading emoji drawn premium — the button's icon then — when
- * the map has it (EmojiMap::label()); unless a premium emoji stands right after it (a name's own, the icon then), or no
- * words do.
+ * the map has it (EmojiMap::label()); unless a premium emoji stands right after it (a name's own, the icon then — a Latin
+ * name's right-to-left mark before it), or no words do.
  */
 export function mapLabel(wording: string, label: string, map: EmojiLookup): string {
   const leading = leadingEmoji(wording)
   const id = leading === null ? undefined : map.get(emojiKey(leading))
   if (leading === null || id === undefined || !label.startsWith(leading)) return label
   const after = label.slice(leading.length).replace(/^ +/, '')
-  if (after.startsWith('<tg-emoji') || after.replace(TRIMMED, '') === '') return label
+  const named = after.startsWith('\u{200F}') ? after.slice(1) : after
+  if (named.startsWith('<tg-emoji') || after.replace(TRIMMED, '') === '') return label
 
   return wrap(leading, id) + label.slice(leading.length)
 }

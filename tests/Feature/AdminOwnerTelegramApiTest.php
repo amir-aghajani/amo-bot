@@ -7,6 +7,8 @@ namespace Tests\Feature;
 use App\Modules\Admin\Api\OwnerTelegramController;
 use App\Modules\Auth\Services\AdminAccount;
 use App\Modules\Auth\Services\SignInThrottle;
+use App\Modules\Bots\Models\Bot;
+use App\Modules\Settings\Models\Setting;
 use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Users\Enums\UserRole;
 use Tests\HttpTestCase;
@@ -121,6 +123,20 @@ final class AdminOwnerTelegramApiTest extends HttpTestCase
         self::assertSame(UserRole::Admin, $admin->refresh()->role, 'an admin before the link stays one');
 
         self::assertSame(['accounts' => [], 'link_open_until' => null], $this->decode($this->deleteJson(self::URL . '/9999')), 'one not linked changes nothing');
+    }
+
+    public function testALinkOpenedInTheBotNeverBringsBackAnAccountThePanelLetGoMeanwhile(): void
+    {
+        $this->linked(7001);
+        $links = $this->service(OwnerLinks::class);
+        $link = $links->link() ?? self::fail('No link: the main bot has no username.');
+        // The panel lets 7001 go in its own process; the bot's (bot:poll) still holds the settings it read before.
+        Setting::query()->where('bot_id', Bot::MAIN)->where('key', OwnerLinks::IDS)->update(['value' => json_encode([])]);
+
+        self::assertTrue($links->redeem(self::payload($link['url']), 7002));
+
+        $stored = Setting::query()->where('bot_id', Bot::MAIN)->where('key', OwnerLinks::IDS)->value('value');
+        self::assertSame([7002], json_decode((string) $stored, true), 'the account let go stays let go');
     }
 
     public function testTheyAreTheOwnersAlone(): void

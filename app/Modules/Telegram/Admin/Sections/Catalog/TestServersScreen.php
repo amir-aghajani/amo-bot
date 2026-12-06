@@ -40,7 +40,7 @@ final class TestServersScreen extends BaseScreen
         }
         $owner = $admin->seat->isOwner();
         foreach ($rows as $server) {
-            $label = self::chip($server) . ' ' . Fmt::cut((string) ($server['name'] ?? ''), 18) . ' · ' . self::terms($server);
+            $label = self::chip($server) . ' ' . CatalogFmt::name((string) ($server['name'] ?? ''), 18) . ' · ' . self::terms($server);
             if ($owner) {
                 $view->row(Button::to($label, TestServerScreen::ID, 'srv', (int) ($server['id'] ?? 0)));
             } else {

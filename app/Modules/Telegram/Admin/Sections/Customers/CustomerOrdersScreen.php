@@ -61,7 +61,7 @@ final class CustomerOrdersScreen extends CustomerRowsScreen
                 Fmt::id(Customer::int($row, 'id')),
                 Sales::word(Sales::ORDER_TYPE, $row['type'] ?? ''),
                 // The plan cut, so the amount stays whole on the button.
-                Customer::text($row, 'package_name') === null ? null : Fmt::cut(Customer::text($row, 'package_name'), 16),
+                Customer::text($row, 'package_name') === null ? null : Fmt::name(Customer::text($row, 'package_name'), 16),
                 Fmt::money(Customer::money($row['amount'] ?? null)),
             ])),
             'orv',

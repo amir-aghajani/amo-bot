@@ -85,7 +85,7 @@ export default function TopUpScreen() {
   }
 
   return (
-    <Screen back title="شارژ کیف پول" subtitle={wallet.data === undefined ? undefined : `موجودی فعلی: ${formatBalance(wallet.data.balance)}`} bottom="action">
+    <Screen back title="شارژ کیف پول" subtitle={wallet.data === undefined ? undefined : `موجودی فعلی: ${formatBalance(wallet.data.balance)}`}>
       {bounds === undefined ? (
         <LoadingBlocks count={3} />
       ) : (

@@ -94,7 +94,13 @@ final class CustomTiersScreen extends BaseScreen
             case 'gone':
                 $from = self::id($args, 1);
                 $settings = BotGroupSource::settings($admin);
-                $tiers = array_values(array_filter(CustomPricing::tiers($settings, $quantity), static fn(array $tier): bool => $tier['from'] !== $from));
+                $kept = CustomPricing::tiers($settings, $quantity);
+                $tiers = array_values(array_filter($kept, static fn(array $tier): bool => $tier['from'] !== $from));
+                if (count($tiers) === count($kept)) {
+                    // Gone already (a second tap, the panel meanwhile): nothing saved, nothing said done.
+                    $admin->notice('این پله دیگر نیست.');
+                    break;
+                }
                 $this->save($admin, $settings, $quantity, $tiers);
                 $admin->notice('🗑 پله حذف شد');
                 break;

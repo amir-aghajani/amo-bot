@@ -13,10 +13,11 @@ import { useUnsavedGuard } from '@/lib/use-unsaved-guard'
 import { cn } from '@/lib/utils'
 
 /**
- * What else a group written refetches — the customers' rows, the card-to-card cards and the loyalty tiers name groups:
- * the groups section's (groups-list), the users list's add, and «گروه تازه»'s.
+ * What else a group written refetches — the customers' rows, the card-to-card cards, the loyalty tiers and the cashback
+ * rules name groups, and a group's delete takes its cashback rules with it: the groups section's (groups-list), the users
+ * list's add, and «گروه تازه»'s.
  */
-export const GROUP_WRITES = [queryKeys.users, queryKeys.paymentMethods, queryKeys.loyaltyTiers]
+export const GROUP_WRITES = [queryKeys.users, queryKeys.paymentMethods, queryKeys.loyaltyTiers, queryKeys.cashbackRules]
 
 /** What a save of the form around the row says while a name waits in it, not added. */
 const waiting = (name: string) => `گروه «${name.trim()}» هنوز اضافه نشده؛ «افزودن» یا «انصراف» را بزنید.`

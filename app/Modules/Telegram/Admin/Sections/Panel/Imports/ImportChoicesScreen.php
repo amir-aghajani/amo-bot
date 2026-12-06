@@ -12,14 +12,17 @@ use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\View;
+use App\Modules\Telegram\Admin\Ui\Words as Vocabulary;
 
 /**
- * «چه چیزهایی منتقل شود» of an import's review: its switches in three parts — the customers, the services and plans, the
- * codes and the rest —, each with what it brings, counted from the survey; a switch that goes with another, off, held
- * and saying so. A switch flipped is saved at once (PUT …/choices, every choice as it stands); the API turns off what
- * goes with a switch turned off, and turned on again it gets back what it was, as the panel's review keeps it.
+ * «چه چیزهایی منتقل شود» of an import's review: its switches in parts — the customers, the services and plans, the codes,
+ * and the payments, settings and content when the other bot has any —, each with what it brings, counted from the
+ * survey; a switch that goes with another, off, held and saying so. A switch flipped is saved at once (PUT …/choices,
+ * every choice as it stands, what goes with a switch that is off sent off: Words::shown()), and what went with it is kept
+ * in the chat's state, given back once it is on again, as the panel's review keeps it.
  *
- * Actions: `t` (n, 1|0: switch n turned on or off — a stale or second tap changes nothing).
+ * Actions: `t` (n, 1|0, import: switch n turned on or off — a stale or second tap changes nothing; a switch's place is
+ * its import's own, so a button of another import's review changes nothing either).
  */
 final class ImportChoicesScreen extends BaseScreen
 {
@@ -37,6 +40,7 @@ final class ImportChoicesScreen extends BaseScreen
             return $admin->open(ImportsScreen::ID);
         }
         $choices = Words::choices($import);
+        $id = (int) ($import['id'] ?? 0);
         $view = View::make('✅ چه چیزهایی منتقل شود', ...ImportsScreen::under())
             ->line('هر دکمه یک بخش است و حالتش را نشان می‌دهد: 🟢 منتقل می‌شود، ⏸ نه، 🔒 تا بخشی که به آن وابسته است روشن نشود. با یک ضربه عوض می‌شود.');
         $buttons = [];
@@ -49,7 +53,7 @@ final class ImportChoicesScreen extends BaseScreen
                 $held = isset($switch['needs']) && ($choices[$switch['needs'][0]] ?? false) !== true;
                 $on = !$held && ($choices[$switch['name']] ?? false) === true;
                 $about[] = '• <b>' . Fmt::e($switch['label']) . '</b>: ' . Fmt::e($held && isset($switch['needs']) ? $switch['needs'][1] : $switch['hint']);
-                $buttons[] = Button::to(($held ? '🔒 ' : ($on ? '🟢 ' : '⏸ ')) . $switch['label'], self::ID, 't', $n, $on ? 0 : 1);
+                $buttons[] = Button::to(($held ? '🔒 ' : ($on ? '🟢 ' : '⏸ ')) . $switch['label'], self::ID, 't', $n, $on ? 0 : 1, $id);
                 $n++;
             }
         }
@@ -63,9 +67,12 @@ final class ImportChoicesScreen extends BaseScreen
         if ($action !== 't' || $import === null) {
             return $this->show($admin, []);
         }
+        $id = (int) ($import['id'] ?? 0);
         $switches = array_merge(...array_map(static fn(array $part): array => $part[2], Words::parts((array) $import['survey'])));
         $switch = $switches[self::id($args)] ?? null;
-        if ($switch === null) {
+        if ($switch === null || self::id($args, 2) !== $id) {
+            $admin->notice('⚠️ ' . Vocabulary::OLD_BUTTON);
+
             return $this->show($admin, []);
         }
         $choices = Words::choices($import);
@@ -74,13 +81,12 @@ final class ImportChoicesScreen extends BaseScreen
 
             return $this->show($admin, []);
         }
-        $want = isset($args[1]) ? $args[1] === '1' : ($choices[$switch['name']] ?? false) !== true;
+        $want = ($args[1] ?? '') === '1';
         if (($choices[$switch['name']] ?? false) === $want) {
             return $this->show($admin, []);
         }
         $choices[$switch['name']] = $want;
         // What goes with it: kept as it was while it is off, given back when it is on again.
-        $id = (int) ($import['id'] ?? 0);
         $state = $admin->state(self::ID);
         $kept = ($state['import'] ?? null) === $id ? Json::part($state, 'kept') : [];
         foreach ($switches as $other) {

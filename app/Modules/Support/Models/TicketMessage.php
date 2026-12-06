@@ -23,7 +23,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $attachment_path Its picture, uploaded: its name in the tickets' folder; null once it is no longer kept
  * @property string|null $attachment_name Its picture's name, as its sender's device gave it or one made up; null without a picture
  * @property TicketChannel $channel
- * @property string|null $request_key The Idempotency-Key of support's answer that wrote it; null for every other message
+ * @property string|null $request_key The Idempotency-Key of the request that wrote it — support's answer, or the customer's message from the website or the mini app —; null without one
  * @property Carbon|null $created_at
  */
 class TicketMessage extends Model

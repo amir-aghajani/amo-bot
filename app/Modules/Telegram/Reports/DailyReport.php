@@ -113,7 +113,8 @@ final class DailyReport
             self::servers($from, $to),
             (int) self::sold($from, $to)->whereIn('orders.type', OrderType::FOR_THEMSELVES)->distinct()->count('orders.user_id'),
             User::query()->where('created_at', '>=', $from)->where('created_at', '<', $to)->count(),
-            TestAccount::query()->where('created_at', '>=', $from)->where('created_at', '<', $to)->count(),
+            // Tests given — never a claim its panel never answered (TestAccounts::issue()) —, as testTaken() counts them.
+            TestAccount::query()->whereNotNull('issued_at')->where('created_at', '>=', $from)->where('created_at', '<', $to)->count(),
             Subscription::active()->where('is_test', false)->count(),
             self::waiting(),
             $main ? self::agents($from, $to) : null,

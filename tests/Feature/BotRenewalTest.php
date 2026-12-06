@@ -21,7 +21,9 @@ use App\Modules\Subscriptions\Enums\RenewalMethod;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Exceptions\TermTooLongException;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\CustomerExtras;
 use App\Modules\Subscriptions\Services\ServiceTransfers;
+use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Telegram\Handlers\DiscountCodeHandler;
 use App\Modules\Telegram\Handlers\MenuHandler;
 use App\Modules\Telegram\Handlers\PurchaseHandler;
@@ -190,6 +192,31 @@ final class BotRenewalTest extends BotTestCase
         ])], $this->telegram()->sentTo(self::CHAT), "support's approval brings the renewal");
         self::assertSame(4321, $this->telegram()->replyTarget(0), 'as a reply to the receipt');
         self::assertSame('500000.00', $this->ali->balance(), 'the wallet untouched');
+    }
+
+    public function testARenewalOfAServiceSupportSwitchedOffSinceFailsWithWhyForSupportToRefund(): void
+    {
+        $card = $this->cardMethod();
+        $this->send($this->tap($this->renewButton()));
+        $this->send($this->tap($this->pay($card)));
+        $this->send($this->message(null, ['message_id' => 4321, 'photo' => [['file_id' => 'receipt-1']]]));
+        // Switched off by support while the receipt waited.
+        $this->service(SubscriptionActions::class)->disable($this->subscription, $this->panelActor(), null);
+        FakeProvider::$updated = [];
+        $this->telegram()->reset();
+
+        $this->service(PaymentActions::class)->approve(Payment::query()->sole(), $this->panelActor());
+
+        $order = Order::query()->sole();
+        self::assertSame([OrderStatus::Failed, CustomerExtras::NOT_RUNNING], [$order->status, $order->notes], 'as an extra paid for it fails');
+        self::assertSame([], FakeProvider::$updated, 'nothing renewed on its panel');
+        $subscription = $this->subscription->refresh();
+        self::assertSame([SubscriptionStatus::Disabled, self::DEADLINE], [$subscription->status, $subscription->expires_at?->format('Y-m-d H:i:s')], 'still off, its end where it was');
+        self::assertFalse((FakeProvider::$clients[$this->server->id]['ali_1'] ?? self::fail('gone'))->enabled, 'its client still off');
+        self::assertSame([self::text(BotText::RenewFailed, ['client' => 'ali_1'])], $this->telegram()->sentTo(self::CHAT), 'paid: support settles it, nothing to pay again');
+
+        $this->service(PaymentActions::class)->refund(Payment::query()->sole(), $this->panelActor(), 'سرویس غیرفعال است');
+        self::assertSame([OrderStatus::Refunded, '620000.00'], [$order->refresh()->status, $this->ali->balance()], 'support gives the money back, to the wallet');
     }
 
     public function testARenewalPaidButNotDeliveredIsUnderWayAndNotChargedAgain(): void
@@ -517,6 +544,20 @@ final class BotRenewalTest extends BotTestCase
         $this->send($this->tap($this->pay($this->wallet)));
         self::assertSame(OrderStatus::Fulfilled, $order->refresh()->status, 'paying it found that very order');
         self::assertSame(1, Order::query()->count());
+    }
+
+    public function testThePayAgainOfARenewalMadeWithACodeKeepsIt(): void
+    {
+        $this->discountCode('NOWRUZ', 20);
+        $quote = $this->service(Pricing::class)->renewal($this->ali, $this->subscription, $this->plan, 'NOWRUZ');
+        $order = $this->service(OrderService::class)->openRenewal($this->ali, $this->subscription, $this->plan, RenewalMethod::Extend, quote: $quote);
+
+        $this->send($this->tap(PurchaseHandler::reopenCallback($order->id)));
+        self::assertStringContainsString('<b>' . Money::format('96000') . '</b>', $this->said()[0], 'at the price it was ordered at');
+        self::assertContains(DiscountCodeHandler::removeCallback($this->checkout()), $this->callbacks(0), 'its code applied');
+
+        $this->send($this->tap($this->pay($this->wallet)));
+        self::assertSame([OrderStatus::Fulfilled, 1, '404000.00'], [$order->refresh()->status, Order::query()->count(), $this->ali->balance()], 'paying it found that very order');
     }
 
     public function testAServiceHandedOnBetweenItsCheckoutAndTheTapIsSaidSoAndNothingIsOrdered(): void

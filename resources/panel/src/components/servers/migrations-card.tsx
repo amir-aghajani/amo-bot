@@ -44,7 +44,8 @@ const CONFIRMS: Partial<Record<MigrationAction, { title: string; label: string; 
  * «انتقال سرویس‌ها» on a server's page, the owner's: every shop's services on it moved to another server — «مهاجرت» while
  * its panel answers, «نجات» when it does not —, the latest moves with their progress, pausing, resuming, cancelling and
  * the switch to rescue; and the clients moves left on its panel, removed now or forgotten. A move under way is worked
- * from this card while it is open; the scheduler carries on otherwise.
+ * from this card while it is open; the scheduler carries on otherwise. A new move is not started while one is open, nor
+ * before the card is read — held, so the focus the dialog gives back stays on the button.
  */
 export function MigrationsCard({ server }: { server: ServerRow }) {
   const { read, current, put, act, changes } = useMigrations(server.id)
@@ -65,10 +66,10 @@ export function MigrationsCard({ server }: { server: ServerRow }) {
         </CardHeading>
       </CardHeader>
       <CardContent className="grid gap-3">
-        <Button variant="secondary" icon={ArrowLeftRight} className="w-fit" onClick={() => setStarting(true)} disabled={!read.data || current !== null}>
+        <Button variant="secondary" icon={ArrowLeftRight} className="w-fit" onClick={() => setStarting(true)} aria-disabled={!read.data || current !== null}>
           انتقال سرویس‌ها
         </Button>
-        {failure.error && <ErrorState what="لیست" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />}
+        {failure.error && <ErrorState what="انتقال‌های این سرور" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />}
         {read.data && <Leftovers server={server} leftovers={read.data.leftovers} />}
         {read.data
           ? read.data.migrations.length > 0 && (
@@ -78,7 +79,7 @@ export function MigrationsCard({ server }: { server: ServerRow }) {
                 ))}
               </ul>
             )
-          : !failure.error && <Skeleton className="h-20 w-full" />}
+          : !failure.error && <Skeleton className="h-20 w-full" aria-busy="true" aria-label="در حال بارگذاری انتقال‌ها" />}
       </CardContent>
 
       <Modal open={starting} onClose={() => setStarting(false)} size="md" title="انتقال سرویس‌ها" description={`از «${server.name}» به سرور دیگر`}>
@@ -131,6 +132,8 @@ function outcome(job: ServerMigrationRow): string {
 /** A move's line: where to and how, how far it got (a bar while it is open), what holds it up or ended it, and its actions. */
 function MigrationItem({ job, busy, onAction, onDetails }: { job: ServerMigrationRow; busy: boolean; onAction: (action: MigrationAction) => void; onDetails: () => void }) {
   const open = isOpen(job)
+  // Each button named for its move, which a list of them tells apart.
+  const which = <span className="sr-only"> انتقال به «{job.target.name}»</span>
   const notes = [job.include_disabled && 'با سرویس‌های غیرفعال‌شده', job.plans !== null && `فقط ${job.plans.map((plan) => plan.name).join('، ')}`, !job.notify && 'بدون پیام به مشتری‌ها'].filter(
     (note) => typeof note === 'string',
   )
@@ -138,7 +141,7 @@ function MigrationItem({ job, busy, onAction, onDetails }: { job: ServerMigratio
   return (
     <li className="grid gap-2 px-3 py-2.5 text-body">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-medium">
+        <span className="min-w-0 font-medium wrap-anywhere">
           به «{job.target.name}»<span className="font-normal text-muted-foreground"> · {MIGRATION_MODE[job.mode]}</span>
         </span>
         <StatusBadge status={MIGRATION_STATUS[job.status]} />
@@ -188,28 +191,28 @@ function MigrationItem({ job, busy, onAction, onDetails }: { job: ServerMigratio
         <div className="flex flex-wrap items-center gap-1">
           {job.failed > 0 && (
             <Button variant="ghost" size="sm" onClick={onDetails}>
-              سرویس‌های ناموفق
+              سرویس‌های ناموفق{which}
             </Button>
           )}
           {/* A rescue goes on without the source alone: a target out of reach holds it as well. */}
           {open && job.waiting_on === 'source' && (
             <Button variant="secondary" size="sm" aria-disabled={busy} onClick={() => onAction('rescue')}>
-              ادامه با حالت نجات
+              ادامه با حالت نجات{which}
             </Button>
           )}
           {workable(job) && (
             <Button variant="secondary" size="sm" aria-disabled={busy} onClick={() => onAction('pause')}>
-              توقف موقت
+              توقف موقت{which}
             </Button>
           )}
           {job.status === 'paused' && (
             <Button variant="secondary" size="sm" aria-disabled={busy} onClick={() => onAction('resume')}>
-              ادامه
+              ادامه{which}
             </Button>
           )}
           {open && (
             <Button variant="danger" size="sm" aria-disabled={busy} onClick={() => onAction('cancel')}>
-              لغو
+              لغو{which}
             </Button>
           )}
         </div>
@@ -244,11 +247,12 @@ function Leftovers({ server, leftovers }: { server: ServerRow; leftovers: Server
             آخرین تلاش: {leftovers.last_error}
           </span>
         )}
+        {/* Each held (not disabled) while the other runs: the button pressed keeps the focus. */}
         <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" size="sm" busy={clean.isPending} disabled={forget.isPending} onClick={() => clean.mutate()}>
+          <Button variant="secondary" size="sm" busy={clean.isPending} aria-disabled={forget.isPending} onClick={() => clean.mutate()}>
             حذف همین حالا
           </Button>
-          <Button variant="ghost" size="sm" disabled={clean.isPending} onClick={() => setForgetting(true)}>
+          <Button variant="ghost" size="sm" aria-disabled={clean.isPending} onClick={() => setForgetting(true)}>
             فراموش کردن
           </Button>
         </div>
@@ -280,7 +284,7 @@ function FailuresModal({ server, job, onClose }: { server: ServerRow; job: Serve
   return (
     <Modal open={job !== null} onClose={onClose} size="lg" title="سرویس‌های ناموفق" description={job ? `انتقال به «${job.target.name}»` : undefined}>
       {readFailure.error ? (
-        <ErrorState what="لیست" error={readFailure.error} onRetry={() => void detail.refetch()} retrying={readFailure.retrying} />
+        <ErrorState what="سرویس‌های ناموفق" error={readFailure.error} onRetry={() => void detail.refetch()} retrying={readFailure.retrying} />
       ) : detail.data ? (
         <ul className="grid divide-y divide-border overflow-hidden rounded-xl border border-border text-body" aria-label="سرویس‌های ناموفق">
           {detail.data.failures.map((failure) => (
@@ -298,7 +302,7 @@ function FailuresModal({ server, job, onClose }: { server: ServerRow; job: Serve
           ))}
         </ul>
       ) : (
-        <Skeleton className="h-24 w-full" />
+        <Skeleton className="h-24 w-full" aria-busy="true" aria-label="در حال بارگذاری سرویس‌های ناموفق" />
       )}
     </Modal>
   )

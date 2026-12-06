@@ -13,6 +13,7 @@ use App\Modules\Settings\Services\ScheduleSettings;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Models\ReportTopic;
+use App\Modules\Telegram\Reports\Customers\CustomerCards;
 use App\Modules\Telegram\Reports\GroupProblem;
 use App\Modules\Telegram\Reports\ReceiptReview;
 use App\Modules\Telegram\Reports\ReportGroup;
@@ -131,6 +132,38 @@ final class ReportSenderTest extends DatabaseTestCase
         Carbon::setTestNow(now()->addSeconds(61));
         self::assertSame(2, $this->sender()->flush());
         self::assertSame(0, ReportMessage::waiting()->count());
+    }
+
+    /**
+     * A card's button that acts once is recorded on the card's message (CustomerCards::nonce()) — no message the bot
+     * sent —: however many an admin draws, the minute's room is the messages'. A question the bot posted is one.
+     */
+    public function testACardsButtonsRecordedTakeNoneOfTheMinutesRoom(): void
+    {
+        for ($i = 1; $i <= 5; $i++) {
+            ReportMessage::posted(Topic::Users, 'دکمه', CustomerCards::ONCE_REF . "us:nonce{$i}", self::REPORT_GROUP, 5252);
+        }
+        ReportMessage::posted(Topic::Users, 'پرسش', 'ask:ud:a:1:5252', self::REPORT_GROUP, 5300);
+        for ($i = 1; $i <= 20; $i++) {
+            $this->reports()->notice(Topic::Purchases, "گزارش {$i}");
+        }
+
+        self::assertSame(ReportSender::PER_MINUTE - 1, $this->sender()->flush(30));
+    }
+
+    /** The panel's «پیام تست» goes out as soon as its answer is out (AfterResponse), not at the scheduler's next minute. */
+    public function testThePanelsTestMessagesGoOutOnceItsAnswerIsOut(): void
+    {
+        $after = $this->service(AfterResponse::class);
+        $after->run(static fn(): bool => false);
+        $this->reports()->takeQueued();
+
+        $queued = $this->service(ReportGroup::class)->test();
+        $after->run(static fn(): bool => true);
+
+        self::assertSame(count(Topic::cases()), $queued);
+        self::assertSame(0, ReportMessage::waiting()->count());
+        self::assertCount($queued, $this->telegram()->calls());
     }
 
     /**

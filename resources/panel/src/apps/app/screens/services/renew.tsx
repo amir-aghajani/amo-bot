@@ -61,9 +61,9 @@ export default function RenewScreen() {
   const gone = Number.isNaN(id) || (query.error instanceof ApiError && query.error.status === 404)
 
   return (
-    <Screen back title="تمدید سرویس" subtitle={service === undefined ? undefined : serviceTitle(service)} bottom="action">
+    <Screen back title="تمدید سرویس" subtitle={service === undefined ? undefined : serviceTitle(service)}>
       {gone ? (
-        <Empty icon={WifiOff} title="این سرویس در حساب شما نیست" action={<Button onClick={() => navigate('/services', { replace: true })}>سرویس‌های من</Button>} />
+        <Empty icon={WifiOff} title="این سرویس در حساب شما نیست" text="شاید منتقل یا حذف شده باشد." action={<Button onClick={() => navigate('/services', { replace: true })}>سرویس‌های من</Button>} />
       ) : service === undefined ? (
         query.isError ? (
           <ErrorView error={query.error} retry={() => void query.refetch()} />
@@ -86,6 +86,9 @@ export default function RenewScreen() {
 
 /** The fields of `POST …/renewal` the screen shows a refusal under, beside their inputs. */
 const SHOWN = ['method_id', 'discount_code'] as const
+
+/** A free renewal asks no way to pay: a refusal of the one it names is the notice's, or nothing would show it. */
+const FREE_SHOWN = ['discount_code'] as const
 
 function Renewal({ service }: { service: StoreSubscription }) {
   const id = service.id
@@ -175,7 +178,7 @@ function Renewal({ service }: { service: StoreSubscription }) {
             <DiscountCodeField state={{ ...code, error: code.error ?? ordering.problem('discount_code'), apply: changing(code.apply), remove: changing(code.remove) }} />
             {!free && <PaymentMethods choice={{ ...payment, choose: changing(payment.choose) }} error={ordering.problem('method_id')} />}
             <Bill renewal={renewal} quote={code.applied?.quote ?? null} />
-            <OrderNotice ordering={ordering} fields={SHOWN} />
+            <OrderNotice ordering={ordering} fields={free ? FREE_SHOWN : SHOWN} />
           </>
         ))}
 

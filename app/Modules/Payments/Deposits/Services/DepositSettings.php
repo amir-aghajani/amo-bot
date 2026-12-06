@@ -87,12 +87,26 @@ final class DepositSettings
         return $key;
     }
 
-    /** Whether `$given` is the current shop's key (in constant time); never while it has none. */
+    /**
+     * Whether `$given` is the current shop's key (in constant time); never while it has none, nor while the one kept no
+     * longer decrypts — said in the log, but a request knocking makes no key: the panel does, as it reads it (key()).
+     */
     public function accepts(string $given): bool
     {
         $kept = $this->settings->get(self::KEY);
+        if (!is_string($kept) || $kept === '' || $given === '') {
+            return false;
+        }
+        try {
+            return hash_equals($this->encrypter->decrypt($kept), $given);
+        } catch (\Throwable $e) {
+            $this->logger->warning('A deposit was refused: the deposits key of shop {shop} cannot be decrypted (was APP_KEY changed?); the panel\'s «تایید خودکار واریز» makes a new one, which the phone app must be given: {message}', [
+                'shop' => CurrentBot::id(),
+                'message' => $e->getMessage(),
+            ]);
 
-        return is_string($kept) && $kept !== '' && $given !== '' && hash_equals($this->key(), $given);
+            return false;
+        }
     }
 
     /** The current shop's Rikhtam key; null for none — or one kept under another APP_KEY, which must be pasted again. */

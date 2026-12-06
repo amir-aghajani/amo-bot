@@ -43,8 +43,9 @@ final class ForApp implements DepositSource
             throw ValidationException::on('id', 'شناسه پیامک (id) نیامده است.');
         }
         $amount = $body['amount'] ?? null;
-        // A whole number of Rial, as an integer, digits or a float with no fraction (a JSON `1500370.0`).
-        $whole = (is_int($amount) && $amount >= 0) || (is_string($amount) && ctype_digit($amount))
+        // A whole number of Rial, as an integer, digits (18 at most: an integer still) or a float with no fraction (a JSON
+        // `1500370.0`).
+        $whole = (is_int($amount) && $amount >= 0) || (is_string($amount) && strlen($amount) <= 18 && ctype_digit($amount))
             || (is_float($amount) && $amount >= 0 && $amount < 1e15 && floor($amount) === $amount);
         if ($amount !== null && !$whole) {
             throw ValidationException::on('amount', 'مبلغ (amount) باید عدد ریال باشد.');

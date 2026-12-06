@@ -105,14 +105,30 @@ final class SwitchesScreen extends BaseScreen
     public function __construct(private readonly BotSettingsScreen $settings) {}
 
     /**
-     * The question before switch `$key` is set to `$on`, when that holds customers back — the bot off, the phone rule
-     * on (GeneralCard's words), the channels' rule on (ChannelsScreen's) —: its question, its yes and what it does
-     * (HTML); null for a switch set at a tap.
+     * The question before switch `$key` is set to `$on`, when that holds customers back — the bot off, the phone rule on,
+     * the channels' rule on —: its question, its yes and what it does (HTML); null for a switch set at a tap. The one
+     * place its words are written: GeneralCard's fields and ChannelsScreen's switch ask the same (asking()), the
+     * channels' rule saying too when the list is still empty.
      *
      * @return array{question: string, yes: string, detail: string}|null
      * @throws ApiRefusal
      */
     public static function asks(Admin $admin, string $key, bool $on): ?array
+    {
+        $ask = self::asking($key, $on);
+        if ($ask !== null && $key === 'join_required' && ChannelsScreen::channels($admin) === []) {
+            $ask['detail'] .= ' لیست هنوز خالی است؛ تا کانالی اضافه نشود، از کسی چیزی خواسته نمی‌شود.';
+        }
+
+        return $ask;
+    }
+
+    /**
+     * asks()'s words, whatever the shop holds: for a settings card's field, asked the same way (FieldDef::asks()).
+     *
+     * @return array{question: string, yes: string, detail: string}|null
+     */
+    public static function asking(string $key, bool $on): ?array
     {
         return match (true) {
             $key === 'enabled' && !$on => [
@@ -128,8 +144,7 @@ final class SwitchesScreen extends BaseScreen
             $key === 'join_required' && $on => [
                 'question' => 'عضویت اجباری روشن شود؟',
                 'yes' => Words::yes('روشن شود'),
-                'detail' => 'از این به بعد مشتری‌ای که عضو همه کانال‌های لیست نیست، به جای منو لینک کانال‌ها و دکمه «عضو شدم» را می‌بیند (بعد از تایید شماره). مدیریت فروشگاه معاف است.'
-                    . (ChannelsScreen::channels($admin) === [] ? ' لیست هنوز خالی است؛ تا کانالی اضافه نشود، از کسی چیزی خواسته نمی‌شود.' : ''),
+                'detail' => 'از این به بعد مشتری‌ای که عضو همه کانال‌های لیست نیست، به جای منو لینک کانال‌ها و دکمه «عضو شدم» را می‌بیند (بعد از تایید شماره). مدیریت فروشگاه معاف است.',
             ],
             default => null,
         };

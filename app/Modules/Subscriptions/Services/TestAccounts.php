@@ -32,8 +32,8 @@ use Illuminate\Support\Carbon;
  * A test is judged under a lock — the shop's bot row while there is a cap a day, else the customer's row — and claimed
  * with a `test_accounts` row before the panel is asked, so two taps at once never take more than the quota; one that
  * fails gives its claim back. What a test gets is its server's terms (TestServers), and in an agent's shop its traffic
- * comes out of the agent's pool as it is made. An agent's shop whose selling is suspended (Bot::sells()) gives
- * none.
+ * comes out of the agent's pool as it is made. An agent's shop whose selling is suspended (Bot::sellsNow(), read
+ * afresh) gives none.
  */
 final class TestAccounts
 {
@@ -127,8 +127,9 @@ final class TestAccounts
         if (!$this->settings->enabled()) {
             throw TestAccountRefusedException::because(TestRefusal::Off);
         }
-        // An agent's shop whose selling is suspended gives no test either — not even to its admins.
-        if (!CurrentBot::get()->sells()) {
+        // An agent's shop whose selling is suspended gives no test either — not even to its admins —, as the database has
+        // it now (Bot::sellsNow()): the bot's poller keeps its copy of the shop a while.
+        if (!CurrentBot::get()->sellsNow()) {
             throw TestAccountRefusedException::because(TestRefusal::Suspended);
         }
         if ($user->isAdmin()) {

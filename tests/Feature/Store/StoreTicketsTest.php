@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Store;
 
+use App\Core\Exceptions\KeyReusedException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Security\RateLimiter;
 use App\Core\Support\FileCache;
 use App\Modules\Notifications\Enums\NoticeType;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Store\Api\TicketsController as StoreTicketsController;
+use App\Modules\Store\Http\IdempotencyKey;
 use App\Modules\Store\Models\Website;
 use App\Modules\Store\Services\CustomerTickets;
 use App\Modules\Support\Enums\TicketChannel;
@@ -402,6 +404,53 @@ final class StoreTicketsTest extends HttpTestCase
         }
         self::assertSame(Tickets::MESSAGES_MAX, TicketMessage::query()->where('ticket_id', $ticket['id'])->count());
         self::assertSame(201, $this->postJson($this->storeApi($this->website, '/tickets'), ['subject' => 'ادامه سوال', 'body' => 'سلام'])->getStatusCode(), 'a new ticket is the way on');
+    }
+
+    /**
+     * A message sent again with its Idempotency-Key — the mini app's outbox after no answer — is answered by the ticket
+     * with the one it wrote: written, counted and reported once, and never refused for the room it took itself.
+     */
+    public function testAMessageAgainWithItsKeyIsWrittenCountedAndReportedOnce(): void
+    {
+        $this->reportGroup();
+        $ticket = $this->open();
+        $reports = static fn(): array => ReportMessage::query()->orderBy('id')->get(['id', 'text', 'updated_at'])->toArray();
+        $write = fn(array $body, string $key): ResponseInterface => $this->send('POST', $this->storeApi($this->website, "/tickets/{$ticket['id']}/messages"), $body, [IdempotencyKey::HEADER => $key]);
+
+        $written = $write(['body' => 'باز هم وصل نمی‌شود.'], 'message-1');
+        self::assertSame(200, $written->getStatusCode(), (string) $written->getBody());
+        $reported = $reports();
+        // Past the customer's window of messages, and the ticket filled up since: the same message, answered still.
+        foreach (range(1, Tickets::MESSAGES + 1) as $time) {
+            $again = $write(['body' => ' باز هم وصل نمی‌شود. '], 'message-1');
+            self::assertSame(200, $again->getStatusCode(), "again ({$time}): {$again->getBody()}");
+        }
+        self::assertSame($this->decode($written)['ticket']['messages'], $this->decode($again)['ticket']['messages'], 'one message in the conversation');
+        self::assertSame(2, TicketMessage::query()->where('ticket_id', $ticket['id'])->count(), 'written once');
+        self::assertStringContainsString('باز هم وصل نمی‌شود.', implode("\n", array_column($reported, 'text')), 'reported');
+        self::assertSame($reported, $reports(), 'and never again');
+        self::assertSame(200, $write(['body' => 'پیام بعدی'], 'message-2')->getStatusCode(), 'none of the retries counted in the window');
+
+        $this->assertRefusedUnder('idempotency_key', KeyReusedException::MESSAGE, $write(['body' => 'متن دیگر'], 'message-1'), message: 'other words');
+        $this->ticketMessages($this->ticketOf($ticket), Tickets::MESSAGES_MAX - 3);
+        self::assertSame(200, $write(['body' => 'باز هم وصل نمی‌شود.'], 'message-1')->getStatusCode(), 'never refused for the room it took');
+        $this->assertRefusedUnder('status', Tickets::FULL, $write(['body' => 'باز هم وصل نمی‌شود.'], 'message-3'));
+    }
+
+    public function testAPictureSentAgainWithItsKeyIsKeptOnce(): void
+    {
+        $ticket = $this->open();
+        $send = fn(string $name): ResponseInterface => $this->upload($this->storeApi($this->website, "/tickets/{$ticket['id']}/messages"), 'file', $name, (string) base64_decode(self::PNG), ['body' => 'این هم تصویر'], [IdempotencyKey::HEADER => 'picture-1']);
+
+        $first = $send('screen.png');
+        $again = $send('screen.png');
+
+        self::assertSame([200, 200], [$first->getStatusCode(), $again->getStatusCode()], (string) $again->getBody());
+        self::assertSame(2, TicketMessage::query()->where('ticket_id', $ticket['id'])->count());
+        self::assertCount(1, glob($this->tickets() . '/*') ?: [], 'the picture kept once');
+
+        $this->assertRefusedUnder('idempotency_key', KeyReusedException::MESSAGE, $send('other.png'), message: 'another picture');
+        self::assertCount(1, glob($this->tickets() . '/*') ?: [], 'a refused message keeps no picture');
     }
 
     public function testTheWebsiteAsksForAHundredAndTwentyPicturesAnHour(): void

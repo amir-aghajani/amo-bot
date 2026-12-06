@@ -50,18 +50,18 @@ final class ConfigSettingsController extends ApiController
         return $this->json($response, ['database' => $this->settings->testDatabase($this->input($request), $request)->toArray()]);
     }
 
-    /** POST /settings/config/mail/test — {to}: a short email by the mail settings as saved — or why none goes */
+    /** POST /settings/config/mail/test — {to}: a short email by the mail settings as saved — or why none goes; the owner's alone, as the save is */
     public function testMail(Request $request, Response $response): Response
     {
-        $this->settings->testMail(Input::text($this->input($request), 'to'));
+        $this->settings->testMail(Input::text($this->input($request), 'to'), $request);
 
         return $this->json($response, ['sent' => true]);
     }
 
-    /** POST /settings/config/sms/test — {to}: a test code by the SMS settings as saved, and the code sent — or why none went */
+    /** POST /settings/config/sms/test — {to}: a test code by the SMS settings as saved, and the code sent — or why none went; the owner's alone, as the save is */
     public function testSms(Request $request, Response $response): Response
     {
-        return $this->json($response, ['sent' => true] + $this->settings->testSms(Input::text($this->input($request), 'to')));
+        return $this->json($response, ['sent' => true] + $this->settings->testSms(Input::text($this->input($request), 'to'), $request));
     }
 
     /** GET /settings/config/sms/credit — the SMS account's credit by the saved settings (null: its driver tells none) */

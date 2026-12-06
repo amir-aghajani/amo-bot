@@ -146,7 +146,8 @@ export function LinksEditor({ links, onChange, max, error }: LinksEditorProps) {
                       onChange={(event) => change(index, { url: event.target.value })}
                     />
                   </div>
-                  <div className="flex items-center gap-1 pt-1">
+                  {/* On a phone the bin keeps the arrows' 12px from them: a finger's 44px press each, not over the other. */}
+                  <div className="flex items-center gap-1 pt-1 max-md:gap-3">
                     <OrderControls label={name} index={index} count={links.length} onMove={(delta) => move(index, delta)} />
                     <IconButton aria-label={`حذف ${name}`} className="size-7 rounded-md max-md:size-8" onClick={() => remove(index)}>
                       <Trash2 className="size-3.5" aria-hidden />

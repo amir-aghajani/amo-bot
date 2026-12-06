@@ -85,6 +85,36 @@ final class SessionTest extends HttpTestCase
     }
 
     /**
+     * The cookie goes only to the app's own addresses: installed in a folder, under its prefix — another app on the host,
+     * in a folder beside it, is never sent it —; at the root, and for a prefix a browser might spell otherwise (not plain
+     * ASCII, or what a cookie cannot carry), everywhere on the host.
+     */
+    public function testTheCookieGoesOnlyUnderTheAppsOwnPrefix(): void
+    {
+        self::assertSame('/shop', Session::cookiePath('/shop'));
+        self::assertSame('/shops/amo', Session::cookiePath('/shops/amo'));
+        foreach (['', '/', '/my shop', '/فروشگاه', '/a;b', '/a,b', "/a\nb"] as $prefix) {
+            self::assertSame('/', Session::cookiePath($prefix), $prefix);
+        }
+
+        // The suite's app is shared: the prefix is put back at once, before anything else is built with it.
+        $container = $this->app()->container();
+        $prefix = $container->get('http.base_path');
+        $container->set('http.base_path', '/shop');
+        try {
+            $made = (new \ReflectionProperty(Session::class, 'config'))->getValue($container->make(Session::class));
+        } finally {
+            $container->set('http.base_path', $prefix);
+        }
+        self::assertSame('/shop', $made['cookie']['path'], 'the container gives the session its prefix');
+
+        $config = $this->sessionConfig();
+        $config['cookie']['path'] = '/shop';
+        [$cookie] = $this->webRequest([], $config);
+        self::assertStringContainsString('; path=/shop;', $cookie);
+    }
+
+    /**
      * Every request without a cookie opens a session, and PHP makes its file as it opens it: one that keeps nothing —
      * nobody signed in, or they signed out — leaves no file behind, or anyone could fill a shared host's file quota with
      * request after request; a read as much as a write.

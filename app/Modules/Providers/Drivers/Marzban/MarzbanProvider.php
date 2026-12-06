@@ -154,7 +154,7 @@ final class MarzbanProvider implements ProviderInterface
 
         $user = $this->client->post('/api/user', [
             'username' => $spec->name,
-            ...$this->access($inboundKeys),
+            ...ProviderException::readBefore(fn(): array => $this->access($inboundKeys)),
             'data_limit' => $spec->totalBytes,
             'data_limit_reset_strategy' => 'no_reset',
             // Never removed by the panel's own clean-up of ended users (USERS_AUTODELETE_DAYS): the shop removes an ended
@@ -201,7 +201,7 @@ final class MarzbanProvider implements ProviderInterface
     public function updateClient(ClientSpec $spec): ClientInfo
     {
         $path = self::USER . rawurlencode($spec->name);
-        $before = $this->client->get($path);
+        $before = ProviderException::readBefore(fn(): array => $this->client->get($path));
         $leftover = $spec->expiry->pendingSeconds() === null && Raw::int($before, 'on_hold_expire_duration') > 0;
         $user = $this->client->put($path, [
             'data_limit' => $spec->totalBytes,
@@ -226,18 +226,29 @@ final class MarzbanProvider implements ProviderInterface
     public function setClientEnabled(string $name, bool $enabled): void
     {
         $path = self::USER . rawurlencode($name);
-        $user = $this->client->get($path);
+        $user = ProviderException::readBefore(fn(): array => $this->client->get($path));
         $off = Raw::string($user, 'status') === 'disabled';
         if ($off === !$enabled) {
             return;
         }
 
+        $this->client->put($path, ($enabled ? self::switchedOn($user) : ['status' => 'disabled']) + self::nextPlan($user));
+    }
+
+    /**
+     * What switches `$user` on (setClientEnabled()): back on hold with its term when that never started (waitingTerm()),
+     * else active with its own limit and deadline sent back.
+     *
+     * @param array<string, mixed> $user
+     * @return array<string, int|string>
+     */
+    private static function switchedOn(array $user): array
+    {
         $pending = self::waitingTerm($user);
-        $this->client->put($path, match (true) {
-            !$enabled => ['status' => 'disabled'],
-            $pending !== null => ['status' => 'on_hold', 'on_hold_expire_duration' => $pending],
-            default => ['status' => 'active', 'data_limit' => Raw::int($user, 'data_limit'), 'expire' => self::deadline($user)?->getTimestamp() ?? 0],
-        } + self::nextPlan($user));
+
+        return $pending !== null
+            ? ['status' => 'on_hold', 'on_hold_expire_duration' => $pending]
+            : ['status' => 'active', 'data_limit' => Raw::int($user, 'data_limit'), 'expire' => self::deadline($user)?->getTimestamp() ?? 0];
     }
 
     /**
@@ -245,28 +256,51 @@ final class MarzbanProvider implements ProviderInterface
      * no admin owns — one made by the `.env` sudo admin, or whose admin was removed — from its database and then fails
      * the request (HTTP 500, its issue #1634) before taking it off Xray, where it would go on working until the core
      * restarts: such a user is switched off first, which takes it off Xray, and a 5xx after which the user is gone is the
-     * delete done.
+     * delete done. A delete refused — not done — switches such a user back on, so the refusal changed nothing; one the
+     * panel will not switch back on is left off, a failure after the write (ProviderException::afterWrite()). So does a
+     * 5xx after which the user is still there, its failure going on as it came (it may have been done).
      */
     public function deleteClient(string $name): void
     {
         $path = self::USER . rawurlencode($name);
-        $user = $this->client->get($path);
-        if (($user['admin'] ?? null) === null && Raw::string($user, 'status') !== 'disabled') {
+        $user = ProviderException::readBefore(fn(): array => $this->client->get($path));
+        $switched = ($user['admin'] ?? null) === null && Raw::string($user, 'status') !== 'disabled';
+        if ($switched) {
             $this->client->put($path, ['status' => 'disabled'] + self::nextPlan($user));
         }
 
         try {
             $this->client->delete($path);
-        } catch (UnexpectedResponseException $e) {
-            if ($e->httpStatus < 500) {
+        } catch (NotFoundException $e) {
+            throw $e;
+        } catch (ProviderException $e) {
+            if (!$e->mayHaveBeenDone()) {
+                if ($switched) {
+                    try {
+                        $this->client->put($path, self::switchedOn($user) + self::nextPlan($user));
+                    } catch (ProviderException) {
+                        throw $e->afterWrite();
+                    }
+                }
+
                 throw $e;
             }
             // The delete's own failure is what goes on — it may have been done —, whatever the look after it says.
-            try {
-                $this->client->get($path);
-            } catch (NotFoundException) {
-                return;
-            } catch (ProviderException) {
+            if ($e instanceof UnexpectedResponseException && $e->httpStatus >= 500) {
+                try {
+                    $this->client->get($path);
+                } catch (NotFoundException) {
+                    return;
+                } catch (ProviderException) {
+                    throw $e;
+                }
+                // Still there: not deleted, so not left switched off either; one the panel will not switch back on stays off.
+                if ($switched) {
+                    try {
+                        $this->client->put($path, self::switchedOn($user) + self::nextPlan($user));
+                    } catch (ProviderException) {
+                    }
+                }
             }
 
             throw $e;
@@ -342,12 +376,13 @@ final class MarzbanProvider implements ProviderInterface
      * limited user active again; in 0.8.x its test of the status misreads (crud.reset_user_data_usage: `not in (expired or
      * disabled)` is a test on the word "expired"), so it makes a switched-off user active, and in every version one on hold
      * becomes active with no end at all: the first goes back off, the second back on hold with its term. The reset drops
-     * the user's next plan, as Marzban means it to.
+     * the user's next plan, as Marzban means it to. The status put back follows a reset the panel took: its failure is
+     * one after the write (ProviderException::afterWrite()).
      */
     public function resetClientTraffic(string $name): void
     {
         $path = self::USER . rawurlencode($name);
-        $before = $this->client->get($path);
+        $before = ProviderException::readBefore(fn(): array => $this->client->get($path));
         $after = $this->client->post($path . '/reset');
 
         $pending = self::waitingTerm($before);
@@ -357,7 +392,11 @@ final class MarzbanProvider implements ProviderInterface
             default => null,
         };
         if ($back !== null && Raw::string($after, 'status') !== $back['status']) {
-            $this->client->put($path, $back + self::nextPlan($after));
+            try {
+                $this->client->put($path, $back + self::nextPlan($after));
+            } catch (ProviderException $e) {
+                throw $e->afterWrite();
+            }
         }
     }
 
@@ -406,7 +445,7 @@ final class MarzbanProvider implements ProviderInterface
     /**
      * What a new user reaches: a proxy of each protocol its inbounds speak — empty settings, the panel mints the id or
      * password — and the inbounds' tags by protocol. An inbound the panel no longer has is refused before anything is
-     * sent.
+     * sent; createClient() marks a failure of reading them as one before the write (ProviderException::readBefore()).
      *
      * @param list<string> $tags
      * @return array{proxies: array<string, object>, inbounds: array<string, list<string>>}

@@ -125,6 +125,20 @@ final class StoreClientNamesTest extends HttpTestCase
         self::assertSame($first['order']['id'], $this->decode($again)['checkout']['order']['id'], 'its open order, which the pattern names should it be delivered now');
     }
 
+    public function testATypedNameInPersianDigitsMadeAgainWithItsKeyIsTheSameRequest(): void
+    {
+        $this->botSettings('client_names', ['name_custom' => true]);
+        $card = $this->cardMethod();
+        $name = ['name_mode' => 'custom', 'client_name' => 'vpn۱۲'];
+
+        $first = $this->decode($this->placeOrder($this->website, $this->plan, $this->server, $card, $name))['checkout'];
+        $again = $this->placeOrder($this->website, $this->plan, $this->server, $card, $name);
+
+        self::assertSame('vpn12', Order::query()->sole()->client_name, 'kept as it is read');
+        self::assertSame(200, $again->getStatusCode(), (string) $again->getBody());
+        self::assertSame($first['order']['id'], $this->decode($again)['checkout']['order']['id'], 'the name its order keeps, typed as before');
+    }
+
     public function testATypedNameMadeAgainWithItsKeyIsItsOrderOnceDelivered(): void
     {
         $this->botSettings('client_names', ['name_custom' => true]);

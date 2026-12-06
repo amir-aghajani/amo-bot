@@ -32,7 +32,7 @@ export function RecentOrders({ orders, loading }: { orders: RecentOrder[] | unde
       </div>
       <Card className="px-4 py-1.5">
         {loading ? (
-          <div className="grid gap-1.5 py-2.5">
+          <div className="grid gap-1.5 py-2.5" aria-busy="true" aria-label="در حال بارگذاری آخرین سفارش‌ها">
             {Array.from({ length: 5 }).map((_, i) => (
               <Skeleton key={i} className="h-9 w-full" />
             ))}

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Panel\Imports;
 
+use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Panel\Forms\DraftForm;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Fmt;
@@ -161,13 +162,33 @@ final class Words
     }
 
     /**
-     * GET /imports/{id}'s import.
+     * GET /imports/{id}'s import; null for one there is none of — its report deleted meanwhile, in the panel or by a
+     * tap before.
      *
-     * @return array<string, mixed>
+     * @return array<string, mixed>|null
      */
-    public static function import(Admin $admin, int $id): array
+    public static function import(Admin $admin, int $id): ?array
     {
-        return (array) ($admin->api->get('/imports/' . $id)['import'] ?? []);
+        try {
+            return (array) ($admin->api->get('/imports/' . $id)['import'] ?? []);
+        } catch (ApiRefusal $refusal) {
+            return $refusal->status === 404 ? null : throw $refusal;
+        }
+    }
+
+    /**
+     * The reasons an import's report lists the things of (ImportProblemsScreen) — every reason but those only counted —,
+     * in its order: each `reason`, `label` and `count`.
+     *
+     * @param array<string, mixed> $import
+     * @return list<array<array-key, mixed>>
+     */
+    public static function listed(array $import): array
+    {
+        return array_values(array_filter(
+            Json::part(Json::part($import, 'problems'), 'by_reason'),
+            static fn(mixed $reason): bool => is_array($reason) && !in_array($reason['reason'] ?? '', self::COUNTED, true),
+        ));
     }
 
     /**

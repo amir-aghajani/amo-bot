@@ -32,7 +32,8 @@ use App\Support\Unit;
  * history; the reply adjusts the wallet as the panel does (UserActions::adjustWallet(), under the admin's name). The
  * question is answered once (CustomerCards::reply() takes it), and the line is keyed by it besides — a reply served twice
  * writes one line. A debit that would leave the wallet below zero is asked again first — the debt it leaves, «✅ تایید»
- * and «⬅️ انصراف» — so a zero too many is caught before it is written. Never the admin's own account nor an agent's.
+ * and «⬅️ انصراف» — so a zero too many is caught before it is written. Never the admin's own account, an agent's nor
+ * a seat of the management.
  */
 final class CustomerWallet implements GroupHandler, AnswersPrompts
 {
@@ -98,7 +99,7 @@ final class CustomerWallet implements GroupHandler, AnswersPrompts
                 $this->confirmed($press, $press->args[0]);
             } else {
                 $this->cards->dropNonces((int) $press->update->chatId(), (int) $press->update->messageId(), self::PREFIX);
-                $this->cards->show($press, $this->view($press->user, $press->admin), self::buttons($press->user, $press->admin));
+                $this->cards->show($press, $this->view($press->user, $press->admin), $this->buttons($press->user, $press->admin));
             }
 
             return;
@@ -110,12 +111,12 @@ final class CustomerWallet implements GroupHandler, AnswersPrompts
         }
 
         if ($press->action === self::OPEN) {
-            $this->cards->show($press, $this->view($press->user, $press->admin), self::buttons($press->user, $press->admin));
+            $this->cards->show($press, $this->view($press->user, $press->admin), $this->buttons($press->user, $press->admin));
 
             return;
         }
         try {
-            CustomerCards::mayChange($press->user, $press->admin);
+            $this->cards->mayChange($press->user, $press->admin);
         } catch (DomainRuleException $e) {
             $this->cards->refused($press, $e);
 
@@ -143,7 +144,7 @@ final class CustomerWallet implements GroupHandler, AnswersPrompts
         if ($type === null) {
             return;
         }
-        CustomerCards::mayChange($reply->user, $reply->admin);
+        $this->cards->mayChange($reply->user, $reply->admin);
 
         // «۵۰٬۰۰۰», «50000», «۵۰ هزار تومان».
         [$typed, $note] = array_pad(preg_split('/\R/u', $reply->text, 2) ?: [], 2, '');
@@ -178,7 +179,7 @@ final class CustomerWallet implements GroupHandler, AnswersPrompts
             $type === WalletTransactionType::Credit => sprintf(self::CREDITED, Money::format($line->amount), $balance),
             default => sprintf(self::DEBITED, Money::format($line->amount), $balance),
         };
-        $this->cards->done($reply, $word, $this->view($reply->user, $reply->admin), self::buttons($reply->user, $reply->admin));
+        $this->cards->done($reply, $word, $this->view($reply->user, $reply->admin), $this->buttons($reply->user, $reply->admin));
     }
 
     /**
@@ -233,7 +234,7 @@ final class CustomerWallet implements GroupHandler, AnswersPrompts
         $user = $press->user;
         $made = null;
         try {
-            CustomerCards::mayChange($user, $press->admin);
+            $this->cards->mayChange($user, $press->admin);
             $asked = json_decode((string) $this->cards->recorded($press, self::PREFIX, $nonce), true);
             if (!is_array($asked) || ($asked['customer'] ?? null) !== $user->id || !is_int($asked['amount'] ?? null) || !is_int($asked['prompt'] ?? null) || !is_string($asked['note'] ?? null)) {
                 throw ValidationException::on('status', CustomerCards::BUTTON_OLD);
@@ -243,18 +244,18 @@ final class CustomerWallet implements GroupHandler, AnswersPrompts
                 $made = $this->adjust($press->user, $press->admin, WalletTransactionType::Debit, $amount, $note, self::key((int) $press->update->chatId(), $promptId));
             });
         } catch (KeyReusedException) {
-            $this->cards->show($press, $this->view($user, $press->admin), self::buttons($user, $press->admin), self::ANSWERED, alert: true);
+            $this->cards->show($press, $this->view($user, $press->admin), $this->buttons($user, $press->admin), self::ANSWERED, alert: true);
 
             return;
         } catch (DomainRuleException $e) {
-            $this->cards->show($press, $this->view($user, $press->admin), self::buttons($user, $press->admin), CustomerCards::words($e), alert: true);
+            $this->cards->show($press, $this->view($user, $press->admin), $this->buttons($user, $press->admin), CustomerCards::words($e), alert: true);
 
             return;
         }
 
         $balance = Messages::balance($user->balance());
         $word = $made instanceof WalletTransaction && $made->wasRecentlyCreated ? sprintf(self::DEBITED, Money::format($amount), $balance) : sprintf(self::ALREADY, $balance);
-        $this->cards->show($press, $this->view($user, $press->admin), self::buttons($user, $press->admin), $word);
+        $this->cards->show($press, $this->view($user, $press->admin), $this->buttons($user, $press->admin), $word);
     }
 
     /**
@@ -296,7 +297,7 @@ final class CustomerWallet implements GroupHandler, AnswersPrompts
                 $lines[] = $this->line($line, $names);
             }
         }
-        $locked = CustomerCards::lockOf($user, $admin);
+        $locked = $this->cards->lockOf($user, $admin);
 
         return implode("\n", $locked === null ? $lines : [...$lines, '', $locked]);
     }
@@ -350,10 +351,10 @@ final class CustomerWallet implements GroupHandler, AnswersPrompts
      *
      * @return list<list<array<string, mixed>>>
      */
-    private static function buttons(User $user, User $admin): array
+    private function buttons(User $user, User $admin): array
     {
         $keyboard = InlineKeyboard::make();
-        if (CustomerCards::lockOf($user, $admin) === null) {
+        if ($this->cards->lockOf($user, $admin) === null) {
             $keyboard->row(
                 CustomerCards::button('➖ کاهش موجودی', CustomerCards::data(self::PREFIX, self::DEBIT, $user->id)),
                 CustomerCards::button('➕ افزایش موجودی', CustomerCards::data(self::PREFIX, self::CREDIT, $user->id)),

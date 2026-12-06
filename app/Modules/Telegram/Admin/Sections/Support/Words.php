@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Support;
 
+use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Support\Persian;
 use Illuminate\Support\Carbon;
@@ -98,8 +99,8 @@ final class Words
     }
 
     /**
-     * A customer as the panel's UserIdentity names them (UserDirectory::presentRef()): their name, their @username
-     * beside it; "—" for none.
+     * A customer as the panel's UserIdentity names them (UserDirectory::presentRef()): their name — isolated, so a Latin
+     * one keeps its order in a Persian line (Customer::isolate()) —, their @username beside it; "—" for none.
      *
      * @param array<string, mixed>|null $ref
      */
@@ -110,7 +111,7 @@ final class Words
         }
         $handle = is_string($ref['username'] ?? null) && $ref['username'] !== '' ? ' · ' . Fmt::ltr('@' . $ref['username']) : '';
 
-        return Fmt::e(self::name($ref)) . $handle;
+        return Fmt::e(Customer::isolate(self::name($ref))) . $handle;
     }
 
     /**

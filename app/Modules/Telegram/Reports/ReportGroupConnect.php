@@ -11,13 +11,13 @@ use App\Modules\Telegram\Update\Update;
 /**
  * `/start@<bot> reports_<code>` in a group — what the panel's connect link makes Telegram send, or the admin types. With
  * the code outstanding, in a supergroup with topics where the bot may manage them, the group becomes the report group
- * (ReportGroup::adopt()); otherwise the group (and the panel screen) is told why not. A /start for another bot, or
- * without a code, is ignored.
+ * (ReportGroup::adopt()); otherwise the group (and the panel screen) is told why not, and the code is spent — everyone
+ * in that group can read it —: the next try takes a new link. A /start for another bot, or without a code, is ignored.
  */
 final class ReportGroupConnect implements GroupHandler
 {
     private const INVALID_CODE = 'این لینک اتصال معتبر نیست یا وقتش تمام شده است. از پنل مدیریت، «تنظیمات ربات ← گروه گزارش‌ها»، لینک تازه بسازید.';
-    private const REFUSED = "⛔️ این گروه به ربات وصل نشد.\n%s\nبعد دوباره لینک اتصال را بزنید.";
+    private const REFUSED = "⛔️ این گروه به ربات وصل نشد.\n%s\nاین لینک دیگر کار نمی‌کند؛ بعد از درست کردن آن، از پنل مدیریت، «تنظیمات ربات ← گروه گزارش‌ها»، لینک تازه بسازید.";
     private const CONNECTED = "✅ این گروه، گروه گزارش‌های فروشگاه شد. گزارش‌ها از این به بعد در این تاپیک‌ها می‌آید:\n%s\n\nروشن یا خاموش کردن هر بخش: پنل مدیریت ← تنظیمات ربات ← گروه گزارش‌ها.";
     private const NOT_YET_MADE = "\n\n⚠️ تاپیک %s هنوز ساخته نشد؛ با اولین گزارشش ساخته می‌شود.";
 
@@ -50,7 +50,8 @@ final class ReportGroupConnect implements GroupHandler
 
         $refusal = $this->group->refusal($chat);
         if ($refusal !== null) {
-            $this->state->recordAttempt($title, $refusal);
+            // Anyone in this group read the code: spent, so none of them connects a group of their own with it.
+            $this->state->refused($code, $title, $refusal);
             $this->reply($update, sprintf(self::REFUSED, $refusal->message()));
 
             return;

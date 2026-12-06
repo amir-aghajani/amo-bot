@@ -334,6 +334,26 @@ final class StaffApiTest extends HttpTestCase
         self::assertSame(1, CustomerSession::query()->where('user_id', $agent->id)->count(), 'their session stands');
     }
 
+    /**
+     * An agent's wallet carries their credit and their bot's traffic buying: the website's admins neither credit nor debit
+     * it, granted the wallet or not — and the customer's page says which wallets the admin may change.
+     */
+    public function testNoAdminChangesAnAgentsWalletFromTheWebsite(): void
+    {
+        $this->loginAsStaff($this->website, $this->sara);
+        $this->grant(StaffGrant::Wallet);
+        $agent = $this->agent(overrides: ['telegram_id' => 7004, 'username' => 'reza']);
+        $reza = $this->admin(['telegram_id' => 7003, 'username' => 'reza_admin']);
+
+        $this->assertRefused(ActorRefusedException::AGENT_ACCOUNT, $this->postJson($this->staffApi("/users/{$agent->id}/wallet"), ['type' => 'credit', 'amount' => 1000]));
+        $this->assertRefused(ActorRefusedException::AGENT_ACCOUNT, $this->postJson($this->staffApi("/users/{$agent->id}/wallet"), ['type' => 'debit', 'amount' => 1000]));
+        self::assertSame('0.00', $agent->balance(), 'their wallet as it was');
+
+        $adjustable = fn(User $user): bool => $this->decode($this->get($this->staffApi("/users/{$user->id}")))['wallet_adjustable'];
+        self::assertSame([false, false, true, true], [$adjustable($agent), $adjustable($this->sara), $adjustable($this->ali), $adjustable($reza)], "an agent's and her own refused; a customer's and another admin's offered");
+        self::assertSame(201, $this->postJson($this->staffApi("/users/{$reza->id}/wallet"), ['type' => 'credit', 'amount' => 1000])->getStatusCode(), "two admins credit each other's wallets");
+    }
+
     /** A «همکار» group sets its customers' prices: from the website, no admin's account — their own neither — nor an agent's goes in one. */
     public function testNoAdminPutsAnAdminsOrAnAgentsAccountInAGroupFromTheWebsite(): void
     {

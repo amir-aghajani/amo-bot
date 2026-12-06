@@ -4,4 +4,4 @@
  */
 export { buildIndex } from '@/lib/settings-search/entries'
 export { searchSettings } from '@/lib/settings-search/search'
-export type { SearchOptions, SettingEntry, SettingKind, SettingMatch, Ranges } from '@/lib/settings-search/types'
+export type { SettingEntry, SettingKind, SettingMatch, Ranges } from '@/lib/settings-search/types'

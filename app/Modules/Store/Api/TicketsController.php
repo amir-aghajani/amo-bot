@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Store\Api;
 
+use App\Core\Exceptions\KeyReusedException;
 use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
 use App\Modules\Accounts\Http\Customer;
+use App\Modules\Store\Http\IdempotencyKey;
 use App\Modules\Store\Presenters\TicketPresenter;
 use App\Modules\Store\Services\CustomerTickets;
 use App\Modules\Support\Enums\TicketChannel;
@@ -79,17 +81,20 @@ final class TicketsController extends ApiController
     }
 
     /**
-     * POST /tickets/{id}/messages — {body}, and `file` as a form: a closed ticket opens again.
+     * POST /tickets/{id}/messages — {body}, and `file` as a form: a closed ticket opens again. With an Idempotency-Key if
+     * the caller sends one: the same message again is answered by the ticket with the one the key wrote, never twice.
      *
      * @param array<string, string> $args
      * @throws ModelNotFoundException 404
-     * @throws ValidationException 422
+     * @throws ValidationException 422, on `idempotency_key` too (malformed)
+     * @throws KeyReusedException 422 on `idempotency_key`: the key wrote another message
      * @throws TooManyAttemptsException 429
      */
     public function write(Request $request, Response $response, array $args): Response
     {
         $customer = Customer::of($request)->user;
-        $this->support->write($this->tickets->find($customer, $this->routeId($args), messages: false), $this->input($request), $this->uploadedFile($request), TicketChannel::Web);
+        $key = IdempotencyKey::optional($request);
+        $this->support->write($this->tickets->find($customer, $this->routeId($args), messages: false), $this->input($request), $this->uploadedFile($request), TicketChannel::Web, $key);
 
         return $this->ticket($request, $response, $args);
     }

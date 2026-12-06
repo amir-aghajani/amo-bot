@@ -20,9 +20,14 @@ type Variables = BotSettingsResponse['name_variables']
  * The name `pattern` — or `fallback` while it is blank — gives the server's sample customer, each variable by its
  * `example`; a variable the server does not list stays as typed.
  */
-export function exampleName(pattern: string, fallback: string, variables: Variables): string {
+function exampleName(pattern: string, fallback: string, variables: Variables): string {
   const values = new Map(variables.map((variable) => [variable.name, variable.example]))
   return (pattern.trim() || fallback).replace(/\{([a-z_]+)\}/g, (token, name: string) => values.get(name) ?? token)
+}
+
+/** A pattern's `{variable}` in a Persian sentence, set apart left to right. */
+function Token({ name }: { name: string }) {
+  return <bdi dir="ltr">{`{${name}}`}</bdi>
 }
 
 /**
@@ -83,8 +88,8 @@ export function ClientNamesSection({ settings, variables }: { settings: BotSetti
         <div className="grid gap-0.5">
           <p className="text-body font-medium">متغیرها</p>
           <p className="text-footnote leading-relaxed text-muted-foreground">
-            روی هر متغیر بزنید تا به انتهای الگویی که ویرایش می‌کنید اضافه شود. بیرون از متغیرها فقط حروف و رقم انگلیسی و _ - . @ پذیرفته می‌شود، و الگو باید {'{n}'} یا {'{random}'} را داشته باشد، یا{' '}
-            {'{seq}'} را کنار {'{username}'}، {'{tg_id}'} یا {'{user_id}'}، تا نام کاربری سرویس‌ها تکراری نشود.
+            روی هر متغیر بزنید تا به انتهای الگویی که ویرایش می‌کنید اضافه شود. بیرون از متغیرها فقط حروف و رقم انگلیسی و <bdi dir="ltr">_ - . @</bdi> پذیرفته می‌شود، و الگو باید <Token name="n" /> یا{' '}
+            <Token name="random" /> را داشته باشد، یا <Token name="seq" /> را کنار <Token name="username" />، <Token name="tg_id" /> یا <Token name="user_id" />، تا نام کاربری سرویس‌ها تکراری نشود.
           </p>
         </div>
         <ul className="grid gap-1.5 sm:grid-cols-2">

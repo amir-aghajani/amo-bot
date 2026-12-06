@@ -38,7 +38,10 @@ export function needsRecentSignIn(error: unknown): boolean {
   return !inPreview() && error instanceof ApiError && error.status === 403 && /insufficient_user_authentication/.test(error.facts.challenge ?? '')
 }
 
-/** A new key for an ordering request (`Idempotency-Key`): the same key again is answered by the order it made. */
+/**
+ * A new key for a request that must not happen twice (`Idempotency-Key`) — an order, a ticket message the outbox sends:
+ * the same key again is answered by what the first made.
+ */
 export function requestKey(): string {
   return crypto.randomUUID()
 }

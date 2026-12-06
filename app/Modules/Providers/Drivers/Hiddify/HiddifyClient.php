@@ -207,7 +207,7 @@ final class HiddifyClient
         $unknownRoute = $status >= 500 && preg_match(self::UNKNOWN_ROUTE, $said) === 1;
 
         throw match (true) {
-            $status === 401, $status === 403 && preg_match(self::REFUSED_KEY, $said) === 1 => new AuthenticationException("The panel refused the API key (HTTP {$status}): {$said}", AuthenticationFailure::Token, $said, self::HINT_KEY),
+            $status === 401, $status === 403 && preg_match(self::REFUSED_KEY, $said) === 1 => new AuthenticationException("The panel refused the API key (HTTP {$status}): {$said}", AuthenticationFailure::Token, $said, self::HINT_KEY, httpStatus: $status),
             $status === 403 && preg_match(self::CHILD_NODE, $said) === 1 => new HiddifyApiException($method, $shown, 403, $said, self::HINT_NODE, broken: true),
             $status === 403 => new HiddifyApiException($method, $shown, 403, $said, self::HINT_ANOTHER),
             ($status === 404 || $unknownRoute) && preg_match(self::NOT_FOUND, $said) === 1 => new NotFoundException("Hiddify {$method} {$shown}: {$said}"),

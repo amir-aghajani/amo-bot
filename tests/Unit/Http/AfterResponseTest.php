@@ -56,6 +56,14 @@ final class AfterResponseTest extends TestCase
         $after->run(static fn(): bool => self::fail('nothing deferred: the request is left as it is'));
     }
 
+    /** The command line never closes a request early: what must happen anyway is done at once there (MailAfterResponse). */
+    public function testTheCommandLineNeverClosesARequestEarly(): void
+    {
+        [$after] = $this->after();
+
+        self::assertFalse($after->closesEarly());
+    }
+
     public function testAJobThatThrowsIsLoggedAndTheRestStillRun(): void
     {
         [$after, $first, $second, $broken] = $this->after();

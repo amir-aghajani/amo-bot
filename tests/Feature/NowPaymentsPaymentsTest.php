@@ -377,6 +377,7 @@ final class NowPaymentsPaymentsTest extends HttpTestCase
         $payment->refresh();
         self::assertSame([PaymentStatus::Pending, true, 10], [$payment->status, OnlinePayments::awaitsSupport($payment), count($payment->invoice['heard'])]);
         self::assertStringContainsString("named more than 10 of its own payments for payment #{$payment->id} (its reference there {$payment->reference})", (string) $payment->invoice['held']);
+        self::assertSame(PaymentService::NOTE_UNFOLLOWED, $payment->note, 'no gateway\'s word that did not fit: what it named could not be followed up');
         self::assertTrue($logs->hasErrorThatContains('named more than 10 of its own payments'));
     }
 
@@ -763,6 +764,7 @@ final class NowPaymentsPaymentsTest extends HttpTestCase
         $alone->refresh();
         self::assertSame([PaymentStatus::Pending, true], [$alone->status, OnlinePayments::awaitsSupport($alone)]);
         self::assertStringContainsString("the gateway could not say what came of what its signed webhooks named on payment #{$alone->id} by the time the shop gives up on it: NOWPayments did not say what came of payment {$lost}", (string) $alone->invoice['held']);
+        self::assertSame(PaymentService::NOTE_UNFOLLOWED, $alone->note);
         self::assertSame([PaymentStatus::Failed, false], [$quiet->refresh()->status, OnlinePayments::isHeld($quiet)], 'every one over: closed');
     }
 

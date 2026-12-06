@@ -12,7 +12,7 @@ import { LedgerLine } from '@/apps/app/screens/wallet/parts/ledger'
 import { tap } from '@/apps/app/telegram/haptics'
 import { Screen } from '@/apps/app/ui/screen'
 import { Section } from '@/apps/app/ui/section'
-import { ErrorView, Skeleton } from '@/apps/app/ui/states'
+import { Empty, ErrorView, Skeleton } from '@/apps/app/ui/states'
 import { IconTile } from '@/apps/app/ui/visuals'
 import type { StoreWalletResponse, StoreWalletTransactionsResponse } from '@/lib/api-types'
 import { formatMoney } from '@/lib/format'
@@ -135,10 +135,8 @@ export default function WalletScreen() {
             </div>
           )
         ) : recent.data.transactions.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 px-6 py-8 text-center">
-            <IconTile icon={ReceiptText} size="xl" color="var(--app-hint)" look="soft" round />
-            <p className="text-hint text-footnote">هنوز تراکنشی در کیف پول شما ثبت نشده است.</p>
-          </div>
+          // As the history says it.
+          <Empty icon={ReceiptText} title="هنوز تراکنشی نیست" text="شارژ کیف پول، پرداخت‌ها و برگشت پول اینجا ثبت می‌شود." />
         ) : (
           recent.data.transactions.slice(0, RECENT).map((line) => <LedgerLine key={line.id} line={line} />)
         )}

@@ -13,7 +13,7 @@ Everything the bot says to a customer is a text you may reword — over 400 of t
 fewer: no agency texts, none of the custom builder's or of services added by their link) —, listed by group, each with
 its kind, its title and where the customer meets it. Search by a title or a piece of the wording; «تغییر یافته» lists
 the ones you changed. Every text, its kind and its variables: [the bot texts reference](Bot-Texts-Reference.md). The
-words of `/broadcast`, `/emoji` and the report group are fixed: only the bot's admins read them.
+words of `/broadcast`, `/emoji` and the report group are fixed: only those who manage the shop read them.
 
 | Kind | Where it ends up | Formatting | At most |
 |---|---|---|---|
@@ -109,7 +109,7 @@ Premium**. To use them:
 2. The bot keeps the emoji for the panel, sends the message back as itself — which shows whether it may use them — and
    answers with the message as a ready template («متن آماده برای «متن‌های ربات»», a tap copies it).
 3. In a text's editor, «ایموجی پرمیوم» lists the latest 200; a tap puts one at the caret, and an emoji's ✕ takes it off
-   the list.
+   the list, asked first (on a touch screen the ✕ stands beside each emoji).
 
 **In a button's label** («دکمه» texts), a premium emoji at its start goes as the button's icon — Telegram draws icons
 before the label and reads no tag in it, so a button takes one, there. A plan's, a category's or a server's name with a
@@ -181,7 +181,8 @@ In the bot: «💎 ایموجی پرمیوم متن‌ها» ([Managing the shop
   - «دکمه» — what it does: «خرید اشتراک», «اپلیکیشن» (the shop's mini app, [below](#the-mini-apps-button)), «اکانت
     تست», «سرویس‌های من», «تمدید سرویس», «کیف پول + شارژ», «زیرمجموعه‌گیری», «نمایندگی», «آموزش» (the text «آموزش»
     above the shop's devices and their guides, [Tutorials](Tutorials.md)), «پشتیبانی», «کد هدیه» or «گردونه شانس». Each once.
-  - «متن دکمه» — its label, 64 characters, an emoji welcome; no two alike (a keyboard's tap arrives as its label).
+  - «متن دکمه» — its label, 64 characters, an emoji welcome; one line: a line break or a control character becomes a
+    space. No two alike (a keyboard's tap arrives as its label).
   - «آیکون دکمه» — a premium emoji before the label (seen only as [above](#premium-emoji)). A premium emoji's tag pasted
     into the label is offered «انتقال به آیکون دکمه». Without one, «ایموجی پرمیوم متن‌ها» may give the button its icon
     ([above](#premium-emoji-in-every-text)).

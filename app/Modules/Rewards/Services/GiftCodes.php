@@ -36,7 +36,7 @@ use Psr\Log\LoggerInterface;
  * Every try is counted against the customer (and the website's address network) before it is judged and given back when
  * the code exists, so only wrong codes spend the budget and codes cannot be guessed. A code is taken by one conditional
  * update, so two customers never both get it; Toman is credited in the same transaction, while a plan's service is given
- * after it — and a plan no server can deliver gives the code back.
+ * after it — and a service not given (no server delivers the plan now) gives the code back.
  */
 final class GiftCodes
 {
@@ -209,20 +209,24 @@ final class GiftCodes
     }
 
     /**
-     * Takes the code, then gives the plan's service and keeps its order on the code; a plan no server delivers now gives
-     * the code back.
+     * Takes the code, then gives the plan's service and keeps its order on the code — sent to the customer only then
+     * (`$tell`), so a message that fails takes nothing back. A service not given — no server delivers the plan now, or
+     * its order could not be made (Rewards::give() throws only then) — gives the code back.
      */
     private function givePlan(GiftCode $gift, User $customer, Reward $reward, bool $tell): Given
     {
         $this->take($gift, $customer);
         try {
-            $given = $this->rewards->give($customer, $reward, sprintf(self::REASON, $gift->code), tell: $tell);
-        } catch (RewardUnavailableException $e) {
+            $given = $this->rewards->give($customer, $reward, sprintf(self::REASON, $gift->code), tell: false);
+        } catch (\Throwable $e) {
             GiftCode::query()->whereKey($gift->id)->where('redeemed_by', $customer->id)->update(['redeemed_by' => null, 'redeemed_at' => null]);
 
-            throw new GiftCodeRefusedException(GiftCodeRefusal::Unavailable, $e->getMessage());
+            throw $e instanceof RewardUnavailableException ? new GiftCodeRefusedException(GiftCodeRefusal::Unavailable, $e->getMessage()) : $e;
         }
         $gift->forceFill(['order_id' => $given->order?->id])->save();
+        if ($tell) {
+            $this->rewards->sendQuietly($given, 'gift code ' . $gift->code);
+        }
 
         return $given;
     }

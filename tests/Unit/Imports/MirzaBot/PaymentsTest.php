@@ -46,7 +46,7 @@ final class PaymentsTest extends TestCase
         ], iterator_to_array($payments->methods()), 'each under its place in the catalogue; the help in plain words; a minimum of 0 none, crossed bounds neither; AqayePardakht without its key never had');
         self::assertSame([7, 8], array_keys(iterator_to_array($payments->methods(5))), 'resumed after the place last written');
         self::assertSame([
-            "درگاه \u{2068}Plisio\u{2069}؛ نرخ هر دلار آن در ربات قبلی نبود، خودتان در «روش‌های پرداخت» بسازیدش",
+            "درگاه \u{2068}Plisio\u{2069}؛ این فروشگاه چنین درگاهی ندارد",
             "درگاه \u{2068}NOWPayments\u{2069}؛ کلید \u{2068}IPN\u{2069} و نرخ هر دلار آن در ربات قبلی نبود، خودتان در «روش‌های پرداخت» بسازیدش",
             'سقف روزانه پرداخت‌های آبان گیت وی',
             'حد مبلغ پرداخت با زرین‌پال، که در ربات قبلی هیچ مبلغی را نمی‌پذیرفت',
@@ -105,11 +105,11 @@ final class PaymentsTest extends TestCase
             7 => new ImportedPaymentMethod('rialit', 'rialit', ['api_key' => 'rialit_key_123456'], null, null),
         ], iterator_to_array($payments->methods()), 'a fee above 100 Toman added');
         self::assertSame([
-            "درگاه \u{2068}Plisio\u{2069}؛ نرخ هر دلار آن در ربات قبلی نبود، خودتان در «روش‌های پرداخت» بسازیدش",
+            "درگاه \u{2068}Plisio\u{2069}؛ این فروشگاه چنین درگاهی ندارد",
             "درگاه \u{2068}NOWPayments\u{2069}؛ نرخ هر دلار آن در ربات قبلی نبود، خودتان در «روش‌های پرداخت» بسازیدش",
             "درگاه \u{2068}Tronado\u{2069}؛ این فروشگاه چنین درگاهی ندارد",
             "درگاه بلوپال (\u{2068}blupal.net\u{2069})؛ «بلو پال» این فروشگاه (\u{2068}bluepal.ir\u{2069}) سرویس دیگری است",
-        ], self::what($payments->left()), 'Plisio\'s old key read in place of its own; its IPN secret kept, NOWPayments still wants a rate');
+        ], self::what($payments->left()), 'Plisio\'s old key read in place of its own, named as a gateway the shop has none of; its IPN secret kept, NOWPayments still wants a rate');
         self::assertContains('حساب ریالیت اعلان پرداخت‌ها را به آدرس ربات قبلی می‌فرستد؛ پیش از روشن کردن روش ریالیت، در پنجره‌اش در «روش‌های پرداخت» «جایگزین کردن با آدرس فروشگاه» را بزنید.', $payments->warnings());
     }
 

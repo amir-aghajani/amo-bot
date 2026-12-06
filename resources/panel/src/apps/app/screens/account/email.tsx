@@ -125,7 +125,7 @@ export default function EmailScreen() {
     }
 
     return (
-      <Screen back="/account" title="یکی کردن حساب‌ها" bottom="action">
+      <Screen back="/account" title="یکی کردن حساب‌ها">
         <MergeOffer offer={step.offer} email={step.email} />
         <Button variant="plain" block onClick={() => navigate('/account', { replace: true })}>
           انصراف
@@ -143,7 +143,7 @@ export default function EmailScreen() {
     }
 
     return (
-      <Screen back title="کد تایید ایمیل" bottom="action">
+      <Screen back title="کد تایید ایمیل">
         <div className="flex flex-col items-center gap-3 px-4 pt-2 text-center">
           <IconTile icon={MailCheck} size="2xl" look="soft" round />
           <p className="text-hint text-footnote">
@@ -164,7 +164,7 @@ export default function EmailScreen() {
               value={code}
               invalid={codeProblem !== undefined}
               onChange={(event) => {
-                verify.reset()
+                if (!verify.isPending) verify.reset()
                 setCode(event.target.value)
               }}
               onKeyDown={(event) => {
@@ -197,7 +197,7 @@ export default function EmailScreen() {
   }
 
   return (
-    <Screen back title="افزودن ایمیل" bottom="action">
+    <Screen back title="افزودن ایمیل">
       <div className="flex flex-col items-center gap-3 px-4 pt-2 text-center">
         <IconTile icon={Mail} size="2xl" look="soft" round />
         <p className="text-hint text-footnote">با ایمیل و رمزی که اینجا انتخاب می‌کنید، از وب‌سایت فروشگاه هم وارد همین حساب می‌شوید. اول یک کد به ایمیل شما فرستاده می‌شود.</p>
@@ -214,7 +214,7 @@ export default function EmailScreen() {
             value={email}
             invalid={emailProblem !== undefined}
             onChange={(event) => {
-              send.reset()
+              if (!send.isPending) send.reset()
               setEmail(event.target.value)
             }}
           />
@@ -230,7 +230,7 @@ export default function EmailScreen() {
             value={password}
             invalid={passwordProblem !== undefined}
             onChange={(event) => {
-              send.reset()
+              if (!send.isPending) send.reset()
               setPassword(event.target.value)
             }}
             onKeyDown={(event) => {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Sales;
 
+use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Icons;
@@ -115,6 +116,7 @@ final class PaymentsScreen extends SalesList
 
     protected function item(array $row): Button
     {
-        return Button::to(Sales::paymentMark($row) . ' ' . Sales::paymentRow($row), PaymentScreen::ID, 'show', (int) ($row['id'] ?? 0));
+        // Opened afresh from the shop's list: reviewed as part of the queue, its way back the list (PaymentScreen::queued()).
+        return Button::to(Sales::paymentMark($row) . ' ' . Sales::paymentRow($row), PaymentScreen::ID, 'show', (int) ($row['id'] ?? 0), CustomerRowsScreen::FROM . self::ID);
     }
 }

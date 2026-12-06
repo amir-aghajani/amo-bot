@@ -100,7 +100,7 @@ final class ServerInboundsScreen extends BaseScreen
         $selling = count(array_filter($inbounds, static fn(array $row): bool => Json::on($row, 'is_selectable') && Json::on($row, 'enabled')));
         [$shown, $page, $pages] = View::slice($inbounds, (int) ($admin->state(self::ID)['page'] ?? 1), self::PER_PAGE);
 
-        $view = View::make(self::TITLE, Words::ROOT, Fmt::bare(ServersScreen::TITLE), (string) ($server['name'] ?? ''));
+        $view = View::make(self::TITLE, Words::ROOT, Fmt::bare(ServersScreen::TITLE), Fmt::name((string) ($server['name'] ?? '')));
         if (ServerWords::soldWhole(ServerWords::driver($admin, (string) ($server['driver'] ?? '')))) {
             return $view->line(ServerWords::SOLD_WHOLE)
                 ->back(ServerScreen::ID, 'show', $id)

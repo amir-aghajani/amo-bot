@@ -95,6 +95,8 @@ Around that:
   (`Payments\Services\OnlinePayments`) —, a gateway's webhook is believed only when a method's secret signs it, and a
   forwarded bank SMS only with the shop's key;
 - every sign-in is throttled, and the throttle fails closed;
+- the panels' session cookie goes only under the app's own path (`Session::cookiePath()`: `/shop` for a shop in that
+  folder), so another app in a folder beside it is never sent it;
 - a fresh upload's installer needs a key from the host's files;
 - uploaded pictures are judged by their bytes and written again;
 - every file the app writes is owner-only where PHP runs as the account that owns the app (`Core\Support\Files`).
@@ -372,11 +374,12 @@ container entry so the test suite points it at a folder of its own:
 | The installation lock and the database's version | `storage/installed.lock` (`installation.lock`) |
 | The installer's and the recovery's one-time keys | `storage/install-key.txt`, `storage/recovery-key.txt` |
 | The scheduler's state and lock; the poller's lock | `storage/cache/schedule.json` and `schedule.json.lock`, `storage/cache/bot-poll.lock` |
-| Throttle counts | `storage/cache/throttle/` (`throttle.path`) |
+| Throttle counts, and the channel memberships confirmed a moment ago (`ChannelMembership`) | `storage/cache/throttle/` (`throttle.path`) |
 | The locks that let one process at a time ask a gateway about an online payment: 32 lock files, a payment's picked by its id | `storage/cache/payment-turns/` (`payments.turns`) |
+| The locks that let a chat's updates to the shop's management («⚙️ مدیریت») take turns: a lock file a chat | `storage/cache/bot-admin-turns/` (`bot_admin.turns`) |
 | Short-lived copies of pictures Telegram keeps | `storage/cache/files/` (`files.cache`) |
 | The OpenID providers' keys; the router's table | `storage/cache/jwks/`, `storage/cache/routes/` |
-| Uploaded receipts, tickets' pictures, QR backgrounds, the mini apps' logos | `storage/uploads/{receipts,tickets,qr,logos}` (`miniapp.logos` for the logos) |
+| Uploaded receipts, tickets' pictures, QR backgrounds, the mini apps' logos, the tutorials' media | `storage/uploads/{receipts,tickets,qr,logos,tutorials}` (`receipts.path`, `tickets.path`, `qr.backgrounds`, `miniapp.logos`, `tutorials.path`) |
 | Sessions, logs | `storage/sessions/`, `storage/logs/` |
 | The updater's work and the maintenance flag | `storage/updates/`, `storage/updating.flag` |
 | Backups made for a download, uploaded to restore, kept from before a restore | `storage/backups/{made,uploads,kept}` |

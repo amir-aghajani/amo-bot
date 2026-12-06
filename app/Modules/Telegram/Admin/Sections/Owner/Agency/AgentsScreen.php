@@ -131,7 +131,7 @@ final class AgentsScreen extends ListScreen
         };
 
         return Button::to(
-            $chip . ' ' . Fmt::cut(Words::user($row['user'] ?? null), 20) . ' · ' . Fmt::cut((string) ($row['level']['name'] ?? ''), 12) . ' · ' . $figure,
+            $chip . ' ' . Fmt::cut(Words::user($row['user'] ?? null), 20) . ' · ' . Fmt::name((string) ($row['level']['name'] ?? ''), 12) . ' · ' . $figure,
             AgentScreen::ID,
             'show',
             (int) ($row['id'] ?? 0),
@@ -193,7 +193,7 @@ final class AgentsScreen extends ListScreen
             $this->levels = [];
             foreach ((array) ($admin->api->get('/agency/levels')['levels'] ?? []) as $level) {
                 if (is_array($level)) {
-                    $this->levels[(string) ($level['id'] ?? '')] = (string) ($level['name'] ?? '');
+                    $this->levels[(string) ($level['id'] ?? '')] = Fmt::name((string) ($level['name'] ?? ''));
                 }
             }
             $this->levelsOf = $admin;

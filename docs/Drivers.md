@@ -11,7 +11,7 @@ description, with no code of their own but where a family says so below.
 | Family | The interface | Registry (`bootstrap/container.php`) | Lives in | Today | Panel code for a new one |
 |---|---|---|---|---|---|
 | VPN panels | `Providers\Contracts\PanelDriver` (and its client, `ProviderInterface`) | `panel.drivers` | `app/Modules/Providers/Drivers/<Name>/` | `3x-ui`, `pasarguard`, `hmpanel`, `marzban`, `rebecca`, `remnawave`, `nxpanel`, `hiddify`, `s-ui` | none |
-| Payment gateways | `Payments\Contracts\GatewayDriver` (and its gateway, `GatewayInterface`) | `payment.drivers` | `app/Modules/Payments/Drivers/<Name>/` | `wallet`, `outside` (paid outside the shop), `manual` (card to card), `cubepay`, `zarinpal`, `atlaspay`, `abangateway`, `plisio`, `aqayepardakht`, `variza`, `bluepal`, `rialit`, `rikhtam`, `nowpayments` | an icon |
+| Payment gateways | `Payments\Contracts\GatewayDriver` (and its gateway, `GatewayInterface`) | `payment.drivers` | `app/Modules/Payments/Drivers/<Name>/` | `wallet`, `outside` (paid outside the shop), `manual` (card to card), `cubepay`, `zarinpal`, `atlaspay`, `abangateway`, `aqayepardakht`, `variza`, `bluepal`, `rialit`, `rikhtam`, `nowpayments` | an icon |
 | Databases | `Core\Database\Drivers\DatabaseDriver` | `database.drivers` | `app/Core/Database/Drivers/` | `mysql`, `sqlite` | none |
 | Mail | `Core\Mail\MailDriver` | `mail.drivers` | `app/Core/Mail/Drivers/` | `smtp`, `native`, `resend` | none |
 | SMS | `Core\Sms\SmsDriver` | `sms.drivers` | `app/Core/Sms/Drivers/` | `ippanel` | none |
@@ -130,9 +130,10 @@ folder but its registration and its request shape.
    token; inbounds are `InboundInfo` with an opaque `key` your connector understands. What a
    panel cannot answer is a `null` on the DTO, or an `UnsupportedOperationException` (`status()`, `listClients()` —
    the sync then asks client by client —, `rotateClientCredentials()`). Talk to the panel through `Support\PanelHttp`,
-   the shop's one outgoing client with the connection's TLS rule, timeouts and SOCKS5 proxy, no redirects followed —
-   never another client, which would pass the server's proxy by; it also reads an answer that is not the API
-   (`PanelHttp::redirected()`, `notTheApi()`), and `Support\Raw` reads the panel's loosely typed JSON.
+   the shop's one outgoing client with the connection's TLS rule, timeouts and SOCKS5 proxy, no redirects followed, an
+   answer read to 64 MiB (past it, `ResponseTooLargeException`) — never another client, which would pass the server's
+   proxy by; it also reads an answer that is not the API (`PanelHttp::redirected()`, `notTheApi()`), and `Support\Raw`
+   reads the panel's loosely typed JSON.
 3. **Its failures** are the typed exceptions of `Providers\Exceptions`: `ConnectionException` (built with
    `fromTransport()`: dns, refused, timeout, TLS, the proxy — never repeating the panel's address or the proxy's login;
    `withHint()` adds your panel's remedy for a cause only it knows, as Remnawave's for a request it drops),
@@ -156,7 +157,11 @@ folder but its registration and its request shape.
    `mayHaveBeenDone()` is then true, so the shop asks the panel how the client stands instead of taking the write for
    one never made and making it again. The other way round, a read your `createClient()` makes *before* its write (a
    name check, the panel's link path) that times out is no write that may have landed: throw it marked
-   `->beforeWrite()`, so the shop looks for no client — one of that name already on the panel is not the shop's.
+   `->beforeWrite()`, so the shop looks for no client — one of that name already on the panel is not the shop's. So
+   too a read any change makes before its write — the client to change looked up, the panel's inbounds —: wrap it in
+   `ProviderException::readBefore()`, which marks its failure so, and a timeout there is never counted as a change
+   maybe made. A refused token says its status in the owner's words: build it with `rejectedToken($httpStatus)` (or
+   give your own `AuthenticationException` its `httpStatus`).
 4. **Register it** in `bootstrap/container.php`: add `$c->get(<Name>Driver::class)` to `panel.drivers`.
 5. **Describe its requests** in `resources/api/openapi.yaml`: a `Server<Name>Request` in `ServerRequest`'s `oneOf` —
    `driver` with your key as its one value, `<<: *serverFormProperties`, and your own fields, each secret with its
@@ -217,7 +222,8 @@ The nine that exist:
   3x-ui's, passed on (`ThreeXui\Support\ExpiryTime`). No status (its key API has no host statistics) and no rotation; a
   link claimed is looked up by the panel and counts only by one of the client's secrets — its token, subscription id
   or UUID —, never its name. The key answers 60 calls a minute by default: a 429 is an `HmPanelApiException` that
-  counts as the panel out of reach, so the server backs off.
+  counts as the panel out of reach, so the server backs off — but met by a customer's link claim, it fails that claim
+  alone, quietly: a claim puts no server in backoff. A client's id looked up before a change is `readBefore()`'s.
 - **Marzban** (`Drivers/Marzban`, 0.8+): `MarzbanClient` (an admin's username and password, the one way in — Marzban's
   API has no keys, so its form is `PanelCredentials::fields()`' password fields under a choice that offers that way
   alone —, traded at `POST /api/admin/token` for a bearer token) and `MarzbanProvider`. The token outlives a request:
@@ -244,9 +250,12 @@ The nine that exist:
   deadline is read as waiting, as the panel reads it. A delete reads the user first: one no admin owns (`admin` null —
   made by the `.env` sudo admin, or its admin removed) is switched off before it is deleted, since Marzban 0.8.2–0.8.4
   deletes such a user from its database and then fails with a 5xx (its issue #1634) before taking it off Xray; a 5xx
-  after which the user is gone (a `NotFoundException` on reading it again) is the delete done. A traffic reset puts a
-  user's status back as it was — Marzban's own reset makes one on hold active with no end, and in 0.8.x a switched-off
-  one active too (a misread status test, fixed in its unreleased development line). No per-user IP limit; a username
+  after which the user is gone (a `NotFoundException` on reading it again) is the delete done. If the delete is
+  refused, or fails with a 5xx while the user is still there, a user switched off for it is switched back on as it was;
+  one the panel will not switch back on stays off, the refusal then a failure after the write
+  (`ProviderException::afterWrite()`). A traffic reset puts a user's status back as it was — Marzban's own reset makes
+  one on hold active with no end, and in 0.8.x a switched-off one active too (a misread status test, fixed in its
+  unreleased development line); a status it cannot put back is a failure after the write. No per-user IP limit; a username
   of 3 to 32 `A-Za-z0-9_` (Marzban takes `- . @` after three of those, which the shop's names do without); rotation is `revoke_sub`. The link is `subscription_url`, made absolute on
   the panel's address; a link claimed is shown to the panel's own `…/{token}/info` — the subscription path found off a
   user's link, the last three folders before its token tried when there are more —, three parts of the link at most,
@@ -519,10 +528,9 @@ card" and "pay on this page" alike.
 ### An online gateway
 
 The customer pays on the gateway's page — CubePay's (`Drivers\CubePay`), Zarinpal's (`Drivers\Zarinpal`), AtlasPay's
-mini app in Telegram (`Drivers\AtlasPay`), AbanGateway's (`Drivers\Aban`), Plisio's (`Drivers\Plisio`),
-AqayePardakht's (`Drivers\AqayePardakht`), Variza's (`Drivers\Variza`), Bluepal's (`Drivers\Bluepal`), Rialit's
-(`Drivers\Rialit`), Rikhtam's crypto invoice (`Drivers\Rikhtam`), NOWPayments' (`Drivers\NowPayments`), the eleven in the
-box — and the gateway says what came of it. Its gateway implements `Contracts\OnlineGateway` (the kind `online`):
+mini app in Telegram (`Drivers\AtlasPay`), AbanGateway's (`Drivers\Aban`), AqayePardakht's
+(`Drivers\AqayePardakht`), Variza's (`Drivers\Variza`), Bluepal's (`Drivers\Bluepal`), Rialit's (`Drivers\Rialit`),
+Rikhtam's crypto invoice (`Drivers\Rikhtam`), NOWPayments' (`Drivers\NowPayments`), the ten in the box — and the gateway says what came of it. Its gateway implements `Contracts\OnlineGateway` (the kind `online`):
 
 - `open($payment, $request)` opens the payment on the gateway — the payment's id there (`$request->orderId`, the same
   every time for one payment, never another installation's), the amount in whole Toman, the address it calls back, a
@@ -547,9 +555,9 @@ box — and the gateway says what came of it. Its gateway implements `Contracts\
   reference (the gateway said paid before it runs).
 
 `open()` and `check()` talk to the gateway through `Drivers\GatewayHttp::call()` — no redirect followed, JSON asked
-for, its status and JSON object back — and throw `GatewayUnavailableException` with what it said as the detail (the
-log's; the customer reads the exception's own words) when it is out of reach or refuses — the gateway's own words cut
-short alike by `GatewayHttp::said()` —, with `held: true` when its answer does not fit the payment (another order or
+for, an answer past 1 MiB never read, its status and JSON object back — and throw `GatewayUnavailableException` with
+what it said as the detail (the log's; the customer reads the exception's own words) when it is out of reach or refuses
+— the gateway's own words cut short alike by `GatewayHttp::said()` —, with `held: true` when its answer does not fit the payment (another order or
 amount than asked). The shop then **holds the payment for support**
 (`OnlinePayments::isHeld()`): asked about no more, the report group's «خطاها» told once, and — while it still waits,
 pending or failed with its page — its order neither expiring nor paid another way (`Checkout::pay()` throws
@@ -563,13 +571,12 @@ as it stands —, the scheduler asking about every one not paid yet now and then
 hours after its page closed by default — a gateway may take money late —, the bot's and the website's «check» for the customer
 and the panels' for support; a paid one settles its order once and tells the customer once, and money the gateway took
 after its order closed goes to the customer's wallet. A test puts a fake of the gateway's API under the shop's outgoing
-client, as `Tests\Support\FakeCubePay`, `FakeZarinpal`, `FakeAtlasPay`, `FakeAban`, `FakePlisio`,
+client, as `Tests\Support\FakeCubePay`, `FakeZarinpal`, `FakeAtlasPay`, `FakeAban`,
 `FakeAqayePardakht`, `FakeVariza`, `FakeBluepal`, `FakeRialit`, `FakeRikhtam` and `FakeNowPayments` do. A gateway that sends the customer's
-browser back to that address (Zarinpal, AbanGateway, Plisio, AqayePardakht, Variza, Bluepal, NOWPayments; Rikhtam's on a shop whose
+browser back to that address (Zarinpal, AbanGateway, AqayePardakht, Variza, Bluepal, NOWPayments; Rikhtam's on a shop whose
 address is `https://`, the only one it takes) gets the browser a page of what came of it (`Controllers\ReturnPage`, the
 one page PHP answers, with a policy that runs no script) — by a link or by a form the bank's page posts: any request
-that asks for HTML is a browser —; its server calls are answered JSON. One that takes its key in the address's query (Plisio) hands `GatewayHttp::call()` the key to keep
-out of its messages. One whose page opens only for a visitor from the shop's domain (AqayePardakht: Shaparak
+that asks for HTML is a browser —; its server calls are answered JSON. One whose page opens only for a visitor from the shop's domain (AqayePardakht: Shaparak
 checks the referrer) answers `$request->viaShop()` as its page and keeps its own in the invoice's details as `page`:
 the callback address with `?go=1` shows the customer a page leading on to it (`ReturnPage::go()`, whose button sends
 the shop's origin as the referrer) while it takes money, and what came of it after.

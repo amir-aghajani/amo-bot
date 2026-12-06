@@ -26,8 +26,8 @@ final class ReportGroupStateTest extends DatabaseTestCase
         self::assertSame([null, null, null, null, null, null, null], [$state->chatId(), $state->title(), $state->connectedAt(), $state->problem(), $state->pausedUntil(), $state->code(), $state->attempt()]);
 
         Carbon::setTestNow('2026-10-05 10:00:00');
+        $state->refused($state->issueCode()['code'], 'گروه بی‌تاپیک', GroupProblem::ForumOff);
         $state->issueCode();
-        $state->recordAttempt('گروه بی‌تاپیک', GroupProblem::ForumOff);
         $state->connected(self::GROUP, 'گزارش‌ها');
 
         self::assertSame([self::GROUP, 'گزارش‌ها', '2026-10-05 10:00:00'], [$state->chatId(), $state->title(), $state->connectedAt()?->toDateTimeString()]);
@@ -121,18 +121,23 @@ final class ReportGroupStateTest extends DatabaseTestCase
         self::assertFalse($state->claim($late), 'an hour later the link is dead');
     }
 
-    public function testANewCodeReplacesTheOldOneAndTheRefusalThatCameWithIt(): void
+    public function testARefusalSpendsTheCodeAndANewCodeTakesTheRefusalAway(): void
     {
         $state = new ReportGroupState();
         $old = $state->issueCode()['code'];
-        $state->recordAttempt('گروه اول', GroupProblem::NotAdmin);
+        $state->refused($old, 'گروه اول', GroupProblem::NotAdmin);
 
         $attempt = $state->attempt();
-        self::assertSame(['گروه اول', GroupProblem::NotAdmin], [$attempt['title'] ?? null, $attempt['problem'] ?? null]);
+        self::assertSame(['گروه اول', GroupProblem::NotAdmin], [$attempt['title'] ?? null, $attempt['problem'] ?? null], 'the screens say why, the code gone');
+        self::assertSame([null, false, false], [$state->code(), $state->matches($old), $state->claim($old)], 'everyone in the refused group read the code: it is spent');
 
         $state->issueCode();
-        self::assertFalse($state->matches($old));
         self::assertNull($state->attempt());
+
+        // A refusal of an older code spends nothing of the new one, nor is it said beside it.
+        $new = $state->issueCode()['code'];
+        $state->refused($old, 'گروه دوم', GroupProblem::ForumOff);
+        self::assertSame([true, null], [$state->matches($new), $state->attempt()]);
     }
 
     public function testEveryBotHasAGroupOfItsOwn(): void

@@ -6,7 +6,6 @@ namespace App\Modules\Telegram\Handlers;
 
 use App\Core\Security\RateLimiter;
 use App\Modules\Orders\Enums\OrderStatus;
-use App\Modules\Payments\Enums\GatewayKind;
 use App\Modules\Payments\Enums\OnlineState;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\GatewayRegistry;
@@ -55,7 +54,7 @@ final class OnlinePaymentHandler implements Handler
     {
         $args = $ctx->update->callbackArgs(self::PREFIX) ?? [];
         $payment = count($args) === 1 ? Payment::query()->whereRelation('order', 'user_id', $ctx->user->id)->find((int) $args[0]) : null;
-        if ($payment === null || $this->gateways->kind($payment->method->driver) !== GatewayKind::Online) {
+        if ($payment === null || !$this->gateways->isOnline($payment)) {
             return;
         }
         if ($payment->status->isSettled()) {

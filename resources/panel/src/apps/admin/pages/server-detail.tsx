@@ -59,9 +59,12 @@ function ServerDetail({ id }: { id: number }) {
   if (detail.isPending && failed.error === null) {
     return (
       <Page width="default">
-        <BackLink to="/servers">سرورها</BackLink>
-        <Skeleton className="h-9 w-64" />
-        <div className="grid gap-4 xl:grid-cols-3">
+        <div className="grid gap-3" aria-busy="true" aria-label="در حال بارگذاری سرور">
+          <BackLink to="/servers">سرورها</BackLink>
+          <Skeleton className="h-9 w-64 max-w-full" />
+          <Skeleton className="h-4 w-80 max-w-full" />
+        </div>
+        <div className="grid gap-4 xl:grid-cols-3" aria-hidden>
           <Skeleton className="h-80 w-full rounded-xl xl:col-span-2" />
           <Skeleton className="h-80 w-full rounded-xl" />
         </div>
@@ -76,8 +79,10 @@ function ServerDetail({ id }: { id: number }) {
   if (!detail.data) {
     return (
       <Page width="default">
-        <BackLink to="/servers">سرورها</BackLink>
-        <PageHeader title="سرور" />
+        <div className="grid gap-3">
+          <BackLink to="/servers">سرورها</BackLink>
+          <PageHeader title="سرور" />
+        </div>
         {failure}
       </Page>
     )
@@ -141,7 +146,7 @@ function ConnectionCard({ page, server, drivers, driver }: { page: ServerPage; s
     <Card>
       <CardHeader>
         <CardHeading>
-          <CardTitle>تنظیمات اتصال</CardTitle>
+          <CardTitle className="text-heading">تنظیمات اتصال</CardTitle>
         </CardHeading>
       </CardHeader>
       <CardContent>
@@ -150,7 +155,7 @@ function ConnectionCard({ page, server, drivers, driver }: { page: ServerPage; s
         ) : failure.error ? (
           <ErrorState what="کانکتورها" error={failure.error} onRetry={() => void drivers.refetch()} retrying={failure.retrying} />
         ) : drivers.isPending ? (
-          <Skeleton className="h-40 w-full" />
+          <Skeleton className="h-40 w-full" aria-busy="true" aria-label="در حال بارگذاری فرم اتصال" />
         ) : (
           <p className="text-body text-muted-foreground">فرم تنظیمات این کانکتور در این نسخه در دسترس نیست.</p>
         )}

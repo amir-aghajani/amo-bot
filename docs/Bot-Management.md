@@ -81,7 +81,7 @@ is the switch**: there is nothing to turn on and nothing to grant. They manage t
 
 - **In the main bot**, every admin has the owner's: every section, the shop switcher and any shop
   ([below](#another-shop)), the panel's settings but what would hand them the main bot or your seat — the site's address,
-  the main bot's token and username, the Bot API's address, the database, the panels' session
+  the main bot's token and username, the Bot API's address, the database, email and SMS sending, the panels' session
   ([below](#what-an-admin-may-not-do)) —, the backups and their restore but the files made before 0.11.0, the update but
   its rollback.
 - **In an agent's bot**, its admins have the agent's — their panel's sections, in their shop — while the agency stands;
@@ -100,7 +100,8 @@ What is still theirs alone:
 - **Your own Telegram accounts and login stay yours**: «👑 حساب تلگرام مالک» is your linked accounts' alone
   ([above](#your-own-telegram-account)), and so are their ban and their admin role; the panel's username and password
   change in the panel alone, as for you; and the site's address, the main bot's token, username and webhook secret, the
-  Bot API's address, the database, the panels' session settings and rolling an update back are yours alone too
+  Bot API's address, the database, email and SMS sending, the panels' session settings and rolling an update back are
+  yours alone too
   ([below](#what-an-admin-may-not-do)).
 
 The shop's website is another door: «مدیران سایت» and its grants still limit what the same admins do there, and there
@@ -120,8 +121,9 @@ ticket's picture, the unused gift codes, a backup — comes as a message of its 
 
 **Each screen keeps where you left it** — its page, its filter, its search, a half-made form —, so going to the menu, or
 using the bot as a customer, loses nothing. Two taps at the same moment are done one after the other, the second seeing
-what the first did: nothing is done twice. **A button of an older window** — a screen since changed, or no longer
-yours — opens the home, saying «⚠️ این دکمه قدیمی است؛ از همین‌جا ادامه دهید.», never an error.
+what the first did: nothing is done twice. A «🔼»/«🔽» carries the place its row was drawn at: a double tap, or one from
+an older window, moves the row once and shows it where it now is. **A button of an older window** — a screen since
+changed, or no longer yours — opens the home, saying «⚠️ این دکمه قدیمی است؛ از همین‌جا ادامه دهید.», never an error.
 
 ## The home
 
@@ -226,7 +228,11 @@ the panel's tabs as chips with «●» on the one in force, «🔎 جستجو» 
 ترتیب», «↕️ ترتیب», «✖️ حذف فیلترها»), and the pages: «‹ قبلی» · «۲ / ۵» · «بعدی ›». The middle button says «صفحه ۲ از
 ۵» at a tap. «✖️ پاک کردن جستجو» drops a search. A long list of choices — plans, servers, inbounds, shops, customer
 groups — goes 40 a page, the one in force marked «✅». A row's page shows what the panel's row and dialog show, then the
-buttons its state allows — a paid order has no «لغو» —, and «⬅️ بازگشت» to the list, as you left it.
+buttons its state allows — a paid order has no «لغو» —, and «⬅️ بازگشت» to the list, as you left it: the one it was
+opened from — a customer's payments, orders, services or tickets, or another row's page (an order's payment) —, never
+the shop's whole list in its place. An order or a service opened from a gift code, a spin, a draw, a ticket, a deposit,
+the dashboard's recent orders or a manual order's result comes back there; an order and its payment opened from each
+other never send back to each other; and a way back to a screen your seat may not open goes to the list.
 
 ### Settings cards
 
@@ -260,11 +266,13 @@ answers (7 or 30 days, 10 or 50 GB, a plan's price); **«🗑 خالی کردن�
 
 - **The next message you send is the answer.** A menu button leaves the question unanswered — its words are never sent
   as an answer, to a customer's ticket say —, except where the answer may be any words: a keyboard button's new label,
-  a bot text's new words. A command (`/start`, `/admin`), «⚙️ مدیریت» or a tap on any button leaves any question.
+  a bot text's new words. A command (`/start`, `/admin`), «⚙️ مدیریت» or a tap on any button leaves any question —
+  but a tap on one of the question's own buttons that the panel refuses, which changes nothing: the question still
+  waits.
 - **Your message is deleted once read**, whatever came of it: a token, a password or a card number typed into a card
   does not stay in the chat.
 - **Numbers** in Persian or Latin digits, separators allowed; **amounts** as you would say them — «۵۰ هزار تومان»,
-  «۲۰ گیگ», «۱۲ ساعت»; a **date** in the Jalali calendar — «۱۴۰۵/۰۷/۲۰», an hour after it if you like
+  «۲۰ گیگ» or «۱٫۵ گیگ», «۱۲ ساعت»; a **date** in the Jalali calendar — «۱۴۰۵/۰۷/۲۰», an hour after it if you like
   («۱۴۰۵/۰۷/۲۰ ۱۸») —, in the shop's time. A picture or a file is sent where one is asked for (a QR background, a
   ticket's answer, a backup); words alone where words are asked: «پاسخ را به صورت متن بفرستید.»
 - **A refused answer** asks the question again as it was — its hint, its quick choices —, «⚠️» and the panel's reason
@@ -285,7 +293,9 @@ answers (7 or 30 days, 10 or 50 GB, a plan's price); **«🗑 خالی کردن�
 - **A plan** is edited as the panel's dialog groups it: its tabs as chips over the fields («🏷 مشخصات», «💰 قیمت و
   سهمیه», «🖥 سرورها», «🧩 خرید اضافه»), «💾 ذخیره» saving the whole and «🗑 کنار گذاشتن» dropping the draft.
 
-A refusal keeps what you typed and says which field.
+A refusal keeps what you typed and says which field. In a step-by-step form, a choice tapped from a question drawn
+before its rows changed picks the same row it named; one deleted since is said — «این گزینه دیگر در فهرست نیست؛ دوباره انتخاب کنید.» — and the
+step asked again.
 
 ## Confirmations and what follows a change
 
@@ -298,7 +308,8 @@ A refusal keeps what you typed and says which field.
   changed — «✍️ با توضیح» / «⏭ بدون توضیح».
 - **After a change** comes a short word — «✅ …», in a popup on the button you pressed, or atop the next screen after a
   typed answer — and the screen as the panel has it now. Nothing says done before the panel has answered.
-- **A refusal** is the panel's words in a popup; the screen stays as it was. A decision someone made meanwhile, in the
+- **A refusal** is the panel's words in a popup; the screen stays as it was. Words too long for a popup (200
+  characters) are said in bold atop the screen instead, whole. A decision someone made meanwhile, in the
   panel, the report group or another chat, is refused as the panel refuses it, and a credit, a refund, an order made by
   hand or a ticket's answer is never made twice by a double tap or an answer sent again.
 
@@ -344,7 +355,7 @@ the account as it stands. The warning said first, for an end passed or near, poi
   five messages a page, the latest page first («📄 پیام کامل …» shows a long one whole, «🖼 تصویر پیام …» sends a
   picture); **«✍️ پاسخ»** (blue) — words, or a picture with its caption, sent once however often it is sent again —, with
   three ready answers sent at a tap: «⏳ در حال بررسی», «✅ برطرف شد», «📸 توضیح بیشتر», their words listed in full over
-  them. «🔒 بستن تیکت» (red) and «🔓 باز کردن دوباره» (green) ask first. Opening a ticket reads it, as the panel does
+  them. «🔒 بستن تیکت» (red) asks first, and «🔓 باز کردن دوباره» (green) when it drops the customer's rating. Opening a ticket reads it, as the panel does
   ([Support tickets](Support-Tickets.md)).
 - **«⭐️ نظرات»** — the reviews by the panel's tabs, those waiting first. A review: its stars, signature, author, the
   moment it was decided and, where the panel names one, by whom; «✅ تایید» (green), «🚫 رد» and «🗑 حذف» (red, asked),
@@ -365,13 +376,15 @@ the account as it stands. The warning said first, for an end passed or near, poi
   می‌شود…»), and what came of it is said over the payment as it now stands; a confirm from a list that changed since —
   stale, or tapped twice — attaches nothing it was not asked to, and shows the deposits afresh.
 - **The receipt queue.** On the review tab, **«▶️ بررسی رسیدها یکی‌یکی»** (blue) opens the first receipt waiting, and
-  any receipt opened from the shop's payments is in the queue: **«✅ تایید و تحویل، بعدی»** (or «✅ تایید و شارژ کیف
+  any receipt opened from the shop's payments list is in the queue: **«✅ تایید و تحویل، بعدی»** (or «✅ تایید و شارژ کیف
   پول، بعدی» for a top-up) approves it and opens the next, a rejection moves on the same way, and «⏭ رسید بعدی» skips
   one — a receipt skipped comes round again at the end. A delivery that fails stays on its payment, its retry right
-  there. When none is left, the list says so. **«☑️ رد چند رسید»** rejects the receipts ticked, or a
+  there. When none is left, the list says so. A receipt opened from elsewhere — a customer's payments, an order, a
+  deposit, the search — is no part of the walk: its way back is where it came from. **«☑️ رد چند رسید»** rejects the receipts ticked, or a
   page of them, and «❌ رد همه رسیدهای در انتظار» every one that was waiting as you confirmed.
-- **«🛒 سفارش‌ها»** — the tabs with «🆘 نیازمند رسیدگی», a search, and «🎛 فیلتر و ترتیب» with the type besides; an
-  order with its payments, its service and its customer; «🔁 تلاش دوباره برای تحویل», «🚫 لغو سفارش».
+- **«🛒 سفارش‌ها»** — the tabs with «🆘 نیازمند رسیدگی», a search, and «🎛 فیلتر و ترتیب» with the type besides; the
+  orders sold over the rows with what they kept, «(بعد از بازپرداخت)», as the panel counts them; an order with its
+  payments, its service and its customer; «🔁 تلاش دوباره برای تحویل», «🚫 لغو سفارش».
 - **«👥 کاربران»** — a search (`#12` is customer 12), chips for the status and the role, «👫 گروه», «🏅 سطح» — the
   loyalty tiers, each with how many are on it, then «بدون سطح», and «همه سطح‌ها» to clear it; in a shop with no tier
   «همه سطح‌ها» alone ([Customers](Customers.md#loyalty-tiers-in-the-list)) —, and «↕️ ترتیب» —
@@ -399,7 +412,8 @@ the account as it stands. The warning said first, for an end passed or near, poi
   is made at once and the customer told; «➕ افزودن سفارش دیگر» starts another.
 - **«📡 اشتراک‌ها»** — the tabs with «⏳ رو به انقضا», a search, and «🎛 فیلتر و ترتیب»: the server, the type (a test, a
   service added by its link) and six orders — newest, oldest, ending soonest or latest, used most or least. A service: a
-  card of its customer, plan, server and devices, its traffic and its time as bars («▰▰▱▱▱▱▱▱▱▱ ۲۰٪»), its link with
+  card of its customer, plan, server and devices, its traffic and its time as bars («▰▰▱▱▱▱▱▱▱▱ ۲۰٪») — its end
+  «(حجم تمام شده)» in place of the days left once its traffic ran out before its date —, its link with
   «📋 کپی لینک»; «🎁 افزایش زمان و حجم» (blue: days and GB — «۷ روز», «۳۰ روز», «۱۰ گیگ», «۵۰ گیگ» or typed —, a note
   for the customer and whether they are told, as one card within the server's limits, «✔️ بله، اضافه شود»), «🔀 انتقال
   به سرور دیگر», «📥 به‌روزرسانی از پنل», «📤 انتقال به مشتری دیگر», «▶️ فعال کردن» (green), and in red «⏸ غیرفعال
@@ -434,19 +448,22 @@ the account as it stands. The warning said first, for an end passed or near, poi
   comes before another try ([Plans](Plans.md#changing-several-prices-at-once)).
 - **«🗂 دسته‌بندی‌ها»** — a row a category with how many plans it has; added, renamed, given a premium emoji, switched,
   reordered, deleted (asked); «📦 پلن‌های این دسته».
-- **«👫 گروه‌های کاربران»** — a row a group with its members, «🤝 همکار» and «🔗 با زیرمجموعه‌ها» marked; added,
+- **«👫 گروه‌های کاربران»** — a row a group with its members, «🤝 همکار» and «🔗 با زیرمجموعه‌ها» marked; added (a
+  name too long or taken refused at its question, as a rename's is — «گروهی با این نام وجود دارد.»),
   renamed, «همکار» and «زیرمجموعه‌ها هم عضو شوند» switched, reordered, deleted; «👥 مشتری‌های این گروه». The second
   switch, turned on for a group with members, asks first — «زیرمجموعه‌های ۱۲ عضو فعلی «VIP»، و زیرمجموعه‌های آن‌ها تا آخر
   زنجیره، همین حالا عضو گروه می‌شوند؛ خاموش کردنش بعدا کسی را بیرون نمی‌آورد. …», a line more for a «همکار» group —,
   «▶️ بله، روشن شود», and says how many came in («۵ نفر به گروه آمدند»; [Customers](Customers.md#groups)). A delete
-  asks first, in the panel's words: its customers only leave the group, and a card-to-card card shown to it and to other
-  groups is shown to those others alone after. A delete refused while a card is shown to the group alone is said over
+  asks first, in the panel's words: its customers only leave the group, a card-to-card card shown to it and to other
+  groups is shown to those others alone after, and the cashback rules for its members alone go with it, counted
+  («۲ قانون کش‌بک این گروه هم حذف می‌شوند؛ کش‌بکی که سفارش‌ها تا امروز گرفته‌اند سر جایش می‌ماند.»). A delete refused while a card is shown to the group alone is said over
   the group, naming the cards.
 - **«🧪 اکانت تست»** — the tests taken, newest first, each one's state, customer and server, chips by state, a search; a
   test's page leads to its service, its customer and «🧪 اکانت‌های تست این مشتری». While tests are off, «▶️ روشن کردن «اکانت تست»» turns them on at a tap. «🖥 سرورهای اکانت تست»:
   each server's terms (the owner changes them — the same card as the server page's «🧪 اکانت تست»); «⚙️ قوانین اکانت
   تست»: the switch, then «🔢 سهمیه» and «🧹 حذف خودکار» ([Test accounts](Test-Accounts.md)).
-- **«🛠 سرویس دلخواه»** — the main shop's: a card of how it stands and what a customer may build; «✏️ پله‌های حجم» and
+- **«🛠 سرویس دلخواه»** — the main shop's: a card of how it stands and what a customer may build — a server that
+  cannot take a client now marked «(الان نمی‌فروشد)», and a warning when the least, or the first tier, is past the most —; «✏️ پله‌های حجم» and
   «✏️ پله‌های مدت» (a tier added, «✏️ همه پله‌ها با هم», a tier removed after a question), «🧮 ماشین حساب قیمت», and
   «⚙️ تنظیمات سرویس دلخواه» in three parts — «📶 حجم», «📅 مدت», «🖥 سرور و کاربر» ([Custom services](Custom-Services.md)).
 - **«🏦 روش‌های پرداخت»** — «۳ روش · ۳ فعال», a row a method with how it settles («تسویه آنی», a card method's cards, a
@@ -680,8 +697,8 @@ A start or an end is typed as a Jalali day, an hour after it if you like, in the
     secure cookie, the cron token — the cron address and cPanel's line at a tap). To an admin, «🤖 ربات تلگرام» shows the
     token, the username, the API's address and the webhook secret, «🏷 برنامه» the address and «🔧 پیشرفته» the session
     length and the secure cookie, with no button to change them and a line saying so — «🔒 «…»، «…» را فقط خود مالک عوض
-    می‌کند.» —; their «🧪 بررسی توکن» fills no username in, and «🗄 دیتابیس» is not among their cards
-    ([below](#what-an-admin-may-not-do)).
+    می‌کند.» —; their «🧪 بررسی توکن» fills no username in, and «🗄 دیتابیس», «📧 ایمیل» and «📨 پیامک» are not among
+    their cards ([below](#what-an-admin-may-not-do)).
   - «⬆️ به‌روزرسانی» — the version, the last check, the newest release with its notes, what holds it back and the update
     by hand; «⬇️ به‌روزرسانی به نسخه …» after the panel's question, then its steps with their progress, «▶️ ادامه
     به‌روزرسانی» a step a tap; «🔁 تلاش دوباره», «⏹ لغو به‌روزرسانی», «↩️ بازگرداندن نسخه قبلی» (asked; yours alone —
@@ -697,7 +714,7 @@ A start or an end is typed as a Jalali day, an hour after it if you like, in the
     the screen says ([below](#what-an-admin-may-not-do)).
   - «🚚 انتقال از ربات دیگر» — the imports so far; «➕ انتقال تازه»: the old bot, then its backup sent here or
     «🔌 اتصال به دیتابیس»; reading and writing go a step a tap (about 15 seconds each); the review — what was found,
-    «🖥 پنل‌ها», «✅ چه چیزهایی منتقل شود», and «⚠️ پیش از شروع بدانید» and «📦 آنچه منتقل نمی‌شود», each counted on
+    «🖥 پنل‌ها» (10 a page), «✅ چه چیزهایی منتقل شود», and «⚠️ پیش از شروع بدانید» and «📦 آنچه منتقل نمی‌شود», each counted on
     its button and listed whole on a screen of its own, a page at a time when long —; «▶️ شروع انتقال» or «⏹ لغو
     انتقال» after the panel's questions; the report, the problems by reason («📋 آنچه نیامد»), «🗑 حذف گزارش»
     ([Importing](Importing.md)).
@@ -714,7 +731,9 @@ A start or an end is typed as a Jalali day, an hour after it if you like, in the
 The owner works any shop, as the panel's shop switcher does: «🏪 تعویض فروشگاه» on the home lists the main shop and every
 agent's — a page at a time, «🔎 جستجو» by name or @username —, «✅» on the one on screen. Picking one opens its home, and
 every section then works there: its payments, its customers, its bot's settings. The pick is the chat's — it stays until
-you pick another —, and the screens keep nothing of the shop before (a page, a filter, a half-made form). The
+you pick another —, and the screens keep nothing of the shop before (a page, a filter, a half-made form). A shop
+deleted while it was picked is dropped at the next tap or answer, which does nothing there: the main shop's home opens
+with «فروشگاهی که انتخاب کرده بودید دیگر نیست؛ فروشگاه اصلی باز شد و کاری انجام نشد.» The
 installation's own sections — the servers, the agency, the panel's settings — are the same in any.
 
 A broadcast goes out from its shop's own bot: with another shop on screen, «📣 ارسال همگانی» follows and controls its
@@ -757,6 +776,10 @@ alone:
   picks it picks who you are in the bot («دیتابیس فروشگاه را فقط خود مالک عوض یا تست می‌کند.»). In the bot these
   fields show to them with a «🔒» line and no edit button, and «🗄 دیتابیس» is not among their cards, nor are its
   settings told them; a value sent back as it was changes nothing, so the rest of the card still saves.
+- **Never how email and SMS go** — saving or testing email and SMS sending is yours alone, like the database's: sign-in
+  and password-reset codes go out that way («ارسال ایمیل را فقط خود مالک تنظیم یا تست می‌کند؛ کدهای ورود و بازیابی رمز
+  عبور از همین راه فرستاده می‌شوند.», and the same of SMS). «📧 ایمیل» and «📨 پیامک» are not among their cards, nor is
+  «📧 تنظیمات ایمیل پنل» on the website's email card, nor «📨 تنظیمات پیامک پنل» on its mobile card.
 - **Never the panels' session** — «طول Session پنل‌ها» and «کوکی Session همیشه امن»: a longer session, or a cookie your
   host cannot keep, is your own sign-in made weaker or shut («طول Session و کوکی Session پنل‌ها را فقط خود مالک عوض
   می‌کند.»). «🔧 پیشرفته» shows them with the «🔒» line; the log level, the outgoing timeout and the cron token stay
@@ -773,7 +796,7 @@ alone:
 Taking their own role away is still theirs: it asks first, and their management ends with it
 ([below](#watch-out-for)). These guards are each admin's own: two admins can do those things for each other, and an
 admin changes another admin's account as you would. What stays theirs is still most of the shop — every section, the
-mail and SMS settings, the rest of the advanced group (the log level, the outgoing timeout, the cron token), the
+rest of the advanced group (the log level, the outgoing timeout, the cron token), the
 backups made since 0.11.0 and their restore, running an update —: make admins only of people you trust with the whole
 shop.
 
@@ -813,10 +836,13 @@ The first three, the panel does not do either:
   one leaves. A backup made before 0.11.0 holds the bots' webhook secrets: if one of them could reach it, make new ones
   ([Releases](Releases.md)). An agent's
   admins hold that agent's shop the same way.
-- **Taking the admin role from your own account** asks first: you and an agent keep «⚙️ مدیریت» and still pass the bot's
-  conditions, but the report group's buttons answer admins alone; an admin of the shop loses the management with it.
+- **Taking the admin role from your own account** asks first: you and an agent keep «⚙️ مدیریت» and the report group's
+  buttons, and still pass the bot's conditions; an admin of the shop loses the management, and the group's buttons,
+  with it.
 - **Telegram's file limits**: a bot is handed files of up to 20 MB and sends files of up to 50 MB. A larger backup, or
-  a larger file to import, goes through the panel; the screens say so, and a file Telegram refuses is said in a popup.
+  a larger file to import, goes through the panel; the screens say so, and a file Telegram refuses is said in a popup. A
+  backup past 50 MB is refused before it is read: «این فایل از ۵۰ مگابایت بزرگ‌تر است و تلگرام فایل بزرگ‌تر از آن را
+  از ربات نمی‌گیرد؛ آن را از پنل دانلود کنید.»
 - **Colours and copy buttons are Telegram's**: an older Telegram app shows every button plain, and copies nothing at a
   tap — the value is still on the card, to copy by hand.
 - **The management is the private chat's**: the report group keeps its own buttons and `/manage`, under its own rules

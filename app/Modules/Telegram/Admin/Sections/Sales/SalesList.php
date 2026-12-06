@@ -173,13 +173,14 @@ abstract class SalesList extends ListScreen
     }
 
     /**
-     * The panel's line of what the listed rows brought in (ListTotal): «💰 ۱۲ فروخته‌شده · جمع ۳٬۶۰۰٬۰۰۰ تومان», or —
-     * narrowed to days that brought nothing — `$none`; nothing when nothing did and no days are picked.
+     * The panel's line of what the listed rows brought in (ListTotal): «💰 ۱۲ فروخته‌شده · جمع ۳٬۶۰۰٬۰۰۰ تومان», with how
+     * the sum is counted after it (`$counted`, the panel's own words: an order's «(بعد از بازپرداخت)»), or — narrowed to
+     * days that brought nothing — `$none`; nothing when nothing did and no days are picked.
      *
      * @param array<string, mixed> $meta
      * @return list<string>
      */
-    protected function sold(array $meta, string $count, string $amount, string $noun, string $none): array
+    protected function sold(array $meta, string $count, string $amount, string $noun, string $none, ?string $counted = null): array
     {
         if (!is_numeric($meta[$count] ?? null)) {
             return [];
@@ -189,6 +190,6 @@ abstract class SalesList extends ListScreen
             return $this->dated() ? ['💰 ' . $none] : [];
         }
 
-        return ['💰 ' . Fmt::number($sold) . ' ' . $noun . ' · جمع ' . Fmt::money(is_scalar($meta[$amount] ?? null) ? (string) $meta[$amount] : '0')];
+        return ['💰 ' . Fmt::number($sold) . ' ' . $noun . ' · جمع ' . Fmt::money(is_scalar($meta[$amount] ?? null) ? (string) $meta[$amount] : '0') . ($counted === null ? '' : ' ' . $counted)];
     }
 }

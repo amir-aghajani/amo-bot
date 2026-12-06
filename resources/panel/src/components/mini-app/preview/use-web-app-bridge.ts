@@ -109,7 +109,7 @@ const POPUP_WORDS: Record<string, string> = { ok: 'تایید', close: 'بستن
 type Data = Record<string, unknown>
 
 /** A message of the protocol: JSON of `{eventType, eventData}`, its data an object (telegram-web-app.js sends '' for none). */
-export function parseMessage(data: unknown): { type: string; data: Data } | null {
+function parseMessage(data: unknown): { type: string; data: Data } | null {
   if (typeof data !== 'string') return null
   let message: unknown
   try {
@@ -294,6 +294,15 @@ export function useWebAppBridge({ frame, src, theme, onClose }: BridgeOptions): 
         toast.info('در مرورگر باز می‌شود', { description: url })
         window.open(url, '_blank', 'noopener,noreferrer')
         return
+      }
+      // A file to save (a guide's document): opened in a new tab, which saves it — answered as Telegram answers once its
+      // prompt is accepted; unanswered, the app's script would refuse every later download as a prompt still open.
+      case 'web_app_request_file_download': {
+        const url = webAddress(data.url)
+        if (url === null) return send('file_download_requested', { status: 'cancelled' })
+        toast.info('در مرورگر دانلود می‌شود', { description: text(data.file_name) || url })
+        window.open(url, '_blank', 'noopener,noreferrer')
+        return send('file_download_requested', { status: 'downloading' })
       }
       case 'web_app_open_tg_link':
         toast.info('در تلگرام باز می‌شود', { description: `https://t.me${text(data.path_full)}` })

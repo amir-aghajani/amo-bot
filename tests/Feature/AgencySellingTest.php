@@ -59,6 +59,7 @@ use App\Support\Money;
 use App\Support\Persian;
 use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
+use Tests\Fakes\FakeProvider;
 
 /**
  * An agent's terms of selling (AgencyStanding): their agency's end and their monthly minimum purchase are warned of once,
@@ -331,6 +332,55 @@ final class AgencySellingTest extends BotTestCase
         self::assertNull($this->bot->refresh()->sellingSuspension(), "Azar's 600,000 reach it: it sells again at once, not an hour later");
     }
 
+    public function testAutomaticRenewalAsksTheShopAfreshAndWaitsQuietlyForASuspensionMidRun(): void
+    {
+        $logs = $this->logs();
+        [$customer, $read] = CurrentBot::run($this->bot, function (): array {
+            $customer = $this->wallet($this->customer(), '500000');
+            $service = $this->subscription($customer, $this->plan, $this->server, 'ali_1', ['expires_at' => now()->addDay(), 'auto_renew' => true]);
+            FakeProvider::mirror($service);
+            self::assertTrue($this->service(AutoRenewal::class)->renews($service, $this->service(AutoRenewal::class)->wallet()), 'it would renew itself');
+
+            // The run read it before the suspension.
+            return [$customer, Subscription::query()->with(['user', 'plan', 'server'])->findOrFail($service->id)];
+        });
+
+        // The run's copy of the shop, read before the suspension, still says it sells.
+        $this->service(AgencyStanding::class)->suspendByHand(Bot::query()->findOrFail($this->bot->id), null);
+        self::assertTrue($this->bot->sells());
+
+        CurrentBot::run($this->bot, function () use ($customer, $read): void {
+            $renewals = $this->service(AutoRenewal::class);
+            self::assertSame([], $renewals->due(), 'the shop asked afresh: none due');
+
+            // One the run read before it, renewed after: nothing ordered, nothing charged, nothing broke.
+            $renewals->renew($read);
+            self::assertSame([0, '500000.00'], [Order::query()->count(), $customer->refresh()->balance()]);
+        });
+        self::assertTrue($logs->hasInfoThatContains('its shop\'s selling is suspended'), 'it waits');
+        self::assertFalse($logs->hasErrorRecords());
+    }
+
+    public function testAShortWalletIsToldNothingOfARenewalASuspensionMidRunHolds(): void
+    {
+        $read = CurrentBot::run($this->bot, function (): Subscription {
+            $service = $this->subscription($this->wallet($this->customer(), '1000'), $this->plan, $this->server, 'ali_1', ['expires_at' => now()->addDay(), 'auto_renew' => true]);
+            FakeProvider::mirror($service);
+
+            return Subscription::query()->with(['user', 'plan', 'server'])->findOrFail($service->id);
+        });
+        // Suspended after the run read the service: the run's copy of the shop still says it sells.
+        $this->service(AgencyStanding::class)->suspendByHand(Bot::query()->findOrFail($this->bot->id), null);
+        $this->telegram()->reset();
+
+        CurrentBot::run($this->bot, function () use ($read): void {
+            $this->service(AutoRenewal::class)->renew($read);
+
+            self::assertSame([], $this->calls(), 'no word to top up for a renewal the suspension holds');
+            self::assertNull($read->refresh()->renewal_notified_at, 'nor the window\'s one notice spent: told once it sells again');
+        });
+    }
+
     public function testEverySellingDoorIsShutWhileSuspendedAndOpensAgain(): void
     {
         $this->extrasOnSale();
@@ -416,6 +466,58 @@ final class AgencySellingTest extends BotTestCase
         CurrentBot::run($this->bot, function () use ($customer): void {
             self::assertSame(OrderStatus::Pending, $this->service(OrderService::class)->openPurchase($customer, $this->plan, $this->server)->status, 'resumed: it sells');
             self::assertCount(1, $this->service(ServerSelector::class)->offers(Plan::active()->get()));
+        });
+    }
+
+    /**
+     * The bot's poller keeps its copy of the shop a while: a suspension holds from the moment it is written, and so does
+     * its end — a free test, a purchase, a gift and an automatic renewal each read the shop afresh.
+     */
+    public function testASuspensionAndItsEndHoldAtOnceThoughTheShopWasReadBefore(): void
+    {
+        $this->server->forceFill(['test_enabled' => true])->save();
+        [$customer, $service] = CurrentBot::run($this->bot, function (): array {
+            $this->botSettings('test_accounts', ['test_enabled' => true, 'test_per_user' => 1, 'test_period_days' => 0, 'test_daily_limit' => 0, 'test_newcomers_only' => false]);
+            $customer = $this->customer(['telegram_id' => 7003]);
+
+            return [$customer, $this->subscription($customer, $this->plan, $this->server, 'reza_1')];
+        });
+        $standing = $this->service(AgencyStanding::class);
+        $selling = Bot::query()->findOrFail($this->bot->id);
+        $standing->suspendByHand($this->bot, null);
+
+        CurrentBot::run($selling, function () use ($customer, $service): void {
+            self::assertTrue(CurrentBot::get()->sells(), 'the copy still says it sells');
+            try {
+                $this->service(TestAccounts::class)->offer($customer);
+                self::fail('a test was offered');
+            } catch (TestAccountRefusedException $e) {
+                self::assertSame(TestRefusal::Suspended, $e->reason);
+            }
+            $orders = $this->service(OrderService::class);
+            foreach ([
+                'a gift of a service' => fn() => $orders->openGift($customer, $this->plan, $this->server),
+                'an automatic renewal' => fn() => $orders->createRenewal($customer, $service, $this->plan),
+            ] as $door => $open) {
+                try {
+                    $open();
+                    self::fail("{$door} was ordered");
+                } catch (SellingSuspendedException) {
+                }
+            }
+        });
+
+        $suspended = Bot::query()->findOrFail($this->bot->id);
+        $standing->resume($this->bot->refresh());
+
+        CurrentBot::run($suspended, function () use ($customer): void {
+            self::assertFalse(CurrentBot::get()->sells(), 'the copy still says it is suspended');
+            try {
+                $this->service(TestAccounts::class)->offer($customer);
+            } catch (TestAccountRefusedException $e) {
+                self::fail("a test refused: {$e->reason->name}");
+            }
+            self::assertSame(OrderStatus::Pending, $this->service(OrderService::class)->openPurchase($customer, $this->plan, $this->server)->status, 'a purchase ordered');
         });
     }
 

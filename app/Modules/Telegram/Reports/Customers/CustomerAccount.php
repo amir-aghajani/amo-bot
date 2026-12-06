@@ -23,8 +23,9 @@ use App\Support\Persian;
  * «🚪 خروج از همه دستگاه‌ها» while they are signed in somewhere (nobody is told).
  *
  * Both go through UserActions under the presser's name (Actor::groupAdmin()), by its rules for the report group: never
- * the admin's own account nor an agent's (CustomerCards::lockOf()), never another admin's sign-in — it opens the
- * website's admin side, the panel's to change. Such an account gets only what reads, and a line why.
+ * the admin's own account, an agent's nor a seat of the management (CustomerCards::lockOf()), never another admin's
+ * sign-in — it opens the website's admin side, the panel's to change. Such an account gets only what reads, and a line
+ * why.
  */
 final class CustomerAccount implements GroupHandler
 {
@@ -85,7 +86,7 @@ final class CustomerAccount implements GroupHandler
      * The view's words: how they sign in — Telegram, email, password, Google, two-factor — and the devices signed in
      * (`$devices`); then why it offers no change, when it offers none.
      */
-    public static function view(User $user, User $admin, int $devices): string
+    public function view(User $user, User $admin, int $devices): string
     {
         $lines = [
             CustomerCards::header($user, 'ورود به سایت'),
@@ -98,7 +99,7 @@ final class CustomerAccount implements GroupHandler
             '🛡 ورود دو مرحله‌ای: ' . ($user->hasTwoFactor() ? 'روشن' : 'خاموش'),
             '💻 دستگاه‌ها: ' . ($devices > 0 ? Persian::number($devices) . ' دستگاه وارد است' : 'در هیچ دستگاهی وارد نیست'),
         ];
-        $locked = self::lockOf($user, $admin);
+        $locked = $this->lockOf($user, $admin);
 
         return implode("\n", $locked === null ? $lines : [...$lines, '', $locked]);
     }
@@ -109,10 +110,10 @@ final class CustomerAccount implements GroupHandler
      *
      * @return list<list<array<string, mixed>>>
      */
-    public static function buttons(User $user, User $admin, int $devices): array
+    public function buttons(User $user, User $admin, int $devices): array
     {
         $keyboard = InlineKeyboard::make();
-        if (self::lockOf($user, $admin) === null) {
+        if ($this->lockOf($user, $admin) === null) {
             if ($user->hasTwoFactor()) {
                 $keyboard->row(CustomerCards::button('🔓 خاموش کردن ورود دو مرحله‌ای', CustomerCards::data(self::PREFIX, self::TWO_FACTOR, $user->id)));
             }
@@ -125,9 +126,9 @@ final class CustomerAccount implements GroupHandler
     }
 
     /** Why the view offers no change: the card's lock (CustomerCards::lockOf()), or another admin's sign-in; null when it offers them. */
-    private static function lockOf(User $user, User $admin): ?string
+    private function lockOf(User $user, User $admin): ?string
     {
-        return CustomerCards::lockOf($user, $admin) ?? ($user->isAdmin() ? self::ADMIN_LOCK : null);
+        return $this->cards->lockOf($user, $admin) ?? ($user->isAdmin() ? self::ADMIN_LOCK : null);
     }
 
     /**
@@ -136,9 +137,9 @@ final class CustomerAccount implements GroupHandler
      *
      * @throws ActorRefusedException 403
      */
-    private static function mayChange(User $user, User $admin): void
+    private function mayChange(User $user, User $admin): void
     {
-        CustomerCards::mayChange($user, $admin);
+        $this->cards->mayChange($user, $admin);
         if ($user->isAdmin()) {
             throw ActorRefusedException::adminAccount();
         }
@@ -149,7 +150,7 @@ final class CustomerAccount implements GroupHandler
     {
         $press->user->refresh();
         $devices = $this->sessions->count($press->user);
-        $this->cards->show($press, self::view($press->user, $press->admin, $devices), self::buttons($press->user, $press->admin, $devices), $word, $alert);
+        $this->cards->show($press, $this->view($press->user, $press->admin, $devices), $this->buttons($press->user, $press->admin, $devices), $word, $alert);
     }
 
     /**
@@ -159,7 +160,7 @@ final class CustomerAccount implements GroupHandler
      */
     private function askTwoFactor(CardPress $press): void
     {
-        self::mayChange($press->user, $press->admin);
+        $this->mayChange($press->user, $press->admin);
         if (!$press->user->hasTwoFactor()) {
             throw AccountRefusedException::twoFactorOff();
         }
@@ -175,7 +176,7 @@ final class CustomerAccount implements GroupHandler
      */
     private function askSignOut(CardPress $press): void
     {
-        self::mayChange($press->user, $press->admin);
+        $this->mayChange($press->user, $press->admin);
         if ($this->sessions->count($press->user) === 0) {
             $this->show($press, self::NO_DEVICES);
 
@@ -194,7 +195,7 @@ final class CustomerAccount implements GroupHandler
             CustomerCards::button('✔️ بله', CustomerCards::data(self::PREFIX, $do, $user->id), 'danger'),
         )->build()['inline_keyboard'];
 
-        $this->cards->show($press, self::view($user, $press->admin, $this->sessions->count($user)) . "\n\n" . $question, $rows);
+        $this->cards->show($press, $this->view($user, $press->admin, $this->sessions->count($user)) . "\n\n" . $question, $rows);
     }
 
     /** @throws DomainRuleException */

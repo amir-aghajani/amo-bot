@@ -175,7 +175,7 @@ export function MigrationForm({ server, invalidates, onCancel, onStarted }: Migr
         </FieldGroup>
       )}
 
-      <Reach preview={preview.data} error={preview.error} chosen={target !== null} stale={stale} />
+      <Reach preview={preview.data} error={preview.error} chosen={target !== null} stale={stale} onRetry={() => void preview.refetch()} retrying={preview.isFetching} />
 
       <FormActions
         error={formError}
@@ -197,11 +197,14 @@ interface ReachProps {
   chosen: boolean
   /** The choices changed since it was read: shown dimmed until they are. */
   stale: boolean
+  /** Its read asked again, after it failed. */
+  onRetry: () => void
+  retrying: boolean
 }
 
 /** What the move would carry, as the server counts it: how many, of which shops — and the target's room, or why it cannot take them. */
-function Reach({ preview, error, chosen, stale }: ReachProps) {
-  if (error) return <ErrorState what="شمار سرویس‌ها" error={error} />
+function Reach({ preview, error, chosen, stale, onRetry, retrying }: ReachProps) {
+  if (error) return <ErrorState what="شمار سرویس‌ها" error={error} onRetry={onRetry} retrying={retrying} />
   if (!preview) return null
   if (preview.services === 0) return <p className={cn('text-body text-muted-foreground transition-opacity', stale && 'opacity-60')}>روی این سرور سرویسی با این انتخاب برای انتقال نیست.</p>
 

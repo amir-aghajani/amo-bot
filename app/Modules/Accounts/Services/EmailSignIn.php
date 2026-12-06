@@ -7,6 +7,7 @@ namespace App\Modules\Accounts\Services;
 use App\Core\Captcha\CaptchaUnavailableException;
 use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Exceptions\ValidationException;
+use App\Core\Mail\MailAfterResponse;
 use App\Core\Mail\Mailer;
 use App\Core\Mail\MailFailedException;
 use App\Modules\Accounts\Contracts\SignInSite;
@@ -24,6 +25,7 @@ use App\Modules\Accounts\Mail\SignUpCode;
 use App\Modules\Accounts\Models\CustomerSession;
 use App\Modules\Auth\Exceptions\SignInRefusedException;
 use App\Modules\Auth\Services\SignInThrottle;
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Services\Bots;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Users\Models\User;
@@ -83,6 +85,7 @@ final class EmailSignIn
         private readonly Mailer $mailer,
         private readonly Bots $bots,
         private readonly CustomerNotifier $notifier,
+        private readonly MailAfterResponse $later,
     ) {}
 
     /**
@@ -219,15 +222,16 @@ final class EmailSignIn
 
     /**
      * A forgotten password: a code to an address with an account, or a "no account here" email (NoAccount, once a day an
-     * address — later asks that day send nothing but count the same). The answer is the same either way. How long a
-     * code waits.
+     * address — later asks that day send nothing but count the same). The answer is the same either way, and where PHP
+     * closes a request early the email goes after it (MailAfterResponse), so its time cannot tell an address that is sent
+     * nothing either: one that does not go then gives back what it counted, and is logged. How long a code waits.
      *
      * @param array<string, mixed> $input {email, captcha?}
      * @throws SignInRefusedException 503 the shop's email does not go out, or its budget is spent
      * @throws ValidationException 422 on `email`, on `captcha`
      * @throws CaptchaUnavailableException 503 the captcha could not be judged
      * @throws TooManyAttemptsException 429 the address had a code a moment ago, or it — or this network — had its emails
-     * @throws MailFailedException 502 the email did not go
+     * @throws MailFailedException 502 the email did not go (sent before the answer)
      */
     public function forgot(SignInSite $site, ServerRequestInterface $request, array $input): int
     {
@@ -241,15 +245,20 @@ final class EmailSignIn
 
         $this->captcha->check($site, $request, $input, CaptchaAction::PasswordReset);
         $shop = $this->bots->name($site->shop());
-        $this->emailCode($request, $email, function () use ($email, $shop): void {
+        // Given back in this shop's budgets, whenever the email turns out not to have gone.
+        $bot = CurrentBot::id();
+        $this->emailCode($request, $email, function () use ($request, $email, $shop, $bot): void {
             $user = User::query()->where('email', $email)->first();
             if ($user === null) {
-                $this->throttle->noAccountEmail($email, fn() => $this->mailer->send(NoAccount::message($email, $shop)));
+                $this->throttle->noAccountEmail($email, fn() => $this->later->send(NoAccount::message($email, $shop), fn() => CurrentBot::run($bot, function () use ($request, $email): void {
+                    $this->throttle->noAccountEmailNotSent($email);
+                    $this->throttle->emailNotSent($request, $email);
+                })));
 
                 return;
             }
             $code = $this->challenges->issueCode(ChallengePurpose::PasswordReset, $email, $user, [], AuthChallenges::CODE_SECONDS);
-            $this->mailer->send(PasswordResetCode::message($email, $shop, $code));
+            $this->later->send(PasswordResetCode::message($email, $shop, $code), fn() => CurrentBot::run($bot, fn() => $this->throttle->emailNotSent($request, $email)));
         });
 
         return AuthChallenges::CODE_SECONDS;

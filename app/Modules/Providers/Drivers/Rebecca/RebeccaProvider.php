@@ -173,17 +173,18 @@ final class RebeccaProvider implements ProviderInterface
 
     /**
      * The user read, then one PUT with the limits, term, switch and note: the panel keeps the user's service, link and next
-     * plans. The read says whether a deadline is to be taken off (term()). The traffic is the term's alone — no reset on a
-     * schedule the panel kept (an adopted user's): the quota is once a term.
+     * plans. The read says whether a deadline is to be taken off (term()); a failure of it sent no write. The traffic is
+     * the term's alone — no reset on a schedule the panel kept (an adopted user's): the quota is once a term.
      */
     public function updateClient(ClientSpec $spec): ClientInfo
     {
         $path = self::USER . rawurlencode($spec->name);
+        $hadDeadline = self::deadline(ProviderException::readBefore(fn(): array => $this->client->get($path))) !== null;
         $user = $this->client->put($path, [
             'data_limit' => $spec->totalBytes,
             'data_limit_reset_strategy' => 'no_reset',
             'ip_limit' => $spec->ipLimit,
-        ] + self::term($spec->expiry, $spec->enabled, self::deadline($this->client->get($path)) !== null) + self::note($spec));
+        ] + self::term($spec->expiry, $spec->enabled, $hadDeadline) + self::note($spec));
 
         return $this->clientOf($this->answered($user, $spec->name), online: null);
     }
@@ -203,7 +204,7 @@ final class RebeccaProvider implements ProviderInterface
     public function setClientEnabled(string $name, bool $enabled): void
     {
         $path = self::USER . rawurlencode($name);
-        $user = $this->client->get($path);
+        $user = ProviderException::readBefore(fn(): array => $this->client->get($path));
         $off = Raw::string($user, 'status') === 'disabled';
         if ($off === !$enabled) {
             return;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Sales;
 
+use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
@@ -120,11 +121,13 @@ final class SubscriptionsScreen extends SalesList
                 (string) ($row['name'] ?? ''),
                 $left,
                 Fmt::cut(Sales::customer(Json::part($row, 'user')), 14),
-                (string) (Json::part($row, 'server')['name'] ?? ''),
+                Fmt::name((string) (Json::part($row, 'server')['name'] ?? '')),
             ])),
             SubscriptionScreen::ID,
             'show',
             (int) ($row['id'] ?? 0),
+            // Opened afresh from the shop's list: its way back is the list (CustomerRowsScreen::opened()).
+            CustomerRowsScreen::FROM . self::ID,
         );
     }
 }

@@ -111,8 +111,9 @@ final class AutoRenewalTest extends BotTestCase
         self::assertSame([], $this->calls(), 'nor told the wallet is short: the reminder of its end tells the customer (ServiceReminders)');
         self::assertSame([], array_filter($this->logs()->getRecords(), static fn(LogRecord $record): bool => str_contains($record->message, 'waits for')));
 
+        $subscription->forceFill(['auto_renew' => false])->save();
         $this->send($this->tap(SubscriptionHandler::serviceCallback($subscription->id)));
-        self::assertNotContains(SubscriptionHandler::serviceCallback($subscription->id, 'autorenew'), $this->callbacks(0), 'the switch is not offered: it would not renew it');
+        self::assertNotContains(SubscriptionHandler::autoRenewCallback($subscription->id, true), $this->callbacks(0), 'the switch is not offered: it would not renew it');
     }
 
     public function testAPriceOutsideTheWalletsBoundsIsNotRenewedFromItNorOfferedTheSwitch(): void
@@ -128,12 +129,20 @@ final class AutoRenewalTest extends BotTestCase
         self::assertSame([], $this->calls(), 'nor told the wallet is short: the reminder of its end tells the customer (ServiceReminders)');
 
         $this->send($this->tap(SubscriptionHandler::serviceCallback($subscription->id)));
-        self::assertNotContains(SubscriptionHandler::serviceCallback($subscription->id, 'autorenew'), $this->callbacks(0), 'the switch is not offered: it would not renew it');
-        $this->send($this->tap(SubscriptionHandler::serviceCallback($subscription->id, 'autorenew')));
-        self::assertSame(self::text(BotText::AutoRenewUnavailable), $this->popup());
+        self::assertContains(SubscriptionHandler::autoRenewCallback($subscription->id, false), $this->callbacks(0), 'left on, the switch shows to be turned off');
+        $this->send($this->tap(SubscriptionHandler::autoRenewCallback($subscription->id, false)));
+        self::assertSame(self::text(BotText::AutoRenewDisabled), $this->popup(), 'off, whatever stopped offering it');
+        self::assertFalse($subscription->refresh()->auto_renew);
+        $redrawn = array_column(array_merge(...$this->inlineKeyboard(1)), 'callback_data');
+        self::assertNotContains(SubscriptionHandler::autoRenewCallback($subscription->id, true), $redrawn, 'the switch is not offered: it would not renew it');
+        $this->send($this->tap(SubscriptionHandler::autoRenewCallback($subscription->id, true)));
+        self::assertSame(self::text(BotText::AutoRenewUnavailable), $this->popup(), 'nor turned on');
+        self::assertFalse($subscription->refresh()->auto_renew);
 
-        // Its most the price itself, both ends included: renewed by itself again.
+        // Its most the price itself, both ends included: offered again, and renewed by itself.
         $wallet->forceFill(['max_amount' => '120000'])->save();
+        $this->send($this->tap(SubscriptionHandler::autoRenewCallback($subscription->id, true)));
+        self::assertTrue($subscription->refresh()->auto_renew);
         $this->renewNow();
 
         self::assertSame([OrderStatus::Fulfilled, '180000.00'], [Order::query()->sole()->status, $this->ali->balance()]);
@@ -307,6 +316,19 @@ final class AutoRenewalTest extends BotTestCase
         self::assertSame([$this->autoRenewed($subscription->refresh(), '30000.00')], $this->said());
     }
 
+    public function testAShortWalletIsToldTheServicesTrafficRanOutInPlaceOfTheDaysLeft(): void
+    {
+        // Its row says the traffic ran out, as a sync left it before the panel switched the client off.
+        $subscription = $this->due('ali_1', ['download_bytes' => 30 * Traffic::GIGABYTE]);
+        self::assertTrue($subscription->isExpiredByTraffic());
+        $this->wallet($this->ali, '50000');
+
+        $this->service(CustomerNotifier::class)->autoRenewShort($subscription, $this->plan->price);
+
+        self::assertSame([$this->short($subscription, '50000')], $this->said());
+        self::assertStringContainsString('(حجم تمام شده)', $this->said()[0], 'as its card says it');
+    }
+
     public function testAShortWalletIsToldAgainInTheNextRenewalWindow(): void
     {
         $subscription = $this->due('ali_1');
@@ -478,6 +500,41 @@ final class AutoRenewalTest extends BotTestCase
         self::assertSame([0, '300000.00'], [Order::query()->count(), $this->ali->balance()], 'nothing ordered, nothing charged to Ali');
     }
 
+    public function testAServiceSupportSwitchedOffIsNotRenewedEvenWhenTheRunReadItBefore(): void
+    {
+        $this->wallet($this->ali, '300000');
+        $this->due('ali_1', ['status' => SubscriptionStatus::Disabled, 'disabled_at' => now()]);
+        $running = $this->due('ali_2');
+        $read = Subscription::query()->with(['user', 'plan', 'server'])->findOrFail($running->id);
+        // Switched off by support after the run read it.
+        $running->forceFill(['status' => SubscriptionStatus::Disabled, 'disabled_at' => now()])->save();
+
+        $this->renewNow();
+        $this->service(AutoRenewal::class)->renew($read);
+
+        self::assertSame([0, '300000.00'], [Order::query()->count(), $this->ali->balance()], 'nothing ordered, nothing charged: a renewal would switch it back on');
+        self::assertSame([], $this->calls(), 'nor anything said');
+        self::assertSame(SubscriptionStatus::Disabled, $running->refresh()->status);
+    }
+
+    public function testAShortWalletIsToldNothingOfAServiceThatStoppedBeingDueSinceTheRunReadIt(): void
+    {
+        $this->wallet($this->ali, '1000');
+        $disabled = $this->due('ali_1');
+        $switchedOff = $this->due('ali_2');
+        $read = Subscription::query()->with(['user', 'plan', 'server'])->whereKey([$disabled->id, $switchedOff->id])->oldest('id')->get()->all();
+        // After the run read them: one switched off by support, the other's switch turned off by Ali.
+        $disabled->forceFill(['status' => SubscriptionStatus::Disabled, 'disabled_at' => now()])->save();
+        $switchedOff->forceFill(['auto_renew' => false])->save();
+
+        foreach ($read as $subscription) {
+            $this->service(AutoRenewal::class)->renew($subscription);
+        }
+
+        self::assertSame([], $this->calls(), 'no word to top up for a renewal that will not be made');
+        self::assertSame([null, null], [$disabled->refresh()->renewal_notified_at, $switchedOff->refresh()->renewal_notified_at], 'nor the window\'s one notice spent');
+    }
+
     public function testTheSwitchOfAServiceHandedOnSinceItWasReadIsNotSetForTheNewOwner(): void
     {
         $subscription = $this->due('ali_1', ['auto_renew' => false]);
@@ -627,7 +684,7 @@ final class AutoRenewalTest extends BotTestCase
         $this->botSettings('renewal', ['renew_extend' => true, 'renew_reset_time' => true, 'renew_default_method' => 'reset_time']);
         $subscription = $this->due('ali_1', ['auto_renew' => false]);
 
-        $this->send($this->tap(SubscriptionHandler::serviceCallback($subscription->id, 'autorenew')));
+        $this->send($this->tap(SubscriptionHandler::autoRenewCallback($subscription->id, true)));
 
         self::assertStringContainsString('کمی پیش از پایان سرویس', $this->popup(), 'not days ahead: a reset throws the term left away');
     }
@@ -635,23 +692,47 @@ final class AutoRenewalTest extends BotTestCase
     public function testTheCustomerTurnsTheSwitchOnAndOffFromTheServiceScreen(): void
     {
         $subscription = $this->due('ali_1', ['auto_renew' => false]);
-        $switch = SubscriptionHandler::serviceCallback($subscription->id, 'autorenew');
+        $on = SubscriptionHandler::autoRenewCallback($subscription->id, true);
+        $off = SubscriptionHandler::autoRenewCallback($subscription->id, false);
 
-        $this->send($this->tap($switch));
+        $this->send($this->tap($on));
 
         self::assertTrue($subscription->refresh()->auto_renew);
         self::assertSame(['answerCallbackQuery', 'editMessageReplyMarkup'], $this->calls(), 'only the buttons are redrawn');
         self::assertSame(self::text(BotText::AutoRenewEnabled, ['renews' => Messages::autoRenews(RenewalMethod::Extend, 2), 'days' => Persian::digits(2), 'amount' => Money::format('120000')]), $this->popup(), 'when, and what the wallet pays');
         self::assertStringContainsString('۲ روز پیش از پایان سرویس', $this->popup());
         self::assertSame('true', $this->params(0)['show_alert']);
-        self::assertContains(['text' => self::text(BotText::ServiceAutoRenewOn), 'callback_data' => $switch, 'style' => 'success'], array_merge(...$this->inlineKeyboard(1)));
+        self::assertContains(['text' => self::text(BotText::ServiceAutoRenewOn), 'callback_data' => $off, 'style' => 'success'], array_merge(...$this->inlineKeyboard(1)), 'the button now turns it off');
 
-        $this->send($this->tap($switch));
+        $this->send($this->tap($off));
 
         self::assertFalse($subscription->refresh()->auto_renew);
         self::assertSame(self::text(BotText::AutoRenewDisabled), $this->popup());
         self::assertNotSame('true', $this->params(0)['show_alert'] ?? null, 'a toast');
-        self::assertContains(['text' => self::text(BotText::ServiceAutoRenewOff), 'callback_data' => $switch], array_merge(...$this->inlineKeyboard(1)));
+        self::assertContains(['text' => self::text(BotText::ServiceAutoRenewOff), 'callback_data' => $on], array_merge(...$this->inlineKeyboard(1)));
+    }
+
+    public function testADoubleTapOnTheSwitchSetsWhatItsButtonSaysOnce(): void
+    {
+        $subscription = $this->due('ali_1', ['auto_renew' => false]);
+        $on = SubscriptionHandler::autoRenewCallback($subscription->id, true);
+
+        // Both taps of the same button arrive before the buttons are redrawn.
+        $this->send($this->tap($on));
+        $this->send($this->tap($on));
+
+        self::assertTrue($subscription->refresh()->auto_renew, 'on, as the button said — not flipped back by the second tap');
+        self::assertContains(SubscriptionHandler::autoRenewCallback($subscription->id, false), array_column(array_merge(...$this->inlineKeyboard(1)), 'callback_data'));
+
+        $this->send($this->tap(SubscriptionHandler::autoRenewCallback($subscription->id, false)));
+        $this->send($this->tap(SubscriptionHandler::autoRenewCallback($subscription->id, false)));
+        self::assertFalse($subscription->refresh()->auto_renew, 'off, twice: still off');
+
+        // A button drawn before buttons said what they set flips the switch, as it always did.
+        $this->send($this->tap(SubscriptionHandler::serviceCallback($subscription->id, 'autorenew')));
+        self::assertTrue($subscription->refresh()->auto_renew);
+        $this->send($this->tap(SubscriptionHandler::serviceCallback($subscription->id, 'autorenew')));
+        self::assertFalse($subscription->refresh()->auto_renew);
     }
 
     public function testTheSwitchIsNotOfferedForAServiceThatNeverEnds(): void
@@ -661,11 +742,24 @@ final class AutoRenewalTest extends BotTestCase
         FakeProvider::mirror($subscription);
 
         $this->send($this->tap(SubscriptionHandler::serviceCallback($subscription->id)));
-        self::assertNotContains(SubscriptionHandler::serviceCallback($subscription->id, 'autorenew'), $this->callbacks(0));
+        self::assertNotContains(SubscriptionHandler::autoRenewCallback($subscription->id, true), $this->callbacks(0));
 
-        $this->send($this->tap(SubscriptionHandler::serviceCallback($subscription->id, 'autorenew')));
+        $this->send($this->tap(SubscriptionHandler::autoRenewCallback($subscription->id, true)));
         self::assertSame(self::text(BotText::AutoRenewUnavailable), $this->popup());
         self::assertFalse($subscription->refresh()->auto_renew);
+    }
+
+    public function testASwitchLeftOnIsTurnedOffWhateverStoppedOfferingIt(): void
+    {
+        $subscription = $this->due('ali_1');
+        $this->walletMethod()->forceFill(['enabled' => false])->save(); // nothing renews by itself now
+        self::assertFalse($this->service(AutoRenewal::class)->offeredFor($subscription));
+
+        $this->service(AutoRenewal::class)->set($subscription, false);
+
+        self::assertFalse($subscription->refresh()->auto_renew, 'off: a switch is never held on by what stopped offering it');
+        $this->expectException(AutoRenewUnavailableException::class);
+        $this->service(AutoRenewal::class)->set($subscription, true);
     }
 
     public function testANewServiceStartsWithTheSwitchAsTheAdminSet(): void
@@ -723,7 +817,7 @@ final class AutoRenewalTest extends BotTestCase
             'amount' => Money::format($this->plan->price),
             'balance' => Messages::balance($balance),
             'missing' => Money::format(Money::subtract($this->plan->price, $balance)),
-            'expires' => Messages::expiry($subscription->expires_at, $subscription->duration_hours),
+            'expires' => Messages::expiry($subscription->expires_at, $subscription->duration_hours, $subscription->isExpiredByTraffic()),
         ]);
     }
 

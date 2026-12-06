@@ -251,7 +251,8 @@ final class ShopReports
 
     /**
      * A card-to-card receipt: the customer's picture (copied from the bot, or the website's upload) captioned with what
-     * it pays for, with «تایید» / «رد» (ReceiptReview); its verdict will reply to it.
+     * it pays for, with «تایید» / «رد» (ReceiptReview); its verdict will reply to it. The customer's note is cut to the
+     * room the caption leaves (Limits::CAPTION, less ROOM): a caption too long would cost the group the picture.
      */
     public function receiptSubmitted(Payment $payment): void
     {
@@ -270,18 +271,22 @@ final class ShopReports
                     $this->gateways->isManual($method) => ['🏦 ' . Payment::TO_SUPPORT],
                     default => [],
                 },
-                ...self::note(self::CUSTOMER_NOTE, $payment->receipt_note),
             ];
             // Approved on a timer only when sent in the bot or by a Telegram account (Payment::selfApproving()).
             $window = $this->gateways->isManual($method) ? ManualGateway::reviewWindow($method) : 0;
-            $lines[] = match (true) {
+            $waits = match (true) {
                 $window === 0 => '⏳ در انتظار بررسی در پنل مدیریت',
                 !$payment->selfApproving() => '⏳ در انتظار بررسی؛ حساب این مشتری به تلگرام وصل نیست، پس رسیدش خودکار تایید نمی‌شود.',
                 default => sprintf('⏳ در انتظار بررسی؛ اگر تا %s بررسی نشود، خودکار تایید می‌شود.', Persian::minutes($window)),
             };
+            $note = Text::fit(trim((string) $payment->receipt_note), self::FIELD_MAX);
+            if ($note !== '') {
+                $room = Limits::CAPTION - self::ROOM - TelegramHtml::visibleLength(implode("\n", [...$lines, self::CUSTOMER_NOTE, $waits]));
+                $lines[] = self::CUSTOMER_NOTE . htmlspecialchars(Limits::fit($note, max(1, $room)));
+            }
 
             return [
-                'text' => implode("\n", $lines),
+                'text' => implode("\n", [...$lines, $waits]),
                 'copy_chat_id' => $payment->receipt_message_id !== null ? $customer->telegram_id : null,
                 'copy_message_id' => $payment->receipt_message_id,
                 'photo_path' => $payment->receipt_path !== null ? CustomerPictures::reference(PictureFolder::Receipts, $payment->receipt_path) : null,
@@ -510,7 +515,7 @@ final class ShopReports
             sprintf("🧪 <b>اکانت تست ساخته شد</b> · اشتراک \u{200E}#%d", $subscription->id),
             '👤 ' . self::customer($subscription->user),
             ...self::heldService($subscription),
-            '📦 حجم: ' . Messages::traffic($subscription->traffic_limit_bytes) . ' · 📅 پایان: ' . Messages::expiry($subscription->expires_at, $subscription->duration_hours),
+            '📦 حجم: ' . Messages::traffic($subscription->traffic_limit_bytes) . ' · 📅 پایان: ' . Messages::expiry($subscription->expires_at, $subscription->duration_hours, $subscription->isExpiredByTraffic()),
             '🔢 تست‌های این مشتری تا حالا: ' . Persian::number(TestAccount::query()->where('user_id', $subscription->user_id)->whereNotNull('issued_at')->count()),
         ]), 'keyboard' => self::managing($subscription->user)]);
     }
@@ -581,7 +586,7 @@ final class ShopReports
         }
         $remaining = $subscription->remainingBytes();
 
-        return '📥 حجم باقی‌مانده: ' . ($remaining === null ? Messages::UNLIMITED : Messages::bytes($remaining)) . ' · 📅 پایان: ' . Messages::expiry($subscription->expires_at, $subscription->duration_hours);
+        return '📥 حجم باقی‌مانده: ' . ($remaining === null ? Messages::UNLIMITED : Messages::bytes($remaining)) . ' · 📅 پایان: ' . Messages::expiry($subscription->expires_at, $subscription->duration_hours, $subscription->isExpiredByTraffic());
     }
 
     /**
@@ -808,7 +813,10 @@ final class ShopReports
         });
     }
 
-    /** A message of the group's own (a topic's introduction, the screen's test), queued whatever the topic's switch says. */
+    /**
+     * A message of the group's own (a topic's introduction, the screen's test), queued whatever the topic's switch says —
+     * and, from the panel, sent once its answer is out, as every report is (noteQueued()).
+     */
     public function notice(Topic $topic, string $text): void
     {
         if ($this->group->chatId() === null) {
@@ -816,6 +824,14 @@ final class ShopReports
         }
 
         ReportMessage::query()->create(['topic' => $topic, 'priority' => $topic->priority(), 'text' => $text]);
+        $this->noteQueued();
+    }
+
+    /** The current shop has a report waiting: a web request's (the mini app's receipt, the panel's verdict) goes out once its answer is (AfterResponse). */
+    private function noteQueued(): void
+    {
+        $this->queued[CurrentBot::id()] = true;
+        $this->after->defer(SendQueuedReports::class);
     }
 
     /** A receipt's verdict, replying to its report and taking its buttons off; nothing for a payment without a receipt. */
@@ -908,9 +924,7 @@ final class ShopReports
                     ReportMessage::query()->create(['topic' => $topic, 'priority' => $topic->priority()] + $attributes);
                 }
             });
-            // A web request's (the mini app's receipt, the panel's verdict) goes out once its answer is (AfterResponse).
-            $this->queued[CurrentBot::id()] = true;
-            $this->after->defer(SendQueuedReports::class);
+            $this->noteQueued();
         });
     }
 
@@ -962,7 +976,7 @@ final class ShopReports
      * the traffic left in an agent's.
      * Beside a number, things are set apart by «،», never «·»: in Persian the zero is a dot, so «۱۲ · ۴۰» reads «۱۲۰۴۰».
      * A list's line starts with a right-to-left mark, and each name ends with one (short()), so a Latin name («VIP 30GB»,
-     * «Plisio», a bot's @username) neither turns its line left to right nor takes the numbers after it with it.
+     * «NOWPayments», a bot's @username) neither turns its line left to right nor takes the numbers after it with it.
      */
     private static function dailyLines(DailyFigures $figures): string
     {
@@ -1123,7 +1137,7 @@ final class ShopReports
         ];
         if ($subscription !== null) {
             $lines[] = self::service($subscription, self::name($order->packageName() ?? $subscription->plan->name ?? '—'), self::name($subscription->server->name));
-            $lines[] = '📅 پایان: ' . Messages::expiry($subscription->expires_at, $subscription->duration_hours);
+            $lines[] = '📅 پایان: ' . Messages::expiry($subscription->expires_at, $subscription->duration_hours, $subscription->isExpiredByTraffic());
         }
 
         return implode("\n", [...$lines, ...self::takings($order)]);
@@ -1144,7 +1158,7 @@ final class ShopReports
         if ($subscription !== null) {
             $remaining = $subscription->remainingBytes();
             $lines[] = '📥 حجم باقی‌مانده: ' . ($remaining === null ? Messages::UNLIMITED : Messages::bytes($remaining));
-            $lines[] = '📅 پایان: ' . Messages::expiry($subscription->expires_at, $subscription->duration_hours);
+            $lines[] = '📅 پایان: ' . Messages::expiry($subscription->expires_at, $subscription->duration_hours, $subscription->isExpiredByTraffic());
             if ($order->type === OrderType::ExtraDevices) {
                 $lines[] = '👥 تعداد کاربر: ' . Messages::devices($subscription->ip_limit);
             }

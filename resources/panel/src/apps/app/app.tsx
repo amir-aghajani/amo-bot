@@ -27,8 +27,7 @@ import { setShopTimeZone } from '@/lib/format'
  * A screen's module: its default export is the screen. No module: its file was gone and main.tsx's `vite:preloadError`
  * listener started a reload for the new build — wait for it.
  */
-export const screen = (load: () => Promise<{ default: () => ReactNode } | undefined>) => () =>
-  load().then((module) => (module === undefined ? new Promise<never>(() => {}) : { Component: module.default }))
+const screen = (load: () => Promise<{ default: () => ReactNode } | undefined>) => () => load().then((module) => (module === undefined ? new Promise<never>(() => {}) : { Component: module.default }))
 
 const APP_ROUTES: RouteObject[] = [
   { index: true, lazy: screen(() => import('@/apps/app/screens/home/home')) },
@@ -152,7 +151,7 @@ function Gate({ children }: { children: ReactNode }) {
 }
 
 /** A screen the router could not draw — its file not loaded, or it threw: why, and a way to start again. */
-export function ScreenFailed() {
+function ScreenFailed() {
   const error = useRouteError()
 
   return (

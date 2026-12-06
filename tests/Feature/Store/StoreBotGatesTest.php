@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Store;
 
+use App\Modules\Catalog\Models\Plan;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Providers\Models\Server;
@@ -85,6 +86,52 @@ final class StoreBotGatesTest extends HttpTestCase
 
         $this->telegram()->reply(['status' => 'member'], ['status' => 'member']);
         self::assertNull($this->decode($this->get($this->storeApi($this->website, '/test-account')))['refusal'], 'joined, they may');
+    }
+
+    public function testTheChannelsAreAskedOfTelegramSoManyTimesAMinuteAtMost(): void
+    {
+        $this->botSettings('channels', ['join_required' => true]);
+        $this->channel(-1001, 'کانال اخبار', ['username' => 'news']);
+        // Not a member: nothing is trusted, so every request would ask Telegram again.
+        $this->telegram()->reply(...array_fill(0, CustomerGates::CHANNEL_CHECKS, ['status' => 'left']));
+        $offers = fn(): ResponseInterface => $this->get($this->storeApi($this->website, '/test-account'));
+
+        for ($i = 0; $i < CustomerGates::CHANNEL_CHECKS; $i++) {
+            self::assertSame(200, $offers()->getStatusCode());
+        }
+        $past = $offers();
+
+        self::assertSame(429, $past->getStatusCode(), (string) $past->getBody());
+        self::assertNotSame('', $past->getHeaderLine('Retry-After'));
+        self::assertCount(CustomerGates::CHANNEL_CHECKS, $this->telegram()->calls(), 'Telegram asked no more');
+    }
+
+    public function testAConfirmedMembershipIsTrustedAWhileAndTelegramAskedOnce(): void
+    {
+        $this->botSettings('channels', ['join_required' => true]);
+        $this->channel(-1001, 'کانال اخبار', ['username' => 'news']);
+        $this->telegram()->reply(['status' => 'member']);
+
+        for ($i = 0; $i < 3; $i++) {
+            self::assertNull($this->decode($this->get($this->storeApi($this->website, '/test-account')))['refusal']);
+        }
+
+        self::assertCount(1, $this->telegram()->calls(), 'confirmed once, trusted for ChannelMembership::RECHECK_AFTER');
+    }
+
+    public function testAMembershipTrustedAWhileAsksTelegramNothingAndSoIsNeverHeldToTheCap(): void
+    {
+        $this->botSettings('channels', ['join_required' => true]);
+        $this->channel(-1001, 'کانال اخبار', ['username' => 'news']);
+        $this->telegram()->reply(['status' => 'member']);
+
+        for ($i = 0; $i <= CustomerGates::CHANNEL_CHECKS + 5; $i++) {
+            $response = $this->get($this->storeApi($this->website, '/test-account'));
+            self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+            self::assertNull($this->decode($response)['refusal']);
+        }
+
+        self::assertCount(1, $this->telegram()->calls(), 'asked once: the cap counts only what asks Telegram');
     }
 
     /**
@@ -169,6 +216,25 @@ final class StoreBotGatesTest extends HttpTestCase
 
         $this->ali->forceFill(['phone' => '+989121234567'])->save();
         $this->assertNotAskedTheNumber($buy($app, $card), 'verified in the bot, they may');
+    }
+
+    /** Nothing to pay is no card payment, as in the bot: a free order settled through a card method waits for no number. */
+    public function testAFreeOrderThroughACardMethodIsNoCardPayment(): void
+    {
+        $app = $this->miniApp();
+        $server = Server::query()->firstOrFail();
+        $free = $this->plan(['name' => 'رایگان', 'price' => '0'], $server);
+        $priced = $this->plan([], $server);
+        $card = $this->cardMethod();
+        $buy = fn(Plan $plan, string $key): ResponseInterface => $this->send('POST', $this->storeApi($app, '/orders'), ['plan_id' => $plan->id, 'server_id' => $server->id, 'method_id' => $card->id], ['Idempotency-Key' => $key]);
+        $this->phoneAt(card: true);
+
+        $response = $buy($free, 'free');
+        $this->assertNotAskedTheNumber($response, 'a free plan');
+        self::assertSame([200, 'fulfilled'], [$response->getStatusCode(), $this->decode($response)['checkout']['order']['status'] ?? null], (string) $response->getBody());
+
+        $this->assertRefusedUnder('status', CustomerGates::NO_PHONE, $buy($priced, 'priced'), message: 'something to pay through the card is a card payment');
+        self::assertSame(1, Order::query()->count(), 'nothing more ordered');
     }
 
     /**

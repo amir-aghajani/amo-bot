@@ -20,6 +20,7 @@ import { UserIdentity, UserLabel } from '@/components/user-identity'
 import { api } from '@/lib/api'
 import type { OrderResponse, OrderRow, OrderSort, OrdersResponse, OrderStatus, OrderType } from '@/lib/api-types'
 import { useMainShop } from '@/lib/auth'
+import { idLabel } from '@/lib/direction'
 import { timeAgo } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { ORDER_STATUS, ORDER_STUCK, ORDER_TYPE, type Status } from '@/lib/statuses'
@@ -92,6 +93,8 @@ export function OrdersPage() {
           count={list.meta?.sold}
           amount={list.meta?.sold_amount}
           noun="سفارش فروخته‌شده"
+          // What the orders kept: a refund taken off (the server's sum, paid orders that failed counted too).
+          counted="(بعد از بازپرداخت)"
           none="در این روزها سفارشی فروخته نشده است."
           dated={days.from !== '' || days.to !== ''}
           stale={list.isPlaceholderData}
@@ -173,8 +176,10 @@ function OrdersTable({ orders, sorting, onOpen }: { orders: OrderRow[]; sorting:
             <TableCell className="hidden text-muted-foreground xl:table-cell">{timeAgo(order.created_at)}</TableCell>
             <TableCell>
               <div className="flex justify-end">
+                {/* Named by its order, one of many. */}
                 <Button size="sm" variant={order.actions.retry ? 'default' : 'secondary'} onClick={() => onOpen(order)}>
                   {order.actions.retry ? 'رسیدگی' : 'جزئیات'}
+                  <span className="sr-only"> سفارش {idLabel(order.id)}</span>
                 </Button>
               </div>
             </TableCell>

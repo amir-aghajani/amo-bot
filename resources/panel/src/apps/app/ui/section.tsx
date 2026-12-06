@@ -63,7 +63,8 @@ export function Row({ icon: Icon, tint, title, subtitle, value, to, onClick, dan
         <span className={cn('truncate text-body', danger && 'text-danger')}>{title}</span>
         {subtitle !== undefined && <span className="text-hint text-footnote">{subtitle}</span>}
       </span>
-      {value !== undefined && <span className="text-hint shrink-0 text-body">{value}</span>}
+      {/* What it holds keeps its line, up to most of the row: a long one (a location's name) wraps rather than leave the phone. */}
+      {value !== undefined && <span className="text-hint max-w-[60%] shrink-0 text-end text-body">{value}</span>}
       {(to !== undefined || onClick !== undefined) && <ChevronLeft className="text-hint size-4.5 shrink-0 opacity-50" />}
     </>
   )
@@ -144,11 +145,14 @@ export function SwitchRow({ icon: Icon, tint, title, subtitle, on, busy = false,
   )
 }
 
-/** A row of two words — a fact and its value — as a receipt lists them. */
+/**
+ * A row of two words — a fact and its value — as a receipt lists them. The label keeps its line up to half the row (a
+ * long one, a discount's name, wraps there); the value takes the rest and wraps in it.
+ */
 export function Fact({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
     <div className="list-row flex min-h-11 items-center justify-between gap-4 px-4 py-2.5">
-      <span className="text-hint shrink-0 text-footnote">{label}</span>
+      <span className="text-hint max-w-[50%] shrink-0 text-footnote">{label}</span>
       <span className="min-w-0 text-end text-body">{children}</span>
     </div>
   )

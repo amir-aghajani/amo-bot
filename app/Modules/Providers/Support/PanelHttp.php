@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Providers\Support;
 
+use App\Core\Http\AnswerCap;
 use App\Modules\Providers\Exceptions\ConnectionException;
+use App\Modules\Providers\Exceptions\ResponseTooLargeException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Exception\GuzzleException;
@@ -19,6 +21,12 @@ use Psr\Log\LoggerInterface;
  */
 final class PanelHttp
 {
+    /**
+     * The most of a panel's answer the shop reads, bytes: far above any panel's listing (50,000 clients), and never more
+     * than a host's memory can hold while it is decoded.
+     */
+    public const ANSWER_MOST = 64 * 1024 * 1024;
+
     public function __construct(
         private readonly ClientInterface $client,
         public readonly LoggerInterface $logger,
@@ -27,21 +35,28 @@ final class PanelHttp
     /**
      * One request to the panel at `$connection`: its address plus `$path`, its TLS rule, timeouts and proxy. The answer
      * comes back whatever its status (the connector reads it) and a redirect is never followed (the connector reports it:
-     * a wrong address).
+     * a wrong address). An answer past ANSWER_MOST is never read (AnswerCap).
      *
      * @param array<string, mixed> $options Guzzle request options (headers, body)
      * @throws ConnectionException on a transport failure
+     * @throws ResponseTooLargeException past ANSWER_MOST
      */
     public function send(PanelConnection $connection, string $method, string $path, array $options = []): ResponseInterface
     {
+        $stopped = false;
         try {
-            return $this->client->request($method, $connection->baseUrl . $path, $options + $connection->requestOptions() + [
+            $response = $this->client->request($method, $connection->baseUrl . $path, $options + $connection->requestOptions() + [
                 'http_errors' => false,
                 'allow_redirects' => false,
-            ]);
+            ] + AnswerCap::options(self::ANSWER_MOST, $stopped));
         } catch (GuzzleException $e) {
-            throw ConnectionException::fromTransport($e, proxied: $connection->proxy !== null);
+            throw $stopped ? new ResponseTooLargeException(self::ANSWER_MOST) : ConnectionException::fromTransport($e, proxied: $connection->proxy !== null);
         }
+        if (AnswerCap::past($response, self::ANSWER_MOST)) {
+            throw new ResponseTooLargeException(self::ANSWER_MOST);
+        }
+
+        return $response;
     }
 
     /**
@@ -52,6 +67,7 @@ final class PanelHttp
      *
      * @return array<string, mixed>|null
      * @throws ConnectionException when nothing answered
+     * @throws ResponseTooLargeException past ANSWER_MOST
      */
     public function anonymous(PanelConnection $connection, string $path): ?array
     {

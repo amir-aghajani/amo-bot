@@ -16,6 +16,7 @@ use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Modules\Telegram\Messages;
 use App\Support\Persian;
 use App\Support\Unit;
 
@@ -30,7 +31,8 @@ use App\Support\Unit;
  * field.
  *
  * The draft (PlanDraft) is the chat's: `id` (0: new), `d`, `seq` (the step of a new plan's questions, null after),
- * `tab`, `err` (the last refusal's messages by field), `title` (the name the plan had).
+ * `tab`, `err` (the last refusal's messages by field), `title` (the name the plan had), `shop` (the shop it is made in:
+ * in any other it is none, draft()).
  *
  * An edit starts from the plan as the panel lists it at that tap (it has no route for one plan), never from a list read
  * before.
@@ -79,15 +81,20 @@ final class PlanEditScreen extends BaseScreen
         'ip_limit' => '۲',
     ];
 
-    /** What an answer to a typed field may be (Prompt::limits()). */
+    /** What an answer to a typed field may be (Prompt::limits()): its least and its most, as PlanService takes them. */
     private const LIMITS = [
+        'name' => 'حداکثر ۱۲۸ نویسه',
+        'description' => 'حداکثر ۲٬۰۰۰ نویسه',
         'checkout_note' => 'حداکثر ۵۰۰ نویسه',
         'first_purchase_price' => 'کمتر از قیمت پلن',
         'agent_price' => 'کمتر از قیمت پلن',
-        'traffic_gb' => '۰ یعنی نامحدود',
-        'duration_hours' => '۰ یعنی نامحدود',
-        'ip_limit' => '۰ یعنی نامحدود',
+        'traffic_gb' => '۰ یعنی نامحدود؛ حداکثر ۱۰۰٬۰۰۰ گیگابایت',
+        'duration_hours' => '۰ یعنی نامحدود؛ حداکثر ۳٬۶۵۰ روز',
+        'ip_limit' => 'از ۰ (نامحدود) تا ۱٬۰۰۰',
     ];
+
+    /** An agent's shop's traffic: no unlimited, every sale drawn from the agent's pool. */
+    private const AGENT_TRAFFIC = 'بیش از صفر؛ حداکثر ۱۰۰٬۰۰۰ گیگابایت';
 
     public function show(Admin $admin, array $args): View
     {
@@ -104,8 +111,7 @@ final class PlanEditScreen extends BaseScreen
     {
         $field = (string) ($args[0] ?? '');
         if ($action === 'new') {
-            $admin->forget(self::ID);
-            $admin->remember(self::ID, ['id' => 0, 'd' => PlanDraft::fresh(), 'seq' => null, 'tab' => 'details', 'err' => [], 'title' => '']);
+            self::begin($admin, 0, PlanDraft::fresh(), '');
 
             return $this->step($admin, 0);
         }
@@ -113,8 +119,7 @@ final class PlanEditScreen extends BaseScreen
             $id = self::id($args);
             foreach (PlansScreen::plans($admin) as $plan) {
                 if ((int) $plan['id'] === $id) {
-                    $admin->forget(self::ID);
-                    $admin->remember(self::ID, ['id' => $id, 'd' => PlanDraft::of($plan), 'seq' => null, 'tab' => 'details', 'err' => [], 'title' => (string) $plan['name']]);
+                    self::begin($admin, $id, PlanDraft::of($plan), (string) $plan['name']);
 
                     return $this->summary($admin);
                 }
@@ -189,7 +194,7 @@ final class PlanEditScreen extends BaseScreen
             'name' => ['name' => $answer->text(), 'emoji_id' => CatalogFmt::nameEmoji($answer, $answer->text(), is_string($draft['emoji_id'] ?? null) ? $draft['emoji_id'] : null)],
             'emoji_id' => self::premium($answer, (string) ($draft['name'] ?? '')),
             'description', 'checkout_note' => [$field => $answer->text()],
-            'price', 'first_purchase_price', 'agent_price' => [$field => (string) ($answer->amount(Unit::Toman) ?? throw ApiRefusal::typed($field, 'مبلغ را به تومان و بدون اعشار بنویسید، مثل ۱۲۰۰۰۰ یا «۱۲۰ هزار تومان»؛ برای رایگان ۰.'))],
+            'price', 'first_purchase_price', 'agent_price' => [$field => (string) (self::free($answer) ?? $answer->amount(Unit::Toman) ?? throw ApiRefusal::typed($field, 'مبلغ را به تومان و بدون اعشار بنویسید، مثل ۱۲۰۰۰۰ یا «۱۲۰ هزار تومان»؛ برای رایگان ۰.'))],
             'traffic_gb' => ['traffic_gb' => self::gigabytes($answer) ?? throw ApiRefusal::typed($field, 'حجم را به گیگابایت بنویسید، مثل ۳۰ یا ۰.۵؛ ۰ یعنی نامحدود.')],
             'duration_hours' => ['duration_hours' => self::hours($answer) ?? throw ApiRefusal::typed($field, 'مدت را به روز بنویسید، مثل ۳۰، یا به ساعت، مثل «۱۲ ساعت»؛ ۰ یعنی نامحدود.')],
             'ip_limit' => ['ip_limit' => self::unlimited($answer) ?? $answer->amount(Unit::Device) ?? throw ApiRefusal::typed($field, 'تعداد کاربر را با یک عدد بنویسید؛ ۰ یعنی نامحدود.')],
@@ -204,15 +209,32 @@ final class PlanEditScreen extends BaseScreen
     }
 
     /**
-     * The draft being made or edited; null with none.
+     * The draft being made or edited in the shop on screen; null with none. One begun in another shop is none here: the
+     * owner's pick of a shop since deleted falls back to the main shop (AdminSeats), and that shop's draft is not this
+     * one's to save. A draft an older version kept names no shop: it is the one on screen.
      *
      * @return array<string, mixed>|null
      */
     public static function draft(Admin $admin): ?array
     {
-        $draft = $admin->state(self::ID)['d'] ?? null;
+        $state = $admin->state(self::ID);
+        $draft = $state['d'] ?? null;
+        $shop = $admin->seat->shop()->id;
 
-        return is_array($draft) ? $draft : null;
+        return is_array($draft) && ($state['shop'] ?? $shop) === $shop ? $draft : null;
+    }
+
+    /**
+     * A draft begun afresh — a new plan's (`$id` 0) or plan `$id`'s, `$title` the name it has —, in the shop on screen:
+     * nothing of the last one kept, a server half picked for it neither.
+     *
+     * @param array<string, mixed> $draft
+     */
+    private static function begin(Admin $admin, int $id, array $draft, string $title): void
+    {
+        $admin->forget(self::ID);
+        $admin->forget(PlanServersScreen::ID);
+        $admin->remember(self::ID, ['id' => $id, 'd' => $draft, 'seq' => null, 'tab' => 'details', 'err' => [], 'title' => $title, 'shop' => $admin->seat->shop()->id]);
     }
 
     /**
@@ -333,14 +355,20 @@ final class PlanEditScreen extends BaseScreen
         $cancel = Button::to(Words::CANCEL, self::ID, $asking && $new && $field === self::SEQUENCE[0] ? 'gone' : 'sum');
         $prompt = new Prompt($question, self::ID, 'f', [$field], implode("\n", $lines), $cancel);
         if ($set) {
-            // The value to copy in the form an answer takes: a text whole, as typed; an amount as the summary says it (the
+            // The value to copy in the form an answer takes: a text whole, as typed; the traffic in gigabytes, as the
+            // draft keeps it (the summary says less than one in megabytes); any other amount as the summary says it (the
             // answer's reader takes that too); the premium emoji only whether it has one.
-            $prompt->current(in_array($field, ['name', 'description', 'checkout_note'], true) ? (string) ($current ?? '') : Fmt::plain(self::display($field, $draft, null)), $field !== 'emoji_id');
+            $text = is_scalar($current) ? (string) $current : '';
+            $prompt->current(match (true) {
+                in_array($field, ['name', 'description', 'checkout_note'], true) => $text,
+                $field === 'traffic_gb' && (float) $text > 0 => Persian::digits(strtr($text, ['.' => '٫'])) . ' گیگابایت',
+                default => Fmt::plain(self::display($field, $draft, null)),
+            }, $field !== 'emoji_id');
         } elseif (!$asking) {
             // An edit's field with nothing in it: «—», not a word to copy back.
             $prompt->current(null);
         }
-        $prompt->example(self::EXAMPLES[$field] ?? '')->limits($field === 'traffic_gb' && $agentShop ? 'بیش از صفر' : (self::LIMITS[$field] ?? ''));
+        $prompt->example(self::EXAMPLES[$field] ?? '')->limits($field === 'traffic_gb' && $agentShop ? self::AGENT_TRAFFIC : (self::LIMITS[$field] ?? ''));
         if (in_array($field, self::OPTIONAL, true)) {
             if ($asking) {
                 $prompt->ways(Button::to(Words::SKIP, self::ID, 'skip', $field));
@@ -356,7 +384,7 @@ final class PlanEditScreen extends BaseScreen
 
     /**
      * A typed field's question, its hint (plain text, but the premium emoji's: HTML) and its quick picks — an agent's shop
-     * (`$agentShop`) sells no unlimited traffic.
+     * (`$agentShop`) sells no unlimited traffic, and has no agents to pay its agent price.
      *
      * @return array{0: string, 1: string, 2: list<Button>}
      */
@@ -369,7 +397,7 @@ final class PlanEditScreen extends BaseScreen
             'checkout_note' => ['یادداشت پیش‌فاکتور', 'زیر پیش‌فاکتور خرید و تمدید این پلن در ربات نشان داده می‌شود.', []],
             'price' => ['قیمت (تومان)', 'قیمت عادی پلن، برای هر خرید و تمدید؛ ۰ یعنی رایگان.', [Button::to('🆓 رایگان', self::ID, 'v', 'price', '0')]],
             'first_purchase_price' => ['قیمت خرید اول (تومان)', 'مشتری‌ای که هنوز سرویسی از فروشگاه نخریده، اولین بار این پلن را با این قیمت می‌خرد؛ ۰ یعنی خرید اول رایگان. تمدید همیشه با قیمت عادی است.', []],
-            'agent_price' => ['قیمت نماینده (تومان)', 'نماینده‌ها و مشتری‌های گروه‌های همکار این قیمت را می‌پردازند، در خرید و تمدید. خالی یعنی ندارد.', []],
+            'agent_price' => ['قیمت نماینده (تومان)', ($agentShop ? 'مشتری‌های گروه‌های همکار' : 'نماینده‌ها و مشتری‌های گروه‌های همکار') . ' این قیمت را می‌پردازند، در خرید و تمدید. خالی یعنی ندارد.', []],
             'traffic_gb' => ['حجم (گیگابایت)', $agentShop ? 'الزامی؛ هر فروش و تمدید این پلن همین حجم را از حجم نمایندگی کم می‌کند.' : 'حجم و مدت روی پنل اعمال می‌شوند و با پایان هر کدام اشتراک منقضی می‌شود.', [
                 ...array_map(static fn(int $gb): Button => Button::to(Persian::number($gb) . ' گیگ', self::ID, 'v', 'traffic_gb', (string) $gb), [10, 30, 50, 100]),
                 ...($agentShop ? [] : [Button::to('♾ نامحدود', self::ID, 'v', 'traffic_gb', '0')]),
@@ -404,7 +432,7 @@ final class PlanEditScreen extends BaseScreen
                     : 'تا وقتی دسته فعالی هست، مشتری در ربات اول دسته را انتخاب می‌کند؛ پلن بی‌دسته زیر «سایر پلن‌ها» می‌آید.');
                 $options[0] = 'بدون دسته';
                 foreach ($categories as $category) {
-                    $options[(int) $category['id']] = ((bool) ($category['is_active'] ?? true) ? '' : CatalogFmt::emoji(Words::INACTIVE) . ' ') . (string) $category['name'];
+                    $options[(int) $category['id']] = ((bool) ($category['is_active'] ?? true) ? '' : CatalogFmt::emoji(Words::INACTIVE) . ' ') . CatalogFmt::name((string) $category['name'], 40);
                 }
                 $current = (int) ($current ?? 0);
                 break;
@@ -448,7 +476,7 @@ final class PlanEditScreen extends BaseScreen
         $errors = Json::part($state, 'err');
         $options = self::options($admin);
 
-        $view = View::make($id > 0 ? Words::EDIT . ' «' . (string) ($state['title'] ?? '') . '»' : Icons::PLANS . ' پلن تازه', ...self::under());
+        $view = View::make($id > 0 ? Words::EDIT . ' «' . CatalogFmt::name((string) ($state['title'] ?? '')) . '»' : Icons::PLANS . ' پلن تازه', ...self::under());
         foreach ($errors as $field => $messages) {
             foreach (is_array($messages) ? $messages : [] as $message) {
                 $view->line('⚠️ ' . Fmt::e((PlanDraft::LABELS[explode('.', (string) $field)[0]] ?? (string) $field) . ': ' . (is_string($message) ? $message : '')));
@@ -531,7 +559,8 @@ final class PlanEditScreen extends BaseScreen
         $text = is_scalar($value) ? (string) $value : '';
 
         return match ($field) {
-            'name', 'description', 'checkout_note' => $text === '' ? Fmt::NONE : Fmt::e(Fmt::cut($text, 80)),
+            'name' => $text === '' ? Fmt::NONE : Fmt::e(CatalogFmt::name($text, 80)),
+            'description', 'checkout_note' => $text === '' ? Fmt::NONE : Fmt::e(Fmt::cut($text, 80)),
             'emoji_id' => CatalogFmt::hasPremium($text !== ''),
             'extras' => CatalogFmt::extras(is_array($value)),
             'category_id' => (int) $value === 0 ? 'بدون دسته' : Fmt::e(self::categoryName((int) $value, $options)),
@@ -581,28 +610,43 @@ final class PlanEditScreen extends BaseScreen
         return ['name' => trim(CatalogFmt::withLeading($name, $premium['emoji'])), 'emoji_id' => $premium['id']];
     }
 
-    /** Gigabytes typed: «۳۰», «۳۰ گیگ», «۰.۵», «نامحدود» (0); null for anything else. */
+    /**
+     * Gigabytes typed: «۳۰», «۳۰ گیگ», «۰.۵», a fraction with its unit as the summary says it («۱٫۵ گیگابایت»),
+     * «نامحدود» (0); null for anything else.
+     */
     private static function gigabytes(Answer $answer): ?string
     {
-        $whole = self::unlimited($answer) ?? $answer->amount(Unit::Gigabyte);
+        $unlimited = self::unlimited($answer);
 
-        return $whole !== null ? (string) $whole : $answer->decimal();
+        return $unlimited !== null ? (string) $unlimited : $answer->fraction(Unit::Gigabyte);
     }
 
-    /** A term typed in days («۳۰», «۳۰ روز») or hours («۱۲ ساعت»), as hours; «نامحدود» is 0; null for anything else. */
+    /**
+     * A term typed in days («۳۰», «۳۰ روز»), hours («۱۲ ساعت») or both as the summary says them («۱ روز و ۶ ساعت»), as
+     * hours; «نامحدود» is 0; null for anything else.
+     */
     private static function hours(Answer $answer): ?int
     {
         if (preg_match('/^(\d{1,6})\s*(?:ساعته|ساعت|h|hours?)$/iu', $answer->latin(), $match) === 1) {
             return (int) $match[1];
+        }
+        if (preg_match('/^(\d{1,4})\s*روز\s*و\s*(\d{1,2})\s*ساعت$/u', $answer->latin(), $match) === 1) {
+            return (int) $match[1] * 24 + (int) $match[2];
         }
         $days = self::unlimited($answer) ?? $answer->amount(Unit::Day);
 
         return $days === null ? null : $days * 24;
     }
 
-    /** 0 for «نامحدود» typed; null otherwise. */
+    /** 0 for «نامحدود» typed (a quota as the summary says none); null otherwise. */
     private static function unlimited(Answer $answer): ?int
     {
-        return $answer->text() === 'نامحدود' ? 0 : null;
+        return $answer->text() === Messages::UNLIMITED ? 0 : null;
+    }
+
+    /** 0 for «رایگان» typed (a price as the summary says 0); null otherwise. */
+    private static function free(Answer $answer): ?int
+    {
+        return $answer->text() === CatalogFmt::FREE ? 0 : null;
     }
 }

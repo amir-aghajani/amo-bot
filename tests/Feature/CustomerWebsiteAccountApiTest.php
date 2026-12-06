@@ -39,7 +39,7 @@ final class CustomerWebsiteAccountApiTest extends HttpTestCase
         Carbon::setTestNow('2026-09-01 10:00:00');
         $sara = $this->webCustomer(['google_sub' => 'sara-google']);
         Carbon::setTestNow('2026-10-01 10:00:00');
-        $ali = $this->customer(['username' => 'ali', 'first_name' => 'Ali', 'last_name' => 'Rezaei']);
+        $ali = $this->customer(['username' => 'ali', 'first_name' => 'Ali', 'last_name' => 'Rezaei', 'phone' => '+989121234567']);
         $merger = $this->service(AccountMerger::class);
         $merger->merge($ali, $sara, AccountMerger::BY_CUSTOMER);
         Carbon::setTestNow('2026-10-02 10:00:00');
@@ -55,8 +55,8 @@ final class CustomerWebsiteAccountApiTest extends HttpTestCase
 
         self::assertSame(['email' => self::WEB_EMAIL, 'google' => true, 'has_password' => true, 'two_factor' => true, 'sessions' => 2], array_diff_key($account, ['merges' => true]), 'the sessions that have not ended');
         self::assertSame([
-            ['merged_user_id' => $old->id, 'merged' => ['telegram_id' => null, 'username' => null, 'email' => null, 'google' => false, 'name' => 'Old'], 'created_at' => '2026-10-02T10:00:00+00:00'],
-            ['merged_user_id' => $ali->id, 'merged' => ['telegram_id' => self::TELEGRAM_ID, 'username' => 'ali', 'email' => null, 'google' => false, 'name' => 'Ali Rezaei'], 'created_at' => '2026-10-01T10:00:00+00:00'],
+            ['merged_user_id' => $old->id, 'merged' => ['telegram_id' => null, 'username' => null, 'email' => null, 'google' => false, 'phone' => null, 'name' => 'Old'], 'created_at' => '2026-10-02T10:00:00+00:00'],
+            ['merged_user_id' => $ali->id, 'merged' => ['telegram_id' => self::TELEGRAM_ID, 'username' => 'ali', 'email' => null, 'google' => false, 'phone' => '+989121234567', 'name' => 'Ali Rezaei'], 'created_at' => '2026-10-01T10:00:00+00:00'],
         ], $account['merges'], 'newest first');
 
         $other = $this->decode($this->get("/api/admin/users/{$this->customer(['telegram_id' => 4040])->id}"))['account'];

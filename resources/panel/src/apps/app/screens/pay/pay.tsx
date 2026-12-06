@@ -85,7 +85,7 @@ export default function PayScreen() {
   }
 
   return (
-    <Screen back={order.type === 'wallet_topup' ? '/wallet' : order.subscription !== null ? '/services' : '/'} title={`سفارش ${orderNumber(order.id)}`} subtitle={orderSubject(order)} bottom="action">
+    <Screen back={order.type === 'wallet_topup' ? '/wallet' : order.subscription !== null ? '/services' : '/'} title={`سفارش ${orderNumber(order.id)}`} subtitle={orderSubject(order)}>
       <Payment order={order} remembered={remembered} />
     </Screen>
   )

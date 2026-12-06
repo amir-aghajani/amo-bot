@@ -14,6 +14,7 @@ use App\Modules\Payments\DTO\OnlineRequest;
 use App\Modules\Payments\Enums\OnlineState;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
+use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Services\OnlineInvoices;
 use App\Modules\Payments\Services\OnlinePayments;
@@ -23,8 +24,8 @@ use Psr\Log\LoggerInterface;
 
 /**
  * GET or POST /payments/callback/{payment}/{secret} — an online gateway's word that something happened to a payment:
- * CubePay, AtlasPay, Aban and Plisio call it from their servers (each only given an https address); Zarinpal,
- * AqayePardakht, Variza and Bluepal — and Aban, Plisio, NOWPayments and Rikhtam (crypto), from their pages, on an https
+ * CubePay, AtlasPay and Aban call it from their servers (each only given an https address); Zarinpal,
+ * AqayePardakht, Variza and Bluepal — and Aban, NOWPayments and Rikhtam (crypto), from their pages, on an https
  * shop — send the customer's browser back to it, paid or not (Variza's word itself is its signed webhook, and
  * NOWPayments' signed notice says which of its payments to ask about, GatewayWebhookController's; Rikhtam's server tells
  * the shop at its own address, RikhtamWebhookController's). Rialit takes no address of the
@@ -53,6 +54,7 @@ final class CallbackController extends ApiController
     public function __construct(
         private readonly OnlineInvoices $invoices,
         private readonly OnlinePayments $payments,
+        private readonly GatewayRegistry $gateways,
         private readonly Bots $bots,
         private readonly RateLimiter $limiter,
         private readonly LoggerInterface $logger,
@@ -72,7 +74,7 @@ final class CallbackController extends ApiController
 
         LongRunning::keepGoing(self::TIME_LIMIT);
 
-        $onward = $browser && ($request->getQueryParams()[OnlineRequest::VIA_SHOP] ?? null) === '1' ? self::gatewayPage($payment) : null;
+        $onward = $browser && ($request->getQueryParams()[OnlineRequest::VIA_SHOP] ?? null) === '1' ? $this->gatewayPage($payment) : null;
 
         return CurrentBot::run($payment->shop(), function () use ($payment, $response, $browser, $onward): Response {
             if ($onward !== null) {
@@ -124,13 +126,15 @@ final class CallbackController extends ApiController
     /**
      * The gateway's own page the shop leads its customer on to — kept by a gateway that takes them only from the shop's
      * address (OnlineRequest::viaShop()) — while the payment's page takes money; null otherwise (then the address shows
-     * what came of it).
+     * what came of it), and for a payment whose gateway's driver is no longer installed: nothing could ask that gateway
+     * what came of it, so no customer is led on to pay there.
      */
-    private static function gatewayPage(Payment $payment): ?string
+    private function gatewayPage(Payment $payment): ?string
     {
         $page = $payment->invoice['page'] ?? null;
 
-        return $payment->hasOpenPage() && !OnlinePayments::isHeld($payment) && is_string($page) && str_starts_with($page, 'https://') ? $page : null;
+        return $payment->hasOpenPage() && !OnlinePayments::isHeld($payment) && is_string($page) && str_starts_with($page, 'https://')
+            && $this->gateways->find($payment->method->driver) !== null ? $page : null;
     }
 
     /**

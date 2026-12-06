@@ -42,6 +42,12 @@ final class WebsiteCorsPolicy implements CorsPolicy
         }
     }
 
+    /** A Store API address: a website's key there may open it, whatever the request. */
+    public function opens(ServerRequestInterface $request): bool
+    {
+        return $this->keyOf($request) !== null;
+    }
+
     /** The store key in a Store API address, read from the decoded path as the router reads it; null for any other address. */
     private function keyOf(ServerRequestInterface $request): ?string
     {

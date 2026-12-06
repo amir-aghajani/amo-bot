@@ -114,7 +114,7 @@ function ReadingProgress({ state }: { state: ImportState }) {
   return (
     <div className="grid gap-1.5">
       {total !== null && <ProgressBar label="پیشرفت خواندن" value={done} max={total} />}
-      <span className="text-footnote text-muted-foreground tabular">{total === null ? `${count(done)} خوانده شد` : `${count(done)} از ${count(total)} خوانده شد`}</span>
+      <span className="text-footnote text-muted-foreground tabular">{total === null ? `${count(done)} خوانده شد` : `${count(Math.min(done, total))} از ${count(total)} خوانده شد`}</span>
     </div>
   )
 }

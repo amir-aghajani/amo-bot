@@ -63,7 +63,8 @@ folders and its deny-all `.htaccess`), runs `composer install --no-dev --optimiz
 gives `vendor/` and `resources/` a deny-all `.htaccess` of their own (for a host where the project sits in the web
 root), and writes `build/amobot-<version>.zip`, printing its sha256. Then `build/release.json`: the version, the zip's
 name, size and sha256, the oldest PHP and the extensions `composer.json` requires, and the app's top-level paths the
-release replaces. With `RELEASE_SIGNING_KEY` in its environment it signs it — once the signature verifies with the key
+release replaces. With `RELEASE_SIGNING_KEY` in its environment (the key is read before anything runs and taken out of
+the environment, so neither `pnpm build` nor composer inherits it) it signs it — once the signature verifies with the key
 the shops trust (`resources/release-key.pub`, or `--trusted-key=<file>`) — into `build/release.json.sig`; without the key
 the release is unsigned, and no shop updates itself to it.
 
@@ -83,8 +84,8 @@ that writes zips (Windows 10+, macOS) or `zip` (Linux), and, to sign, PHP's sodi
 
 `.github/workflows/release.yml` checks that the tag names `Application::VERSION`, that `docs/Releases.md` has the version's
 section and that the signing secret is set — no unsigned release is ever published —, runs `composer check` (on PHP
-8.3) and `pnpm check` again, builds and signs the release with `scripts/release.php` (the key the shops trust now taken
-from the last release's tag), and publishes the GitHub release: the zip, `release.json` and `release.json.sig`, its
+8.3) and `pnpm check` again, builds the panels (`pnpm build`, a step the signing key is no part of), then builds and
+signs the release with `scripts/release.php --no-build` (the key the shops trust now taken from the last release's tag), and publishes the GitHub release: the zip, `release.json` and `release.json.sig`, its
 notes that section of [Releases](Releases.md), its relative links turned into links to the pages as the tag has them
 (`https://github.com/<owner>/<repo>/blob/v1.2.3/docs/…`) — relative ones would lead nowhere on the release's page. The
 shops see it at their next check (once a day by default); «بررسی دوباره» at once.

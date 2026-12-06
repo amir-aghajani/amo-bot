@@ -220,7 +220,8 @@ final class PasarGuardProvider implements ProviderInterface
      * as on hold whenever it keeps a duration — and its API cannot clear one (its validator reads 0 as "no change" and
      * refuses a negative one), so a duration stays on a user whose waiting term was replaced by a deadline or by none. Put
      * on hold so, the user would start that old term at its next connection, over its deadline or its unlimited time: one
-     * the shop knows is not waiting is put active from there, which the panel takes as asked.
+     * the shop knows is not waiting is put active from there, which the panel takes as asked. That PUT follows one the
+     * panel took: its failure is one after the write (ProviderException::afterWrite()).
      *
      * @param array<string, mixed> $user
      * @return array<string, mixed>
@@ -228,7 +229,15 @@ final class PasarGuardProvider implements ProviderInterface
      */
     private function activated(string $path, array $user): array
     {
-        return Raw::string($user, 'status') === 'on_hold' ? $this->client->put($path, ['status' => 'active']) : $user;
+        if (Raw::string($user, 'status') !== 'on_hold') {
+            return $user;
+        }
+
+        try {
+            return $this->client->put($path, ['status' => 'active']);
+        } catch (ProviderException $e) {
+            throw $e->afterWrite();
+        }
     }
 
     /** revoke_sub: fresh proxy credentials and a new link; every link signed before stops working. */
@@ -252,7 +261,7 @@ final class PasarGuardProvider implements ProviderInterface
             return;
         }
 
-        $user = $this->client->get($path);
+        $user = ProviderException::readBefore(fn(): array => $this->client->get($path));
         if (Raw::string($user, 'status') !== 'disabled') {
             return;
         }

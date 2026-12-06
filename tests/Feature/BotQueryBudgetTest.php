@@ -130,8 +130,9 @@ final class BotQueryBudgetTest extends BotTestCase
         // The server judged again, the order opened, paid and settled in one transaction, the panel's client made and the
         // service written in another, each commit's areas counted in one statement, the outcome in place of the checkout —
         // and the shop's loyalty tiers, for one the delivery may have reached (cashback, switched off, reads nothing); the
-        // price less the customer's automatic discount, judged again as it is paid (the running sales, the tiers).
-        self::assertLessThanOrEqual(54, count($queries), self::listed($queries));
+        // price less the customer's automatic discount, judged again as it is paid (the running sales, the tiers); the
+        // order row locked first, against the deadlock with a cancel (PaymentService::createForOrder()).
+        self::assertLessThanOrEqual(55, count($queries), self::listed($queries));
         self::assertSame(['deleteMessage', 'sendMessage', 'answerCallbackQuery'], $calls);
     }
 

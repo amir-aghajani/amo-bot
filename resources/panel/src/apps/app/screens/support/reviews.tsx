@@ -70,7 +70,7 @@ export default function ReviewsScreen() {
   const off = !shown || (list.isError && reviewsOff(list.error))
 
   return (
-    <Screen back={backTo('/')} title="نظرات مشتریان" bottom={off ? 'none' : 'action'}>
+    <Screen back={backTo('/')} title="نظرات مشتریان">
       {written && (
         <div role="status">
           <Notice tone="success">نظر شما ثبت شد و پس از تایید پشتیبانی نمایش داده می‌شود.</Notice>
@@ -186,9 +186,9 @@ function ReviewForm({ onWritten }: { onWritten: () => void }) {
     onError: () => result('error'),
   })
   const problem = (field: (typeof FIELDS)[number]) => fieldProblem(write.error, field)
-  // A refusal is of what was sent: anything changed, it says nothing of it any more.
+  // A refusal is of what was sent: anything changed, it says nothing of it any more. One on its way keeps its busy button.
   const edit = <T,>(set: (value: T) => void, value: T) => {
-    write.reset()
+    if (write.isError) write.reset()
     set(value)
   }
   const general = write.error !== null && FIELDS.every((field) => problem(field) === undefined) ? problemOf(write.error) : null

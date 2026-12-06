@@ -146,17 +146,19 @@ final class SuiProvider implements ProviderInterface
 
     /**
      * One save of the whole new client under a fresh tailed name, its credentials made here — on inbounds the panel lists
-     * users on, asked first: S-UI would save a client on an inbound it does not have all the same, with an empty
-     * subscription. S-UI answers with every client, not the new id: it is found there by that name, and the client read
-     * back by it. A save answered without the client is one its database may not have taken (S-UI only logs a failed
-     * commit): a failure after the write, so the caller asks the panel.
+     * users on, asked first (a failure of that read sent nothing: ProviderException::readBefore()): S-UI would save a
+     * client on an inbound it does not have all the same, with an empty subscription. S-UI answers with every client, not
+     * the new id: it is found there by that name, and the client read back by it. A save answered without the client is
+     * one its database may not have taken (S-UI only logs a failed commit): a failure after the write, so the caller asks
+     * the panel.
      */
     public function createClient(array $inboundKeys, ClientSpec $spec): ClientInfo
     {
         if ($inboundKeys === []) {
             throw new \InvalidArgumentException('An S-UI client lives on inbounds: pass at least one inbound key.');
         }
-        $offered = array_map(static fn(InboundInfo $inbound): string => $inbound->key, $this->listInbounds());
+        $inbounds = ProviderException::readBefore(fn(): array => $this->listInbounds());
+        $offered = array_map(static fn(InboundInfo $inbound): string => $inbound->key, $inbounds);
         foreach ($inboundKeys as $key) {
             if (!in_array((string) $key, $offered, true)) {
                 throw SuiApiException::missingInbound((string) $key);
@@ -210,7 +212,7 @@ final class SuiProvider implements ProviderInterface
      */
     public function rotateClientCredentials(string $name): ClientInfo
     {
-        $row = $this->row($name) ?? throw self::missing($name);
+        $row = $this->rowBefore($name);
         $old = Raw::string($row, 'name');
         $new = SuiName::fresh($name);
         $sent = array_replace(self::counted($row), ['name' => $new, 'config' => SuiConfig::renewed(Raw::array($row, 'config'), $new)]);
@@ -238,7 +240,7 @@ final class SuiProvider implements ProviderInterface
     /** One save deleting the client by its id (S-UI takes the bare id), then the id asked for: gone. */
     public function deleteClient(string $name): void
     {
-        $id = Raw::int($this->row($name) ?? throw self::missing($name), 'id');
+        $id = Raw::int($this->rowBefore($name), 'id');
         $this->save('del', $id);
         unset($this->ids[$name]);
 
@@ -341,7 +343,7 @@ final class SuiProvider implements ProviderInterface
      */
     private function edit(string $name, \Closure $change): array
     {
-        $row = $this->row($name) ?? throw self::missing($name);
+        $row = $this->rowBefore($name);
         $sent = $change(self::counted($row));
         $this->save('edit', $sent);
 
@@ -504,6 +506,19 @@ final class SuiProvider implements ProviderInterface
         $this->ids[$name] = Raw::int($slim, 'id');
 
         return self::named($this->rows([Raw::int($slim, 'id')]), Raw::string($slim, 'name'));
+    }
+
+    /**
+     * The full row of the client by the shop's name, read before a write on it: a failure of the read sent no write
+     * (ProviderException::readBefore()).
+     *
+     * @return array<string, mixed>
+     * @throws NotFoundException when the panel has no client by that name
+     * @throws ProviderException
+     */
+    private function rowBefore(string $name): array
+    {
+        return ProviderException::readBefore(fn(): ?array => $this->row($name)) ?? throw self::missing($name);
     }
 
     /**

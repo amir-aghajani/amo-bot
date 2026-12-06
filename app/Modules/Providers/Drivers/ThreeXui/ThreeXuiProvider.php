@@ -117,7 +117,7 @@ final class ThreeXuiProvider implements ProviderInterface
 
     public function updateClient(ClientSpec $spec): ClientInfo
     {
-        $existing = $this->existing($spec->name);
+        $existing = ProviderException::readBefore(fn(): ClientRecord => $this->existing($spec->name));
 
         // /update replaces the row, so it starts from what the panel has: the credentials, the subscription id and the
         // protocol's own fields (keys, addresses, flow) stay. The Telegram id is the owner's, none (0) for an owner
@@ -142,7 +142,7 @@ final class ThreeXuiProvider implements ProviderInterface
      */
     public function rotateClientCredentials(string $name): ClientInfo
     {
-        $existing = $this->existing($name);
+        $existing = ProviderException::readBefore(fn(): ClientRecord => $this->existing($name));
 
         $changes = ['subId' => Uuid::uuid4()->toString()];
         if ($existing->uuid !== '') {

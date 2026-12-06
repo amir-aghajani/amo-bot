@@ -92,8 +92,8 @@ final class AgentTrafficScreen extends BaseScreen
     public function input(Admin $admin, string $action, array $args, Answer $answer): View
     {
         return match ($action) {
-            // «۵۰», «۱٫۵» or «۵۰ گیگ», as every other traffic question takes it.
-            'gb' => $this->note($admin, self::id($args) === 1, $answer->decimal() ?? (($whole = $answer->amount(Unit::Gigabyte)) === null ? null : (string) $whole) ?? throw new ApiRefusal(422, 'حجم را به گیگابایت بنویسید، مثل ۵۰ یا «۵۰ گیگ».')),
+            // «۵۰», «۱٫۵», «۵۰ گیگ» or «۱٫۵ گیگ», as every other traffic question takes it.
+            'gb' => $this->note($admin, self::id($args) === 1, $answer->fraction(Unit::Gigabyte) ?? throw new ApiRefusal(422, 'حجم را به گیگابایت بنویسید، مثل ۵۰ یا «۵۰ گیگ».')),
             'note' => $this->send($admin, $answer->text()),
             default => $this->view($admin),
         };
@@ -108,7 +108,8 @@ final class AgentTrafficScreen extends BaseScreen
 
         return Words::withNote(
             $admin,
-            Fmt::number($gb) . ' گیگابایت ' . ($add ? 'به حجم ربات ' . $name . ' اضافه شود؟' : 'از حجم ربات ' . $name . ' کم شود؟'),
+            // A fraction as typed («۱٫۵»), never rounded to a whole number.
+            Fmt::digits(str_replace('.', '٫', $gb)) . ' گیگابایت ' . ($add ? 'به حجم ربات ' . $name . ' اضافه شود؟' : 'از حجم ربات ' . $name . ' کم شود؟'),
             'حجم باقی‌مانده ربات: ' . $this->balance($admin) . "\n" . 'نماینده تغییر و توضیحش را در گردش حجمش می‌بیند.',
             Button::to('✍️ با توضیح', self::ID, 'nw')->styled($add ? 'success' : 'danger'),
             Button::to('⏭ بدون توضیح', self::ID, 'nn')->styled($add ? 'success' : 'danger'),

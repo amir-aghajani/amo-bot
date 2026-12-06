@@ -22,6 +22,7 @@ use App\Modules\Users\Services\UserActions;
 use App\Support\Money;
 use App\Support\Persian;
 use App\Support\Unit;
+use App\Support\Validation;
 
 /**
  * A customer's wallet (the panel's «کیف پول» card and dialog): the balance as a card, then the ledger — a page of lines,
@@ -84,10 +85,18 @@ final class CustomerWalletScreen extends BaseScreen
         if ($this->draft($admin, $id) === null) {
             return $this->show($admin, [(string) $id]);
         }
+        // The panel's own bounds (UserActions::adjustWallet()) refuse an answer here, the question asked again — not
+        // after «✔️», over a card that said it would go.
         if ($action === 'amt') {
             $amount = $answer->amount(Unit::Toman) ?? throw new ApiRefusal(422, 'مبلغ را به تومان و بدون اعشار بنویسید، مثل ۵۰۰۰۰ یا «۵۰ هزار تومان».', ['amount' => ['مبلغ را به تومان و بدون اعشار بنویسید.']]);
+            if ($amount <= 0 || $amount > Money::AMOUNT_MAX) {
+                throw ApiRefusal::typed('amount', 'مبلغ باید عددی مثبت به تومان و بدون اعشار باشد؛ حداکثر ' . Money::format(Money::AMOUNT_MAX) . '.');
+            }
             $admin->remember(self::ID, ['amount' => $amount]);
         } elseif ($action === 'note') {
+            if (mb_strlen($answer->text()) > Ledger::NOTE_MAX) {
+                throw ApiRefusal::typed('description', Validation::tooLong('توضیح', Ledger::NOTE_MAX));
+            }
             $admin->remember(self::ID, ['note' => $answer->text(), 'noted' => true]);
         }
 
@@ -214,7 +223,7 @@ final class CustomerWalletScreen extends BaseScreen
             'amt',
             [$id],
             'موجودی فعلی: <b>' . Fmt::e(Messages::balance(Customer::balance(Customer::read($admin, $id)))) . '</b>',
-        ))->example('۵۰۰۰۰')->limits('بیش از صفر، به تومان؛ «۵۰ هزار تومان» هم پذیرفته می‌شود');
+        ))->example('۵۰۰۰۰')->limits('بیش از صفر تا ' . Money::format(Money::AMOUNT_MAX) . '؛ «۵۰ هزار تومان» هم پذیرفته می‌شود');
         if (is_int($draft['amount'] ?? null)) {
             $prompt->current(Fmt::plain(Fmt::money($draft['amount'])), false);
         }

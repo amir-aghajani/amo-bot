@@ -10,6 +10,7 @@ use App\Modules\Bots\CurrentBot;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Telegram\Admin\Sections\Customers\Customer;
+use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Users\Enums\UserRole;
@@ -86,7 +87,7 @@ final class CustomersTest extends BotTestCase
         $this->send($this->tap(Nav::to('usf', 'show', 'g'), chat: self::OWNER));
         self::assertContains(Nav::to('usf', 'g', $vip->id), $this->window());
         $this->send($this->tap(Nav::to('usf', 'g', $vip->id), chat: self::OWNER));
-        self::assertStringContainsString('· گروه: VIP', $this->screen(), 'the group in force, in the line of how many');
+        self::assertStringContainsString('· گروه: ' . Fmt::name('VIP'), $this->screen(), 'the group in force, in the line of how many');
         self::assertContains(Nav::to('usv', 'show', $ali->id), $this->window());
         self::assertNotContains(Nav::to('usv', 'show', $sara->id), $this->window());
 
@@ -139,7 +140,7 @@ final class CustomersTest extends BotTestCase
 
         // A group's customers open on its list whole: the tier left on it goes.
         $this->send($this->tap(Nav::to('ugv', 'users', $vip->id), chat: self::OWNER));
-        self::assertStringContainsString('۱ کاربر · گروه: VIP', $this->screen());
+        self::assertStringContainsString('۱ کاربر · گروه: ' . Fmt::name('VIP'), $this->screen());
         self::assertStringNotContainsString('سطح وفاداری', $this->screen());
 
         // A tier deleted while picked: the list still narrowed to it (nobody), its picker saying so.
@@ -306,6 +307,53 @@ final class CustomersTest extends BotTestCase
         $this->send($this->tap(Nav::to('usw', 'do', $ali->id), chat: self::OWNER));
         self::assertSame('-999990000.00', $ali->balance(), 'the panel refuses it');
         self::assertStringContainsString('بدهی کاربر از ۱٬۰۰۰٬۰۰۰٬۰۰۰ تومان بیشتر نمی‌شود', (string) $this->popup());
+    }
+
+    public function testAWalletAmountOrNotePastThePanelsBoundsIsRefusedAtItsQuestion(): void
+    {
+        $this->owner(UserRole::Admin);
+        $ali = $this->customer(['telegram_id' => 1111, 'first_name' => 'Ali']);
+
+        $this->send($this->tap(Nav::to('usw', 'add', $ali->id), chat: self::OWNER));
+        $this->send($this->message('0', chat: self::OWNER));
+        self::assertStringContainsString('⚠️ مبلغ باید عددی مثبت به تومان و بدون اعشار باشد', $this->screen(), 'refused at its question');
+        self::assertStringContainsString('چه مبلغی به کیف پول اضافه شود؟', $this->screen(), 'asked again');
+        $this->send($this->message('2000000000', chat: self::OWNER));
+        self::assertStringContainsString('حداکثر ۱٬۰۰۰٬۰۰۰٬۰۰۰ تومان', $this->screen(), 'past the most the panel takes');
+
+        $this->send($this->message('50000', chat: self::OWNER));
+        $this->send($this->message(str_repeat('ی', 191), chat: self::OWNER));
+        self::assertStringContainsString('⚠️ توضیح حداکثر 190 کاراکتر است.', $this->screen(), 'a note past the panel\'s most');
+        self::assertNotContains(Nav::to('usw', 'do', $ali->id), $this->window(), 'no «✔️» over it');
+
+        $this->send($this->message('هدیه', chat: self::OWNER));
+        self::assertContains(Nav::to('usw', 'do', $ali->id), $this->window());
+        $this->send($this->tap(Nav::to('usw', 'do', $ali->id), chat: self::OWNER));
+        self::assertSame('50000.00', $ali->balance());
+    }
+
+    public function testAMessagePastThePanelsBoundIsRefusedAtItsQuestion(): void
+    {
+        $this->owner(UserRole::Admin);
+        $ali = $this->customer(['telegram_id' => 1111, 'first_name' => 'Ali']);
+
+        // 1,751 emoji are 3,502 as Telegram counts them, an emoji two.
+        $this->send($this->tap(Nav::to('usm', 'show', $ali->id), chat: self::OWNER));
+        $this->send($this->message(str_repeat('😀', 1751), chat: self::OWNER));
+        self::assertStringContainsString('⚠️ متن پیام حداکثر 3500 کاراکتر است.', $this->screen(), 'refused at its question');
+        self::assertNotContains(Nav::to('usm', 'send', $ali->id), $this->window(), 'nothing to send');
+        self::assertSame([], $this->telegram()->sentTo(1111));
+    }
+
+    public function testACustomersListTakesNoSearchFromACraftedButton(): void
+    {
+        $this->owner(UserRole::Admin);
+        $ali = $this->customer(['telegram_id' => 1111, 'first_name' => 'Ali']);
+
+        $this->send($this->tap(Nav::to('usls', 'show', $ali->id), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('usls', 'search'), chat: self::OWNER));
+        self::assertStringNotContainsString('چه چیزی جستجو شود؟', $this->screen(), 'a list without a search asks none');
+        self::assertStringContainsString('سرویس‌ها', $this->screen(), 'the list again');
     }
 
     public function testAShopsAdminHasEveryButtonOfACustomersPageAndCreditsUnderTheirOwnName(): void

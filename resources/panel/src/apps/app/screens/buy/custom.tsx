@@ -6,13 +6,13 @@ import { keys } from '@/apps/app/lib/query'
 import { useShop } from '@/apps/app/lib/session'
 import { fieldProblem, problemOf, store } from '@/apps/app/lib/store'
 import { Choices } from '@/apps/app/parts/checkout/choice'
-import { DiscountCodeField, type CodeState } from '@/apps/app/parts/checkout/discount-code'
-import { OrderNotice, repriced, useOrdering } from '@/apps/app/parts/checkout/ordering'
+import { DiscountCodeField, useCarriedCode, type CodeState } from '@/apps/app/parts/checkout/discount-code'
+import { OrderNotice, purchaseFields, repriced, useOrdering } from '@/apps/app/parts/checkout/ordering'
 import { PaymentMethods, usePaymentChoice } from '@/apps/app/parts/checkout/payment-methods'
 import { discountLines, PriceSummary } from '@/apps/app/parts/checkout/price-summary'
 import { useSettled } from '@/apps/app/parts/checkout/settled'
 import { Quantity } from '@/apps/app/screens/buy/parts/quantity'
-import { BY_PATTERN, nameReady, nameRequest, ServiceNameField, type ServiceName } from '@/apps/app/screens/buy/parts/service-name'
+import { asksName, BY_PATTERN, nameReady, nameRequest, ServiceNameField, type ServiceName } from '@/apps/app/screens/buy/parts/service-name'
 import { Button, MainAction } from '@/apps/app/ui/button'
 import { Screen } from '@/apps/app/ui/screen'
 import { Row, Section } from '@/apps/app/ui/section'
@@ -30,9 +30,6 @@ import { cn } from '@/lib/utils'
  * (`POST /custom-services/quote`), with the rate each quantity is priced at and the cheaper one ahead. Pay sends
  * `POST /custom-services/orders` at the quote shown, as a plan's checkout does.
  */
-
-/** The fields of `POST /custom-services/orders` the screen shows a refusal under, beside their inputs. */
-const SHOWN = ['server_id', 'name_mode', 'client_name', 'method_id', 'discount_code'] as const
 
 /** How long a quantity rests before it is quoted. */
 const SETTLE_MS = 350
@@ -109,11 +106,14 @@ function codeOf(answer: Quoted | undefined, code: string | null): Pick<CodeState
 function Builder({ offer }: { offer: StoreCustomServices }) {
   const { data: shop } = useShop()
   const selling = shop?.shop.taking_orders ?? true
+  const nameModes = shop?.shop.name_modes ?? []
   const [gb, setGb] = useState(() => offer.traffic.options[0] ?? offer.traffic.min)
   const [days, setDays] = useState(() => offer.days.options[0] ?? offer.days.min)
   const [serverId, setServerId] = useState<number | null>(offer.servers[0]?.id ?? null)
   const [name, setName] = useState<ServiceName>(BY_PATTERN)
-  const [code, setCode] = useState<string | null>(null)
+  // The order's own code when it is built again («پرداخت دوباره»), quoted again with it.
+  const carried = useCarriedCode()
+  const [code, setCode] = useState<string | null>(carried)
 
   const now = useMemo<Wanted>(() => ({ gb, days, serverId, code }), [gb, days, serverId, code])
   const wanted = useSettled(now, SETTLE_MS)
@@ -184,7 +184,7 @@ function Builder({ offer }: { offer: StoreCustomServices }) {
   }
 
   return (
-    <Screen back title="سرویس دلخواه" subtitle="حجم و مدت را خودتان انتخاب کنید" bottom="action">
+    <Screen back title="سرویس دلخواه" subtitle="حجم و مدت را خودتان انتخاب کنید">
       <section className="card animate-rise flex flex-col items-center gap-1 p-5 text-center" aria-busy={current === null}>
         <span className="text-hint text-footnote">قیمت سرویس شما</span>
         {answer === undefined ? (
@@ -247,7 +247,7 @@ function Builder({ offer }: { offer: StoreCustomServices }) {
         )
       )}
 
-      <ServiceNameField modes={shop?.shop.name_modes ?? []} value={name} onChange={changing(setName)} error={ordering.problem('client_name') ?? ordering.problem('name_mode')} />
+      <ServiceNameField modes={nameModes} value={name} onChange={changing(setName)} error={ordering.problem('client_name') ?? ordering.problem('name_mode')} />
 
       <DiscountCodeField state={codeState} />
 
@@ -267,7 +267,7 @@ function Builder({ offer }: { offer: StoreCustomServices }) {
 
       {quoted.isError && <ErrorView error={quoted.error} retry={() => void quoted.refetch()} />}
 
-      <OrderNotice ordering={ordering} fields={SHOWN} />
+      <OrderNotice ordering={ordering} fields={purchaseFields({ locations: offer.servers.length, name: asksName(nameModes), free })} />
 
       {/* The last price quoted, held back until the quote of what is shown comes. */}
       <MainAction text={answer === undefined ? 'در حال محاسبه قیمت' : free ? 'دریافت رایگان' : `پرداخت ${formatMoney(answer.quote.amount)}`} shine enabled={ready} busy={ordering.busy} onClick={pay} />

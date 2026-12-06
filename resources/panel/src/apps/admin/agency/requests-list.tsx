@@ -185,7 +185,7 @@ function RequestState({ request }: { request: AgencyRequestRow }) {
       <StatusBadge status={AGENCY_REQUEST_STATUS[request.status]} />{' '}
       {request.level && (
         <span className="text-footnote text-muted-foreground">
-          {request.level.name} · {formatPricePerGb(request.level.price_per_gb)}
+          <bdi>{request.level.name}</bdi> · {formatPricePerGb(request.level.price_per_gb)}
         </span>
       )}{' '}
       {request.kind === 'renewal' && request.status === 'approved' && (

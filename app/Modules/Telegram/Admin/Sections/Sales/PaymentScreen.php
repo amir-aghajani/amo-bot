@@ -17,6 +17,7 @@ use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
+use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
@@ -34,19 +35,22 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * of it — the payment taken another way meanwhile, Rikhtam out of reach — is said over the payment as it now stands.
  * The seat's own payment (Customer::own()) offers no approval, deposit nor refund: those are another admin's.
  *
- * The review queue (a receipt in review opened from the shop's payments, not a customer's): «✅ تایید و …، بعدی» approves
+ * The review queue (a receipt in review walked to, or opened from the shop's payments — not from a customer's list, an
+ * order, a deposit or the search, whose way back is there): «✅ تایید و …، بعدی» approves
  * and opens the next receipt waiting, a rejection moves on the same way, «⏭ رسید بعدی» skips — as the dialog's «بعدی»
  * walks the queue; a delivery that failed stays on the payment, its retry right there. An approval judged on a receipt in
  * review is made only while it still is (stillInReview()): an old window's never approves one decided meanwhile.
  *
  * Actions: `ok` (`r` after the id: judged on a receipt in review), `okn` (approve, then the next receipt), `ck`, `no`
  * (asks how) → `nog` | `non` (asks the reason) — each `q` after the id in the queue, to move on after —, `cx` (asks) →
- * `cxg` | `cxn`, `rm`, `rt`, `rf` (asks) → `rfg` | `rfn`, `fl` (the receipt as a file), `nx` (the next receipt; 0: the
- * first), `bg` (Rikhtam's deposits, asked afresh) → `bgl` (n: their page n) → `bgp` (n, mark: deposit n, asks) → `bgy`
- * (n, mark: attached) — each with the payment's id.
+ * `cxg` | `cxn`, `rm` (the reminders sent as it was drawn: a button drawn before the last sends none), `rt`, `rf`
+ * (asks) → `rfg` | `rfn`, `fl` (the receipt as a file), `nx` (the next receipt; 0: the first), `bg` (Rikhtam's
+ * deposits, asked afresh) → `bgl` (n: their page n) → `bgp` (n, mark: deposit n, asks) → `bgy` (n, mark: attached) —
+ * each with the payment's id.
  *
  * State: `rikhtam` (`id`: the payment, `deposits`: as Rikhtam listed them); `walk` (the receipt the queue walked to
- * last); the customer's list it was opened from (CustomerRowsScreen::opened()), where «⬅️ بازگشت» goes.
+ * last); `reminded` (`id`: the payment last reminded, `n`: how many times); where it was opened from — a list, an order, a
+ * deposit, the search (CustomerRowsScreen::opened()) —, where «⬅️ بازگشت» goes.
  */
 final class PaymentScreen extends BaseScreen
 {
@@ -60,6 +64,9 @@ final class PaymentScreen extends BaseScreen
 
     /** The screen's state of the receipt the queue walked to last (onwards()). */
     private const WALK = 'walk';
+
+    /** The screen's state of the reminders sent from it (reminders()): the payment, and how many. */
+    private const REMINDED = 'reminded';
 
     /** The longest note or reason the card carries (a caption holds 1000 characters, the receipt's facts beside it). */
     private const NOTE_MOST = 200;
@@ -96,9 +103,9 @@ final class PaymentScreen extends BaseScreen
     public function show(Admin $admin, array $args): View
     {
         CustomerRowsScreen::opened($admin, self::ID, self::id($args), $args);
-        // Opened from a customer's list: out of the queue's walk.
+        // Opened from somewhere that says so (a list, an order, a deposit, the search): out of the queue's walk.
         foreach (array_slice($args, 1) as $arg) {
-            if (str_starts_with($arg, 'from.')) {
+            if (str_starts_with($arg, CustomerRowsScreen::FROM)) {
                 $admin->remember(self::ID, [self::WALK => null]);
             }
         }
@@ -176,9 +183,19 @@ final class PaymentScreen extends BaseScreen
                         ->example('سفارش تکراری بود')
                         ->limits(Sales::NOTE_LIMIT));
             case 'rm':
+                $sent = self::reminders($admin, $id);
+                if (isset($args[1]) && ctype_digit($args[1]) && (int) $args[1] !== $sent) {
+                    // A window drawn before the last reminder (a second tap, an old window): the customer is not told twice.
+                    $admin->notice(Sales::REMIND . ' یادآوری پرداخت ' . Fmt::id($id) . ' همین حالا فرستاده شده بود');
+
+                    return $this->view($admin, self::payment($admin, $id));
+                }
                 $answer = $admin->api->post("/payments/{$id}/remind");
                 $payment = self::row($answer);
-                $this->reminded($admin, $payment, (string) ($answer['delivery'] ?? ''));
+                if ($this->reminded($admin, $payment, (string) ($answer['delivery'] ?? ''))) {
+                    // Counted once it reached the customer: one that did not may be tried again from the same window.
+                    $admin->remember(self::ID, [self::REMINDED => ['id' => $id, 'n' => $sent + 1]]);
+                }
 
                 return $this->view($admin, $payment);
             case 'rt':
@@ -616,11 +633,23 @@ final class PaymentScreen extends BaseScreen
     }
 
     /**
-     * Whether the reminder reached the customer — in Telegram, by email —, and why not when it did not.
+     * How many reminders of payment `$id` this chat got to the customer (0 once another payment's did since): a reminder's
+     * button carries it, so one drawn before the last reminder sends none.
+     */
+    private static function reminders(Admin $admin, int $id): int
+    {
+        $kept = Json::part($admin->state(self::ID), self::REMINDED);
+
+        return (int) ($kept['id'] ?? 0) === $id ? (int) ($kept['n'] ?? 0) : 0;
+    }
+
+    /**
+     * Whether the reminder reached the customer — in Telegram, by email —, and why not when it did not. Returns whether it
+     * did.
      *
      * @param array<string, mixed> $payment
      */
-    private function reminded(Admin $admin, array $payment, string $delivery): void
+    private function reminded(Admin $admin, array $payment, string $delivery): bool
     {
         $telegram = Json::text(Json::part($payment, 'user'), 'telegram_id') !== null;
         $why = match ($delivery) {
@@ -634,9 +663,11 @@ final class PaymentScreen extends BaseScreen
         if ($why !== null) {
             $admin->alert('یادآوری فرستاده نشد: ' . $why . '.');
 
-            return;
+            return false;
         }
         $admin->notice(Sales::REMIND . ' پرداخت ' . Fmt::id((int) ($payment['id'] ?? 0)) . ($delivery === 'emailed' ? ' یادآوری با ایمیل فرستاده شد' : ' یادآوری فرستاده شد'));
+
+        return true;
     }
 
     /**
@@ -715,11 +746,11 @@ final class PaymentScreen extends BaseScreen
 
     /**
      * Whether payment `$id` is reviewed as part of the queue: walked to in it, or opened from the shop's payments — not
-     * from a customer's own list.
+     * from a customer's own list, an order, a deposit or the search.
      */
     private static function queued(Admin $admin, int $id): bool
     {
-        return ($admin->state(self::ID)[self::WALK] ?? null) === $id || CustomerRowsScreen::back($admin, self::ID, $id, PaymentsScreen::ID) === PaymentsScreen::ID;
+        return ($admin->state(self::ID)[self::WALK] ?? null) === $id || CustomerRowsScreen::from($admin, self::ID, $id, PaymentsScreen::ID);
     }
 
     /** @param array<string, mixed> $payment */
@@ -752,7 +783,7 @@ final class PaymentScreen extends BaseScreen
             'مبلغ' => '<b>' . Fmt::money(Json::text($payment, 'amount')) . '</b>',
             'تخفیف' => Sales::discounts($order),
             ...Sales::customerFacts(Json::part($payment, 'user')),
-            'بابت' => Fmt::e(implode(' · ', array_filter([Sales::word(Sales::ORDER_TYPE, $order['type'] ?? ''), $brings[1] ?? null, Json::text($order, 'plan'), Json::text($order, 'server')]))),
+            'بابت' => Fmt::e(implode(' · ', array_filter([Sales::word(Sales::ORDER_TYPE, $order['type'] ?? ''), $brings[1] ?? null, Json::text($order, 'plan') === null ? null : Fmt::name(Json::text($order, 'plan')), Json::text($order, 'server') === null ? null : Fmt::name(Json::text($order, 'server'))]))),
             'روش' => Fmt::e((string) ($payment['method'] ?? '')) . (Json::text($payment, 'summary') !== null ? ' · ' . PaymentWords::summary((string) Json::text($payment, 'summary')) : '')
                 . ($online && Json::text($payment, 'gateway_label') !== null ? ' · درگاه ' . Fmt::e((string) Json::text($payment, 'gateway_label')) : ''),
             ($online ? 'شناسه در درگاه' : 'مرجع') => Json::text($payment, 'reference') !== null ? Fmt::code(Json::text($payment, 'reference')) : null,
@@ -819,13 +850,15 @@ final class PaymentScreen extends BaseScreen
             Json::on($actions, 'check') ? Button::to(Sales::CHECK . ' استعلام از درگاه', self::ID, 'ck', $id)->primary() : null,
             Json::on($actions, 'retry') ? Button::to(Sales::RETRY . ' تلاش دوباره برای تحویل', self::ID, 'rt', $id)->primary() : null,
             !$own && Json::on($actions, 'rikhtam') ? Button::to(Sales::ATTACH . ' پیوست واریز ریختم', self::ID, 'bg', $id) : null,
-            Json::on($actions, 'remind') ? Button::to(Sales::REMIND . ' یادآوری به مشتری', self::ID, 'rm', $id) : null,
+            Json::on($actions, 'remind') ? Button::to(Sales::REMIND . ' یادآوری به مشتری', self::ID, 'rm', $id, self::reminders($admin, $id)) : null,
             $file ? Button::to(Sales::FILE . ' فایل رسید', self::ID, 'fl', $id) : null,
         );
         $orderId = (int) ($order['id'] ?? 0);
         $service = is_numeric($order['subscription_id'] ?? null) ? (int) $order['subscription_id'] : 0;
-        $view->row(Button::to(Sales::mark(Sales::ORDER_STATUS, $order['status'] ?? '') . ' سفارش ' . Fmt::id($orderId) . ' · ' . Fmt::bare(Sales::word(Sales::ORDER_STATUS, $order['status'] ?? '')), OrderScreen::ID, 'show', $orderId))
-            ->row($service > 0 ? Button::to(Icons::SERVICES . ' سرویس ' . Fmt::id($service), SubscriptionScreen::ID, 'show', $service) : null)
+        // Their way back is this payment (CustomerRowsScreen::origin()), but for the order it was opened from, whose own
+        // way back stays: the two never send back to each other.
+        $view->row(Button::to(Sales::mark(Sales::ORDER_STATUS, $order['status'] ?? '') . ' سفارش ' . Fmt::id($orderId) . ' · ' . Fmt::bare(Sales::word(Sales::ORDER_STATUS, $order['status'] ?? '')), OrderScreen::ID, 'show', $orderId, ...CustomerRowsScreen::origin($admin, self::ID, $id, OrderScreen::ID, $orderId)))
+            ->row($service > 0 ? Button::to(Icons::SERVICES . ' سرویس ' . Fmt::id($service), SubscriptionScreen::ID, 'show', $service, ...CustomerRowsScreen::origin($admin, self::ID, $id, SubscriptionScreen::ID, $service)) : null)
             ->row(...Sales::customerButtons(Json::part($payment, 'user')));
         // What undoes or ends it, last.
         $view->row(
@@ -833,9 +866,9 @@ final class PaymentScreen extends BaseScreen
             !$own && Json::on($actions, 'refund') ? Button::to(Sales::REFUND . ' ' . (($order['type'] ?? '') === 'wallet_topup' ? 'بازپرداخت شارژ' : 'بازپرداخت به کیف پول'), self::ID, 'rf', $id)->danger() : null,
         );
 
-        // In the queue's walk, back is the payments; else the list it was opened from.
-        $back = ($admin->state(self::ID)[self::WALK] ?? null) === $id ? PaymentsScreen::ID : CustomerRowsScreen::back($admin, self::ID, $id, PaymentsScreen::ID);
+        // In the queue's walk, back is the payments; else where it was opened from (a list, an order, a deposit, the search).
+        [$back, $at] = ($admin->state(self::ID)[self::WALK] ?? null) === $id ? [PaymentsScreen::ID, []] : CustomerRowsScreen::back($admin, self::ID, $id, PaymentsScreen::ID);
 
-        return $view->back($back)->refresh(self::ID, 'show', $id);
+        return $view->back($back, Nav::SHOW, ...$at)->refresh(self::ID, 'show', $id);
     }
 }

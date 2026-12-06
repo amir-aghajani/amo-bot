@@ -14,8 +14,9 @@ use Psr\Http\Server\RequestHandlerInterface;
 /**
  * CORS for the addresses a CorsPolicy opens to other origins (a shop's website calling the Store API). For an allowed
  * origin a preflight is answered here, before routing, and every other answer — errors too, since this wraps the error
- * handler — may be read, with the extra headers a client needs. Any other origin gets nothing added. Never credentials:
- * the API uses bearer tokens, not cookies.
+ * handler — may be read, with the extra headers a client needs. Any other origin gets nothing added. Every answer at an
+ * address the policy may open says `Vary: Origin`, whoever asked — so a cache never hands one origin's answer, or one
+ * without CORS's headers, to another. Never credentials: the API uses bearer tokens, not cookies.
  */
 final class CorsMiddleware implements MiddlewareInterface
 {
@@ -37,9 +38,12 @@ final class CorsMiddleware implements MiddlewareInterface
 
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
+        if (!$this->policy->opens($request)) {
+            return $handler->handle($request);
+        }
         $origin = $request->getHeaderLine('Origin');
         if ($origin === '' || !$this->policy->allows($request, $origin)) {
-            return $handler->handle($request);
+            return $handler->handle($request)->withAddedHeader('Vary', 'Origin');
         }
 
         if ($request->getMethod() === 'OPTIONS') {

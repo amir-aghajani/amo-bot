@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace Tests\Feature\BotAdmin;
 
+use App\Core\Database\Sorting;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Payments\Deposits\Services\DepositSettings;
 use App\Modules\Payments\Models\PaymentCard;
 use App\Modules\Payments\Models\PaymentMethod;
+use App\Modules\Payments\Services\PaymentMethods;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Users\Enums\UserRole;
+use Illuminate\Database\Events\QueryExecuted;
 use Tests\BotTestCase;
 use Tests\Support\FakeZarinpal;
 
@@ -49,8 +52,13 @@ final class OwnerPaymentsTest extends BotTestCase
         self::assertStringContainsString('وضعیت: <b>⏸ خاموش</b>', $this->said()[0]);
         self::assertStringContainsString('مدیریت › فروشگاه › روش‌های پرداخت', $this->said()[0]);
 
-        $this->send($this->tap(Nav::to('pmv', 'up', $spare->id), chat: self::OWNER));
+        // 🔼 carries the place it was drawn at: the same button again (a double tap, the old window) moves nothing.
+        $this->send($this->tap(Nav::to('pmv', 'show', $spare->id), chat: self::OWNER));
+        $up = array_values(array_filter($this->offered(), static fn(string $data): bool => str_starts_with($data, Nav::to('pmv', 'up', $spare->id) . ':')))[0] ?? self::fail('no 🔼 with its place');
+        $this->send($this->tap($up, chat: self::OWNER));
         self::assertSame([$wallet->id, $spare->id, $card->id], PaymentMethod::query()->where('driver', '!=', 'outside')->orderBy('sort')->pluck('id')->all());
+        $this->send($this->tap($up, chat: self::OWNER));
+        self::assertSame([$wallet->id, $spare->id, $card->id], PaymentMethod::query()->where('driver', '!=', 'outside')->orderBy('sort')->pluck('id')->all(), 'moved once');
 
         $this->send($this->tap(Nav::to('pmv', 'del', $card->id), chat: self::OWNER));
         self::assertStringContainsString('برای حفظ تاریخچه حذف نمی‌شود', (string) $this->popup());
@@ -164,6 +172,85 @@ final class OwnerPaymentsTest extends BotTestCase
         $this->send($this->tap(Nav::to('pmf', 'save'), chat: self::OWNER));
         self::assertTrue($method->refresh()->config['sandbox'] ?? false, 'the switch saved');
         self::assertStringContainsString('حالت آزمایشی', $this->said()[0], 'its summary on its page');
+    }
+
+    public function testAMethodWhoseDriverIsGoneIsOnlySwitchedOffOrDeleted(): void
+    {
+        $gone = PaymentMethod::query()->create(['driver' => 'retired_gateway', 'label' => 'درگاه قدیمی', 'config' => ['api_key' => 'x'], 'enabled' => true, 'sort' => Sorting::next(PaymentMethod::class)]);
+
+        $this->send($this->tap(Nav::to('pm'), chat: self::OWNER));
+        self::assertContains('⚠️ درگاه قدیمی · درایور نصب نیست', $this->buttonLabels(0), 'listed, its chip saying nobody is offered it');
+
+        $this->send($this->tap(Nav::to('pmv', 'show', $gone->id), chat: self::OWNER));
+        self::assertStringContainsString(PaymentMethods::NOT_INSTALLED, $this->said()[0]);
+        self::assertNotContains(Nav::to('pmf', 'edit', $gone->id), $this->callbacks(0), 'no form to edit');
+        self::assertContains(Nav::to('pmv', 'on', $gone->id, 0), $this->callbacks(0), 'switched off');
+        self::assertContains(Nav::to('pmv', 'del', $gone->id), $this->callbacks(0), 'or deleted');
+
+        $this->send($this->tap(Nav::to('pmv', 'on', $gone->id, 0), chat: self::OWNER));
+        self::assertFalse($gone->refresh()->enabled);
+        self::assertNotContains(Nav::to('pmv', 'on', $gone->id, 1), $this->callbacks(0), 'never offered on again: the API refuses it');
+
+        $this->send($this->tap(Nav::to('pmv', 'on', $gone->id, 1), chat: self::OWNER));
+        self::assertSame(PaymentMethods::NOT_INSTALLED, $this->popup(), 'an older window\'s button: the API\'s words');
+        self::assertFalse($gone->refresh()->enabled);
+
+        $this->send($this->tap(Nav::to('pmv', 'gone', $gone->id), chat: self::OWNER));
+        self::assertNull(PaymentMethod::query()->find($gone->id));
+    }
+
+    public function testACardsChangeReadsTheCardsUnderTheMethodsLock(): void
+    {
+        $method = $this->cardMethod();
+        $card = PaymentCard::query()->where('payment_method_id', $method->id)->sole();
+        $spare = $this->paymentCard($method, ['number' => '6037991100002223', 'holder' => 'Ali']);
+        $this->send($this->tap(Nav::to('pmc', 'show', $method->id), chat: self::OWNER));
+
+        // The cards a change sends back whole are read inside the transaction that locked them first: an admin's change in
+        // another chat at the same moment waits for it, and is not saved over (a card added deleted, one deleted made again).
+        $outside = $this->db()->transactionLevel();
+        foreach ([Nav::to('pmcv', 'on', $card->id, 0), Nav::to('pmcv', 'down', $card->id, 1), Nav::to('pmcv', 'gone', $spare->id)] as $tap) {
+            $reads = [];
+            $this->whileListening(QueryExecuted::class, function (QueryExecuted $query) use (&$reads): void {
+                if (preg_match('/^select\W.*\W' . self::TABLE_PREFIX . 'payment_cards\W/is', $query->sql) === 1) {
+                    $reads[] = $this->db()->transactionLevel();
+                }
+            }, fn() => $this->send($this->tap($tap, chat: self::OWNER)));
+            self::assertGreaterThan($outside, $reads[0] ?? $outside, $tap . ': the first read of the cards is under the lock');
+        }
+        self::assertFalse($card->refresh()->enabled);
+        self::assertNull(PaymentCard::query()->find($spare->id));
+    }
+
+    public function testACardsArrowMovesItOnceFromThePlaceItWasDrawnAt(): void
+    {
+        $method = $this->cardMethod();
+        $first = PaymentCard::query()->where('payment_method_id', $method->id)->sole();
+        $second = $this->paymentCard($method, ['number' => '6037991100002223', 'holder' => 'Ali']);
+        $third = $this->paymentCard($method, ['number' => '6037991100003338', 'holder' => 'Reza']);
+        $this->send($this->tap(Nav::to('pmc', 'show', $method->id), chat: self::OWNER));
+
+        $this->send($this->tap(Nav::to('pmcv', 'show', $first->id), chat: self::OWNER));
+        self::assertContains(Nav::to('pmcv', 'down', $first->id, 1), $this->offered(), 'its place carried');
+        $this->send($this->tap(Nav::to('pmcv', 'down', $first->id, 1), chat: self::OWNER));
+        // The same 🔽 again (a double tap, the old window): from a place it is no longer at, nothing moves.
+        $this->send($this->tap(Nav::to('pmcv', 'down', $first->id, 1), chat: self::OWNER));
+        self::assertSame([$second->id, $first->id, $third->id], PaymentCard::query()->where('payment_method_id', $method->id)->orderBy('sort')->orderBy('id')->pluck('id')->all(), 'one place down, once');
+        self::assertContains(Nav::to('pmcv', 'down', $first->id, 2), $this->offered(), 'shown where it now is');
+    }
+
+    public function testACardEditedAfterAnotherAdminDeletedItIsSaidGone(): void
+    {
+        $method = $this->cardMethod();
+        $card = PaymentCard::query()->where('payment_method_id', $method->id)->sole();
+        $this->paymentCard($method, ['number' => '6037991100002223', 'holder' => 'Ali']);
+        $this->send($this->tap(Nav::to('pmc', 'show', $method->id), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('pmcn', 'edit', $card->id), chat: self::OWNER));
+        $card->delete();
+
+        $this->send($this->tap(Nav::to('pmcn', 'save'), chat: self::OWNER));
+        self::assertSame('⚠️ این کارت دیگر نیست؛ چیزی ذخیره نشد', $this->popup(), 'not «saved»');
+        self::assertSame(['6037991100002223'], PaymentCard::query()->where('payment_method_id', $method->id)->pluck('number')->all(), 'the other card as it was, and no card made again');
     }
 
     public function testAutomaticDepositApprovalShowsItsKeyAndANewOneIsAskedFirst(): void

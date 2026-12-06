@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { TicketPercent, X } from 'lucide-react'
+import { useLocation } from 'react-router'
 import { useAccount } from '@/apps/app/lib/session'
 import { fieldProblem, problemOf, store } from '@/apps/app/lib/store'
 import { tap } from '@/apps/app/telegram/haptics'
@@ -17,8 +18,21 @@ import { formatMoney } from '@/lib/format'
  * changes (another location, another amount may refuse it); the quote it makes is the price the order is sent with. The
  * field draws what a CodeState says, so a checkout that quotes codes its own way (the built service's quote takes the
  * code) gives it its own state. A customer the perks do not reach (`GET /me` `perks` false), whom every code is refused,
- * is shown no field.
+ * is shown no field. An order bought again («پرداخت دوباره») opens its checkout with the code it was made with, checked
+ * again there as the bot does.
  */
+
+/**
+ * The code a checkout opens with: the one of the order bought again, handed over in the address's state (`code`, by
+ * pay/parts/order-words' orderAgain()); null for none, or for a customer the perks do not reach (it would cost a try).
+ */
+export function useCarriedCode(): string | null {
+  const { state } = useLocation()
+  const { data: account } = useAccount()
+  const code = (state as { code?: unknown } | null)?.code
+
+  return typeof code === 'string' && code !== '' && account?.perks !== false ? code : null
+}
 
 /** A code applied, and the quote it made: the price before, each discount, and what is left to pay. */
 export interface AppliedCode {
@@ -41,11 +55,12 @@ export interface CodeState {
 export type CodeContext = Omit<StoreDiscountCheckRequest, 'code'>
 
 /**
- * A code checked for `context` (null while the checkout cannot say yet). `recheck()` asks again for a code that held —
- * after the order was refused for its price, say.
+ * A code checked for `context` (null while the checkout cannot say yet) — from the start the order's bought again
+ * (useCarriedCode()). `recheck()` asks again for a code that held — after the order was refused for its price, say.
  */
 export function useDiscountCheck(context: CodeContext | null): CodeState & { recheck: () => void } {
-  const [code, setCode] = useState<string | null>(null)
+  const carried = useCarriedCode()
+  const [code, setCode] = useState<string | null>(carried)
   const check = useQuery({
     queryKey: ['discount-code', context, code],
     queryFn: async () => (await store.post('/discount-codes/check', { ...(context as CodeContext), code: code as string })).quote,

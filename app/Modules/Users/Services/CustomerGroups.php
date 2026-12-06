@@ -27,14 +27,15 @@ use Illuminate\Database\Eloquent\Collection;
  * «زیرمجموعه‌ها هم عضو شوند», `with_referrals`), and each customer's groups. A group that takes referrals in takes in,
  * with a customer an admin puts in it — or with every member, as the switch goes on —, the referrals they already have
  * and theirs, down the chain (referralsJoin()); a newcomer who signs up through a member's link joins it then
- * (referred()). Taking a customer out takes none of their referrals out. Deleting a group only takes its customers out
- * of it — refused while a card is shown to it alone.
+ * (referred()). Taking a customer out takes none of their referrals out. Deleting a group takes its customers out of it,
+ * and its cashback rules (`cashback_rules.customer_group_id`) go with it — refused while a card is shown to it alone.
  */
 final class CustomerGroups
 {
     public const NAME_MAX = 32;
 
-    private const TAKEN = 'گروهی با این نام وجود دارد.';
+    /** A name another group has: the panel's refusal, and the bot's (GroupsScreen) before it sends one. */
+    public const TAKEN = 'گروهی با این نام وجود دارد.';
     private const GONE = 'یکی از گروه‌ها پیدا نشد؛ صفحه را دوباره باز کنید.';
 
     /**
@@ -117,7 +118,8 @@ final class CustomerGroups
     }
 
     /**
-     * Deletes the group, its customers just taken out of it — refused while a card-to-card card is shown to it alone: with
+     * Deletes the group, its customers taken out of it and its cashback rules with it (the foreign key's cascade) —
+     * refused while a card-to-card card is shown to it alone: with
      * no group left, the card would be shown to everyone (PaymentCard::groups(): none, everyone). A switched-off card
      * counts too: switched on again, it would be everyone's. The cards of its cards' methods are locked first, method by
      * method, each method's as every locker of them reads them (by sort, then id: PaymentMethod::cards(), PaymentCards::

@@ -34,8 +34,10 @@ use Psr\Log\LoggerInterface;
  * Support's decisions about a customer's account, from the panels, the website's admin side or the report group: ban,
  * the admin role (the panels and the report group), an excuse from the phone rule, their groups, a wallet adjustment,
  * turning two-factor sign-in off, signing out everywhere — and a message written to them. An admin never adjusts their
- * own wallet; from the website never touches an admin's or an agent's account; from the report group never their own
- * account nor an agent's, never bans an admin (the role goes first), never puts one in a «همکار» group (its agent
+ * own wallet, nor from the website or the report group an agent's; from the website never touches an admin's or an
+ * agent's account (another admin's wallet aside); from the report group never their own account nor an agent's; from
+ * either never a seat of the management that is no admin by role (the owner's linked account, the agent's own in their
+ * bot); from the report group never bans an admin (the role goes first), never puts one in a «همکار» group (its agent
  * prices would be theirs) nor makes an admin of someone in one or with their own discount, never touches another
  * admin's website sign-in. Each is logged with who did it.
  */
@@ -111,7 +113,7 @@ final class UserActions
      */
     public function message(User $user, Actor $actor, array $input): Delivery
     {
-        $text = str_replace("\r\n", "\n", Input::text($input, 'text'));
+        $text = str_replace(["\r\n", "\r"], "\n", Input::text($input, 'text'));
         if ($text === '') {
             throw ValidationException::on('text', 'متن پیام را بنویسید.');
         }
@@ -192,7 +194,8 @@ final class UserActions
      * it wrote (`wasRecentlyCreated` false), never made twice.
      *
      * @param array<string, mixed> $input {type: credit|debit, amount, description?}
-     * @throws ActorRefusedException 403 one of the shop's admins' own wallet; from the report group, an agent's
+     * @throws ActorRefusedException 403 one of the shop's admins' own wallet; from the report group or the website, an
+     *                               agent's or a seat of the management's (walletRefusal())
      * @throws ValidationException 422 under the field refused — on `amount`, a debit past DEBT_MAX (DEBT_PAST_MAX)
      * @throws KeyReusedException 422 on `idempotency_key`: the key wrote another line
      */
@@ -219,22 +222,51 @@ final class UserActions
         if ($type === null || $amount === null || $errors !== []) {
             throw new ValidationException($errors);
         }
-        if ($actor->is($user->id)) {
-            throw ActorRefusedException::ownWallet();
-        }
-        // An agent's wallet carries their credit and their bot's traffic buying: the panel's, never the report group's.
-        if ($actor->isGroupAdmin() && $user->isAgent()) {
-            throw ActorRefusedException::agentAccount();
+        $refusal = $this->walletRefusal($user, $actor);
+        if ($refusal !== null) {
+            throw $refusal;
         }
 
-        if ($type === WalletTransactionType::Credit) {
-            return $this->wallet->credit($user, $amount, $note ?? WalletService::LINE_CREDIT_BY_SUPPORT, $actor->reviewer, $key);
-        }
         try {
-            return $this->wallet->debit($user, $amount, $note ?? WalletService::LINE_DEBIT_BY_SUPPORT, self::DEBT_MAX, $actor->reviewer, $key);
+            $line = $type === WalletTransactionType::Credit
+                ? $this->wallet->credit($user, $amount, $note ?? WalletService::LINE_CREDIT_BY_SUPPORT, $actor->reviewer, $key)
+                : $this->wallet->debit($user, $amount, $note ?? WalletService::LINE_DEBIT_BY_SUPPORT, self::DEBT_MAX, $actor->reviewer, $key);
         } catch (InsufficientBalanceException $e) {
             throw ValidationException::on('amount', sprintf(self::DEBT_PAST_MAX, Money::format(self::DEBT_MAX), Messages::balance($e->balance)));
         }
+        // The key's line answered again was logged when it was written.
+        if ($line->wasRecentlyCreated) {
+            $this->logger->info('A {type} of {amount} on the wallet of customer #{customer} by {reviewer} (line #{line})', ['type' => $type->value, 'amount' => $line->amount, 'customer' => $user->id, 'reviewer' => $actor->reviewer, 'line' => $line->id]);
+        }
+
+        return $line;
+    }
+
+    /**
+     * Whether `$actor` may credit or debit the customer's wallet, whose it is counted (adjustWallet()'s 403s): the
+     * customer's page offers it by this (`wallet_adjustable`). A grant the website withholds is its own refusal.
+     */
+    public function mayAdjustWallet(User $user, Actor $actor): bool
+    {
+        return $this->walletRefusal($user, $actor) === null;
+    }
+
+    /**
+     * Why `$actor` may not change the customer's wallet by hand, whatever the change: their own, whoever they are; from
+     * the report group or the website, an agent's — it carries their credit and their bot's traffic buying — or a seat of
+     * the management (seatRefusal()): the panels'. Another admin's wallet is no refusal: two admins may credit each
+     * other's. Null when they may.
+     */
+    private function walletRefusal(User $user, Actor $actor): ?ActorRefusedException
+    {
+        if ($actor->is($user->id)) {
+            return ActorRefusedException::ownWallet();
+        }
+        if (!$actor->isGroupAdmin() && !$actor->isStaff()) {
+            return null;
+        }
+
+        return $user->isAgent() ? ActorRefusedException::agentAccount() : $this->seatRefusal($user);
     }
 
     /**
@@ -323,13 +355,13 @@ final class UserActions
     }
 
     /** Whether `$user` is a Telegram account linked as the owner (OwnerLinks), in the main bot. */
-    private function isOwnersAccount(User $user): bool
+    public function isOwnersAccount(User $user): bool
     {
         return (int) $user->bot_id === Bot::MAIN && $user->telegram_id !== null && $this->owners->isOwner((int) $user->telegram_id);
     }
 
     /** Whether `$user` is the agent's own account in their bot (the one AdminSeats seats as the agent). */
-    private function isAgentsAccount(User $user): bool
+    public function isAgentsAccount(User $user): bool
     {
         if ((int) $user->bot_id === Bot::MAIN || $user->telegram_id === null) {
             return false;
@@ -340,8 +372,23 @@ final class UserActions
     }
 
     /**
+     * A seat of the shop's management that is no admin by role (AdminSeats::exempt()): a Telegram account linked as the
+     * owner in the main bot — its role set back to customer too —, or the agent's own account in their bot. Neither the
+     * website nor the report group touches it: the panels' to change — here, and wherever else they decide about an
+     * account (a payment method's lists, a customer's own discount, the report group's card). Null for any other account.
+     */
+    public function seatRefusal(User $user): ?ActorRefusedException
+    {
+        return match (true) {
+            $this->isOwnersAccount($user) => ActorRefusedException::adminAccount(),
+            $this->isAgentsAccount($user) => ActorRefusedException::agentAccount(),
+            default => null,
+        };
+    }
+
+    /**
      * From the website, an admin's or an agent's account is off limits (the panels' to change); from the report group, the
-     * admin's own account and an agent's.
+     * admin's own account and an agent's. From either, a seat of the management besides (seatRefusal()).
      *
      * @throws ActorRefusedException 403
      */
@@ -354,17 +401,19 @@ final class UserActions
             if ($user->isAgent()) {
                 throw ActorRefusedException::agentAccount();
             }
-
+        } elseif ($actor->isStaff()) {
+            if ($user->isAdmin()) {
+                throw ActorRefusedException::adminAccount();
+            }
+            if ($user->isAgent()) {
+                throw ActorRefusedException::agentAccount();
+            }
+        } else {
             return;
         }
-        if (!$actor->isStaff()) {
-            return;
-        }
-        if ($user->isAdmin()) {
-            throw ActorRefusedException::adminAccount();
-        }
-        if ($user->isAgent()) {
-            throw ActorRefusedException::agentAccount();
+        $refusal = $this->seatRefusal($user);
+        if ($refusal !== null) {
+            throw $refusal;
         }
     }
 }

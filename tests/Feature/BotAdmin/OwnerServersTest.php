@@ -13,6 +13,7 @@ use App\Modules\Subscriptions\Models\MigrationLeftover;
 use App\Modules\Subscriptions\Models\ServerMigration;
 use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerWords;
 use App\Modules\Telegram\Admin\Ui\Fmt;
+use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Users\Enums\UserRole;
@@ -65,6 +66,21 @@ final class OwnerServersTest extends BotTestCase
         $this->send($this->tap(Nav::to('svv', 'check', $server->id), chat: self::OWNER));
         self::assertStringContainsString('اتصال برقرار شد', $this->said()[0], 'what the check found, on the page');
         self::assertNotNull($server->refresh()->last_checked_at, 'checked through the panel\'s route');
+    }
+
+    public function testALatinServerNameIsSetApartInItsRowAndOnItsPage(): void
+    {
+        $this->fakePanel();
+        $server = $this->fakeServer('Germany 1');
+        $marked = "\u{200F}\u{200E}Germany 1\u{200E}\u{200F}";
+        self::assertSame($marked, Fmt::name('Germany 1'), 'as the customers\' bot sets it (PremiumText::inLine())');
+
+        $this->send($this->tap(Nav::to('sv'), chat: self::OWNER));
+        self::assertStringContainsString($marked . ' · ', implode("\n", $this->buttonLabels(0)), 'its row keeps the line right to left');
+
+        $this->send($this->tap(Nav::to('svv', 'show', $server->id), chat: self::OWNER));
+        self::assertStringStartsWith('<b>' . Icons::SERVERS . ' ' . $marked . '</b>', $this->said()[0], 'its title too');
+        self::assertSame('آلمان', Fmt::name('آلمان'), 'a Persian name is left as it is');
     }
 
     public function testTheCardReadsTheInboundsAgainAndARebeccaPanelSellsFromOneAtATime(): void
@@ -249,7 +265,7 @@ final class OwnerServersTest extends BotTestCase
         $this->send($this->tap(Nav::to('svf', 'save'), chat: self::OWNER));
         $server = Server::query()->sole();
         self::assertSame(['DE-1', '3x-ui', 'tok-1', 'https://panel.example:2053/base'], [$server->name, $server->driver, $server->api_token, $server->base_url]);
-        self::assertStringContainsString('🖥 DE-1', $this->said()[0], 'its page, with what its panel answered');
+        self::assertStringContainsString('🖥 ' . Fmt::name('DE-1'), $this->said()[0], 'its page, with what its panel answered');
         self::assertStringContainsString('اتصال برقرار شد', $this->said()[0]);
     }
 
@@ -277,7 +293,7 @@ final class OwnerServersTest extends BotTestCase
         self::assertStringContainsString('نام سرور: <b>DE-2</b>', $this->said()[0], 'not dropped: the draft as it was');
         $this->send($this->tap(Nav::to('svf', 'gone'), chat: self::OWNER));
         self::assertSame('DE-1', $server->refresh()->name, 'dropped: nothing saved');
-        self::assertStringContainsString('🖥 DE-1', $this->said()[0], 'back on its page');
+        self::assertStringContainsString('🖥 ' . Fmt::name('DE-1'), $this->said()[0], 'back on its page');
     }
 
     public function testEditingTheConnectionKeepsItsSecretAndARefusalIsSaidUnderItsField(): void
@@ -376,7 +392,7 @@ final class OwnerServersTest extends BotTestCase
         $this->send($this->tap(Nav::to('svmn', 'target', 2), chat: self::OWNER));
         self::assertContains(Nav::to('svmn', 'tgt', $targets[44]->id), $this->callbacks(0));
         $this->send($this->tap(Nav::to('svmn', 'tgt', $targets[44]->id), chat: self::OWNER));
-        self::assertStringContainsString('سرور مقصد: <b>S45</b>', $this->said()[0]);
+        self::assertStringContainsString('سرور مقصد: <b>' . Fmt::name('S45') . '</b>', $this->said()[0]);
     }
 
     public function testDeletingAServerIsAskedFirstAndRefusedWhileItHasServices(): void
@@ -402,7 +418,7 @@ final class OwnerServersTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('sv'), chat: self::OWNER));
         $row = implode(' ', $this->buttonLabels(0));
-        self::assertStringContainsString('HD · ۰ سرویس · کل سرور', $row, 'its row says it is sold whole');
+        self::assertStringContainsString(Fmt::name('HD') . ' · ۰ سرویس · کل سرور', $row, 'its row says it is sold whole');
         self::assertStringNotContainsString('اینباند', $row, 'no inbounds to count');
 
         $this->send($this->tap(Nav::to('svv', 'show', $server->id), chat: self::OWNER));

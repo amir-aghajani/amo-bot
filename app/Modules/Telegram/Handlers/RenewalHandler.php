@@ -190,16 +190,20 @@ final class RenewalHandler implements Handler, RedrawableCheckout
      * to a service whose traffic or time ran out, which «سرویس‌های من» does not list. A service without a plan gets the
      * plans to pick — `$category`'s when it names one, at `$page` of them (plans()) — until `$planId` is one of them or a
      * package is built; one with a plan is checked out on it, whatever `$planId` names. «بازگشت» leads to the plans
-     * picked among (pickedAmong()), or to the builder's days for a package built.
+     * picked among (pickedAmong()), or to the builder's days for a package built. Drawn for the unpaid order
+     * `$reopened` («پرداخت دوباره»), it keeps that order's discount code first (CheckoutScreen::keepOrderCode()).
      *
      * @throws DiscountCodeRefusedException when `$typed` does not hold
      */
-    public function checkout(Context $ctx, Subscription $subscription, int $from = 0, ?string $typed = null, int $planId = 0, ?RenewalMethod $method = null, ?CustomPrice $built = null, int $page = 1, ?int $category = null): void
+    public function checkout(Context $ctx, Subscription $subscription, int $from = 0, ?string $typed = null, int $planId = 0, ?RenewalMethod $method = null, ?CustomPrice $built = null, int $page = 1, ?int $category = null, ?Order $reopened = null): void
     {
         $method = $this->renewals->resolveMethod($method) ?? $this->renewals->methods()[0];
         $preview = $this->preview($ctx, $subscription, $from, $built ?? ($subscription->plan_id !== null ? 0 : $planId), $method, $page, $category);
         if ($preview === null) {
             return;
+        }
+        if ($reopened !== null) {
+            $this->screen->keepOrderCode($ctx, self::checkoutOf($subscription, $from, $preview), $reopened);
         }
 
         $with = $preview->with;

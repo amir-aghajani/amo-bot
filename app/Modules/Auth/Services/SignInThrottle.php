@@ -14,8 +14,11 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
 
 /**
- * Every sign-in budget, on RateLimiter. Each try is counted before it is judged (RateLimiter::attempt()), so requests
- * sent at once never pass a limit together; a right answer gives its count back where the budget is the wrong tries'.
+ * Every sign-in budget, on RateLimiter. What can be guessed — a password (password()), a code (secondStep(),
+ * emailedCode(), textedCode()) — is counted before it is judged (RateLimiter::attempt()), so requests sent at once never
+ * pass a limit together; a right answer gives its count back where the budget is the wrong tries'. A proof no guess
+ * finds — a login link's code, the recovery key, a provider's token, the mini app's launch data — is refused while its
+ * address must wait (check()) and counted once it failed (failed()).
  *
  * - Failed sign-ins, per way in (`login`, `link`, `recovery`, `website`): per address network (an IPv6 /64) —
  *   MAX_ATTEMPTS, or the looser WEBSITE_ATTEMPTS since Iran's mobile carriers put many customers behind one address —
@@ -354,7 +357,7 @@ final class SignInThrottle
      */
     public function noAccountEmail(string $address, \Closure $send): void
     {
-        $turn = ['email|no_account|' . CurrentBot::id() . '|' . self::addressOf($address), self::EMAIL_NO_ACCOUNT_DAILY, self::DAY];
+        $turn = self::noAccountTurn($address);
         if ($this->limiter->attempt([$turn]) > 0) {
             return;
         }
@@ -366,6 +369,22 @@ final class SignInThrottle
 
             throw $e;
         }
+    }
+
+    /** Give back the turn noAccountEmail() took for an email that did not go once the answer was out (MailAfterResponse). */
+    public function noAccountEmailNotSent(string $address): void
+    {
+        $this->giveBack([self::noAccountTurn($address)]);
+    }
+
+    /**
+     * The day's turn of the email telling `$address` it has no account in this shop.
+     *
+     * @return array{string, int, int}
+     */
+    private static function noAccountTurn(string $address): array
+    {
+        return ['email|no_account|' . CurrentBot::id() . '|' . self::addressOf($address), self::EMAIL_NO_ACCOUNT_DAILY, self::DAY];
     }
 
     /** The 429 of a sign-in that must wait `$seconds`. */

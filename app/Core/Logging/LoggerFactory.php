@@ -18,7 +18,7 @@ final class LoggerFactory
     public function __invoke(Application $app, Config $config): LoggerInterface
     {
         $level = self::level((string) $config->get('logging.level', 'info'));
-        $file = $app->storagePath('logs/' . $config->get('logging.file', 'app.log'));
+        $file = $app->storagePath('logs/' . self::fileName((string) $config->get('logging.file', 'app.log')));
 
         $handler = LogFile::at($file, (int) $config->get('logging.max_files', 14), $level);
         // Multi-line messages, no empty context brackets, an exception's trace — secrets redacted, continuation lines
@@ -35,6 +35,17 @@ final class LoggerFactory
         $logger->pushProcessor(new ActorProcessor());
 
         return $logger;
+    }
+
+    /**
+     * The configured LOG_FILE as a name in storage/logs, never a path: whatever folder it names is dropped, so the log
+     * cannot land outside the logs folder (in the served folder, say); a name left with nothing is app.log.
+     */
+    private static function fileName(string $configured): string
+    {
+        $name = basename(str_replace('\\', '/', trim($configured)));
+
+        return in_array($name, ['', '.', '..'], true) ? 'app.log' : $name;
     }
 
     /** The configured LOG_LEVEL, whatever its case; a misspelt one logs at Info rather than taking the app down. */

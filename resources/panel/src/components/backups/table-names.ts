@@ -1,7 +1,7 @@
 /**
- * Every table a backup holds (app/Modules/Backups/BackupTables.php: a shop's own, a shop's by their parent, the owner's)
- * by the name the panel gives what it keeps; a table a later version adds, read from its file, is shown as the database
- * names it (table-names.test holds the two lists together).
+ * Every table a backup holds (app/Modules/Backups/BackupTables.php: a shop's own, a shop's by their parent, the owner's,
+ * in its order) by the name the panel gives what it keeps. Kept in step with that list by hand — no test holds the two
+ * together —: a table missing here, or one a later version adds, read from its file, is shown as the database names it.
  */
 export const TABLE_NAMES: Partial<Record<string, string>> = {
   // A shop's own.

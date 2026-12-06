@@ -81,7 +81,7 @@ final class DeliveryRetryTest extends BotTestCase
 
             self::assertSame(['answerCallbackQuery'], $this->calls(), "{$who} may not: the press is only answered");
             self::assertSame('true', $this->params(0)['show_alert']);
-            self::assertStringContainsString('فقط مدیرهای ربات', (string) $this->popup());
+            self::assertStringContainsString('فقط مدیران فروشگاه', (string) $this->popup());
         }
 
         self::assertSame(OrderStatus::Failed, $this->order->refresh()->status);

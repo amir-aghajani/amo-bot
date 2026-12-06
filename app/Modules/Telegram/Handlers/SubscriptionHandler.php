@@ -40,7 +40,8 @@ use Psr\Log\LoggerInterface;
  *   sub:{id}:link       → «لینک اشتراک»: the kept link (QR card or text) in place of the screen, no panel asked
  *   sub:{id}:rotate     → «تغییر لینک» asks first; `rotate:yes` claims that confirmation once, so a second tap
  *                         cannot kill the link just delivered
- *   sub:{id}:autorenew  → «تمدید خودکار» on or off; only the buttons are redrawn
+ *   sub:{id}:autorenew:{on|off} → «تمدید خودکار» set to what the button says (a button drawn before it said, without
+ *                         one, flips it); only the buttons are redrawn
  *   sub:{id}:renew      → the renewal's checkout, or the plans to pick for one without a plan (RenewalHandler)
  *   sub:{id}:report     → «ارسال گزارش اختلال»: a support ticket about the service (TicketHandler::report())
  * «🔁 انتقال سرویس», while the shop lets customers hand a service on, is ServiceTransferHandler's.
@@ -52,6 +53,10 @@ final class SubscriptionHandler implements Handler
 
     /** The conversation's state while «تغییر لینک» waits for its confirmation, the service's id after it. */
     private const ROTATING = 'sub.rotate.';
+
+    /** What a «تمدید خودکار» button sets the switch to: `sub:{id}:autorenew:{on|off}`. */
+    private const ON = 'on';
+    private const OFF = 'off';
 
     public function __construct(
         private readonly ProvisioningService $provisioning,
@@ -75,6 +80,12 @@ final class SubscriptionHandler implements Handler
         return CallbackData::build(self::PREFIX, $subscriptionId, ...$action);
     }
 
+    /** The «تمدید خودکار» button that sets the service's switch `$on`. */
+    public static function autoRenewCallback(int $subscriptionId, bool $on): string
+    {
+        return self::serviceCallback($subscriptionId, 'autorenew', $on ? self::ON : self::OFF);
+    }
+
     public function handle(Context $ctx): void
     {
         $args = $ctx->update->callbackArgs(self::PREFIX) ?? [];
@@ -92,7 +103,11 @@ final class SubscriptionHandler implements Handler
             $action === 'rotate' && ($args[2] ?? null) === 'yes' => $this->rotate($ctx, $subscription),
             $action === 'rotate' => $this->confirmRotate($ctx, $subscription),
             $action === 'link' => $this->link($ctx, $subscription),
-            $action === 'autorenew' => $this->toggleAutoRenew($ctx, $subscription),
+            $action === 'autorenew' => $this->setAutoRenew($ctx, $subscription, match ($args[2] ?? null) {
+                self::ON => true,
+                self::OFF => false,
+                default => !$subscription->auto_renew,
+            }),
             $action === 'renew' => $this->renewal->checkout($ctx, $subscription),
             $action === 'report' => $this->tickets->report($ctx, $subscription),
             default => $this->show($ctx, $subscription),
@@ -139,13 +154,13 @@ final class SubscriptionHandler implements Handler
     }
 
     /**
-     * «تمدید خودکار» flipped: only the buttons are redrawn. Turning it on says when it renews and what the wallet pays.
+     * «تمدید خودکار» set `$on`, as the button tapped says — so a second tap of it before the buttons were redrawn sets
+     * the same again —: only the buttons are redrawn. Turning it on says when it renews and what the wallet pays.
      * Refused, the popup says so: the buttons are redrawn without the switch — or, the service handed to someone else
      * meanwhile, nothing of it is drawn: the screen says it was not found, as any of its buttons would.
      */
-    private function toggleAutoRenew(Context $ctx, Subscription $subscription): void
+    private function setAutoRenew(Context $ctx, Subscription $subscription, bool $on): void
     {
-        $on = !$subscription->auto_renew;
         try {
             $this->autoRenewal->set($subscription, $on);
         } catch (AutoRenewUnavailableException) {
@@ -276,8 +291,8 @@ final class SubscriptionHandler implements Handler
     /**
      * The screen's buttons (Telegram lays a row out left to right, so a row's first button sits on the left): refresh;
      * renew (none for a free test; one without a plan picks it there) | link; the extras; the «تمدید خودکار» switch while
-     * offered; report | change link (when the panel can); «انتقال سرویس» while offered; back to the list page the service
-     * is on.
+     * offered — or while it is on, to switch it off —, each button carrying what it sets (autoRenewCallback()); report |
+     * change link (when the panel can); «انتقال سرویس» while offered; back to the list page the service is on.
      *
      * @return array<string, mixed>
      */
@@ -286,15 +301,15 @@ final class SubscriptionHandler implements Handler
         $id = $subscription->id;
         $report = InlineKeyboard::callback($this->texts->get(BotText::ServiceReport), self::serviceCallback($id, 'report'));
         $autoRenew = $subscription->auto_renew
-            ? InlineKeyboard::callback($this->texts->get(BotText::ServiceAutoRenewOn), self::serviceCallback($id, 'autorenew'), 'success')
-            : InlineKeyboard::callback($this->texts->get(BotText::ServiceAutoRenewOff), self::serviceCallback($id, 'autorenew'));
+            ? InlineKeyboard::callback($this->texts->get(BotText::ServiceAutoRenewOn), self::autoRenewCallback($id, false), 'success')
+            : InlineKeyboard::callback($this->texts->get(BotText::ServiceAutoRenewOff), self::autoRenewCallback($id, true));
         $renew = $subscription->is_test ? [] : [InlineKeyboard::callback($this->texts->get(BotText::ServiceRenew), self::serviceCallback($id, 'renew'), 'success')];
 
         return InlineKeyboard::make()
             ->row(InlineKeyboard::callback($this->texts->get(BotText::ServiceRefresh), self::serviceCallback($id, 'refresh'), 'primary'))
             ->row($this->linkButton($subscription), ...$renew)
             ->row(...$this->extras->buttons($subscription))
-            ->row(...$this->autoRenewal->offeredFor($subscription) ? [$autoRenew] : [])
+            ->row(...$subscription->auto_renew || $this->autoRenewal->offeredFor($subscription) ? [$autoRenew] : [])
             ->row(...$rotates ? [InlineKeyboard::callback($this->texts->get(BotText::ServiceRotate), self::serviceCallback($id, 'rotate')), $report] : [$report])
             ->row(...$this->transfer->buttons($subscription))
             ->row($this->backToList(MenuHandler::subscriptionsCallbackFor($subscription)))

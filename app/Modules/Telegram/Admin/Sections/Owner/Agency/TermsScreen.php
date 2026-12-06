@@ -193,7 +193,7 @@ abstract class TermsScreen extends BaseScreen
         $level = $this->level($admin, (int) ($state['level_id'] ?? 0));
         $selling = Json::on($state, 'selling');
         $view->card([
-            'سطح' => $level === null ? '⚠️ انتخاب نشده' : Fmt::e((string) ($level['name'] ?? '')) . ' · هر گیگابایت ' . Fmt::money((string) ($level['price_per_gb'] ?? '0')),
+            'سطح' => $level === null ? '⚠️ انتخاب نشده' : Fmt::e(Fmt::name((string) ($level['name'] ?? ''))) . ' · هر گیگابایت ' . Fmt::money((string) ($level['price_per_gb'] ?? '0')),
             'اعتبار' => (int) ($state['credit'] ?? 0) > 0 ? Fmt::money($state['credit']) : 'بدون اعتبار: فقط با موجودی کیف پول',
             'پایان نمایندگی' => $selling ? AgencyEnd::words(self::moment($state)) : null,
             'کف خرید ماهانه' => $selling ? self::minimum($state) : null,
@@ -249,7 +249,7 @@ abstract class TermsScreen extends BaseScreen
         $buttons = [];
         foreach ($this->all($admin) as $level) {
             $chosen = (int) ($level['id'] ?? 0) === (int) ($state['level_id'] ?? 0);
-            $buttons[] = Button::to(($chosen ? Words::PICKED : '') . (string) ($level['name'] ?? '') . ' · هر گیگابایت ' . Fmt::plain(Fmt::money((string) ($level['price_per_gb'] ?? '0'))), $this->screen(), 'lvp', (int) ($level['id'] ?? 0));
+            $buttons[] = Button::to(($chosen ? Words::PICKED : '') . Fmt::name((string) ($level['name'] ?? '')) . ' · هر گیگابایت ' . Fmt::plain(Fmt::money((string) ($level['price_per_gb'] ?? '0'))), $this->screen(), 'lvp', (int) ($level['id'] ?? 0));
         }
         if ($buttons === []) {
             $view->line('هنوز سطحی ندارید؛ از بخش «سطح‌ها» بسازید.');

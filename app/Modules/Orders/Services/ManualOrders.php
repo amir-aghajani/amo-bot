@@ -32,6 +32,7 @@ use App\Modules\Telegram\Messages;
 use App\Modules\Users\Models\User;
 use App\Support\Input;
 use App\Support\Money;
+use App\Support\Persian;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -151,7 +152,8 @@ final class ManualOrders
 
     /**
      * What the form asks, every refusal at once: how it is paid and at what amount, a plan of the shop or numbers of
-     * support's own, the server, the name as typed (checked against the server later, named()) and the note.
+     * support's own, the server, the name as typed — its Persian digits read as Latin ones, as its order keeps it, so a
+     * request made again with its key asks the same (checked against the server later, named()) — and the note.
      *
      * @param array<string, mixed> $input
      * @throws ValidationException
@@ -199,7 +201,7 @@ final class ManualOrders
             throw new ValidationException($errors);
         }
 
-        return new ManualOrder($plan, $built, $server, $typed === '' ? null : $typed, $payment, $amount, $note, $by);
+        return new ManualOrder($plan, $built, $server, $typed === '' ? null : Persian::latinDigits($typed), $payment, $amount, $note, $by);
     }
 
     /**

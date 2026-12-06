@@ -10,9 +10,9 @@ use Illuminate\Support\Carbon;
 
 /**
  * The current bot's report group state (`report_chats`, a row per bot): the connected group, its problem, until when
- * sending pauses, the one-time connect code and the last refused attempt. Every read asks the table — the panel, the
- * poller and the cron change it concurrently — and every change that depends on the current value is one conditional
- * UPDATE.
+ * sending pauses, the one-time connect code and the last refused attempt (which spent the code). Every read asks the
+ * table — the panel, the poller and the cron change it concurrently — and every change that depends on the current value
+ * is one conditional UPDATE.
  */
 final class ReportGroupState
 {
@@ -167,17 +167,30 @@ final class ReportGroupState
             ->update(['code' => null, 'code_expires_at' => null]) === 1;
     }
 
-    /** A group was offered with the code but refused — the screen says why while the code is still out. */
-    public function recordAttempt(string $title, GroupProblem $problem): void
+    /**
+     * A group was offered with `$code` but refused: the code is spent — anyone in that group read it in the /start message,
+     * and could connect a group of their own with it — and the refusal kept for the screens to say why, until a new code
+     * is issued or a group connected. Only while `$code` is still the one outstanding, with a compare-and-swap on the
+     * stored bytes: a new code made meanwhile stands, and no refusal of the old one is said beside it.
+     */
+    public function refused(string $code, string $title, GroupProblem $problem): void
     {
-        ReportChat::query()->update(['attempt_title' => $title, 'attempt_problem' => $problem->value, 'attempted_at' => now()]);
+        $row = $this->row();
+        if ($row === null || !self::same(self::outstanding($row), $code)) {
+            return;
+        }
+
+        ReportChat::query()
+            ->whereKey($row->id)
+            ->where('code', $row->getRawOriginal('code'))
+            ->update(['code' => null, 'code_expires_at' => null, 'attempt_title' => $title, 'attempt_problem' => $problem->value, 'attempted_at' => now()]);
     }
 
-    /** @return array{title: string, problem: GroupProblem, at: Carbon}|null The last refused attempt, while its code is outstanding */
+    /** @return array{title: string, problem: GroupProblem, at: Carbon}|null The last refused attempt, until a new code or a group connected */
     public function attempt(): ?array
     {
         $row = $this->row();
-        if ($row === null || $row->attempt_problem === null || $row->attempted_at === null || self::outstanding($row) === null) {
+        if ($row === null || $row->attempt_problem === null || $row->attempted_at === null) {
             return null;
         }
 

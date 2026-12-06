@@ -73,8 +73,8 @@
       The key names a shop of this installation, so the guides of any of them (an agent's too) may be the ones read. A
       scheme that runs a script, reads the device's files, starts or installs any app, is the system's own handler or a
       proxy's config is refused whatever the shop
-      says (lib/import-address's list, which open-page.test holds this page's copy and the server's to), and so is a web
-      address (the mini app opens those itself). The link is one web address: http or https, two slashes, its host with no
+      says (lib/import-address's list, this page's copy held to it by lib/import-address.test and the server's by
+      ImportUrlTest), and so is a web address (the mini app opens those itself). The link is one web address: http or https, two slashes, its host with no
       name or password before it and no % in it, no backslash, no second address in it. Every web link the address holds —
       as written, and decoded once as an app decodes a parameter; any http: or https:, however many slashes follow — must
       be written with two slashes and read to that one host too (of two, which would the app add?); one that holds a space
@@ -95,8 +95,8 @@
     <script>
       ;(function () {
         // Schemes that are no VPN app's, refused whatever the shop's guides say: lib/import-address's REFUSED_SCHEMES and
-        // REFUSED_PREFIXES (open-page.test holds this copy and the server's to them) — and a web address, which the mini app
-        // opens itself.
+        // REFUSED_PREFIXES (lib/import-address.test holds this copy to them) — and a web address, which the mini app opens
+        // itself.
         var REFUSED = [
           'javascript',
           'data',
@@ -177,8 +177,8 @@
         ]
         var REFUSED_PREFIXES = ['ms-', 'x-apple']
         var WEB = ['http', 'https']
-        // The import addresses of the apps every shop starts with (lib/import-address's BUILT_IN_IMPORTS): what opens when
-        // the shop's own guides cannot be read.
+        // The import addresses of the apps every shop starts with (lib/import-address's BUILT_IN_IMPORTS, held to them by
+        // its test): what opens when the shop's own guides cannot be read.
         var BUILT_IN = ['v2rayng://install-sub?url={link_encoded}#{name}', 'happ://add/{link}', 'hiddify://import/{link}#{name}', 'streisand://import/{link}#{name}']
         // A space or a control character: an address holds none, nor does a link in it once decoded.
         var BLANK = /[\s\u0000-\u001f\u007f-\u009f]/

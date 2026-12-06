@@ -192,10 +192,13 @@ final class HiddifyProvider implements ProviderInterface
         return $this->written($user, $uuid, $base);
     }
 
-    /** One PATCH of the quota, the term (both of its fields always) and the switch; its UUID and keys stay. */
+    /**
+     * One PATCH of the quota, the term (both of its fields always) and the switch; its UUID and keys stay. A failure of
+     * the reads before it (the links' start, the client's UUID) sent no write (ProviderException::readBefore()).
+     */
     public function updateClient(ClientSpec $spec): ClientInfo
     {
-        $base = $this->linkBase();
+        $base = ProviderException::readBefore(fn(): ?string => $this->linkBase());
 
         return $this->byName($spec->name, fn(string $uuid): ClientInfo => $this->written($this->client->patch(self::path($uuid), $this->terms($spec) + self::contact($spec)), $uuid, $base));
     }
@@ -210,7 +213,7 @@ final class HiddifyProvider implements ProviderInterface
         if (!HiddifyKeys::available()) {
             throw new UnsupportedOperationException('Renewing a Hiddify user\'s WireGuard and SSH keys needs PHP\'s sodium extension.');
         }
-        $base = $this->linkBase() ?? throw new ProviderException("Hiddify serves no subscription link the shop knows, so the link of {$name} is not renewed.");
+        $base = ProviderException::readBefore(fn(): ?string => $this->linkBase()) ?? throw new ProviderException("Hiddify serves no subscription link the shop knows, so the link of {$name} is not renewed.");
 
         return $this->byName($name, function (string $uuid) use ($name, $base): ClientInfo {
             $fresh = HiddifyKeys::uuid4();
@@ -314,8 +317,8 @@ final class HiddifyProvider implements ProviderInterface
     }
 
     /**
-     * `$call` with the UUID of the client by this name: the one kept, else looked for (named()). A kept UUID the panel no
-     * longer knows is looked for afresh once — unless the call failed after a write.
+     * `$call` with the UUID of the client by this name: the one kept, else looked for (named(): a failure of it sent no
+     * write). A kept UUID the panel no longer knows is looked for afresh once — unless the call failed after a write.
      *
      * @template T
      * @param \Closure(string): T $call
@@ -340,7 +343,7 @@ final class HiddifyProvider implements ProviderInterface
             }
         }
 
-        $user = $this->named($name) ?? throw new NotFoundException("Hiddify has no client \"{$name}\".");
+        $user = ProviderException::readBefore(fn(): ?array => $this->named($name)) ?? throw new NotFoundException("Hiddify has no client \"{$name}\".");
 
         return $call(self::uuidOf($user));
     }

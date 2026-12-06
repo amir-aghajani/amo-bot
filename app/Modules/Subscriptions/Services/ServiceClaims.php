@@ -7,6 +7,7 @@ namespace App\Modules\Subscriptions\Services;
 use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Security\RateLimiter;
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Orders\Models\Order;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\Exceptions\ProviderException;
@@ -16,6 +17,7 @@ use App\Modules\Subscriptions\Enums\ClaimRefusal;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Exceptions\ServiceBusyException;
 use App\Modules\Subscriptions\Exceptions\ServiceClaimRefusedException;
+use App\Modules\Subscriptions\Models\MigrationLeftover;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Reports\ShopReports;
 use App\Modules\Users\Models\User;
@@ -31,7 +33,8 @@ use Psr\Log\LoggerInterface;
  * customer's service as its panel has it (ProvisioningService::adopt()), with no plan until a renewal gives it one
  * (CustomerRenewal). It changes owner as a transferred service does (ProvisioningService::newOwner(), then relabel(): its
  * client on the panel takes the customer's Telegram id and comment). The first to send it gets it: a client the shop
- * keeps already — any customer's, in any shop — is refused, and the report group hears of every claim
+ * keeps already — any customer's, in any shop — is refused, as is the old client a move left on a panel (its service is
+ * elsewhere now, and the client goes once that panel answers: refuseLeftover()), and the report group hears of every claim
  * (ShopReports::serviceClaimed()), so support can remove a wrong one from the shop (its client left on the panel) for
  * the right customer to claim. The one exception is the customer's own service the shop lists as gone from its panel
  * while its panel has the client again: the stale record goes, and the client is claimed afresh, keeping the record's
@@ -89,6 +92,8 @@ final class ServiceClaims
             }
             // What the customer had of it comes back with it — a free test stays one, their own name for it stays theirs.
             $carried = ['plan_id' => $kept->plan_id, 'auto_renew' => $kept->auto_renew, 'is_test' => $kept->is_test, 'label' => $kept->label];
+        } else {
+            self::refuseLeftover($user, $server, $client->name);
         }
 
         try {
@@ -151,7 +156,10 @@ final class ServiceClaims
     /**
      * The customer's own service the shop lists as gone from its panel (`deleted`) while its panel has a client of that
      * name again: its stale record removed — nothing on the panel touched —, so the client is claimed afresh. True when
-     * it was. Anyone else's such record is left for support to judge.
+     * it was. Anyone else's such record is left for support to judge, and so is one an order of it is open about
+     * (Order::OPEN, asked under its row lock as a delete asks it: a renewal whose delivery failed as its client had
+     * gone waits for support's retry or refund, which the record must outlive) — the claim then finds it the customer's
+     * own.
      *
      * @throws ServiceClaimRefusedException unavailable while another change holds the record
      */
@@ -161,15 +169,35 @@ final class ServiceClaims
             return false;
         }
 
+        $held = false;
         try {
-            $this->provisioning->delete($kept, leavePanel: true);
+            $this->provisioning->delete($kept, leavePanel: true, kept: static function (Subscription $row) use (&$held): bool {
+                return $held = SubscriptionActions::orderHolding($row, Order::OPEN) !== null;
+            });
         } catch (ModelNotFoundException) {
             // Deleted meanwhile.
         } catch (ServiceBusyException) {
             throw ServiceClaimRefusedException::because(ClaimRefusal::Unavailable);
         }
 
-        return true;
+        return !$held;
+    }
+
+    /**
+     * Refuse the old client a move left on its panel (MigrationLeftover, removed once that panel answers): its service is
+     * on another server now — the customer's own, someone else's, or none (deleted since) —, and adding it again would
+     * leave two working services where one was paid for.
+     *
+     * @throws ServiceClaimRefusedException
+     */
+    private static function refuseLeftover(User $user, Server $server, string $name): void
+    {
+        $leftover = MigrationLeftover::pending()->where('server_id', $server->id)->where('remote_name', $name)->with('subscription')->latest('id')->first();
+        if ($leftover === null) {
+            return;
+        }
+
+        throw $leftover->subscription !== null ? self::refusal($user, $leftover->subscription) : ServiceClaimRefusedException::because(ClaimRefusal::NotFound);
     }
 
     /** Why a client the shop keeps is not added: it is the customer's own already, or someone else's. */

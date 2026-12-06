@@ -103,3 +103,40 @@ describe('a dialog that opens', () => {
     expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'سرور' }))
   })
 })
+
+/** An editor with a confirm opened inside it, each counting its own dismissals. */
+function Nested({ dismissed }: { dismissed: string[] }) {
+  const outer = useRef<HTMLDialogElement>(null)
+  const inner = useRef<HTMLDialogElement>(null)
+  const outerHandlers = useNativeDialog(outer, true, () => dismissed.push('outer'))
+  const innerHandlers = useNativeDialog(inner, true, () => dismissed.push('inner'))
+  return (
+    <dialog ref={outer} aria-label="ویرایش متن" {...outerHandlers}>
+      <dialog ref={inner} aria-label="برداشتن ایموجی" {...innerHandlers}>
+        <button type="button">برداشتن</button>
+      </dialog>
+    </dialog>
+  )
+}
+
+describe('a dialog opened inside another', () => {
+  it('dismisses itself alone on Escape, never the one under it', () => {
+    const dismissed: string[] = []
+    render(<Nested dismissed={dismissed} />)
+
+    screen.getByRole('dialog', { name: 'برداشتن ایموجی' }).dispatchEvent(new Event('cancel', { cancelable: true }))
+
+    expect(dismissed).toEqual(['inner'])
+    cleanup()
+  })
+
+  it('leaves the one under it its own Escape all the same', () => {
+    const dismissed: string[] = []
+    render(<Nested dismissed={dismissed} />)
+
+    screen.getByRole('dialog', { name: 'ویرایش متن' }).dispatchEvent(new Event('cancel', { cancelable: true }))
+
+    expect(dismissed).toEqual(['outer'])
+    cleanup()
+  })
+})

@@ -5,15 +5,18 @@ declare(strict_types=1);
 namespace Tests\Feature\BotAdmin;
 
 use App\Modules\Auth\Services\Reviewers;
+use App\Modules\Catalog\DTO\Package;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Orders\Services\ManualOrders;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Models\User;
+use App\Support\Input;
 use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
 
@@ -75,8 +78,8 @@ final class CustomersOrderTest extends BotTestCase
         self::assertSame('جبران قطعی', $order->support_note, 'its note');
         self::assertStringContainsString('ثبت و تحویل شد', $this->screen());
         $service = Subscription::query()->sole();
-        self::assertContains(Nav::to('orv', 'show', $order->id), $this->window());
-        self::assertContains(Nav::to('sbv', 'show', $service->id), $this->window());
+        self::assertContains(Nav::to('orv', 'show', $order->id, 'from.usv.' . $id), $this->window(), 'its way back: the customer\'s page, as this one\'s');
+        self::assertContains(Nav::to('sbv', 'show', $service->id, 'from.usv.' . $id), $this->window());
 
         $this->send($this->tap(Nav::to('uso', 'make', $id), chat: self::OWNER));
         self::assertSame(1, Order::query()->count(), 'pressed twice, made once');
@@ -159,6 +162,35 @@ final class CustomersOrderTest extends BotTestCase
         $this->send($this->tap(Nav::to('uso', 'make', $id), chat: self::OWNER));
         self::assertSame(0, Order::query()->count(), 'the panel refuses it');
         self::assertSame('20000.00', $this->ali->balance());
+    }
+
+    public function testAnAnswerPastThePanelsBoundsIsRefusedAtItsQuestionAndAskedAgain(): void
+    {
+        $this->owner(UserRole::Admin);
+        $id = $this->ali->id;
+
+        $this->send($this->tap(Nav::to('uso', 'new', $id), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('uso', 'k', $id, 'custom'), chat: self::OWNER));
+        $this->send($this->message((string) (Package::MAX_GB + 1), chat: self::OWNER));
+        self::assertStringContainsString(sprintf(ManualOrders::NOT_GB, Package::MAX_GB), $this->screen(), 'refused at its question');
+        self::assertContains(Nav::to('uso', 'gbq', $id, 50), $this->window(), 'asked again, its quick picks with it');
+
+        $this->send($this->tap(Nav::to('uso', 'gbq', $id, 50), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('uso', 'dq', $id, 30), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('uso', 'vq', $id, 2), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('uso', 's', $id, $this->server->id), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('uso', 'pm', $id, 'outside'), chat: self::OWNER));
+        $this->send($this->message('0', chat: self::OWNER));
+        self::assertStringContainsString('مبلغ باید عددی بیشتر از صفر', $this->screen(), 'no amount of none');
+        self::assertNotContains(Nav::to('uso', 'make', $id), $this->window(), 'nor the order said over it');
+
+        $this->send($this->message('۱۵۰ هزار تومان', chat: self::OWNER));
+        $this->send($this->tap(Nav::to('uso', 'note', $id), chat: self::OWNER));
+        $this->send($this->message(str_repeat('ی', Input::NOTE_MAX + 1), chat: self::OWNER));
+        self::assertStringContainsString('توضیح حداکثر ' . Input::NOTE_MAX . ' کاراکتر است.', $this->screen(), 'a note past the panel\'s most');
+        $this->send($this->tap(Nav::to('uso', 'ntskip', $id), chat: self::OWNER));
+        self::assertContains(Nav::to('uso', 'make', $id), $this->window());
+        self::assertSame(0, Order::query()->count(), 'nothing made before «✔️»');
     }
 
     public function testAShopsAdminOrdersByHandUnderTheirOwnName(): void

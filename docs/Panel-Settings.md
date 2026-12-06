@@ -8,9 +8,13 @@ times and AmoBot's own update. Each section is a page of its own, and each card 
 whole). An agent's «تنظیمات پنل» has two sections alone: «ظاهر», and «پشتیبان‌گیری» for their own shop's backups.
 
 **A secret** — a token, a password, a key — is never shown back: its field shows a hint of it (a token's last four
-characters — the bot's token with its bot's id —, or dots alone for a password or a secret shorter than 12) and says «خالی بماند، همان مقدار ذخیره‌شده می‌ماند.». Left blank, it stays. «پاک کردن
+characters — the bot's token with its bot's id —, or dots alone for a password or a secret shorter than 12) and says «خالی بماند، همان مقدار ذخیره‌شده می‌ماند.». Left blank, it stays. Once saved, the field is blank again and shows the new hint. «پاک کردن
 مقدار ذخیره‌شده» clears one that may be empty; a required one has no such button: type the new one. A secret kept for
 an address must be typed again when the address moves, so it is never sent somewhere new.
+
+**A text setting** of one line — here, as in the bot's, the website's and the mini app's settings and a server's or a
+payment method's fields — refuses control characters and line breaks; one of a few lines allows only line breaks and
+tabs.
 
 **While the web server may not write `config.php`**, the page says so in red and saves nothing: give the file (and the
 app's folder) write permission in the host's File Manager — or edit the file by hand meanwhile.
@@ -23,7 +27,8 @@ app's folder) write permission in the host's File Manager — or edit the file b
   **«بررسی توکن»** asks Telegram who it is and fills **«نام کاربری ربات اصلی»** (without @) — press it, then save: the
   report group's link and the referral links need the @username.
 - Under «تنظیمات پیشرفته»: «آدرس API تلگرام» (`https://api.telegram.org`; another for a local Bot API server or a
-  mirror — no username or password in it, no `?` or `#`), «تایم‌اوت long polling (ثانیه)» (1 to 60, polling only), and
+  mirror — no username or password in it, no `?` or `#`; the address that answers itself, since no Telegram call follows
+  a redirect), «تایم‌اوت long polling (ثانیه)» (1 to 60, polling only), and
   «رمز Webhook» (the secret part of the webhook's address; «تولید رمز تازه»).
 - **Moving «آدرس API تلگرام» elsewhere** — another scheme, host or port — sends every bot's token there from then on,
   the agents' bots' too. So the save asks two things, which the card says before you press it: the main bot's token

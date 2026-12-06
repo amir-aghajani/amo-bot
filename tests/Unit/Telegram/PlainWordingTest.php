@@ -85,6 +85,7 @@ final class PlainWordingTest extends TestCase
         yield 'one holding words' => [TextKind::Popup, '<tg-emoji emoji-id="5">ستاره</tg-emoji>', TelegramHtml::EMOJI_CONTENT];
         yield 'one holding nothing' => [TextKind::Button, '<tg-emoji emoji-id="5"></tg-emoji> انصراف', TelegramHtml::EMOJI_CONTENT];
         yield 'one with an id that is no number' => [TextKind::Button, '<tg-emoji emoji-id="x">⭐</tg-emoji> انصراف', PlainWording::FORM];
+        yield 'one with an id in Persian digits' => [TextKind::Button, '<tg-emoji emoji-id="۵۳۶۸">⭐</tg-emoji> انصراف', PlainWording::FORM];
         yield 'one in capitals' => [TextKind::Popup, '<TG-EMOJI emoji-id="5">⭐</TG-EMOJI>', PlainWording::FORM];
         yield 'one left open' => [TextKind::Popup, '<tg-emoji emoji-id="5">⭐ ثبت شد', PlainWording::FORM];
         yield 'formatting' => [TextKind::Popup, '<b>ثبت شد</b>', PlainWording::NO_TAGS];

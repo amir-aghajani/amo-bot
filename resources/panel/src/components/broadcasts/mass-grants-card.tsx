@@ -10,6 +10,7 @@ import { useGrants } from '@/components/grants/use-grants'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api } from '@/lib/api'
 import type { MassGrantAudience, MassGrantRow, MassGrantsResponse } from '@/lib/api-types'
+import { isolate } from '@/lib/direction'
 import { formatNumber } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { trimmed, useForm } from '@/lib/use-form'
@@ -32,13 +33,13 @@ const waiting = (grant: MassGrantRow) => {
   return running.length > 0 && running.every((part) => part.waiting_reason !== null)
 }
 
-/** Whom a gift is for: everyone's services, the agents', one server's or one customer group's customers'. */
+/** Whom a gift is for: everyone's services, the agents', one server's or one customer group's customers' (the name set apart). */
 function audienceLabel(grant: MassGrantRow): string {
   switch (grant.audience) {
     case 'server':
-      return `سرویس‌های «${grant.server?.name ?? 'سرور حذف‌شده'}»`
+      return `سرویس‌های «${grant.server ? isolate(grant.server.name) : 'سرور حذف‌شده'}»`
     case 'group':
-      return grant.group ? `سرویس‌های گروه «${grant.group.name}»` : 'سرویس‌های گروهی که حذف شد'
+      return grant.group ? `سرویس‌های گروه «${isolate(grant.group.name)}»` : 'سرویس‌های گروهی که حذف شد'
     case 'agents':
       return 'سرویس‌های نماینده‌ها'
     default:
@@ -64,6 +65,7 @@ export function MassGrantsCard() {
 
   return (
     <GrantCard
+      heading
       title="هدیه‌ها"
       description="هر هدیه روی هر سرور جدا اجرا می‌شود؛ سروری که در دسترس نباشد فقط بخش خودش را نگه می‌دارد و بخش هر سرور در صفحه همان سرور هم دیده می‌شود."
       noun="هدیه همگانی"
@@ -76,8 +78,9 @@ export function MassGrantsCard() {
         <GrantItem
           grant={grant}
           audience={audienceLabel(grant)}
-          detail={`روی ${formatNumber(grant.parts.length)} سرور: ${grant.parts.map((part) => `${part.server.name} ${formatNumber(reached(part))}/${formatNumber(part.total)}`).join('، ')}`}
-          waiting={grant.parts.filter((part) => part.status === 'running' && part.waiting_reason).map((part) => `${part.server.name}: ${part.waiting_reason}`)}
+          // Each server's part set apart: Latin names and their counts in one line would run left to right as one, last first.
+          detail={`روی ${formatNumber(grant.parts.length)} سرور: ${grant.parts.map((part) => isolate(`${part.server.name} ${formatNumber(reached(part))}/${formatNumber(part.total)}`)).join('، ')}`}
+          waiting={grant.parts.filter((part) => part.status === 'running' && part.waiting_reason).map((part) => `${isolate(part.server.name)}: ${part.waiting_reason}`)}
           waitingNote="کار روی این سرورها تا رفع مشکل پنلشان منتظر می‌ماند و خودکار دوباره تلاش می‌شود؛ بقیه سرورها جلو می‌روند."
           failure={grant.parts.find((part) => part.last_failure)?.last_failure ?? null}
           onStop={stop}

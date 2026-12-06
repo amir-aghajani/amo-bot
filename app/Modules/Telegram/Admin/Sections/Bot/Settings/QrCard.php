@@ -110,7 +110,7 @@ final class QrCard extends BotCard
         }
         $picture = $answer->picture() ?? $answer->document();
         if ($picture === null) {
-            throw new ApiRefusal(422, 'تصویری نرسید؛ یک عکس یا فایل تصویر بفرستید.');
+            throw new ApiRefusal(422, 'تصویری نرسید؛ یک عکس یا فایل تصویر بفرستید. تلگرام فایل بزرگ‌تر از ۲۰ مگابایت را به ربات نمی‌دهد.');
         }
         $admin->api->upload('/bot/qr-background', 'file', $picture['name'], $picture['bytes'], $picture['mime']);
         $admin->notice("✅ پس‌زمینه کد \u{2068}QR\u{2069} عوض شد");

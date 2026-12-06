@@ -50,7 +50,7 @@ final class CustomerMessageTest extends BotTestCase
 
     public function testTheReplyIsSentToTheCustomerFromSupportAndTheFrontComesBack(): void
     {
-        self::assertContains("ux:a:{$this->ali->id}", array_column(array_merge(...UserManagement::main($this->ali, $this->boss)), 'callback_data'));
+        self::assertContains("ux:a:{$this->ali->id}", array_column(array_merge(...$this->service(UserManagement::class)->main($this->ali, $this->boss)), 'callback_data'));
 
         $this->send($this->press("ux:a:{$this->ali->id}"));
         self::assertSame(['sendMessage', 'answerCallbackQuery'], $this->calls());
@@ -145,9 +145,9 @@ final class CustomerMessageTest extends BotTestCase
 
     public function testTheirOwnCardOffersNoneAndAPressIsRefused(): void
     {
-        self::assertNotContains("ux:a:{$this->boss->id}", array_column(array_merge(...UserManagement::main($this->boss, $this->boss)), 'callback_data'));
+        self::assertNotContains("ux:a:{$this->boss->id}", array_column(array_merge(...$this->service(UserManagement::class)->main($this->boss, $this->boss)), 'callback_data'));
         $agent = $this->agent(overrides: ['telegram_id' => 9292]);
-        self::assertContains("ux:a:{$agent->id}", array_column(array_merge(...UserManagement::main($agent, $this->boss)), 'callback_data'), "an agent's locked card still messages them");
+        self::assertContains("ux:a:{$agent->id}", array_column(array_merge(...$this->service(UserManagement::class)->main($agent, $this->boss)), 'callback_data'), "an agent's locked card still messages them");
 
         $this->send($this->press("ux:a:{$this->boss->id}"));
         self::assertSame('برای خودتان پیام نمی‌فرستید.', $this->popup());

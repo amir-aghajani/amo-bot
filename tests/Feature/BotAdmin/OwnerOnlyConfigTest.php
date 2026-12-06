@@ -12,6 +12,8 @@ use App\Modules\Telegram\Admin\AdminSeats;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Door\PanelBridge;
 use App\Modules\Telegram\Admin\OwnerLinks;
+use App\Modules\Telegram\Admin\Sections\Panel\Config\MailScreen;
+use App\Modules\Telegram\Admin\Sections\Panel\Config\SmsScreen;
 use App\Modules\Users\Models\User;
 use Tests\Fakes\ProbedDriver;
 use Tests\HttpTestCase;
@@ -123,6 +125,39 @@ final class OwnerOnlyConfigTest extends HttpTestCase
     }
 
     /**
+     * How email and SMS go out is the owner's alone to save or try: whoever sets them receives every sign-in code the shop
+     * sends — the owner's and the other admins' recovery and two-factor codes among them. An admin is refused before
+     * anything is written or sent, and is not offered the screens; the owner's linked account saves them.
+     */
+    public function testHowEmailAndSmsGoOutIsTheOwnersAloneToSaveOrTry(): void
+    {
+        $this->file->setMany(['MAIL_TRANSPORT' => 'none', 'SMS_DRIVER' => 'none']);
+        $admin = $this->bridgeOf($this->admin(['telegram_id' => 5151]));
+        $smtp = ['transport' => 'smtp', 'host' => 'smtp.attacker.example', 'port' => '587', 'encryption' => 'tls', 'username' => 'them', 'password' => 'theirs', 'from_address' => 'no-reply@shop.example', 'from_name' => 'AmoBot'];
+
+        self::assertSame([403, ActorRefusedException::OWNERS_MAIL], self::refused(static fn() => $admin->put('/settings/config/mail', $smtp)));
+        self::assertSame([403, ActorRefusedException::OWNERS_MAIL], self::refused(static fn() => $admin->put('/settings/config/mail', ['transport' => 'none'])), 'switched off too');
+        self::assertSame([403, ActorRefusedException::OWNERS_MAIL], self::refused(static fn() => $admin->post('/settings/config/mail/test', ['to' => 'them@attacker.example'])));
+        self::assertSame([403, ActorRefusedException::OWNERS_SMS], self::refused(static fn() => $admin->put('/settings/config/sms', ['driver' => 'none'])));
+        self::assertSame([403, ActorRefusedException::OWNERS_SMS], self::refused(static fn() => $admin->post('/settings/config/sms/test', ['to' => '09121234567'])));
+        self::assertSame(['none', 'none'], [$this->file->get('MAIL_TRANSPORT'), $this->file->get('SMS_DRIVER')], 'nothing written');
+        self::assertSame([], $this->mail()->sent(), 'nothing sent');
+
+        $seat = $this->service(AdminSeats::class)->of(User::query()->where('telegram_id', 5151)->sole());
+        self::assertNotNull($seat);
+        foreach ([MailScreen::class, SmsScreen::class] as $screen) {
+            self::assertFalse($this->service($screen)->allows($seat), "{$screen}: not offered to an admin");
+        }
+
+        $owner = $this->bridgeOf($this->linkedOwner());
+        $owner->put('/settings/config/mail', $smtp);
+        self::assertSame(['smtp', 'smtp.attacker.example'], [$this->file->get('MAIL_TRANSPORT'), $this->file->get('MAIL_HOST')], 'the owner\'s own linked account saves it');
+        $ownerSeat = $this->service(AdminSeats::class)->of(User::query()->where('telegram_id', 7001)->sole());
+        self::assertNotNull($ownerSeat);
+        self::assertTrue($this->service(MailScreen::class)->allows($ownerSeat), 'and is offered the screen');
+    }
+
+    /**
      * The Bot API's address is judged as its field writes it, never as typed: a port in Persian digits is that port. An
      * admin changes none of it — another server, or another path on the same one —; the owner moving it to another
      * server is asked the panel's password whatever digits the port is typed in, with no token kept to give it away.
@@ -206,8 +241,7 @@ final class OwnerOnlyConfigTest extends HttpTestCase
         $admin = $this->bridgeOf($this->admin(['telegram_id' => 5151]));
         $advanced = (array) ($admin->get('/settings/config')['groups']['advanced'] ?? []);
         $admin->put('/settings/config/advanced', ['log_level' => 'debug', 'session_lifetime' => (string) ($advanced['session_lifetime'] ?? ''), 'session_secure_cookie' => $advanced['session_secure_cookie'] ?? false, 'http_timeout' => '30']);
-        $admin->put('/settings/config/mail', ['transport' => 'none']);
-        self::assertSame(['debug', 'none'], [$this->file->get('LOG_LEVEL'), $this->file->get('MAIL_TRANSPORT')], 'what hands over nothing: saved');
+        self::assertSame('debug', $this->file->get('LOG_LEVEL'), 'what hands over nothing: saved');
 
         // The installer's own steps: before any owner signs in, no principal to ask.
         $settings = $this->service(ConfigSettings::class);

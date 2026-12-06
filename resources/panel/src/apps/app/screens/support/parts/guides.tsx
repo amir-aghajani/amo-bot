@@ -82,8 +82,11 @@ export function GuideCard({ guide }: { guide: StoreTutorialGuide }) {
             <div className="flex flex-wrap gap-2">
               {/* Two install links may share an address (two labels for one page): each keyed by its place too. */}
               {guide.links.map((place, index) => (
-                <Button key={`${index}:${place.url}`} variant="secondary" size="sm" icon={<ExternalLink />} onClick={() => openLink(place.url)}>
-                  <span dir="auto">{place.label}</span>
+                // A long label is cut on its line: the button never runs past the card on a narrow phone.
+                <Button key={`${index}:${place.url}`} variant="secondary" size="sm" icon={<ExternalLink />} onClick={() => openLink(place.url)} className="max-w-full">
+                  <span dir="auto" className="min-w-0 truncate leading-5">
+                    {place.label}
+                  </span>
                 </Button>
               ))}
               {quick && (

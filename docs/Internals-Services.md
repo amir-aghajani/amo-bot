@@ -95,7 +95,8 @@ limit the panel enforces).
   reset is the client's own, never S-UI's global one.
 - **Shared** (`Providers/Support`): `PanelConnection` and `PanelCredentials` (the fields every connector's form shares,
   and how a stored server reads them back), `PanelHttp` (the one request shape — the connection's TLS rule and
-  timeouts, redirects never followed — and the readings of an answer that is not the API; `anonymous()` reads a
+  timeouts, redirects never followed, an answer past 64 MiB (`ANSWER_MOST`) never read but refused,
+  `ResponseTooLargeException` — and the readings of an answer that is not the API; `anonymous()` reads a
   panel's subscription route as a customer's app would), `Raw` (defensive readers for loosely typed panel JSON, its
   moments and seconds among them), `SubscriptionPath` (which folders of a link are the panel's subscription path, so a
   link pasted in is matched to its client).
@@ -213,8 +214,12 @@ The arithmetic of what a service gets is `ServiceTerms`: pure functions of the r
 unit-tested in one place. `ProvisioningService::applyTerms()` sends them and records the answer with what the change
 decides itself (`ServiceTerms::columns()`: the term and the queued period; a renewal adds its plan and IP limit). Each
 change says whether the client ends up switched on (`ClientSpec::$enabled`): a renewal and an extra switch it on (the
-service runs again), a grant unless support switched the service off, and a refund's take-back, the next period and
-a relabel leave it as the panel had it — no change but `setEnabled()` ever undoes a switch.
+service runs again; a service support switched off refuses both, `CustomerExtras::NOT_RUNNING` —
+`RenewalUnavailableException`, `ExtraUnavailableException`: the order fails —, for support to retry once it is on or
+refund), a grant unless support switched the service off, and the next period and a relabel leave it
+as the panel had it; so does a refund's take-back — but a client the panel switched off by itself as it ran out
+(`usedUp()`) is switched on again when what is given back runs it again (`onAfter()`) — no change but `setEnabled()`
+ever undoes support's switch.
 
 `provision()` makes **one client on every inbound** of the plan entry, so the customer has one link for all of them,
 named by `ClientNaming` (below). A panel that answers without a link, or a transaction that fails after the panel call,
@@ -477,7 +482,9 @@ recipient), the panels and the website's admins (`Admin\Api\SubscriptionsControl
   renewal may have moved its deadline meanwhile) and no renewal of it by its owner is open or has `fulfilled_at` since
   that deadline's renewal could begin (`opensAt()`, refunded since or not, the customer's own too): two runs never
   charge twice, and a deadline a renewal left where it was (a panel that kept its own) is never renewed again — no
-  loop, whatever the method. A short wallet is told once per window (`Transitions::claim()` on `renewal_notified_at`).
+  loop, whatever the method. A short wallet is told once per window (`Transitions::claim()` on `renewal_notified_at`)
+  — only while its row, read again, is still due as `claim()` asks (`stillDue()`) and its shop sells now
+  (`Bot::sellsNow()`).
   A plan whose term is shorter than the window never renews itself: it would be due again at once. Nor does a renewal
   that would end the service past the last day the shop keeps (`endsInTime()`, asked again once the panel is read): its
   switch is not offered (`renews()`), and its customer is reminded of the end instead. The customer's

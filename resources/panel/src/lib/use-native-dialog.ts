@@ -75,6 +75,9 @@ export function useNativeDialog(
 
   return {
     onCancel: (event) => {
+      // A dialog opened inside this one (a confirm over an editor) has its own Escape: React hands that dialog's cancel
+      // on to this one's handler too, which would dismiss both.
+      if (event.target !== event.currentTarget) return
       // Escape: the browser would close the dialog itself; React stays in charge of the state. A second Escape in a
       // row it does not let refuse: `onClose` asks then, once.
       event.preventDefault()

@@ -9,7 +9,8 @@ use App\Modules\Providers\Enums\AuthenticationFailure;
 /**
  * The panel answered but would not let the shop in: `failure` says how, `panelMessage` keeps the panel's own words
  * when it gave some, and `hint` is the driver's remedy in Persian (where on that panel the token is made, which rights
- * it needs), appended to the generic explanation the admin reads.
+ * it needs), appended to the generic explanation the admin reads. `httpStatus` is the status a refused token came with
+ * (0 when the panel says it otherwise: S-UI's envelope).
  */
 final class AuthenticationException extends ProviderException
 {
@@ -19,6 +20,7 @@ final class AuthenticationException extends ProviderException
         public readonly string $panelMessage = '',
         public readonly string $hint = '',
         ?\Throwable $previous = null,
+        public readonly int $httpStatus = 0,
     ) {
         parent::__construct($message, 0, $previous);
     }
@@ -30,7 +32,7 @@ final class AuthenticationException extends ProviderException
 
     public static function rejectedToken(int $httpStatus, string $hint = ''): self
     {
-        return new self("The panel refused the API token (HTTP {$httpStatus}).", AuthenticationFailure::Token, hint: $hint);
+        return new self("The panel refused the API token (HTTP {$httpStatus}).", AuthenticationFailure::Token, hint: $hint, httpStatus: $httpStatus);
     }
 
     public static function insufficientScope(string $panelMessage, string $hint = ''): self

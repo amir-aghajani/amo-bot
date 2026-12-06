@@ -63,7 +63,7 @@ final class PlansScreen extends BaseScreen
             ->total(count($shown), 'پلن', match ($filter) {
                 self::ANY => '',
                 self::NONE => 'بی‌دسته',
-                default => $categories[(int) $filter],
+                default => CatalogFmt::name($categories[(int) $filter]),
             }, $search === '' ? '' : '🔎 «' . $search . '»');
         $unseen = count(array_filter($shown, self::unseen(...)));
         if ($unseen > 0) {
@@ -78,9 +78,10 @@ final class PlansScreen extends BaseScreen
         foreach ($rows as $plan) {
             $view->row(Button::to(self::label($plan), PlanScreen::ID, Nav::SHOW, (int) $plan['id']));
         }
-        $draft = $admin->state(PlanEditScreen::ID);
-        if (is_array($draft['d'] ?? null) && (int) ($draft['id'] ?? 0) === 0 && (string) ($draft['d']['name'] ?? '') !== '') {
-            $view->row(Button::to('📝 ادامه پیش‌نویس: ' . $draft['d']['name'], PlanEditScreen::ID, 'sum'));
+        $draft = PlanEditScreen::draft($admin);
+        $draftName = is_scalar($draft['name'] ?? null) ? (string) $draft['name'] : '';
+        if ($draft !== null && (int) ($admin->state(PlanEditScreen::ID)['id'] ?? 0) === 0 && $draftName !== '') {
+            $view->row(Button::to('📝 ادامه پیش‌نویس: ' . CatalogFmt::name($draftName, 26), PlanEditScreen::ID, 'sum'));
         }
         $view->row(
             Button::to(Words::add('پلن'), PlanEditScreen::ID, 'new')->success(),
@@ -89,7 +90,7 @@ final class PlansScreen extends BaseScreen
         if ($categories !== []) {
             $chips = [Button::to(($filter === self::ANY ? Words::CHIP : '') . 'همه', self::ID, 'cat', self::ANY)];
             foreach ($categories as $id => $name) {
-                $chips[] = Button::to(($filter === (string) $id ? Words::CHIP : '') . $name, self::ID, 'cat', $id);
+                $chips[] = Button::to(($filter === (string) $id ? Words::CHIP : '') . CatalogFmt::name($name, 30), self::ID, 'cat', $id);
             }
             $chips[] = Button::to(($filter === self::NONE ? Words::CHIP : '') . 'بی‌دسته', self::ID, 'cat', self::NONE);
             $view->paged(3, $chips, (int) ($state['cp'] ?? 1), static fn(int $at): array => [self::ID, 'cp', [$at]]);
@@ -163,6 +164,6 @@ final class PlansScreen extends BaseScreen
      */
     private static function label(array $plan): string
     {
-        return CatalogFmt::dot((bool) ($plan['is_active'] ?? false), self::unseen($plan)) . ' ' . Fmt::cut((string) ($plan['name'] ?? ''), 26) . ' · ' . Fmt::plain(CatalogFmt::price(is_scalar($plan['price'] ?? null) ? (string) $plan['price'] : null));
+        return CatalogFmt::dot((bool) ($plan['is_active'] ?? false), self::unseen($plan)) . ' ' . CatalogFmt::name((string) ($plan['name'] ?? ''), 26) . ' · ' . Fmt::plain(CatalogFmt::price(is_scalar($plan['price'] ?? null) ? (string) $plan['price'] : null));
     }
 }

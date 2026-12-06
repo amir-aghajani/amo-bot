@@ -51,7 +51,7 @@ Rough order of work. Items marked ✅ exist in the code today; `[ ]` are open.
   saving, one receipt waiting at a time, a card drawn at random among the method's cards with room today, support's
   private chat in place of a card; top-up buttons of random amounts, and a sum of its own for every card top-up
 - ✅ Card payments confirmed by the bank's deposit SMS, with no receipt («تایید خودکار واریز»): a sum of its own for every card payment, the SMS brought by ForApp or by Rikhtam, a deposit attached to its payment by hand
-- ✅ Online payments (CubePay, Zarinpal, AtlasPay, AbanGateway, Plisio, AqayePardakht, Variza, Bluepal, Rialit, Rikhtam's crypto, NOWPayments): the gateway's page — or its card in the bot —, «🔄 بررسی پرداخت», delivered as soon as the gateway says it was paid, a payment that does not fit held for support
+- ✅ Online payments (CubePay, Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza, Bluepal, Rialit, Rikhtam's crypto, NOWPayments): the gateway's page — or its card in the bot —, «🔄 بررسی پرداخت», delivered as soon as the gateway says it was paid, a payment that does not fit held for support
 - [ ] Subscription link endpoint `/sub/{uuid}` of our own (today the panel's native subscription URL is handed out)
 
 ## The shop's website
@@ -120,7 +120,6 @@ Rough order of work. Items marked ✅ exist in the code today; `[ ]` are open.
 - ✅ Zarinpal (Iran's bank cards), an online gateway
 - ✅ AtlasPay (card-to-card it confirms from the bank's text, paid in its Telegram mini app), an online gateway
 - ✅ AbanGateway (card-to-card to the merchant's own cards, confirmed from the bank's text), an online gateway
-- ✅ Plisio (crypto: the customer's coin of choice, the order priced in dollars at the owner's rate), an online gateway
 - ✅ NOWPayments (crypto: the customer's coin of choice or the owner's, the order priced in dollars at the owner's rate,
   confirmed by a notice it signs), an online gateway
 - ✅ AqayePardakht (Iran's bank cards through Shaparak), an online gateway

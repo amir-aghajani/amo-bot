@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Core\Exceptions\ValidationException;
+use App\Modules\Auth\Actor;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Orders\Services\OrderActions;
 use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Models\PaymentMethod;
@@ -22,6 +25,7 @@ use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Models\User;
 use App\Support\Input;
 use App\Support\LocalTime;
+use App\Support\Money;
 use App\Support\Traffic;
 use Illuminate\Support\Carbon;
 use Tests\Fakes\FakeProvider;
@@ -65,7 +69,7 @@ final class AdminOrdersApiTest extends HttpTestCase
         self::assertSame([$walkedAway->id, $topUp?->id, $renewal->id, $bought->id], array_column($data['orders'], 'id'), 'newest first');
         self::assertSame(4, $data['meta']['total']);
         self::assertSame(1, $data['meta']['stuck'], "what the dashboard's attention card and the sidebar count");
-        self::assertSame([1, '50000.00'], [$data['meta']['sold'], $data['meta']['sold_amount']], 'what the list sold');
+        self::assertSame([2, '100000.00'], [$data['meta']['sold'], $data['meta']['sold_amount']], 'what the list sold: the failed renewal too, its money taken');
 
         $row = $data['orders'][3];
         self::assertSame(['purchase', 'fulfilled', '50000.00'], [$row['type'], $row['status'], $row['amount']]);
@@ -172,6 +176,27 @@ final class AdminOrdersApiTest extends HttpTestCase
         } finally {
             LocalTime::use('UTC');
         }
+    }
+
+    /**
+     * What the list sold is what its orders kept, as the daily report and loyalty count it: an order paid and not given
+     * back — a failed delivery's too —, less the share a service's delete gave back of it; each row its whole amount and
+     * that share, so the rows add up to it.
+     */
+    public function testWhatTheListSoldIsWhatItsOrdersKept(): void
+    {
+        $partly = $this->purchaseOrder($this->ali, $this->plan, $this->server, ['status' => OrderStatus::Fulfilled, 'refunded_amount' => '20000.00']);
+        $failed = $this->purchaseOrder($this->ali, $this->plan, $this->server, ['status' => OrderStatus::Failed]);
+        $this->purchaseOrder($this->ali, $this->plan, $this->server, ['status' => OrderStatus::Refunded]);
+        $settled = $this->purchaseOrder($this->ali, $this->plan, $this->server, ['status' => OrderStatus::Fulfilled, 'refunded_amount' => '0.00']);
+
+        $data = $this->decode($this->get('/api/admin/orders'));
+
+        self::assertSame([3, '130000.00'], [$data['meta']['sold'], $data['meta']['sold_amount']], '30,000 kept of the first, the failed one whole, the refunded one none');
+        $rows = array_column($data['orders'], null, 'id');
+        self::assertSame(['50000.00', '20000.00'], [$rows[$partly->id]['amount'], $rows[$partly->id]['refunded_amount']], 'its own row its whole amount, and what went back of it');
+        self::assertSame(['0.00', '0.00'], [$rows[$failed->id]['refunded_amount'], $rows[$settled->id]['refunded_amount']], 'none given back: 0');
+        self::assertSame($data['meta']['sold_amount'], Money::add(Money::subtract($rows[$partly->id]['amount'], $rows[$partly->id]['refunded_amount']), Money::add($rows[$failed->id]['amount'], Money::subtract($rows[$settled->id]['amount'], $rows[$settled->id]['refunded_amount']))), 'the sold rows add up to the total');
     }
 
     public function testOneOrderIsReadAsTheListShowsIt(): void
@@ -332,6 +357,28 @@ final class AdminOrdersApiTest extends HttpTestCase
 
         self::assertSame(404, $this->postJson('/api/admin/orders/999/cancel', [])->getStatusCode());
         self::assertSame(OrderStatus::Fulfilled, Order::query()->findOrFail($bought->id)->status);
+    }
+
+    public function testAnOrderPaidInTheSameMomentIsRefusedNotSaidCancelled(): void
+    {
+        $order = $this->purchaseOrder($this->ali, $this->plan, $this->server);
+        // A receipt in review, which paying the order another way leaves for support (PaymentService::settle()).
+        $inReview = $this->receipt($this->cardPayment($order, $this->card));
+        $admin = Actor::groupAdmin($this->customer(['telegram_id' => 1002, 'role' => 'admin']));
+        $seen = Order::query()->with('payments')->findOrFail($order->id);
+        // Paid another way after the screen read it: its wallet, at the same moment.
+        Order::query()->whereKey($order->id)->update(['status' => OrderStatus::Paid->value]);
+
+        try {
+            $this->service(OrderActions::class)->cancel($seen, $admin, null);
+            self::fail('a paid order is not cancelled');
+        } catch (ValidationException $e) {
+            self::assertSame(['status' => ['این سفارش پرداخت شده است و لغو نمی‌شود؛ برای برگرداندن مبلغ، پرداختش را بازپرداخت کنید.']], $e->errors());
+        }
+        self::assertSame(OrderStatus::Paid, $order->refresh()->status);
+        $inReview->refresh();
+        self::assertSame([PaymentStatus::AwaitingReview, null], [$inReview->status, $inReview->reviewer], 'refused, so nothing of it dropped: its receipt still support\'s to look at');
+        self::assertSame([], $this->telegram()->calls(), 'the customer told nothing');
     }
 
     public function testARefusalSaysWhatTheOrderCameTo(): void

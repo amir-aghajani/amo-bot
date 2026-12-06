@@ -10,16 +10,18 @@ use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
+use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 
 /**
  * «🎛 فیلتر و ترتیب» of a sales list: what is in force in one card — each of the panel's selects beside its tabs, its date
- * filter, the order —, then each group's chips, the one in force marked, its days' presets and a range typed. A pick
- * narrows the list at once (Narrowing), from its first page.
+ * filter, the order —, then each group's chips, the one in force marked — a long group View::CHOICES_MOST a page —, its
+ * days' presets and a range typed. A pick narrows the list at once (Narrowing), from its first page.
  *
- * Actions: `s` (group, value: `_` for none), `d` (preset: `_` for none), `dc` (asks a range), `clr` (all off).
+ * Actions: `s` (group, value: `_` for none), `sp` (group, page: its chips' page), `d` (preset: `_` for none), `dc` (asks
+ * a range), `clr` (all off).
  */
 abstract class NarrowScreen extends BaseScreen
 {
@@ -80,13 +82,19 @@ abstract class NarrowScreen extends BaseScreen
         }
         $view->card($facts);
 
+        $pages = Json::part($admin->state($this->screen()), 'pages');
         foreach ($groups as $group) {
             $current = self::current($group['key'], $query);
             $chips = [];
+            $at = 0;
             foreach ($group['options'] as $value => $label) {
+                $at = $current === (string) $value ? count($chips) : $at;
                 $chips[] = Button::to(($current === (string) $value ? Words::CHIP : '') . $label, $this->screen(), 's', $group['key'], $value === '' ? self::NONE : (string) $value);
             }
-            $view->grid(self::perRow($group['options']), ...$chips);
+            // A long group (a shop's many servers) goes View::CHOICES_MOST a page, as any long list of choices: the page it
+            // was left on, else the one with the choice in force.
+            $page = is_int($pages[$group['key']] ?? null) ? $pages[$group['key']] : intdiv($at, View::CHOICES_MOST) + 1;
+            $view->paged(self::perRow($group['options']), $chips, $page, fn(int $to): array => [$this->screen(), 'sp', [$group['key'], $to]]);
         }
         if ($days !== null) {
             $preset = Narrowing::presetOf($state);
@@ -111,6 +119,11 @@ abstract class NarrowScreen extends BaseScreen
         switch ($action) {
             case 's':
                 $this->pick($admin, $args[0] ?? '', ($args[1] ?? self::NONE) === self::NONE ? '' : (string) $args[1]);
+                break;
+            case 'sp':
+                $pages = Json::part($admin->state($this->screen()), 'pages');
+                $pages[$args[0] ?? ''] = self::page($args, 1);
+                $admin->remember($this->screen(), ['pages' => $pages]);
                 break;
             case 'd':
                 $preset = $args[0] ?? self::NONE;

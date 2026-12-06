@@ -753,7 +753,7 @@ The shop's customers. Newest first, or sorted by `sort` and `dir`.
 
 ### GET /users/{id}
 
-One customer, as their page shows them. Their row, referral numbers and, for an agent, their agency. A customer of another shop is a 404.
+One customer, as their page shows them. Their row, referral numbers and, for an agent, their agency, and whether the one asking may credit or debit their wallet (`wallet_adjustable`). A customer of another shop is a 404.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`GET /api/{panel}/users/{id}`](Panels-API-Reference.md#get-apipanelusersid).
@@ -775,7 +775,7 @@ One customer, as their page shows them. Their row, referral numbers and, for an 
 
 ### PATCH /users/{id}
 
-Ban or unban a customer. On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403). A Telegram account linked as the owner in the main bot (`/settings/owner-telegram`) is banned by the owner alone: anyone else — one of the main bot's admins working its management with the owner's seat among them — is refused (403 `این حساب تلگرام مالک فروشگاه است و مسدود نمی‌شود.`). An agent's own account in their bot is banned by the agent or the owner alone: that bot's admins are refused (403 `این حساب نماینده صاحب این ربات است و مسدود نمی‌شود.`).
+Ban or unban a customer. On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot can only be changed from a panel (403). A Telegram account linked as the owner in the main bot (`/settings/owner-telegram`) is banned by the owner alone: anyone else — one of the main bot's admins working its management with the owner's seat among them — is refused (403 `این حساب تلگرام مالک فروشگاه است و مسدود نمی‌شود.`). An agent's own account in their bot is banned by the agent or the owner alone: that bot's admins are refused (403 `این حساب نماینده صاحب این ربات است و مسدود نمی‌شود.`).
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`PATCH /api/{panel}/users/{id}`](Panels-API-Reference.md#patch-apipanelusersid).
@@ -827,7 +827,7 @@ A customer's wallet balance and ledger.
 
 ### POST /users/{id}/wallet
 
-Credit or debit a customer's wallet.
+Credit or debit a customer's wallet. An admin's own wallet is a 403 (`موجودی کیف پول خودتان را نمی‌توانید تغییر دهید؛ این کار با مدیر دیگری است.`); on the website's admin API so is an agent's, and the agent's own account in their bot (`حساب نماینده‌ها فقط از پنل یا «⚙️ مدیریت» ربات تغییر می‌کند.`), and a Telegram account linked as the owner (`حساب مدیران فروشگاه فقط از پنل یا «⚙️ مدیریت» ربات تغییر می‌کند.`) — another admin's is not. `UserDetailResponse.wallet_adjustable` says it in advance.
 
 - **Who:** an admin of the shop, signed in on its website, when the website grants `wallet` ([grants](#grants)) and the sign-in is at most 15 minutes old.
 - **In the panels:** [`POST /api/{panel}/users/{id}/wallet`](Panels-API-Reference.md#post-apipanelusersidwallet).
@@ -901,7 +901,7 @@ An order support makes for a customer by hand: a plan (`plan_id`), or — withou
 
 ### PUT /users/{id}/groups
 
-Set a customer's groups. Replaces their groups with the ones listed. A group they join that brings referrals in (`with_referrals`) takes in the referrals they already have too, and theirs, down the chain — never one of the shop's admins or agents, nor the account of the admin asking, the chain stopping at them; a group they leave keeps their referrals. On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403): a «همکار» group (`agent_pricing`) would set their prices. There, a «همکار» group the customer is not in yet asks the `catalog` grant and a recent sign-in, as a granted operation does (403 `فروشگاه گذاشتن مشتری در گروه «همکار» را به مدیران وب‌سایت نسپرده است.`, or the recent sign-in's refusal); the plain groups, and a «همکار» group they are in already, ask neither. An admin putting their own account in a «همکار» group it is not in — from the bot's management, where no rule above stops it — is a 403 (`قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`). A 422 on `group_ids` when one is not a group of the shop.
+Set a customer's groups. Replaces their groups with the ones listed. A group they join that brings referrals in (`with_referrals`) takes in the referrals they already have too, and theirs, down the chain — never one of the shop's admins or agents, nor the account of the admin asking, the chain stopping at them; a group they leave keeps their referrals. On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot can only be changed from a panel (403): a «همکار» group (`agent_pricing`) would set their prices. There, a «همکار» group the customer is not in yet asks the `catalog` grant and a recent sign-in, as a granted operation does (403 `فروشگاه گذاشتن مشتری در گروه «همکار» را به مدیران وب‌سایت نسپرده است.`, or the recent sign-in's refusal); the plain groups, and a «همکار» group they are in already, ask neither. An admin putting their own account in a «همکار» group it is not in — from the bot's management, where no rule above stops it — is a 403 (`قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`). A 422 on `group_ids` when one is not a group of the shop.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`PUT /api/{panel}/users/{id}/groups`](Panels-API-Reference.md#put-apipanelusersidgroups).
@@ -931,7 +931,7 @@ The customer's groups: exactly the ones listed. An empty list removes them from 
 
 ### PUT /users/{id}/phone-exempt
 
-Excuse a customer from the shop's phone rule, or hold them to it again. Excused, they are never asked for their phone number, wherever the shop asks it (`phone_required`). On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403). Logged with who did it.
+Excuse a customer from the shop's phone rule, or hold them to it again. Excused, they are never asked for their phone number, wherever the shop asks it (`phone_required`). On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot can only be changed from a panel (403). Logged with who did it.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`PUT /api/{panel}/users/{id}/phone-exempt`](Panels-API-Reference.md#put-apipanelusersidphone-exempt).
@@ -981,7 +981,7 @@ Excuse a customer from the shop's phone rule, or hold them to it again. Excused,
 
 ### PUT /users/{id}/payment-methods/{method}
 
-Set this customer's rule on one payment method — `allow` (its allow list: offered it even while it is switched off, whatever their account's age), `block` (its block list: never offered it, a receipt for an open payment of it refused, none of theirs approved by itself) or null (neither: the method's own rules) —, with why (`note`; left out, a rule that stays the same keeps its note and who set it). A block makes their receipts for the method already in review support's to approve by hand, the block lifted later or not. With `expected_rule` (the rule the page showed), nothing changes when they are on another list, or none, now. Logged with who did it. Answers every method as `GET` does. A 403 for the admin's own account (nobody allows or blocks themselves); on the website's admin API, for an admin's or an agent's account (a panel's to change); for a Telegram account linked as the owner, by anyone but the owner. A 404 for a method of another shop, the wallet and «خارج از فروشگاه». A 422 on `rule`, on `note` over 255 characters, or on `expected_rule` (no rule, or no longer theirs: the message says where they are now).
+Set this customer's rule on one payment method — `allow` (its allow list: offered it even while it is switched off, whatever their account's age), `block` (its block list: never offered it, a receipt for an open payment of it refused, none of theirs approved by itself) or null (neither: the method's own rules) —, with why (`note`; left out, a rule that stays the same keeps its note and who set it). A block makes their receipts for the method already in review support's to approve by hand, the block lifted later or not. With `expected_rule` (the rule the page showed), nothing changes when they are on another list, or none, now. Logged with who did it. Answers every method as `GET` does. A 403 for the admin's own account (nobody allows or blocks themselves); on the website's admin API, for an admin's or an agent's account, or the agent's own account in their bot (a panel's to change); for a Telegram account linked as the owner, by anyone but the owner. A 404 for a method of another shop, the wallet and «خارج از فروشگاه». A 422 on `rule`, on `note` over 255 characters, or on `expected_rule` (no rule, or no longer theirs: the message says where they are now).
 
 - **Who:** an admin of the shop, signed in on its website, when the website grants `payments` ([grants](#grants)) and the sign-in is at most 15 minutes old.
 - **In the panels:** [`PUT /api/{panel}/users/{id}/payment-methods/{method}`](Panels-API-Reference.md#put-apipanelusersidpayment-methodsmethod).
@@ -1014,7 +1014,7 @@ A customer's rule on one payment method.
 
 ### POST /users/{id}/message
 
-Send a customer a message from support («ارسال پیام»). The shop's bot sends it to their Telegram chat (an agent's customer hears from the agent's bot), under its text «پیام پشتیبانی به مشتری» (📩 پیام از طرف پشتیبانی) unless the bot settings' `support_header` is off; a customer with no Telegram, or who blocked the bot, gets it by email when they have one and the shop's email works. It is kept on their website either way. Plain text, at most 3,500 characters as Telegram counts them, an emoji two (422 on `text`, as for an empty one). On the website's admin API, an admin's account (their own included) or an agent's is written to only from a panel (403). Answers what came of it; logged with who wrote it.
+Send a customer a message from support («ارسال پیام»). The shop's bot sends it to their Telegram chat (an agent's customer hears from the agent's bot), under its text «پیام پشتیبانی به مشتری» (📩 پیام از طرف پشتیبانی) unless the bot settings' `support_header` is off; a customer with no Telegram, or who blocked the bot, gets it by email when they have one and the shop's email works. It is kept on their website either way. Plain text, at most 3,500 characters as Telegram counts them, an emoji two (422 on `text`, as for an empty one). On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot is written to only from a panel (403). Answers what came of it; logged with who wrote it.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/users/{id}/message`](Panels-API-Reference.md#post-apipanelusersidmessage).
@@ -1188,7 +1188,7 @@ A customer group to add or update.
 
 ### DELETE /customer-groups/{id}
 
-Delete a customer group. Its members just leave it. A 422 while a card-to-card card is shown to it alone (it would be shown to everyone): the message names the cards (the first three, the rest counted); give them another group, or none, first.
+Delete a customer group. Its members just leave it. Its cashback rules are deleted with it. A 422 while a card-to-card card is shown to it alone (it would be shown to everyone): the message names the cards (the first three, the rest counted); give them another group, or none, first.
 
 - **Who:** an admin of the shop, signed in on its website, when the website grants `catalog` ([grants](#grants)) and the sign-in is at most 15 minutes old.
 - **In the panels:** [`DELETE /api/{panel}/customer-groups/{id}`](Panels-API-Reference.md#delete-apipanelcustomer-groupsid).
@@ -2344,7 +2344,7 @@ Alerts on referrers whose referrals look fake. Newest first. An alert stays unti
 
 ### POST /referrals/alerts/{id}/clear
 
-Clear a referral alert. The referrer earns start gifts and plan rewards again from now on; rewards withheld meanwhile are not paid later. An admin cannot clear an alert on themselves (403). An alert already cleared is a 422 on `status`.
+Clear a referral alert. The referrer earns start gifts and plan rewards again from now on; rewards withheld meanwhile are not paid later. An admin cannot clear an alert on themselves (403). An alert already cleared is a 404; a 422 on `status` when another request cleared it meanwhile.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/referrals/alerts/{id}/clear`](Panels-API-Reference.md#post-apipanelreferralsalertsidclear).

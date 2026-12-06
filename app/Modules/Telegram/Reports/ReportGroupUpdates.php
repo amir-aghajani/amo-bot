@@ -10,9 +10,11 @@ use App\Modules\Telegram\Update\Update;
 
 /**
  * A group's other updates (as an admin there, the bot gets every message): the bot's membership changing, the group's
- * new title, a reply answering a ticket (TicketReplies), a reply answering a customer card's question
- * (CustomerCards::reply()), and a reply giving a receipt's rejection its reason (ReceiptReview::reason()). Ticket
- * replies are asked first; the rest of the chatter is ignored.
+ * new title, a reply answering a customer card's question (CustomerCards::reply()), a reply giving a receipt's
+ * rejection its reason (ReceiptReview::reason()), and a reply answering a ticket (TicketReplies). The bot's recorded
+ * questions are asked first — each knows its own by the message replied to —, then a ticket's, whose fallback tells a
+ * reply in the tickets topic to anything else where answers go: a card opened there asks there too. The rest of the
+ * chatter is ignored.
  */
 final class ReportGroupUpdates implements GroupHandler
 {
@@ -41,8 +43,8 @@ final class ReportGroupUpdates implements GroupHandler
             return;
         }
 
-        if (!$this->tickets->answer($update) && !$this->cards->reply($update)) {
-            $this->review->reason($update);
+        if (!$this->cards->reply($update) && !$this->review->reason($update)) {
+            $this->tickets->answer($update);
         }
     }
 }

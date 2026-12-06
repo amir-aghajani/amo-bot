@@ -19,12 +19,16 @@ use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\UserDirectory;
+use App\Support\Money;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Query\Expression;
 
 /**
  * The orders screen («سفارش‌ها»): orders filtered by status (or the STUCK queue), type, customer and days, searched by
- * number, customer, plan or service, with the operations allowed now (`actions`, OrderActions::allowed()).
+ * number, customer, plan or service, with the operations allowed now (`actions`, OrderActions::allowed()), and what the
+ * listed orders sold: how many, and what they kept (each order's own row its whole amount, and what a service's delete
+ * gave back of it).
  */
 final class OrderDirectory
 {
@@ -57,7 +61,9 @@ final class OrderDirectory
         }
         $list->dates()->apply($query, 'created_at');
         $list->search($query, self::applySearch(...));
-        [$sold, $amount] = Page::tally((clone $query)->whereIn('status', Order::SOLD), 'amount');
+        // Sold: paid and not given back (Order::KEPT), each at what it kept — as the daily report and loyalty count it.
+        $sales = (clone $query)->whereIn('status', Order::KEPT);
+        [$sold, $amount] = Page::tally($sales, new Expression(Order::keptAmount($sales->getQuery()->getGrammar(), 'orders')));
 
         return Page::fetchTogether($query->with(self::RELATIONS), $list, $this->presentAll(...), $list->sort(['created' => 'id', 'amount' => 'amount'], 'created'))
             ->with(['stuck' => Order::stuck()->count(), 'sold' => $sold, 'sold_amount' => $amount]);
@@ -100,6 +106,8 @@ final class OrderDirectory
             'type' => $order->type->value,
             'status' => $order->status->value,
             'amount' => $order->amount,
+            // What a service's delete gave back of it (a prorated refund): the list's total counts the rest; 0 for none.
+            'refunded_amount' => $order->refunded_amount ?? Money::normalize(0),
             // A purchase or a renewal made at its plan's first-purchase or agent price: less than the plan's price.
             'pricing' => $order->pricing->value,
         ] + self::discounts($order) + [

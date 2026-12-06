@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Imports\Core;
 
+use App\Modules\Catalog\Models\PlanCategory;
 use App\Modules\Imports\Links;
 use App\Modules\Imports\Models\ImportLink;
 
@@ -85,5 +86,22 @@ final class LinksTest extends ImportTestCase
 
         self::assertSame([8, 9], [$links->target($import, Links::SERVER, 'Germany'), $links->target($import, Links::SERVER, 'germany')]);
         self::assertSame(['Germany' => 8, 'germany' => 9], $links->targets($import, Links::SERVER, ['Germany', 'germany']));
+    }
+
+    /**
+     * A link whose row is gone, its id handed out again since to another shop's row (MySQL does after a restart): no row
+     * of the import's shop — never one a plan would be filed under, nor counted as still there.
+     */
+    public function testARowOfAnotherShopUnderALinkedIdIsNoneOfTheImports(): void
+    {
+        $links = $this->service(Links::class);
+        $import = $this->reviewed();
+        $agents = PlanCategory::query()->forceCreate(['bot_id' => $this->agentBot()->id, 'name' => 'VIP', 'is_active' => true, 'sort' => 1]);
+        $links->add($import, Links::CATEGORY, 'VIP', $agents->id);
+        $links->add($import, Links::CARD, '6037991234567890', $agents->id);
+
+        self::assertNull($links->row($import, Links::CARD, '6037991234567890', PlanCategory::class));
+        self::assertNull($links->alive($import, Links::CATEGORY, 'VIP', PlanCategory::class));
+        self::assertFalse($links->brought($import, Links::CATEGORY, 'VIP'), 'its link dropped: a category is made again for the plan');
     }
 }

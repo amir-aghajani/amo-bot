@@ -15,6 +15,7 @@ use App\Modules\Providers\Exceptions\PanelApiException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
 use App\Modules\Providers\Services\ServerHealth;
+use App\Modules\Settings\Services\Settings;
 use App\Modules\Subscriptions\Enums\MigrationStatus;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\MigrationLeftover;
@@ -187,6 +188,20 @@ final class ServerMigrationsTest extends HttpTestCase
         self::assertSame(['pending' => 0, 'last_error' => null], $this->card()['leftovers']);
         self::assertSame(2, MigrationLeftover::query()->whereNotNull('removed_at')->count(), 'kept, stamped');
         self::assertSame([0, 0], [$this->card()['migrations'][0]['left_behind'], $this->work($job['id'])['left_behind']], 'the job counts only those still there, in the list as alone');
+    }
+
+    public function testAnAgentsServiceWhoseNameTheTargetHasIsNamedByItsOwnShopsPattern(): void
+    {
+        $bot = $this->agentBot();
+        $this->service(Settings::class)->set('names.pattern', 'agent{n}', $bot->id);
+        $reza = CurrentBot::run($bot, fn(): Subscription => $this->mirrored($this->subscription($this->customer(['telegram_id' => 2001, 'username' => 'reza']), $this->plan(['name' => 'پلن نماینده']), $this->source, 'reza_1')));
+        // A service of the main shop's has its name on the target.
+        $this->mirrored($this->subscription($this->ali, $this->plan, $this->target, 'reza_1'));
+
+        $job = $this->work($this->decode($this->start(['target_server_id' => $this->target->id, 'mode' => 'migrate']))['migration']['id']);
+
+        self::assertSame(['done', 1], [$job['status'], $job['moved']]);
+        self::assertSame([$this->target->id, 'agent1'], [$reza->refresh()->server_id, $reza->remote_name], 'the agent\'s pattern, not the open shop\'s');
     }
 
     public function testTheOwnerRemovesWhatARescueLeftNowOrForgetsIt(): void
@@ -365,6 +380,24 @@ final class ServerMigrationsTest extends HttpTestCase
         self::assertSame($this->target->id, $ali->refresh()->server_id);
         $again = $this->postJson("/api/admin/servers/{$this->source->id}/migrations/{$id}/rescue");
         self::assertSame([422, ['status']], [$again->getStatusCode(), array_keys($this->decode($again)['errors'])]);
+    }
+
+    public function testADeleteWhoseReadBeforeItTimedOutHoldsTheJobAtThatServiceWithTheNewClientTakenBack(): void
+    {
+        $ali = $this->mirrored($this->subscription($this->ali, $this->plan, $this->source, 'ali_1'));
+        // A connector's read before the delete timed out: nothing was sent.
+        FakeProvider::$onCall = function (int $server, string $call): void {
+            if ($call === 'deleteClient' && $server === $this->source->id) {
+                throw (new ConnectionException(ConnectionFailure::Timeout, 'Operation timed out'))->beforeWrite();
+            }
+        };
+
+        $job = $this->work($this->decode($this->start(['target_server_id' => $this->target->id, 'mode' => 'migrate']))['migration']['id']);
+
+        self::assertSame(['running', 0, 0, 0], [$job['status'], $job['moved'], $job['failed'], $job['left_behind']], 'it waits at that service');
+        self::assertStringStartsWith('سرور قبلی «آلمان»: ', (string) $job['waiting_reason']);
+        self::assertSame([['server' => $this->target->id, 'name' => 'ali_1']], FakeProvider::$deleted, 'the new client taken back');
+        self::assertSame($this->source->id, $ali->refresh()->server_id);
     }
 
     public function testATargetThatFillsUpEndsTheJobAsFailedAndANewOneTakesTheRest(): void

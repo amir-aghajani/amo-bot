@@ -353,8 +353,9 @@ final class CustomerNotifier
 
     /**
      * «تمدید خودکار» found the wallet short: the price, the balance, what a top-up must bring (a debt included, an agent's
-     * credit counting — as Payments\Services\Checkout::shortfall() says it) and the deadline, with a top-up button; the
-     * next run renews once it can pay.
+     * credit counting — as Payments\Services\Checkout::shortfall() says it) and the deadline — its traffic run out in
+     * place of the days left, once it did (Messages::expiry(), as ServiceCard says it) —, with a top-up button; the next
+     * run renews once it can pay.
      */
     public function autoRenewShort(Subscription $subscription, string $price): void
     {
@@ -363,7 +364,7 @@ final class CustomerNotifier
             'amount' => Money::format($price),
             'balance' => Messages::balance($subscription->user->balance()),
             'missing' => Money::format(Money::atLeastZero(Money::subtract($price, $subscription->user->spendable()))),
-            'expires' => Messages::expiry($subscription->expires_at, $subscription->duration_hours),
+            'expires' => Messages::expiry($subscription->expires_at, $subscription->duration_hours, $subscription->isExpiredByTraffic()),
         ]), ['reply_markup' => InlineKeyboard::make()->row($this->buttons->topUp())->build()]));
     }
 

@@ -7,11 +7,11 @@ import { useShop } from '@/apps/app/lib/session'
 import { fieldProblem, store } from '@/apps/app/lib/store'
 import { Choices } from '@/apps/app/parts/checkout/choice'
 import { DiscountCodeField, useDiscountCheck, type AppliedCode } from '@/apps/app/parts/checkout/discount-code'
-import { OrderNotice, repriced, useOrdering } from '@/apps/app/parts/checkout/ordering'
+import { OrderNotice, purchaseFields, repriced, useOrdering } from '@/apps/app/parts/checkout/ordering'
 import { PaymentMethods, usePaymentChoice } from '@/apps/app/parts/checkout/payment-methods'
 import { discountLines, PriceSummary, type BillLine } from '@/apps/app/parts/checkout/price-summary'
 import { ownPrice, PlanDiscount, PlanFacts, PlanHeading } from '@/apps/app/screens/buy/parts/plan-card'
-import { BY_PATTERN, nameReady, nameRequest, ServiceNameField, type ServiceName } from '@/apps/app/screens/buy/parts/service-name'
+import { asksName, BY_PATTERN, nameReady, nameRequest, ServiceNameField, type ServiceName } from '@/apps/app/screens/buy/parts/service-name'
 import { idOf } from '@/apps/app/screens/support/parts/words'
 import { Button, MainAction } from '@/apps/app/ui/button'
 import { Screen } from '@/apps/app/ui/screen'
@@ -28,9 +28,6 @@ import { formatMoney } from '@/lib/format'
  * `POST /orders` at the price shown (`expected_amount`) with the attempt's Idempotency-Key, then opens the payment; a
  * free plan — or a code that takes it all — is taken with one button, by the first way to pay that is no card transfer.
  */
-
-/** The fields of `POST /orders` the screen shows a refusal under, beside their inputs. */
-const SHOWN = ['server_id', 'name_mode', 'client_name', 'method_id', 'discount_code'] as const
 
 export default function PlanScreen() {
   // A plan's number as the address writes it: «0x1F» or «1e2» names no plan.
@@ -81,6 +78,7 @@ function Checkout({ plan, fresh, reread }: CheckoutProps) {
   const { state } = useLocation()
   const { data: shop } = useShop()
   const selling = shop?.shop.taking_orders ?? true
+  const nameModes = shop?.shop.name_modes ?? []
   const [serverId, setServerId] = useState<number | null>((state as { serverId?: number } | null)?.serverId ?? null)
   const [name, setName] = useState<ServiceName>(BY_PATTERN)
 
@@ -123,7 +121,7 @@ function Checkout({ plan, fresh, reread }: CheckoutProps) {
   }
 
   return (
-    <Screen back title="تکمیل خرید" bottom="action">
+    <Screen back title="تکمیل خرید">
       <section className="card animate-rise flex flex-col gap-4 p-4">
         <PlanHeading plan={plan} as="h2" full />
         <div className="flex flex-col gap-2">
@@ -163,7 +161,7 @@ function Checkout({ plan, fresh, reread }: CheckoutProps) {
         )
       )}
 
-      <ServiceNameField modes={shop?.shop.name_modes ?? []} value={name} onChange={changing(setName)} error={ordering.problem('client_name') ?? ordering.problem('name_mode')} />
+      <ServiceNameField modes={nameModes} value={name} onChange={changing(setName)} error={ordering.problem('client_name') ?? ordering.problem('name_mode')} />
 
       <DiscountCodeField state={{ ...code, error: code.error ?? ordering.problem('discount_code'), apply: changing(code.apply), remove: changing(code.remove) }} />
 
@@ -171,7 +169,7 @@ function Checkout({ plan, fresh, reread }: CheckoutProps) {
 
       <PriceSummary lines={bill(plan, code.applied?.quote ?? null)} total={amount} before={plan.price} />
 
-      <OrderNotice ordering={ordering} fields={SHOWN} />
+      <OrderNotice ordering={ordering} fields={purchaseFields({ locations: plan.locations.length, name: asksName(nameModes), free })} />
 
       <MainAction text={free ? 'دریافت رایگان' : `پرداخت ${formatMoney(amount)}`} shine enabled={ready} busy={ordering.busy} onClick={pay} />
     </Screen>

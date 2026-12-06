@@ -32,7 +32,10 @@ final class AdminSeats
         private readonly AdminAccount $account,
     ) {}
 
-    /** `$user`'s seat in the current bot's shop — an owner's seat in `$shop` when it picked one —, or null for none. */
+    /**
+     * `$user`'s seat in the current bot's shop — an owner's seat in `$shop` when it picked one; the main shop when that one
+     * is gone (AdminHandler then drops the pick and its screens' state) —, or null for none.
+     */
     public function of(User $user, ?int $shop = null): ?AdminSeat
     {
         $bot = CurrentBot::get();
@@ -64,14 +67,17 @@ final class AdminSeats
     /**
      * Whether `$user` manages the current bot's shop whatever the switches say — a role admin, the owner's linked
      * account in the main bot, the agent in their own bot —: the bot's gates (its off switch, the phone, the channels)
-     * never stop them, so nobody who manages is locked out of the management.
+     * never stop them, so nobody who manages is locked out of the management. A banned account never is.
      */
     public function exempt(User $user): bool
     {
+        if ($user->isBanned()) {
+            return false;
+        }
         if ($user->isAdmin()) {
             return true;
         }
-        if ($user->isBanned() || $user->telegram_id === null) {
+        if ($user->telegram_id === null) {
             return false;
         }
         $bot = CurrentBot::get();

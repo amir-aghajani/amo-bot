@@ -26,6 +26,7 @@ use App\Modules\Users\Models\User;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
+use Tests\Support\FakeTelegram;
 
 /**
  * «💳 پرداخت‌ها» and «📩 واریزهای پیامکی» in the bot's management (Telegram\Admin\Sections\Sales): a receipt reviewed
@@ -47,6 +48,102 @@ final class SalesPaymentsTest extends BotTestCase
         $this->card = $this->cardMethod();
     }
 
+    public function testAReceiptIsPartOfTheQueueOnlyFromThePaymentsAndGoesBackWhereItCameFrom(): void
+    {
+        $this->staff();
+        $payment = $this->receipt($this->cardPayment($this->topUpOrder($this->ali, '50000.00'), $this->card));
+        $order = (int) $payment->order_id;
+
+        // From its order: approved alone, no next one; back to the order.
+        $this->send($this->tap(Nav::to('pyv', 'show', $payment->id, 'from.orv.' . $order), chat: 7100));
+        $buttons = $this->callbacks($this->windowCall());
+        self::assertContains(Nav::to('pyv', 'ok', $payment->id, 'r'), $buttons);
+        self::assertNotContains(Nav::to('pyv', 'okn', $payment->id), $buttons, 'no «…، بعدی» from an order');
+        self::assertNotContains(Nav::to('pyv', 'nx', $payment->id), $buttons);
+        self::assertContains(Nav::to('orv', 'show', $order), $buttons, 'back to the order');
+        self::assertNotContains(Nav::to('py'), $buttons, 'not to the payments');
+        // Its own buttons since keep where it came from.
+        $this->send($this->tap(Nav::to('pyv', 'show', $payment->id), chat: 7100));
+        self::assertNotContains(Nav::to('pyv', 'okn', $payment->id), $this->callbacks($this->windowCall()));
+
+        // From the search: back to what was found.
+        $this->send($this->tap(Nav::to('pyv', 'show', $payment->id, 'from.sr.found'), chat: 7100));
+        self::assertNotContains(Nav::to('pyv', 'okn', $payment->id), $this->callbacks($this->windowCall()));
+        self::assertContains(Nav::to('sr', 'show', 'found'), $this->callbacks($this->windowCall()));
+
+        // From the payments: the queue's «…، بعدی», back to the payments.
+        $this->send($this->tap(Nav::to('pyv', 'show', $payment->id, 'from.py'), chat: 7100));
+        self::assertContains(Nav::to('pyv', 'okn', $payment->id), $this->callbacks($this->windowCall()));
+        self::assertContains(Nav::to('py'), $this->callbacks($this->windowCall()));
+    }
+
+    public function testAnOrderAndItsPaymentOpenedFromEachOtherNeverSendBackToEachOther(): void
+    {
+        $this->staff();
+        $payment = $this->receipt($this->cardPayment($this->topUpOrder($this->ali, '50000.00'), $this->card));
+        $order = (int) $payment->order_id;
+        $fromPayment = Nav::to('orv', 'show', $order, 'from.pyv.' . $payment->id);
+        $fromOrder = Nav::to('pyv', 'show', $payment->id, 'from.orv.' . $order);
+
+        // The order once opened from the customer's orders: opened from the payment now, back to the payment.
+        $this->send($this->tap(Nav::to('orv', 'show', $order, 'from.uslo'), chat: 7100));
+        self::assertContains(Nav::to('uslo'), $this->callbacks($this->windowCall()), 'the older mark, drawn then');
+        $this->send($this->tap(Nav::to('pyv', 'show', $payment->id, 'from.py'), chat: 7100));
+        self::assertContains($fromPayment, $this->callbacks($this->windowCall()), 'the order\'s way back is this payment');
+        $this->send($this->tap($fromPayment, chat: 7100));
+        $buttons = $this->callbacks($this->windowCall());
+        self::assertNotContains(Nav::to('uslo'), $buttons, 'never the older mark for the same order');
+        self::assertContains(Nav::to('pyv', 'show', $payment->id), $buttons, 'back to the payment');
+        self::assertNotContains($fromOrder, $buttons, 'its payment button keeps the payment\'s own way back');
+        $this->send($this->tap(Nav::to('pyv', 'show', $payment->id), chat: 7100));
+        self::assertContains(Nav::to('py'), $this->callbacks($this->windowCall()), 'the payment goes back to the payments still: no loop');
+
+        // The other way round: from the orders, the payment goes back to the order and the order to the orders.
+        $this->send($this->tap(Nav::to('orv', 'show', $order, 'from.or'), chat: 7100));
+        self::assertContains($fromOrder, $this->callbacks($this->windowCall()));
+        $this->send($this->tap($fromOrder, chat: 7100));
+        $buttons = $this->callbacks($this->windowCall());
+        self::assertContains(Nav::to('orv', 'show', $order), $buttons, 'back to the order');
+        self::assertNotContains($fromPayment, $buttons);
+        $this->send($this->tap(Nav::to('orv', 'show', $order), chat: 7100));
+        self::assertContains(Nav::to('or'), $this->callbacks($this->windowCall()), 'the order goes back to the orders still');
+    }
+
+    public function testAnOlderWindowsButtonNeverMakesAnOrderAndItsPaymentSendBackToEachOther(): void
+    {
+        $this->staff();
+        $payment = $this->receipt($this->cardPayment($this->topUpOrder($this->ali, '50000.00'), $this->card));
+        $order = (int) $payment->order_id;
+        $fromOrder = Nav::to('pyv', 'show', $payment->id, 'from.orv.' . $order);
+
+        // A window of the order opened from the orders: its payment button says the order is its way back.
+        $this->send($this->tap(Nav::to('orv', 'show', $order, 'from.or'), chat: 7100));
+        self::assertContains($fromOrder, $this->callbacks($this->windowCall()));
+        // Since: the payment from the payments, and its order from it — the order's way back is the payment now.
+        $this->send($this->tap(Nav::to('pyv', 'show', $payment->id, 'from.py'), chat: 7100));
+        $this->send($this->tap(Nav::to('orv', 'show', $order, 'from.pyv.' . $payment->id), chat: 7100));
+        self::assertContains(Nav::to('pyv', 'show', $payment->id), $this->callbacks($this->windowCall()));
+
+        // The older window's payment button: the payment keeps its own way back, never the order that goes back to it.
+        $this->send($this->tap($fromOrder, chat: 7100));
+        $buttons = $this->callbacks($this->windowCall());
+        self::assertNotContains(Nav::to('orv', 'show', $order), $buttons, 'no back to the order');
+        self::assertContains(Nav::to('py'), $buttons, 'the payments, as it was opened from');
+        self::assertContains(Nav::to('orv', 'show', $order, 'from.pyv.' . $payment->id), $buttons, 'its order, whose way back is this payment');
+    }
+
+    public function testAButtonNamingAScreenTheSeatMayNotOpenAsItsOriginGoesBackToTheList(): void
+    {
+        $this->staff();
+        $payment = $this->receipt($this->cardPayment($this->topUpOrder($this->ali, '50000.00'), $this->card));
+
+        // «📧 ایمیل» is the owner's themselves alone: a bot admin's button naming it (forged) draws no way back to it.
+        $this->send($this->tap(Nav::to('pyv', 'show', $payment->id, 'from.ppm'), chat: 7100));
+        $buttons = $this->callbacks($this->windowCall());
+        self::assertNotContains(Nav::to('ppm'), $buttons);
+        self::assertContains(Nav::to('py'), $buttons, 'the payments, its own way back');
+    }
+
     public function testAReceiptIsApprovedFromItsPictureAndRefunded(): void
     {
         $this->staff();
@@ -56,9 +153,9 @@ final class SalesPaymentsTest extends BotTestCase
         $this->send($this->tap(Nav::to('py'), chat: 7100));
         self::assertContains('🧾 در انتظار بررسی (۱)', $this->buttonLabels(0), 'the review tab counts the receipts');
         $this->send($this->tap(Nav::to('py', 'f', 'status', 'awaiting_review'), chat: 7100));
-        self::assertContains(Nav::to('pyv', 'show', $payment->id), $this->callbacks(0));
+        self::assertContains(Nav::to('pyv', 'show', $payment->id, 'from.py'), $this->callbacks(0));
 
-        $this->send($this->tap(Nav::to('pyv', 'show', $payment->id), chat: 7100));
+        $this->send($this->tap(Nav::to('pyv', 'show', $payment->id, 'from.py'), chat: 7100));
         self::assertContains('editMessageMedia', $this->calls(), 'the screen is the receipt, its facts the caption');
         $caption = implode("\n", $this->said());
         self::assertStringContainsString('پرداخت ' . Fmt::id($payment->id), $caption);
@@ -73,6 +170,12 @@ final class SalesPaymentsTest extends BotTestCase
         self::assertStringContainsString('بیرون از فروشگاه', $this->said()[0], 'a top-up\'s refund, in the panel\'s words');
         $this->send($this->tap(Nav::to('pyv', 'rfg', $payment->id), chat: 7100));
         self::assertSame(PaymentStatus::Refunded, $payment->refresh()->status);
+
+        // The same yes again (a second tap, an old window): refused, the wallet taken from once.
+        $balance = $this->ali->refresh()->balance();
+        $this->send($this->tap(Nav::to('pyv', 'rfg', $payment->id), chat: 7100));
+        self::assertNotNull($this->popup(), 'the second refund refused, in the panel\'s words');
+        self::assertSame($balance, $this->ali->refresh()->balance(), 'refunded once');
     }
 
     public function testTheReviewQueueApprovesAndRejectsOneReceiptAfterAnother(): void
@@ -158,7 +261,7 @@ final class SalesPaymentsTest extends BotTestCase
         $this->send($this->tap(Nav::to('pyv', 'okn', $middle->id), chat: 7001));
         $this->send($this->tap(Nav::to('pyv', 'nx', $oldest->id), chat: 7001));
         self::assertStringContainsString('رسید دیگری در انتظار بررسی نیست', (string) $this->popup());
-        self::assertContains(Nav::to('pyv', 'show', $oldest->id), $this->callbacks($this->windowCall()), 'the review tab, the one skipped still in it');
+        self::assertContains(Nav::to('pyv', 'show', $oldest->id, 'from.py'), $this->callbacks($this->windowCall()), 'the review tab, the one skipped still in it');
         self::assertSame([PaymentStatus::Paid, PaymentStatus::Paid, PaymentStatus::AwaitingReview], [$newest->refresh()->status, $middle->refresh()->status, $oldest->refresh()->status]);
     }
 
@@ -254,15 +357,41 @@ final class SalesPaymentsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('pyv', 'show', $payment->id), chat: 7001));
         self::assertStringContainsString('مشتری هنوز رسیدی نفرستاده است', $this->said()[0]);
-        self::assertContains(Nav::to('pyv', 'rm', $payment->id), $this->callbacks(0));
+        self::assertContains(Nav::to('pyv', 'rm', $payment->id, 0), $this->callbacks(0), 'the reminder carries how many were sent');
 
-        $this->send($this->tap(Nav::to('pyv', 'rm', $payment->id), chat: 7001));
+        $toAli = fn(): int => count(array_filter($this->telegram()->history, fn(array $call): bool => $call['method'] === 'sendMessage' && (string) ($call['params']['chat_id'] ?? '') === (string) $this->ali->telegram_id));
+        $this->send($this->tap(Nav::to('pyv', 'rm', $payment->id, 0), chat: 7001));
         self::assertStringContainsString('یادآوری فرستاده شد', (string) $this->popup());
+        self::assertSame(1, $toAli(), 'the customer reminded');
+        self::assertContains(Nav::to('pyv', 'rm', $payment->id, 1), $this->callbacks($this->windowCall()), 'the next reminder, a deliberate one');
+
+        // The same button again (a second tap, an old window): the customer is not told twice.
+        $this->send($this->tap(Nav::to('pyv', 'rm', $payment->id, 0), chat: 7001));
+        self::assertStringContainsString('همین حالا فرستاده شده بود', (string) $this->popup());
+        self::assertSame(0, $toAli(), 'no second reminder');
+        $this->send($this->tap(Nav::to('pyv', 'rm', $payment->id, 1), chat: 7001));
+        self::assertSame(1, $toAli(), 'one from the window drawn after it reminds again');
 
         $this->send($this->tap(Nav::to('pyv', 'cx', $payment->id), chat: 7001));
         self::assertStringContainsString('لغو شود؟', $this->said()[0], 'asked first');
         $this->send($this->tap(Nav::to('pyv', 'cxg', $payment->id), chat: 7001));
         self::assertSame(PaymentStatus::Cancelled, $payment->refresh()->status);
+    }
+
+    public function testAReminderThatNeverReachedTheCustomerMayBeTriedAgainFromTheSameWindow(): void
+    {
+        $this->owner();
+        $payment = $this->cardPayment($this->topUpOrder($this->ali, '50000.00'), $this->card);
+        $this->send($this->tap(Nav::to('pyv', 'show', $payment->id), chat: 7001));
+        $ali = (string) $this->ali->telegram_id;
+        $this->telegram()->on('sendMessage', static fn(array $params): mixed => (string) ($params['chat_id'] ?? '') === $ali ? FakeTelegram::error(403, 'Forbidden: bot was blocked by the user') : ['message_id' => 500]);
+
+        $this->send($this->tap(Nav::to('pyv', 'rm', $payment->id, 0), chat: 7001));
+        self::assertStringContainsString('یادآوری فرستاده نشد', (string) $this->popup());
+        self::assertContains(Nav::to('pyv', 'rm', $payment->id, 0), $this->callbacks($this->windowCall()), 'nothing reached them: nothing counted');
+
+        $this->send($this->tap(Nav::to('pyv', 'rm', $payment->id, 0), chat: 7001));
+        self::assertStringContainsString('یادآوری فرستاده نشد', (string) $this->popup(), 'tried again, never «sent a moment ago»');
     }
 
     /**
@@ -403,7 +532,7 @@ final class SalesPaymentsTest extends BotTestCase
         $this->send($this->tap(Nav::to('dpv', 'show', $matched->id), chat: 7001));
         self::assertStringContainsString('واریز ۵۰۰٬۰۰۰ ریال', $this->said()[0], 'the SMS as it came');
         self::assertStringContainsString('متن پیامک', $this->said()[0]);
-        self::assertContains(Nav::to('pyv', 'show', $payment->id), $this->callbacks(0), 'the payment it approved');
+        self::assertContains(Nav::to('pyv', 'show', $payment->id, 'from.dpv.' . $matched->id), $this->callbacks(0), 'the payment it approved, its way back the deposit');
 
         // Rikhtam sends no SMS, only what it read of one: said so, as the panel does.
         $told = Deposit::query()->create(['source' => 'rikhtam', 'external_id' => 'rk-1', 'status' => DepositStatus::Unmatched, 'amount_rial' => 130000, 'body' => 'واریز به حساب ····1234', 'received_at' => now()]);
@@ -437,7 +566,7 @@ final class SalesPaymentsTest extends BotTestCase
         $note = 'این پرداخت خود شماست؛ تایید یا بازپرداختش با مدیر دیگری است.';
 
         // Their receipt in review, in the shop's queue: drawn as its picture, the approvals under it another admin's.
-        $this->send($this->tap(Nav::to('pyv', 'show', $inReview->id), chat: 7100));
+        $this->send($this->tap(Nav::to('pyv', 'show', $inReview->id, 'from.py'), chat: 7100));
         self::assertContains('editMessageMedia', $this->calls(), 'the receipt\'s picture, its facts the caption');
         $buttons = $this->callbacks($this->windowCall());
         self::assertNotContains(Nav::to('pyv', 'okn', $inReview->id), $buttons, '«تایید و …، بعدی»');
@@ -457,12 +586,12 @@ final class SalesPaymentsTest extends BotTestCase
         $this->send($this->tap(Nav::to('pyv', 'show', $pending->id), chat: 7100));
         $buttons = $this->callbacks($this->windowCall());
         self::assertNotContains(Nav::to('pyv', 'ok', $pending->id), $buttons);
-        self::assertContains(Nav::to('pyv', 'rm', $pending->id), $buttons);
+        self::assertContains(Nav::to('pyv', 'rm', $pending->id, 0), $buttons);
         self::assertContains(Nav::to('pyv', 'cx', $pending->id), $buttons);
         self::assertStringContainsString($note, implode("\n", $this->said()));
 
         // Another admin sees every one of them, and approves it.
-        $this->send($this->tap(Nav::to('pyv', 'show', $inReview->id), chat: 7200));
+        $this->send($this->tap(Nav::to('pyv', 'show', $inReview->id, 'from.py'), chat: 7200));
         self::assertContains(Nav::to('pyv', 'okn', $inReview->id), $this->callbacks($this->windowCall()));
         self::assertStringNotContainsString('خود شماست', implode("\n", $this->said()));
         $this->send($this->tap(Nav::to('pyv', 'show', $pending->id), chat: 7200));

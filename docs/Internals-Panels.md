@@ -26,7 +26,7 @@ resources/panel/
     components/shell/  sidebar, rail, drawer, topbar, the nav tree
     components/ui/  shadcn primitives, restyled
     lib/            the data layer, failures, formatting, session, small hooks
-    test/           the test server, the API-contract checker, render helpers, row fixtures
+    test/           the lib tests' fake server, the API-contract checker, the hooks' providers, a row fixture
     index.css       design tokens and the few global rules
 ```
 
@@ -94,7 +94,7 @@ The hooks a screen is built from:
 | Hook | For |
 |---|---|
 | `useForm` | Any form talking to the API: values, field errors from a 422, a form error, `submit()` (a quiet mutation), `dirty`, and — for a form that follows the server's copy — `elsewhere` |
-| `useSettingsGroup` | A settings card: a `useForm` that follows the server's copy — a dirty draft kept, `elsewhere` when that copy changed under it — and folds its save into the screen's cache |
+| `useSettingsGroup` | A settings card: a `useForm` that follows the server's copy — a dirty draft kept, `elsewhere` when that copy changed under it — and folds its save into the screen's cache; saved, a secret (a field with its `clear_` twin) and the owner's `current_password` are blank again (`secretsBlank`) |
 | `useRows` | An admin-ordered list (plans, categories…): optimistic patch, reorder and delete, one request at a time per list |
 | `usePagedList` | A server-paged list: search, status tab, filters, sort and page, kept in the list's address |
 | `useSelection` | Rows ticked across a paged list; `selection.follow()` keeps the ticked copies in step with the list |
@@ -215,7 +215,7 @@ A screen is built from the kit, never beside it:
 
 | Need | Components |
 |---|---|
-| A page | `Page` (its column width), `PageHeader`, `SectionedPage` (with a section picker on phones) |
+| A page | `Page` (its column: `wide` lists, `default` cards or a settings card with its list, `narrow` one form), `PageHeader`, `PageSection` (a part after the first: a hairline and its heading), `SectionedPage` (a section picker on phones; `widths` for a section's own column) |
 | A list | `ListView` (one state at a time), `SortableHead`, `Pagination`, `RowMenu`, `RowTitleButton`/`RowTitleLink`, `PhoneFacts` (under a row's title on a phone), `Dash` |
 | Filters | `SearchBox`, `FilterSelect`, `DateFilter` + `DateRangePicker` (Jalali), `CustomerFilter`, `ListTotal` |
 | An admin-ordered list | `OrderHead`/`OrderCell`, `EditMenu`, `RemoveConfirm` (components/sortable-list), `useEditor` + `EditorModal` |
@@ -268,8 +268,7 @@ The look follows the design language of Anthropic's Claude Console (code comment
 component copies one of its patterns). `index.css` defines every colour once per theme on `:root` and `.dark`, mapped
 to Tailwind names in `@theme inline`: four near-neutral surfaces, hairlines and fills as alpha, three text inks (each at
 least 4.5:1), one inverted primary, blue only for links, focus and what is selected, and green, amber and red status
-families — the red edge (`--danger-line`) at least 3:1 on the surfaces, which `src/index.css.test.ts` checks in both
-themes. The type scale has its own
+families — the red edge (`--danger-line`) at least 3:1 on the surfaces in both themes. The type scale has its own
 names (`text-caption` … `text-display`); `lib/utils`' `cn()` teaches tailwind-merge that they are sizes. Dark is the
 default theme and there is no "system" theme; each index.html applies the saved theme before the first paint.
 
@@ -297,17 +296,19 @@ A typed price is read as the server reads money: `tomanOf()` takes «هزار»,
 - A `Button` is `type="button"` unless it says `type="submit"`.
 - Browser storage is for conveniences only, through `lib/storage` (it may refuse).
 - `pnpm check` must be green: the API types and the settings search's index current (`pnpm settings:index`), `tsc`,
-  oxlint, knip (nothing unused), Prettier, the tests.
+  oxlint, knip (nothing unused), Prettier, the `lib` tests.
 
 ## Tests
 
-Tests sit beside what they test as `*.test.ts[x]` (Vitest, happy-dom, shuffled, in UTC). `src/test/setup` gives every
-test a fresh fake server in place of `fetch` (`src/test/server`): a test answers routes with `server().on(method, path,
-answer)` (`json()`, `refusal()`, `offline`, `silent`…), holds requests with `hold()`, and reads what was sent. A request
-no route answers fails the test, and so does one the API description does not take (`src/test/contract`, the frontend
-twin of the PHP tests' check); `unchecked()` lets one malformed request through on purpose. `src/test/render` has
-`providers()` and `signedIn()` wrappers and `until()`, which waits on the event loop rather than timers; `src/test/rows`
-builds whole API rows. Time is faked, never waited for. See [Testing](Testing.md#the-panels).
+Tests cover the logic in `src/lib` — its functions and hooks —, each beside what it tests as `*.test.ts[x]` (Vitest,
+happy-dom, shuffled, in UTC). No component or page rendering test is kept: a screen is checked by looking at it.
+`src/test/setup` gives every test a fresh fake server in place of `fetch` (`src/test/server`): a test answers routes
+with `server().on(method, path, answer)` (`json()`, `refusal()`, `offline`, `silent`…), holds requests with `hold()`,
+and reads what was sent. A request no route answers fails the test, and so does one the API description does not take
+(`src/test/contract`, the frontend twin of the PHP tests' check, with a test of its own); `unchecked()` lets one
+malformed request through on purpose. `src/test/render` has `providers()`, the query client and router a hook stands
+on, and `until()`, which waits on the event loop rather than timers; `src/test/rows` builds a whole API row. Time is
+faked, never waited for. See [Testing](Testing.md#the-panels).
 
 ## The screens
 
@@ -390,7 +391,8 @@ beside a bot-settings card for the program's switch and rules. A program that is
 
 - `components/discounts/window` — a code's or sale's window. Each end is typed as a Jalali day and an hour on the shop's
   clock, sent as `YYYY-MM-DDTHH:00` (the server applies the shop's time zone) and read back in that zone, whatever the
-  browser's. `WindowField` draws one end; `OrderKindsField` and `PlansField` are the "applies to" tick lists, where
+  browser's; a saved end kept to the minute (`keptWindowEnd()`, an imported code's 18:30) goes back as saved until its
+  day or hour is changed. `WindowField` draws one end; `OrderKindsField` and `PlansField` are the "applies to" tick lists, where
   «همه» means every one, now and to come (`null`).
 - `components/rewards/prize-fields` — `PlanSelect` and `PrizeAmountField`, used by the wheel's slices, the draw's prize,
   gift codes and the referral reward. Any plan may be given, one off sale too.
@@ -400,8 +402,8 @@ beside a bot-settings card for the program's switch and rules. A program that is
 - **Bot settings** (`pages/bot-settings.tsx`) is one sectioned page, a card per settings group. A card whose values are
   typed numbers or lists passes `reads`, so «۵۰٬۰۰۰» and "50000" are no change.
 - **Bot texts**: the editor previews a wording as Telegram shows it by parsing it into React elements
-  (`telegram-html.tsx`, never `innerHTML`), and `wording-problem.ts` mirrors the server's checks while typing; its test
-  runs the PHP tests' own cases so the two cannot drift. The server stays the judge. «ایموجی پرمیوم متن‌ها» is the
+  (`telegram-html.tsx`, never `innerHTML`), and `wording-problem.ts` mirrors the server's checks while typing. The
+  server stays the judge. «ایموجی پرمیوم متن‌ها» is the
   page's first card (`premium-texts-card.tsx`, the settings search's `/bot-texts` section): the switch and the list a
   `useSettingsGroup` saved whole with `PUT /bot/premium-texts`, the check a mutation of its own whose answer replaces the
   read (a refused one reads the card again: the server holds what it found before); its list is the answer's `emojis`, each row's swap an item of the draft (`refusalsAfter()` keeps each refusal with its row); a text saved, or the start menu (`pages/keyboards.tsx`), reads the card again, for its counts. `emoji-map.ts` mirrors `EmojiMap::apply()` and `label()` — the half-space after an emoji split off as `untailed()` does, and `drawnAsEmoji()` for «ایموجی دیگر»'s own check —
@@ -474,7 +476,7 @@ telegram-web-app.js's frame protocol: the app posts `{eventType, eventData}` to 
 Telegram would draw as its state and answers as Telegram does, and ignores a message from any other window. The frame
 opens again — the same session — when the theme, the phone or a card's save changes; «باز کردن دوباره» opens a new
 session, and once one ends a cover over the phone says so. A panel's page may frame the site's own pages alone, and the
-mini app's folder lets the site frame it (`vite.config.ts`, held by `frame-policy.test.ts`).
+mini app's folder lets the site frame it (`vite.config.ts`).
 
 The panel settings (`apps/admin/settings`) edit config.php's groups through `useConfigGroup`; the update section drives
 an update one step per request until the page reloads on the new build. «انتقال از ربات دیگر» (`components/imports`)

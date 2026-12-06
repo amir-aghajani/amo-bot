@@ -13,6 +13,7 @@ use App\Modules\Telegram\Api\Limits;
 use App\Modules\Telegram\Api\Refusal;
 use App\Modules\Telegram\Api\TelegramApiException;
 use App\Modules\Telegram\Models\ReportMessage;
+use App\Modules\Telegram\Reports\Customers\CustomerCards;
 use App\Modules\Telegram\Texts\TelegramHtml;
 use App\Modules\Users\Services\CustomerPictures;
 use Illuminate\Database\Eloquent\Builder;
@@ -154,10 +155,16 @@ final class ReportSender
             ->orWhere(static fn(Builder $failed) => $failed->whereNull('sent_at')->where('failed_at', '<', $old)));
     }
 
-    /** How many more this minute takes. */
+    /**
+     * How many more this minute takes: the messages sent in it — the reports, and the questions the bot posted —, never
+     * a card's buttons recorded on its message (CustomerCards::ONCE_REF), which sent nothing.
+     */
     private function room(): int
     {
-        return self::PER_MINUTE - ReportMessage::query()->where('sent_at', '>=', now()->subMinute())->count();
+        return self::PER_MINUTE - ReportMessage::query()
+            ->where('sent_at', '>=', now()->subMinute())
+            ->where(static fn(Builder $rows) => $rows->whereNull('ref')->orWhere('ref', 'not like', CustomerCards::ONCE_REF . '%'))
+            ->count();
     }
 
     /**

@@ -68,7 +68,7 @@ final class PhoneLoginScreen extends WebsiteCard
 
     protected function extra(View $view, Admin $admin, array $values): void
     {
-        if ((self::part($values, 'phone')['sms'] ?? self::READY) !== self::READY && Access::main($admin->seat)) {
+        if ((self::part($values, 'phone')['sms'] ?? self::READY) !== self::READY && Access::theOwner($admin->seat)) {
             $view->row(Button::to('📨 تنظیمات پیامک پنل', SmsScreen::ID)->primary());
         }
     }

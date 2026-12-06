@@ -23,6 +23,7 @@ use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Models\PaymentMethodUser;
 use App\Modules\Payments\Services\PaymentService;
+use App\Modules\Payments\Services\ReceiptsInReview;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Telegram\Models\ReportMessage;
@@ -73,6 +74,28 @@ final class DepositAccessTest extends DatabaseTestCase
         self::assertStringContainsString("پرداخت \u{200E}#{$payment->id} همین مبلغ را می‌خواهد، اما مشتری‌اش در لیست سیاه", (string) $deposit->note);
         self::assertSame(PaymentStatus::Pending, $payment->refresh()->status, 'support decides it');
         self::assertStringContainsString((string) $deposit->note, $this->lastReport());
+    }
+
+    public function testAReceiptMarkedByHandOnlyAsTheSmsFindsItKeepsTheMark(): void
+    {
+        $payment = $this->open($this->ali);
+        Payment::query()->whereKey($payment->id)->update(['status' => PaymentStatus::AwaitingReview->value, 'receipt_at' => now()]);
+        $this->block($this->ali);
+
+        // The SMS finds the payment; the block's own marking of the customer's receipts lands that moment, in another process.
+        $marked = false;
+        $deposit = $this->whileListening('eloquent.retrieved: ' . Payment::class, function (Payment $read) use (&$marked, $payment): void {
+            if (!$marked && $read->id === $payment->id) {
+                $marked = true;
+                self::assertSame(1, $this->service(ReceiptsInReview::class)->byHandFor($this->card->id, $this->ali->id));
+            }
+        }, fn(): Deposit => $this->smsOf('sms-9', $payment->amount));
+
+        self::assertTrue($marked, 'the SMS read the payment');
+        self::assertSame(DepositStatus::Unmatched, $deposit->status);
+        $payment->refresh();
+        self::assertSame($deposit->id, $payment->invoice[Payment::DEPOSIT_HELD] ?? null, 'held for support');
+        self::assertTrue($payment->byHandOnly(), 'and still only support approves it, the block lifted later or not');
     }
 
     /** The block list holds automatic approval back; a person who checked the money and attaches it decides. */

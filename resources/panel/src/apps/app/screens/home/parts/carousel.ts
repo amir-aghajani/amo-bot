@@ -12,7 +12,7 @@ const DWELL_MS = 5_000
 
 /** Whether the device asks for less motion. */
 function reducedMotion(): boolean {
-  return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
 /** The slide whose middle is nearest the track's. */
@@ -52,7 +52,7 @@ export function useCarousel(count: number) {
       if (element === null || slide === undefined) return
       const box = element.getBoundingClientRect()
       const own = slide.getBoundingClientRect()
-      element.scrollBy?.({ left: own.left + own.width / 2 - (box.left + box.width / 2), behavior: still ? 'auto' : 'smooth' })
+      element.scrollBy({ left: own.left + own.width / 2 - (box.left + box.width / 2), behavior: still ? 'auto' : 'smooth' })
     },
     [still],
   )

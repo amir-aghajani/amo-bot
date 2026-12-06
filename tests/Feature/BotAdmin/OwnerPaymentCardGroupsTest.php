@@ -202,7 +202,7 @@ final class OwnerPaymentCardGroupsTest extends BotTestCase
         $this->send($this->tap(Nav::to('pmc', 'show', $method->id), chat: self::OWNER));
         $this->send($this->tap(Nav::to('pmcv', 'on', $limited->id, 0), chat: self::OWNER));
         self::assertFalse($limited->refresh()->enabled);
-        $this->send($this->tap(Nav::to('pmcv', 'down', $limited->id), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('pmcv', 'down', $limited->id, 1), chat: self::OWNER));
         $this->send($this->tap(Nav::to('pmcn', 'edit', $limited->id), chat: self::OWNER));
         $this->send($this->tap(Nav::to('pmcn', 'e', 1), chat: self::OWNER));
         $this->send($this->message('Reza', chat: self::OWNER));

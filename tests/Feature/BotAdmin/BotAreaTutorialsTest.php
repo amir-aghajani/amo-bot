@@ -152,7 +152,11 @@ final class BotAreaTutorialsTest extends BotTestCase
         $this->tapAs(Nav::to('tup', 'tog', $tv->id, 0));
         self::assertFalse($tv->refresh()->is_active, 'a second tap sets it the same: never flipped back');
 
-        $this->tapAs(Nav::to('tup', 'up', $tv->id));
+        $this->tapAs(Nav::to('tup', 'up', $tv->id, 5));
+        self::assertSame(['🤖 اندروید', '🍏 آیفون و آیپد', '💻 ویندوز', '⭐ تلویزیون', '🍎 مک'], TutorialPlatform::query()->oldest('sort')->oldest('id')->pluck('name')->all());
+        self::assertContains(Nav::to('tup', 'up', $tv->id, 4), $this->offered(), 'drawn where it now is');
+        // The same 🔼 again (a double tap, the old window): from a place it is no longer at, nothing moves.
+        $this->tapAs(Nav::to('tup', 'up', $tv->id, 5));
         self::assertSame(['🤖 اندروید', '🍏 آیفون و آیپد', '💻 ویندوز', '⭐ تلویزیون', '🍎 مک'], TutorialPlatform::query()->oldest('sort')->oldest('id')->pluck('name')->all());
 
         $android = $this->platform('🤖 اندروید');
@@ -233,8 +237,10 @@ final class BotAreaTutorialsTest extends BotTestCase
         self::assertFalse($guide->refresh()->is_active);
         self::assertContains(Nav::to('tug', 'tog', $guide->id, 1), $this->offered());
 
-        $this->tapAs(Nav::to('tug', 'up', $guide->id));
+        $this->tapAs(Nav::to('tug', 'up', $guide->id, 4));
         self::assertSame(['v2rayNG', 'Happ', 'NekoBox Pro', 'Hiddify'], TutorialGuide::query()->where('platform_id', $android->id)->oldest('sort')->oldest('id')->pluck('title')->all(), 'one place up among its device\'s');
+        $this->tapAs(Nav::to('tug', 'up', $guide->id, 4));
+        self::assertSame(['v2rayNG', 'Happ', 'NekoBox Pro', 'Hiddify'], TutorialGuide::query()->where('platform_id', $android->id)->oldest('sort')->oldest('id')->pluck('title')->all(), 'the same 🔼 again moves nothing');
 
         $this->tapAs(Nav::to('tug', 'mv', $guide->id));
         self::assertContains(Nav::to('tug', 'mvt', $guide->id, $ios->id), $this->callbacks(0));
@@ -499,8 +505,10 @@ final class BotAreaTutorialsTest extends BotTestCase
         $this->tapAs(Nav::to('tum', 'lblr', $link->id));
         self::assertSame(GuideMedia::LINK_LABEL, $link->refresh()->label, 'put back as it comes');
 
-        $this->tapAs(Nav::to('tum', 'down', $photo->id));
+        $this->tapAs(Nav::to('tum', 'down', $photo->id, 1));
         self::assertSame([$link->id, $photo->id, $gone->id], TutorialMedia::query()->oldest('sort')->oldest('id')->pluck('id')->all());
+        $this->tapAs(Nav::to('tum', 'down', $photo->id, 1));
+        self::assertSame([$link->id, $photo->id, $gone->id], TutorialMedia::query()->oldest('sort')->oldest('id')->pluck('id')->all(), 'the same 🔽 again moves nothing');
 
         $this->tapAs(Nav::to('tug', 'show', $guide->id));
         self::assertStringContainsString('⚠️ فایل در دسترس نیست', $this->said()[0], 'neither on the host nor this bot\'s');

@@ -90,7 +90,7 @@ export function AttentionCard({ attention, trafficShortage, trafficHelp, agencyS
       </CardHeader>
       <div className="px-2 pb-2">
         {loading ? (
-          <div className="grid gap-1 px-2 pb-2">
+          <div className="grid gap-1 px-2 pb-2" aria-busy="true" aria-label="در حال بارگذاری موارد نیازمند توجه">
             {Array.from({ length: 3 }).map((_, i) => (
               <Skeleton key={i} className="h-9 w-full" />
             ))}

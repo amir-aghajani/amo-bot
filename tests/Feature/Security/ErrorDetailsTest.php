@@ -41,7 +41,7 @@ final class ErrorDetailsTest extends HttpTestCase
             self::assertSame($status, $response->getStatusCode(), $what);
             $answer = $this->decode($response);
             self::assertArrayNotHasKey('debug', $answer, "{$what}: an answer, not a failure");
-            self::assertSame(RequestId::current(), $answer['request_id'], $what);
+            self::assertSame($response->getHeaderLine(RequestId::HEADER), $answer['request_id'], $what);
             $this->assertNothingOfTheServer((string) $response->getBody(), $what);
         }
     }
@@ -75,7 +75,7 @@ final class ErrorDetailsTest extends HttpTestCase
             $response = $slim->handle($this->request('GET', '/api/admin/changes', null, $server, $headers));
 
             self::assertSame(500, $response->getStatusCode(), $who);
-            self::assertSame(['message' => ErrorHandler::MESSAGES[500], 'request_id' => RequestId::current()], $this->decode($response), "{$who}: the plain answer with its id");
+            self::assertSame(['message' => ErrorHandler::MESSAGES[500], 'request_id' => $response->getHeaderLine(RequestId::HEADER)], $this->decode($response), "{$who}: the plain answer with its id");
         }
     }
 

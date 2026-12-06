@@ -37,7 +37,7 @@ use Psr\Log\LogLevel;
  *   it, settled by the shop's wallet row taking nothing, then delivered like any order (a failed delivery waits for
  *   support's retry: given all the same); never of a plan the owner keeps from an agent's sale (Plan::$hidden_by_owner).
  * The caller says what the reward was for, and words a panel failure while granting. An agent's shop whose selling is
- * suspended (Bot::sells()) gives only Toman.
+ * suspended (Bot::sellsNow(), read afresh) gives only Toman.
  */
 final class Rewards
 {
@@ -89,6 +89,20 @@ final class Rewards
     {
         if ($given->payment !== null && $given->order?->status === OrderStatus::Fulfilled) {
             $this->notifier->paymentSettled($given->payment);
+        }
+    }
+
+    /**
+     * sendService() once the prize is recorded as given (`$for`: what it was given for, in the log): a message that fails
+     * is logged, never thrown, so no caller takes back or gives again a prize given (a spin refunded, a code freed, the
+     * next winner drawn).
+     */
+    public function sendQuietly(Given $given, string $for): void
+    {
+        try {
+            $this->sendService($given);
+        } catch (\Throwable $e) {
+            $this->logger->error('The service of {for} was given but not sent: {message}', ['for' => $for, 'message' => $e->getMessage(), 'exception' => $e]);
         }
     }
 

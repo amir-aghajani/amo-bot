@@ -1,11 +1,11 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
-import { fitText, telegram, when, type TelegramWebApp } from '@/apps/app/telegram/webapp'
+import { fitText, telegram, when } from '@/apps/app/telegram/webapp'
 
 /*
  * Telegram's own buttons as React hooks: the back button in its header (Bot API 6.1) and the main button at the bottom
  * of its screen. A screen that uses one owns it while it is shown and leaves it hidden when it goes; the main button is
- * put away while a sheet is open over the screen. Outside Telegram neither exists and a screen draws its own
- * (useMainButton's `native` says which) — only in the tests: app.tsx's gate shows a browser no screen.
+ * put away while a sheet is open over the screen. The page draws no stand-in for either: app.tsx's gate shows a browser
+ * no screen, and a panel's preview answers as Telegram does.
  */
 
 /** Who holds the back button now, the latest last: a sheet over a screen closes before the screen goes back. */
@@ -16,15 +16,15 @@ function pressed(): void {
   holders.at(-1)?.current?.()
 }
 
-/** The Telegram whose back button calls `pressed`: listened to once (a new one — a test's — is listened to in turn). */
-let listening: TelegramWebApp | null = null
+/** Whether Telegram's back button calls `pressed` yet: it is listened to once. */
+let listening = false
 
 /** Telegram's button shown while anyone holds it. */
 function sync(): void {
   when('6.1', (app) => {
-    if (listening !== app) {
+    if (!listening) {
       app.BackButton.onClick(pressed)
-      listening = app
+      listening = true
     }
     if (holders.length > 0) app.BackButton.show()
     else app.BackButton.hide()
@@ -114,10 +114,9 @@ export function useSheetOpen(open: boolean): void {
 
 /**
  * Telegram's main button while `text` is given — enabled, busy and shining as asked, its words cut to what Telegram
- * takes —, tapping it calling the latest `onClick`; put away while a sheet is open over the screen. Answers whether
- * Telegram draws it: false outside Telegram, where the screen draws its own button.
+ * takes —, tapping it calling the latest `onClick`; put away while a sheet is open over the screen.
  */
-export function useMainButton({ text, onClick, enabled = true, busy = false, shine = false }: MainButtonOptions): boolean {
+export function useMainButton({ text, onClick, enabled = true, busy = false, shine = false }: MainButtonOptions): void {
   const latest = useRef(onClick)
   useEffect(() => {
     latest.current = onClick
@@ -160,6 +159,4 @@ export function useMainButton({ text, onClick, enabled = true, busy = false, shi
       attempt(() => app.MainButton.setParams({ is_visible: false }))
     }
   }, [app])
-
-  return app !== null && text !== null
 }

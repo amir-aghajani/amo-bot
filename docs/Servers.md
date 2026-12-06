@@ -258,7 +258,8 @@ clients it left on a panel that are still there («کلاینت روی پنل م
   button is not offered then.
 - **A panel that stops answering half-way through a service** is asked again before anything is undone: an old client
   it deleted without saying so leaves the service moved, and a client the target made without saying so is kept — a
-  customer is never left without a service, nor given two. When the panel cannot be asked either, the client it may
+  customer is never left without a service, nor given two. An old client this panel switched off but refused to delete
+  leaves the service moved too, the old one left behind. When the panel cannot be asked either, the client it may
   still have is listed with [the clients left behind](#the-clients-a-rescue-left) and removed once it answers.
 - **A service the target refused** is counted failed and the move goes on; «سرویس‌های ناموفق» lists each with why. Move
   those one at a time from «اشتراک‌ها» once the cause is fixed.
@@ -275,7 +276,7 @@ latest ten.
 
 The card says how many clients moves left on this server's panel — a rescue's old ones, those of services moved one at a
 time with «انتقال بدون حذف از سرور قبلی» ([Services](Services.md#moving-services)), and any a panel did not say it
-deleted or made, or would not take back. The scheduler removes them by itself once the panel answers again — tried each
+deleted or made, switched off without deleting, or would not take back. The scheduler removes them by itself once the panel answers again — tried each
 time the [ten minutes](#health) of leaving it alone are over —, so a customer never has two working services.
 «حذف همین حالا» tries at once, even while the panel is left alone; «فراموش کردن» drops the list, for a panel that is
 gone for good — if it ever came back, those clients would work. A client by a name a service of any shop has on this server again (moved back here,
@@ -392,8 +393,10 @@ and «🟢 پنل سرور «…» دوباره جواب می‌دهد» when it
 - There is no «تغییر لینک» (its key API renews no credentials), and no status card of CPU, RAM and disk: the key API
   reports none.
 - **A key answers 60 calls a minute** unless it was made with more; past that HMPanel refuses every call until the
-  minute is over, and the shop leaves the server alone a few minutes («خطا در اتصال», with what to do). The shop keeps
-  its calls few — the sync lists 200 clients a call —, but a busy shop wants a key with a higher limit.
+  minute is over, and the shop leaves the server alone a few minutes («خطا در اتصال», with what to do). A customer's
+  service link sent to be added at that moment only fails that once — they try again a little later —: it leaves the
+  server alone for nobody. The shop keeps its calls few — the sync lists 200 clients a call —, but a busy shop wants a
+  key with a higher limit.
 - **An error of HMPanel's own** (an answer of 500 or more) to a change counts as no clear answer: HMPanel may have made
   the change before it failed, so the shop asks the panel before doing it again — a service is never made twice, under
   another name.

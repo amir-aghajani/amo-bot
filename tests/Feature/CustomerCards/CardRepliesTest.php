@@ -119,6 +119,19 @@ final class CardRepliesTest extends BotTestCase
         self::assertSame(CustomerCards::GONE, $this->params(0)['text']);
     }
 
+    public function testAQuestionUnderACardInTheTicketsTopicIsAnsweredThereNotTakenForATicketsReply(): void
+    {
+        // A card posted under a ticket's report sits in the tickets topic, and its question with it.
+        $this->send($this->groupTap("ud:a:{$this->ali->id}", self::CARD, $this->threads['tickets']));
+        $prompt = $this->prompt();
+
+        $this->send($this->groupReply('…', '30', $this->threads['tickets'], $prompt));
+
+        self::assertSame(['editMessageText', 'deleteMessage', 'sendMessage'], $this->calls());
+        self::assertSame(30, $this->ali->refresh()->discount_percent);
+        self::assertSame('✅ تخفیف اختصاصی ۳۰٪ شد.', $this->params(2)['text']);
+    }
+
     public function testAReplyToAnotherMessageOfTheBotsIsNotACardsBusiness(): void
     {
         $this->send($this->groupReply('گزارش', '30', $this->threads['users'], 4444));

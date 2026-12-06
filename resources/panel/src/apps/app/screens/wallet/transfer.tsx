@@ -32,18 +32,19 @@ function recipientName(recipient: StoreRecipient): string {
 }
 
 /** The recipient found, as a card: their initials, name and handle, and the way to pick another. */
-function RecipientCard({ recipient, onChange }: { recipient: StoreRecipient; onChange: () => void }) {
+function RecipientCard({ recipient, onChange, busy }: { recipient: StoreRecipient; onChange: () => void; busy: boolean }) {
   const name = recipientName(recipient)
 
   return (
     <div className="card animate-rise flex items-center gap-3 p-4">
-      <span className="bg-accent text-on-accent grid size-12 shrink-0 place-items-center rounded-full text-heading font-bold">{initials(name) || '؟'}</span>
+      {/* Their own name's or handle's letters: never «کاربر بدون نام»'s. */}
+      <span className="bg-accent text-on-accent grid size-12 shrink-0 place-items-center rounded-full text-heading font-bold">{initials(recipient.name ?? recipient.username ?? '') || '؟'}</span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="text-hint text-caption">گیرنده</span>
         <span className="truncate text-body font-semibold">{name}</span>
         {recipient.username !== null && recipient.name !== null && <span className="ltr text-hint truncate text-right text-footnote">@{recipient.username}</span>}
       </span>
-      <Button variant="secondary" size="sm" onClick={onChange}>
+      <Button variant="secondary" size="sm" disabled={busy} onClick={onChange}>
         تغییر
       </Button>
     </div>
@@ -148,9 +149,10 @@ export default function TransferScreen() {
   const idProblem = lookup.isError ? (fieldProblem(lookup.error, 'telegram_id') ?? fieldProblem(lookup.error, 'amount')) : undefined
   const recipientProblem = send.isError ? fieldProblem(send.error, 'telegram_id') : undefined
 
-  /** A new amount: the last refusal was of another. */
+  /** A new amount: the last refusal was of another. None while a transfer is on its way: what it sends stays what is shown. */
   const type = (value: string) => {
-    send.reset()
+    if (send.isPending) return
+    if (send.isError) send.reset()
     setTyped(value)
   }
   const confirmAndSend = async () => {
@@ -160,7 +162,7 @@ export default function TransferScreen() {
   }
 
   return (
-    <Screen back title="انتقال موجودی" subtitle={`موجودی: ${formatBalance(wallet.data.balance)}`} bottom="action">
+    <Screen back title="انتقال موجودی" subtitle={`موجودی: ${formatBalance(wallet.data.balance)}`}>
       {found === null ? (
         <>
           <div className="flex flex-col items-center gap-3 px-6 pt-2 text-center">
@@ -182,7 +184,7 @@ export default function TransferScreen() {
                   setTelegramId(event.target.value)
                 }}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' && digitsOnly(telegramId) !== '') lookup.mutate(telegramId.trim())
+                  if (event.key === 'Enter' && digitsOnly(telegramId) !== '' && !lookup.isPending) lookup.mutate(telegramId.trim())
                 }}
               />
             )}
@@ -193,6 +195,7 @@ export default function TransferScreen() {
         <>
           <RecipientCard
             recipient={found.recipient}
+            busy={send.isPending}
             onChange={() => {
               send.reset()
               setFound(null)

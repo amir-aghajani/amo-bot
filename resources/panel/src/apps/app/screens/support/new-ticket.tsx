@@ -69,9 +69,13 @@ export default function NewTicketScreen() {
   const general = open.error !== null && FIELDS.every((field) => problem(field) === undefined) ? problemOf(open.error) : null
   const pictureProblem = picture.problem ?? problem('file') ?? null
   const ready = [...subject.trim()].length >= SUBJECT_LEAST && body.trim() !== '' && !naming
-  // A refusal is of what was sent: anything changed, it says nothing of it any more.
+  // A refusal is of what was sent: anything changed, it says nothing of it any more. A ticket on its way is not forgotten:
+  // its button stays busy, so no second one is opened.
+  const forget = () => {
+    if (open.isError) open.reset()
+  }
   const edit = <T,>(set: (value: T) => void, value: T) => {
-    open.reset()
+    forget()
     set(value)
   }
   const pick = () => {
@@ -80,7 +84,7 @@ export default function NewTicketScreen() {
   }
 
   return (
-    <Screen back={backTo('/support')} title="تیکت تازه" subtitle="پشتیبانی پاسخ را همین‌جا و در ربات می‌فرستد" bottom="action">
+    <Screen back={backTo('/support')} title="تیکت تازه" subtitle="پشتیبانی پاسخ را همین‌جا و در ربات می‌فرستد">
       <Field label="موضوع" hint={`کوتاه و روشن؛ ${formatNumber(SUBJECT_LEAST)} تا ${formatNumber(SUBJECT_MOST)} کاراکتر`} error={problem('subject')}>
         {(id) => (
           <TextInput
@@ -134,7 +138,7 @@ export default function NewTicketScreen() {
                 variant="secondary"
                 icon={<X />}
                 onClick={() => {
-                  open.reset()
+                  forget()
                   picture.clear()
                 }}
                 className="glass w-9 px-0"
@@ -152,7 +156,7 @@ export default function NewTicketScreen() {
           onChange={(event) => {
             const file = fileOf(event)
             if (file === undefined) return
-            open.reset()
+            forget()
             void picture.pick(file)
           }}
         />

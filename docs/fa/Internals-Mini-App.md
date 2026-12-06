@@ -27,8 +27,7 @@ resources/panel/
     ui/              the app's own kit: Screen, Section and Row, Button, MainAction, Sheet, fields, states, the tab bar,
                      the preview's mark
     parts/           what several screens share (the checkout's ways to pay, a discount code, the price)
-    screens/<area>/  a file per route, its default export the screen; its parts/ and its tests beside it
-    test/            the tests' address and render helpers
+    screens/<area>/  a file per route, its default export the screen; its parts/ beside it
 ```
 
 کتابخانه‌های پنل‌ها را شریک است — `lib/api` (`apiClient`، `ApiError`)، `lib/api-types`، `lib/format`، `lib/statuses`،
@@ -75,7 +74,7 @@ resources/panel/
 اسلش، hostی که پیش از آن نام کاربری یا رمز نیست و `%` ندارد، بدون بک‌اسلش، و بدون آدرس دومی در آن. schemeی که مال هیچ برنامه
 VPN نیست، هر چه فروشگاه بگوید رد می‌شود (`REFUSED_SCHEMES` و `REFUSED_PREFIXES` یعنی <code dir="ltr">ms-</code> و `x-apple` در
 `lib/import-address`، همان فهرستی که سرور، `Tutorials\Support\ImportUrl`، و ویرایشگر پنل ذخیره‌اش را رد می‌کنند و
-`ImportUrlTest` و `open-page.test` نسخه صفحه و سرور را با آن یکی نگه می‌دارند، و پیکربندی پراکسی هم — `vless`، `vmess`،
+`ImportUrlTest` نسخه سرور و `lib/import-address.test` نسخه صفحه را با آن یکی نگه می‌دارند، و پیکربندی پراکسی هم — `vless`، `vmess`،
 `trojan`… — در آن است)، و آدرس وب هم (`http`، `https`: این‌ها را خود مینی‌اپ باز می‌کند). قالبی که کلمه‌های خودش آدرس دیگری
 دارد (<code dir="ltr">://</code>، همان‌طور که نوشته شده یا تا سه بار decodeشده: <code dir="ltr">holdsAddress()</code>،
 قاعده سرور هم) کنار گذاشته می‌شود — آموزشی که پیش از این قاعده ذخیره شده. هر لینک وبی که در آدرس است، همان‌طور که نوشته شده و یک بار decodeشده مثل وقتی برنامه یک پارامتر را
@@ -102,8 +101,8 @@ decode می‌کند، باید با دو اسلش نوشته شده باشد و
 پوشه <code dir="ltr">telegram/</code> تنها جایی است که به <code dir="ltr">window.Telegram.WebApp</code> دست می‌زند، با نوع برای بخش‌هایی که
 مینی‌اپ به کار می‌برد:
 
-- فایل `webapp.ts` — <code dir="ltr">telegram()</code> (همان شیء تا وقتی صفحه با داده راه‌اندازی از تلگرام باز شده، وگرنه `null`)، <code dir="ltr">inTelegram()</code>، <code dir="ltr">supports(version)</code> و <code dir="ltr">when(version, call)</code>: هر قابلیت اول از نسخه Bot API کلاینت پرسیده می‌شود، چون کلاینت قدیمی‌تر آن را ندارد و اسکریپت روی متدی که ندارد خطا می‌دهد؛ <code dir="ltr">when()</code> خطای کلاینت را هم می‌بلعد. <code dir="ltr">openLink()</code> (مرورگر تلگرام، با مینی‌اپ باز)، <code dir="ltr">openTelegramLink()</code> (یک آدرس `t.me` داخل تلگرام)، <code dir="ltr">shareToChat()</code> و <code dir="ltr">confirmBox()</code> — هر کدام بیرون از تلگرام نسخه خود مرورگر.
-- فایل `buttons.ts` — <code dir="ltr">useBackButton(onBack)</code>: دکمه بازگشت تلگرام که یک پشته نگهش می‌دارد و handler آخرین نگه‌دارنده صدا زده می‌شود، پس یک `Sheet` روی یک `Screen` پیش از برگشتن صفحه بسته می‌شود؛ <code dir="ltr">useMainButton()</code>: دکمه اصلی تلگرام، یا دکمه‌ای که صفحه در مرورگر خودش می‌کشد.
+- فایل `webapp.ts` — <code dir="ltr">telegram()</code> (همان شیء تا وقتی صفحه با داده راه‌اندازی از تلگرام باز شده، وگرنه `null`)، <code dir="ltr">supports(version)</code> و <code dir="ltr">when(version, call)</code>: هر قابلیت اول از نسخه Bot API کلاینت پرسیده می‌شود، چون کلاینت قدیمی‌تر آن را ندارد و اسکریپت روی متدی که ندارد خطا می‌دهد؛ <code dir="ltr">when()</code> خطای کلاینت را هم می‌بلعد. <code dir="ltr">openLink()</code> (مرورگر تلگرام، با مینی‌اپ باز)، <code dir="ltr">openTelegramLink()</code> (یک آدرس `t.me` داخل تلگرام) و <code dir="ltr">shareToChat()</code> — بیرون از تلگرام برگه تازه خود صفحه، که فقط دروازه از آن استفاده می‌کند —، <code dir="ltr">downloadFile()</code> (پنجره ذخیره فایل خود تلگرام، Bot API 8.0، وگرنه همان آدرس در مرورگرش) و <code dir="ltr">confirmBox()</code> (پنجره تایید تلگرام، و پنجره خود صفحه روی کلاینت قدیمی‌تر از Bot API 6.2).
+- فایل `buttons.ts` — <code dir="ltr">useBackButton(onBack)</code>: دکمه بازگشت تلگرام که یک پشته نگهش می‌دارد و handler آخرین نگه‌دارنده صدا زده می‌شود، پس یک `Sheet` روی یک `Screen` پیش از برگشتن صفحه بسته می‌شود؛ <code dir="ltr">useMainButton()</code>: دکمه اصلی تلگرام، که تا وقتی sheetی روی صفحه باز است کنار می‌رود.
 - فایل `haptics.ts` — <code dir="ltr">tap()</code>، <code dir="ltr">result()</code>، <code dir="ltr">selection()</code>.
 - فایل `theme.ts` — <code dir="ltr">startTelegram()</code>، <code dir="ltr">goFullscreen()</code>، <code dir="ltr">setAccent()</code>.
 - فایل `biometric.ts` — `BiometricManager` تلگرام (Bot API 7.2): <code dir="ltr">biometrics()</code> (جایی که دستگاه ندارد `null`)، <code dir="ltr">requestAccess()</code>، <code dir="ltr">keepToken()</code>، <code dir="ltr">unlock()</code>.
@@ -130,7 +129,7 @@ decode می‌کند، باید با دو اسلش نوشته شده باشد و
 
 بقیه <code dir="ltr">lib/</code>:
 
-- فایل `store.ts` — `store`، کلاینت Store API که با توصیف API نوع خورده (`StoreWrite`: بدنه اشتباه خطای compile است)، با توکن Bearer روی هر درخواست؛ <code dir="ltr">pictureUrl()</code> برای تصویری که فقط کاربر می‌تواند بخواند (کارت QR یک سرویس، تصویر یک تیکت) به‌شکل یک object URL؛ <code dir="ltr">requestKey()</code>، یک `Idempotency-Key` تازه — یکی برای هر تلاش پرداخت، که در تلاش‌های دوباره همان می‌ماند؛ <code dir="ltr">problemOf()</code>، کلمه‌های کاربر برای یک خطا (با «کد پیگیری» برای خطای سرور)؛ <code dir="ltr">signedOut()</code>، <code dir="ltr">needsRecentSignIn()</code>، <code dir="ltr">fieldProblem()</code>.
+- فایل `store.ts` — `store`، کلاینت Store API که با توصیف API نوع خورده (`StoreWrite`: بدنه اشتباه خطای compile است)، با توکن Bearer روی هر درخواست؛ <code dir="ltr">pictureUrl()</code> برای تصویری که فقط کاربر می‌تواند بخواند (کارت QR یک سرویس، تصویر یک تیکت) به‌شکل یک object URL؛ <code dir="ltr">requestKey()</code>، یک `Idempotency-Key` تازه — یکی برای هر تلاش پرداخت یا هر پیام تیکت، که در تلاش‌های دوباره همان می‌ماند؛ <code dir="ltr">problemOf()</code>، کلمه‌های کاربر برای یک خطا (با «کد پیگیری» برای خطای سرور)؛ <code dir="ltr">signedOut()</code>، <code dir="ltr">needsRecentSignIn()</code>، <code dir="ltr">fieldProblem()</code>.
 - فایل `query.ts` — query client: فقط خواندنی که جوابی نگرفته دوباره امتحان می‌شود (دو بار)، هر خواندن ۲۰ ثانیه تازه است و وقتی مینی‌اپ دوباره دیده شود دوباره خوانده می‌شود (تلگرام زیاد آن را کوچک می‌کند)، نوشتن بدون اینترنت همان لحظه شکست می‌خورد و یک toast است مگر با `meta.quiet`؛ `keys`، کلیدهای query.
 - فایل `checkout.ts` — آنچه درخواست سفارش جواب داده (کارت، صفحه درگاه) برای سفارشش در فضای ذخیره تب نگه داشته و به <code dir="ltr">/pay/:orderId</code> سپرده می‌شود (<code dir="ltr">goPay()</code>)، پس برگشتن یا بارگذاری دوباره دوباره نشانش می‌دهد.
 
@@ -173,8 +172,7 @@ decode می‌کند، باید با دو اسلش نوشته شده باشد و
 مینی‌اپ آن را با <code dir="ltr">previewToken()</code> (`telegram/webapp`) از باز شدن واقعی در تلگرام جدا می‌کند: توکنی که
 telegram-web-app.js از fragment خوانده (<code dir="ltr">Telegram.WebView.initParams</code>) تا وقتی داده راه‌اندازی نیست، و فقط با
 نویسه‌های یک توکن Bearer — وگرنه `null`؛ <code dir="ltr">inPreview()</code> می‌گوید چنین توکنی هست یا نه. پیش‌نمایش داخل تلگرام
-حساب می‌شود (<code dir="ltr">telegram()</code> همان شیء را می‌دهد و <code dir="ltr">inTelegram()</code> درست است)، چون frame آن
-نقش تلگرام را بازی می‌کند.
+حساب می‌شود (<code dir="ltr">telegram()</code> همان شیء را می‌دهد)، چون frame آن نقش تلگرام را بازی می‌کند.
 
 - **ورود**: `lib/session` توکن پیش‌نمایش را همان Session می‌گیرد — `GET /me` با آن، هرگز در فضای ذخیره دستگاه نگه داشته نمی‌شود و هرگز با Session دیگری عوض نمی‌شود. پاسخ `401` آن یعنی پیش‌نمایش تمام شده: مینی‌اپ همین را می‌گوید («پیش‌نمایش تمام شده است؛ …»)، و فقط پنل پیش‌نمایش دیگری باز می‌کند.
 - **هیچ کاری خودبه‌خود**: سرور هر نوشتنی را از پیش‌نمایش رد می‌کند (یک `403`، «این پیش‌نمایش است؛ …»)، و مینی‌اپ هم خودش چیزی نمی‌فرستد — هیچ اعلان یا تیکتی خوانده‌شده علامت نمی‌خورد، هیچ سرویسی هنگام باز شدن دوباره از پنلش خوانده نمی‌شود، از هیچ درگاهی نتیجه پرداخت پرسیده نمی‌شود، و هیچ ورود تازه‌ای خواسته نمی‌شود (<code dir="ltr">needsRecentSignIn()</code> نادرست است): حساب کاربر همان‌طور می‌ماند که خودش گذاشته.
@@ -182,21 +180,14 @@ telegram-web-app.js از fragment خوانده (<code dir="ltr">Telegram.WebView
 
 ## تست‌ها
 
-تست‌های مینی‌اپ در مجموعه Vitest پنل‌ها اجرا می‌شوند، کنار چیزی که تست می‌کنند، در برابر همان سرور فیک، و هر درخواست با توصیف
-API سنجیده می‌شود ([تست](Testing.md#پنل‌ها)). صفحه این مجموعه پنل مالک است، پس **هر فایل تست مینی‌اپ با این شروع می‌شود**:
-<code dir="ltr">vi.mock('@/apps/app/config', () => import('@/apps/app/test/config'))</code>، آدرس مینی‌اپ در تست‌هایش —
-کلید فروشگاه `0123456789abcdef01234567`، و درخواست‌هایش زیر <code dir="ltr">/api/store/v1/0123456789abcdef01234567</code>.
-بعد `test/app.tsx`:
-
-- تابع <code dir="ltr">screen(element, { at, route, shop, account })</code> — یک صفحه همان‌طور که کاربر واردشده می‌بیند: providerها، یک مسیریاب در `at` زیر الگوی `route`، یک توکن Bearer روی هر درخواست، و <code dir="ltr">GET /</code> و `GET /me` که از پیش جواب گرفته‌اند (`null` هر کدام را به خود تست می‌سپارد)؛
-- توابع <code dir="ltr">shop()</code> و <code dir="ltr">account()</code> — همان جواب‌ها: فروشگاهی با همه برنامه‌ها روشن، بدون رنگ یا لوگوی خودش؛ کاربر ۷ (تلگرام ۴۲)، که همین حالا با مینی‌اپ وارد شده؛
-- تابع <code dir="ltr">telegram(overrides)</code> — یک تلگرام فیک روی window (کلاینت Bot API 8.0، که کاربر ۴۲ باز کرده)، با <code dir="ltr">mainButton.press()</code>، <code dir="ltr">backButton.press()</code> و spyهای لرزش.
-
-دستور `npx vitest run src/apps/app` فقط آن‌ها را اجرا می‌کند (مسیرها از `resources/panel`، ریشه Vitest).
+هیچ تستی مینی‌اپ را رندر نمی‌کند: هر صفحه با نگاه کردن به آن بررسی می‌شود، در «پیش‌نمایش» پنل — خود مینی‌اپ همان‌طور که
+یکی از کاربران فروشگاه می‌بیند، فقط خواندنی ([پیش‌نمایش](#پیش‌نمایش)). آنچه با پنل‌ها شریک است (`lib/format`، `lib/jalali`،
+`lib/import-address`…) در مجموعه Vitest پنل‌ها تست می‌شود، و نسخه فهرست‌های آدرس اتصال سریع در `app/open.html` با
+`lib/import-address.test` ([تست](Testing.md#پنل‌ها)).
 
 ## از کجا شروع کنیم
 
-- صفحه تازه: فایلی زیر <code dir="ltr">screens/&lt;area&gt;/</code> که export پیش‌فرضش صفحه است، مسیر lazy آن در `APP_ROUTES`، ساخته‌شده از <code dir="ltr">ui/</code>، با تستش کنارش.
+- صفحه تازه: فایلی زیر <code dir="ltr">screens/&lt;area&gt;/</code> که export پیش‌فرضش صفحه است، مسیر lazy آن در `APP_ROUTES`، ساخته‌شده از <code dir="ltr">ui/</code>، و دیده‌شده در «پیش‌نمایش» پنل.
 - فراخوانی تازه Store API: عملیاتش در `resources/api/openapi.yaml`، `pnpm api:types`، بعد <code dir="ltr">store.get&lt;T&gt;()</code> یا یک نوشتن نوع‌دار؛ نوشتنی که ممکن است ورود تازه بخواهد از <code dir="ltr">withRecentSignIn()</code> می‌گذرد.
 
 </div>

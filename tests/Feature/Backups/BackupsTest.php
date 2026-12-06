@@ -317,8 +317,25 @@ final class BackupsTest extends DatabaseTestCase
         $this->assertRefused(BackupRefusedException::BROKEN, $this->rewrite($path, static fn(string $line): string => str_replace('رضا', 'Hacker', $line), resign: false), 'a name changed by hand');
         $this->assertRefused(BackupRefusedException::BROKEN, $this->rewrite($path, static fn(string $line): string => $line, key: random_bytes(32)), 'another installation\'s key');
         $this->assertRefused(BackupRefusedException::BROKEN, $this->truncated($path), 'cut short');
+        // A shop's header naming the main shop, which only the whole installation's backup holds: no file this installation wrote.
+        $main = $this->rewrite($path, fn(string $line, int $i): string => $i === 0 ? str_replace('"shop":{"id":' . $this->shop->id . ',', '"shop":{"id":' . Bot::MAIN . ',', $line) : $line, resign: false);
+        self::assertStringContainsString('"shop":{"id":' . Bot::MAIN . ',', (string) gzdecode((string) file_get_contents($main)));
+        $this->assertRefused(BackupRefusedException::NOT_A_BACKUP, $main, 'a shop\'s header naming the main shop');
         file_put_contents($this->scratchDir() . '/plain.txt', 'hello');
         $this->assertRefused(BackupRefusedException::NOT_A_BACKUP, $this->scratchDir() . '/plain.txt');
+    }
+
+    /** An upload cut short on its way is said to be one — never taken for a file that is no backup of AmoBot. */
+    public function testAnUploadCutShortIsSaidSo(): void
+    {
+        $cut = new UploadedFile((new StreamFactory())->createStream('half a file'), 'b.json.gz', null, 11, UPLOAD_ERR_PARTIAL);
+
+        try {
+            $this->service(Backups::class)->inspect($cut, BackupScope::installation(), true);
+            self::fail('a partial upload is refused');
+        } catch (ValidationException $e) {
+            self::assertSame(['آپلود فایل ناتمام ماند؛ دوباره تلاش کنید.'], $e->errors()['file']);
+        }
     }
 
     public function testAFileOfANewerVersionIsRefusedAndOneOlderThanARestoreTakesToo(): void

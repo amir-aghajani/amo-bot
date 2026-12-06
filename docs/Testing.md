@@ -77,7 +77,7 @@ which calls `outgoingFake()`.
 | `Support\FakeTelegram` | the Bot API and bot:poll's long polls | `telegram()` — `reply()`, `fail()`, `on($method, …)`, `calls()`, `params()`, `sentTo()` |
 | `Support\FakePanel` | any other outgoing HTTP: a VPN panel, Resend | `panelHttp()` — `ok()`, `fail()`, `raw()`, `refuse()`, `calls()`, `request()`, `params()`, `options()` |
 | `Fakes\FakePanelDriver`, `Fakes\FakeProvider` | a VPN panel connector, for everything above the connector | `fakePanel()`, then a server with `driver: fake` |
-| `Support\FakeCubePay`, `FakeZarinpal`, `FakeAtlasPay`, `FakeAban`, `FakePlisio`, `FakeAqayePardakht`, `FakeVariza`, `FakeBluepal`, `FakeRialit`, `FakeNowPayments` | each online gateway's API | `cubePay()`, `zarinpal()`, `atlasPay()`, `aban()`, `plisio()`, `aqayePardakht()`, `variza()`, `bluepal()`, `rialit()`, `nowPayments()` — each pays, closes or refuses a payment as its gateway does, `down()` takes it out of reach; `FakeVariza::webhook()` writes and signs a webhook for the test to send, `FakeRialit::webhook()` writes Rialit's unsigned one with its headers, `FakeNowPayments::ipn()` NOWPayments' signed notice of a payment (signed as its documentation's PHP or Node.js example signs it), `pick()` being the customer's coin picked on its invoice's page; `FakeRialit` passes on a payer's fee (`feePercent`), answers under `data` (`wrapped`), refuses as Rialit does (`ipAllowed`, `limited`, `failing`) and keeps the account's one webhook address (`webhookUrl`; each change counted in `changes` and `notices`, 20 an hour), and `FakeBluepal` answers as a young API may (`$loose`) |
+| `Support\FakeCubePay`, `FakeZarinpal`, `FakeAtlasPay`, `FakeAban`, `FakeAqayePardakht`, `FakeVariza`, `FakeBluepal`, `FakeRialit`, `FakeNowPayments` | each online gateway's API | `cubePay()`, `zarinpal()`, `atlasPay()`, `aban()`, `aqayePardakht()`, `variza()`, `bluepal()`, `rialit()`, `nowPayments()` — each pays, closes or refuses a payment as its gateway does, `down()` takes it out of reach; `FakeVariza::webhook()` writes and signs a webhook for the test to send, `FakeRialit::webhook()` writes Rialit's unsigned one with its headers, `FakeNowPayments::ipn()` NOWPayments' signed notice of a payment (signed as its documentation's PHP or Node.js example signs it), `pick()` being the customer's coin picked on its invoice's page; `FakeRialit` passes on a payer's fee (`feePercent`), answers under `data` (`wrapped`), refuses as Rialit does (`ipAllowed`, `limited`, `failing`) and keeps the account's one webhook address (`webhookUrl`; each change counted in `changes` and `notices`, 20 an hour), and `FakeBluepal` answers as a young API may (`$loose`) |
 | `Support\FakeRikhtam` | Rikhtam's one address (`rikhtam.com/api.php`) for one gateway's key: `hook`, its crypto invoices, its deposits no invoice took (`$pending`) and attaching one (`$onAttach`) | `rikhtam()` — `pay()` and `expire()` move a crypto invoice on, `down()` takes it out of reach; `deposit()`, `cryptoPaid()` and `healthTest()` write what Rikhtam posts to the shop, for the test to send |
 | `Support\FakeTelegramLogin`, `FakeGoogleLogin` | the OpenID providers (keys signed by `SigningKey`) | `telegramLogin()`, `googleLogin()` |
 | `Support\FakeTurnstile`, `AltchaWidget` | Cloudflare's siteverify; a visitor's browser solving ALTCHA | `turnstile()`; `AltchaWidget::solve()` |
@@ -116,17 +116,17 @@ counts its runs, a leased table).
 
 ## The panels
 
-`pnpm test` runs the panels' Vitest suite (happy-dom). Tests sit beside what they test as `*.test.ts[x]` and test
-behaviour the way a screen uses it. Every test gets a fake server in place of `fetch` (`src/test/server`:
-`server().on(method, path, answer)`, `hold()`, `sent()`); a request no route answers fails the test, and so does one
-the API description does not take. `src/test/render` renders a screen with the app's providers (`providers()`,
-`signedIn()`), `src/test/rows` makes whole API rows, and time is faked — nothing waits for real.
-[Internals: panels](Internals-Panels.md) has more.
+`pnpm test` runs the panels' Vitest suite (happy-dom). It covers the pure logic in `src/lib` — its functions and hooks:
+the API client, failures, formatting and Jalali dates, the settings search, the list and form hooks —, each test beside
+what it tests as `*.test.ts[x]`. No component or page rendering tests are kept: a screen — the panels' and the mini
+app's — is checked by looking at the page (`pnpm dev`; the mini app in the panel's
+[«پیش‌نمایش»](Mini-App.md#preview)).
 
-The mini app's tests (`src/apps/app`) run in the same suite, whose page is the owner's panel: each file starts with
-`vi.mock('@/apps/app/config', () => import('@/apps/app/test/config'))`, which puts the app at its store key, and renders
-a screen with `src/apps/app/test/app`'s `screen()` — signed in, `GET /` and `GET /me` answered (`shop()`,
-`account()`) —, with `telegram()` for a fake Telegram on the window ([Internals: mini app](Internals-Mini-App.md#tests)).
+Every test gets a fake server in place of `fetch` (`src/test/server`: `server().on(method, path, answer)`, `hold()`,
+`sent()`); a request no route answers fails the test, and so does one the API description does not take
+(`src/test/contract`, which has a test of its own). `src/test/render` has `providers()`, the query client and the
+router a hook stands on, and `until()`; `src/test/rows` makes a whole API row, and time is faked — nothing waits for
+real. [Internals: panels](Internals-Panels.md) has more.
 
 ## The documentation
 

@@ -12,6 +12,7 @@ use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
+use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
@@ -157,8 +158,8 @@ final class OrderScreen extends BaseScreen
             'ثبت دستی' => $manual === [] ? null : Sales::reviewer(Json::text($manual, 'by') ?? 'پشتیبانی', Json::text($manual, 'by_name')),
             'یادداشت پشتیبانی' => Json::text($manual, 'note') !== null ? Fmt::e((string) Json::text($manual, 'note')) : null,
             ...Sales::customerFacts($user),
-            'پلن' => Json::text($order, 'package_name') !== null ? Fmt::e((string) Json::text($order, 'package_name')) : null,
-            'سرور' => Json::text(Json::part($order, 'server'), 'name') !== null ? Fmt::e((string) Json::text(Json::part($order, 'server'), 'name')) : null,
+            'پلن' => Json::text($order, 'package_name') !== null ? Fmt::e(Fmt::name(Json::text($order, 'package_name'))) : null,
+            'سرور' => Json::text(Json::part($order, 'server'), 'name') !== null ? Fmt::e(Fmt::name(Json::text(Json::part($order, 'server'), 'name'))) : null,
             'دلیل لغو' => $notes !== null && $status === 'cancelled' ? Fmt::e($notes) : null,
             'ثبت' => Sales::when($order, 'created_at'),
             'پرداخت' => Sales::when($order, 'paid_at'),
@@ -168,17 +169,23 @@ final class OrderScreen extends BaseScreen
 
         $actions = Json::part($order, 'actions');
         $view->row(Json::on($actions, 'retry') ? Button::to(Sales::RETRY . ' تلاش دوباره برای تحویل', self::ID, 'rt', $id)->primary() : null);
+        // Their way back is this order (CustomerRowsScreen::origin()) — a payment's out of the review queue —, but for the
+        // payment this order was opened from, whose own way back stays.
         foreach ($payments as $payment) {
-            $view->row(Button::to(self::paymentLabel($payment), PaymentScreen::ID, 'show', (int) ($payment['id'] ?? 0)));
+            $paymentId = (int) ($payment['id'] ?? 0);
+            $view->row(Button::to(self::paymentLabel($payment), PaymentScreen::ID, 'show', $paymentId, ...CustomerRowsScreen::origin($admin, self::ID, $id, PaymentScreen::ID, $paymentId)));
         }
         if ($service !== []) {
-            $view->row(Button::to(Sales::mark(Sales::SUBSCRIPTION_STATUS, $service['status'] ?? '') . ' سرویس ' . (string) ($service['name'] ?? ''), SubscriptionScreen::ID, 'show', (int) ($service['id'] ?? 0)));
+            $serviceId = (int) ($service['id'] ?? 0);
+            $view->row(Button::to(Sales::mark(Sales::SUBSCRIPTION_STATUS, $service['status'] ?? '') . ' سرویس ' . (string) ($service['name'] ?? ''), SubscriptionScreen::ID, 'show', $serviceId, ...CustomerRowsScreen::origin($admin, self::ID, $id, SubscriptionScreen::ID, $serviceId)));
         }
         if ($user !== []) {
             $view->row(...Sales::customerButtons($user));
         }
         $view->row(Json::on($actions, 'cancel') ? Button::to(Sales::CANCEL . ' لغو سفارش', self::ID, 'cx', $id)->danger() : null);
 
-        return $view->back(CustomerRowsScreen::back($admin, self::ID, $id, OrdersScreen::ID))->refresh(self::ID, 'show', $id);
+        [$back, $at] = CustomerRowsScreen::back($admin, self::ID, $id, OrdersScreen::ID);
+
+        return $view->back($back, Nav::SHOW, ...$at)->refresh(self::ID, 'show', $id);
     }
 }

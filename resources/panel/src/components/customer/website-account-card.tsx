@@ -157,7 +157,8 @@ function Missing({ children }: { children: string }) {
 
 /**
  * An account merged into this one (the customer did it on the website): who it was — its Telegram id too, which no
- * column shows here and may be all a nameless Telegram account has —, its old number and when.
+ * column shows here and may be all a nameless Telegram account has —, its old number, its verified mobile (kept since
+ * the shop records it; none for an older merge) and when.
  */
 function MergedAccount({ merge }: { merge: CustomerMerge }) {
   const { merged } = merge
@@ -175,6 +176,14 @@ function MergedAccount({ merge }: { merge: CustomerMerge }) {
             {' · شناسه تلگرام '}
             <bdi dir="ltr" className="text-foreground">
               {merged.telegram_id}
+            </bdi>
+          </>
+        )}
+        {merged.phone && (
+          <>
+            {' · موبایل '}
+            <bdi dir="ltr" className="text-foreground">
+              {merged.phone}
             </bdi>
           </>
         )}

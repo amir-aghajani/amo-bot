@@ -57,7 +57,8 @@ use App\Support\Persian;
  *
  * A checkout that may be discounted lists its discounts under its text and offers «🏷 کد تخفیف دارم»
  * (DiscountCodeHandler). The code typed is kept in the chat's session for that checkout alone (keepCode()) and is
- * judged again when it is paid: one used up meanwhile is dropped and nothing is ordered.
+ * judged again when it is paid: one used up meanwhile is dropped and nothing is ordered. «پرداخت دوباره» keeps its
+ * order's (keepOrderCode()).
  *
  * A purchase's checkout says what its service will be called and, while the shop lets buyers choose
  * (ClientNameSettings::modes()), offers «🔢 ترتیبی», «🎲 رندوم» and «✏️ دلخواه» (ClientNameHandler). The name drawn or
@@ -158,6 +159,16 @@ final class CheckoutScreen
     public function keepCode(Context $ctx, string $checkout, ?string $code): void
     {
         $this->keep($ctx, self::CODE, $checkout, $code === null ? null : ['code' => $code]);
+    }
+
+    /**
+     * Keep the discount code an unpaid order was made with (none: drop the kept code) for its checkout `$checkout` —
+     * «پرداخت دوباره» draws it so: judged again as any kept code (quote()), it stays while it still holds, so paying finds
+     * that very order at its price; one that no longer does is dropped and the checkout says why.
+     */
+    public function keepOrderCode(Context $ctx, string $checkout, Order $order): void
+    {
+        $this->keepCode($ctx, $checkout, $order->codeLine()?->code);
     }
 
     /**

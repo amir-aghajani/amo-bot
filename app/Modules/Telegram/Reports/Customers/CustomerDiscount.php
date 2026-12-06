@@ -18,7 +18,8 @@ use App\Support\Persian;
  * «🏷 تخفیف» on a customer's card in the report group (CustomerCards: the checks, the look, the questions): their own
  * discount («تخفیف اختصاصی») and what it does, a button a preset percent — set at once, the current one ✅ — and
  * «✍️ درصد دیگر», which asks for any percent from 0 to 100. Set as the panel sets it (PersonalDiscounts::set(), under
- * the admin's name): never the admin's own account, an agent's or another admin's — the card offers none of them.
+ * the admin's name): never the admin's own account, an agent's, another admin's or a seat of the management — the card
+ * offers none of them.
  */
 final class CustomerDiscount implements GroupHandler, AnswersPrompts
 {
@@ -98,7 +99,7 @@ final class CustomerDiscount implements GroupHandler, AnswersPrompts
         }
 
         $user = $this->discounts->set($reply->user, Actor::groupAdmin($reply->admin), ['percent' => $percent]);
-        $this->cards->done($reply, '✅ ' . self::changed($user), self::view($user, $reply->admin), self::buttons($user, $reply->admin));
+        $this->cards->done($reply, '✅ ' . self::changed($user), $this->view($user, $reply->admin), $this->buttons($user, $reply->admin));
     }
 
     /** @throws DomainRuleException */
@@ -111,7 +112,7 @@ final class CustomerDiscount implements GroupHandler, AnswersPrompts
     /** @throws DomainRuleException */
     private function ask(CardPress $press): void
     {
-        self::mayChange($press->user, $press->admin);
+        $this->mayChange($press->user, $press->admin);
         $this->cards->ask($press, self::PREFIX, self::ASK, [], '✍️ ' . self::QUESTION, self::PLACEHOLDER);
     }
 
@@ -119,18 +120,18 @@ final class CustomerDiscount implements GroupHandler, AnswersPrompts
     private function show(CardPress $press, ?string $word = null, bool $alert = false): void
     {
         $press->user->refresh();
-        $this->cards->show($press, self::view($press->user, $press->admin), self::buttons($press->user, $press->admin), $word, $alert);
+        $this->cards->show($press, $this->view($press->user, $press->admin), $this->buttons($press->user, $press->admin), $word, $alert);
     }
 
     /** The section's words: the percent, what it does — and why it is locked. */
-    private static function view(User $user, User $admin): string
+    private function view(User $user, User $admin): string
     {
         $lines = [
             CustomerCards::header($user, 'تخفیف اختصاصی'),
             '🏷 تخفیف اختصاصی: ' . ($user->discount_percent > 0 ? Persian::digits($user->discount_percent) . '٪' : 'ندارد'),
             self::ABOUT,
         ];
-        $locked = self::lockOf($user, $admin);
+        $locked = $this->lockOf($user, $admin);
 
         return implode("\n", $locked === null ? $lines : [...$lines, '', $locked]);
     }
@@ -141,10 +142,10 @@ final class CustomerDiscount implements GroupHandler, AnswersPrompts
      *
      * @return list<list<array<string, mixed>>>
      */
-    private static function buttons(User $user, User $admin): array
+    private function buttons(User $user, User $admin): array
     {
         $keyboard = InlineKeyboard::make();
-        if (self::lockOf($user, $admin) === null) {
+        if ($this->lockOf($user, $admin) === null) {
             $presets = array_map(static fn(int $percent): array => CustomerCards::button(
                 ($percent === $user->discount_percent ? '✅ ' : '') . ($percent === 0 ? 'بدون تخفیف' : Persian::digits($percent) . '٪'),
                 CustomerCards::data(self::PREFIX, self::SET, $user->id, $percent),
@@ -167,17 +168,17 @@ final class CustomerDiscount implements GroupHandler, AnswersPrompts
      *
      * @throws ActorRefusedException 403
      */
-    private static function mayChange(User $user, User $admin): void
+    private function mayChange(User $user, User $admin): void
     {
-        CustomerCards::mayChange($user, $admin);
+        $this->cards->mayChange($user, $admin);
         if ($user->isAdmin()) {
             throw ActorRefusedException::adminDiscount();
         }
     }
 
     /** The section's word for why it offers no change; null when it offers them. */
-    private static function lockOf(User $user, User $admin): ?string
+    private function lockOf(User $user, User $admin): ?string
     {
-        return CustomerCards::lockOf($user, $admin) ?? ($user->isAdmin() ? self::ADMIN_LOCK : null);
+        return $this->cards->lockOf($user, $admin) ?? ($user->isAdmin() ? self::ADMIN_LOCK : null);
     }
 }

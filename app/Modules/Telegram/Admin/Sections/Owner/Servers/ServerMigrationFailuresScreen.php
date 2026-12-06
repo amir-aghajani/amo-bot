@@ -47,9 +47,9 @@ final class ServerMigrationFailuresScreen extends BaseScreen
         [$shown, $page, $pages] = View::slice($failures, $page, self::PER_PAGE);
 
         $view = View::make('❌ سرویس‌های ناموفق', Words::ROOT, Fmt::bare(ServersScreen::TITLE), Fmt::bare(ServerMigrationsScreen::TITLE))
-            ->line('انتقال به «' . Fmt::e((string) ($answer['migration']['target']['name'] ?? '')) . '» · ' . Fmt::number(count($failures)) . ' سرویس');
+            ->line('انتقال به «' . Fmt::e(Fmt::name((string) ($answer['migration']['target']['name'] ?? ''))) . '» · ' . Fmt::number(count($failures)) . ' سرویس');
         foreach ($shown as $failure) {
-            $shop = is_array($failure['shop'] ?? null) ? ' · ' . Fmt::e((string) ($failure['shop']['name'] ?? '')) : '';
+            $shop = is_array($failure['shop'] ?? null) ? ' · ' . Fmt::e(Fmt::name((string) ($failure['shop']['name'] ?? ''))) : '';
             $view->line()
                 ->line(Fmt::code((string) ($failure['client'] ?? '')) . $shop)
                 ->line('   ' . Fmt::e((string) ($failure['reason'] ?? '')));

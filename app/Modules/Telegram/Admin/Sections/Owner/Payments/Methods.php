@@ -67,19 +67,22 @@ final class Methods
     }
 
     /**
-     * `$change` run with the open method's cards locked first, as the panel's save locks them (PaymentMethods::update()),
-     * its reads after the lock: two taps handled at once — the webhook takes updates side by side — read and save one
-     * after the other, so neither saves over what the other just saved (a card's groups lost would show it to everyone).
-     * The panel's API is served in-process on this same connection (PanelBridge): its own transaction is a savepoint of
-     * this one. A refusal rolls it back and propagates.
+     * `$change` run with method `$method`'s cards locked first — the open method's (PaymentCardsScreen's) when none is
+     * named —, as the panel's save locks them (PaymentMethods::update()), its reads after the lock: two admins' taps
+     * handled at once — each chat's turn is its own, and the webhook takes updates side by side — read and save one after
+     * the other, so neither sends the method's cards back over what the other just saved (a card the other added deleted,
+     * one it deleted made again, a card's groups lost — shown to everyone). Every whole-cards save reads and saves inside
+     * it. The panel's API is served in-process on this same connection (PanelBridge): its own transaction is a savepoint
+     * of this one. A refusal rolls it back and propagates. Only the API is asked inside: a word to Telegram waits until
+     * the lock is let go.
      *
      * @template T
      * @param \Closure(): T $change
      * @return T
      */
-    public static function locked(Connection $db, Admin $admin, \Closure $change): mixed
+    public static function locked(Connection $db, Admin $admin, \Closure $change, ?int $method = null): mixed
     {
-        $method = (int) ($admin->state(PaymentCardsScreen::ID)['method'] ?? 0);
+        $method ??= (int) ($admin->state(PaymentCardsScreen::ID)['method'] ?? 0);
 
         return $db->transaction(static function () use ($db, $method, $change): mixed {
             $db->table('payment_cards')->where('payment_method_id', $method)->orderBy('sort')->orderBy('id')->lockForUpdate()->pluck('id');

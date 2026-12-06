@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Owner\Payments;
 
+use App\Core\Security\Encrypter;
 use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Sections\Owner\Forms\DescribedForm;
 use App\Modules\Telegram\Admin\Sections\Owner\Forms\FormScreen;
@@ -13,6 +14,7 @@ use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words as UiWords;
+use Illuminate\Database\Connection;
 
 /**
  * A payment method's form for any driver (the panel's MethodForm): the label customers see, the amounts it is offered
@@ -31,6 +33,11 @@ final class PaymentMethodFormScreen extends FormScreen
 
     /** The new card method's first card, in the draft (sent as its `cards`). */
     private const CARD = ['card_number' => 'number', 'card_holder' => 'holder', 'card_bank' => 'bank', 'card_cap' => 'daily_cap'];
+
+    public function __construct(Encrypter $crypt, private readonly Connection $db)
+    {
+        parent::__construct($crypt);
+    }
 
     protected function screen(): string
     {
@@ -142,26 +149,29 @@ final class PaymentMethodFormScreen extends FormScreen
     {
         $body = $form->payload(self::draftOf($state));
         $grouped = false;
-        if ((string) $state['driver'] === 'manual') {
-            if (self::isNew($state)) {
-                // The shop's groups read again as it is saved: while there are any, its first card is made off — and when
-                // the form said it would be (every group deleted since), as said.
-                $grouped = Json::on($state, 'grouped') || Customer::groups($admin) !== [];
-                $card = ['enabled' => !$grouped];
-                foreach (self::CARD as $field => $key) {
-                    $card[$key] = $body[$field] ?? '';
-                    unset($body[$field]);
-                }
-                $body['cards'] = [$card];
-            } else {
-                $body['cards'] = Methods::cards(Methods::find($admin, (int) $state['key']) ?? []);
+        $manual = (string) $state['driver'] === 'manual';
+        if ($manual && self::isNew($state)) {
+            // The shop's groups read again as it is saved: while there are any, its first card is made off — and when the
+            // form said it would be (every group deleted since), as said.
+            $grouped = Json::on($state, 'grouped') || Customer::groups($admin) !== [];
+            $card = ['enabled' => !$grouped];
+            foreach (self::CARD as $field => $key) {
+                $card[$key] = $body[$field] ?? '';
+                unset($body[$field]);
             }
+            $body['cards'] = [$card];
         }
         if (self::isNew($state)) {
             $answer = $admin->api->post('/payment-methods', $body + ['driver' => (string) $state['driver']]);
             $admin->notice('✅ روش پرداخت اضافه شد');
         } else {
-            $answer = $admin->api->put('/payment-methods/' . (int) $state['key'], $body);
+            $key = (int) $state['key'];
+            // A card method's cards sent back as they are now, read under its lock: a card another admin changes at the
+            // same moment stays (Methods::locked()). A gateway's save, which may call the gateway (a webhook registered),
+            // holds no lock.
+            $answer = $manual
+                ? Methods::locked($this->db, $admin, static fn(): array => $admin->api->put('/payment-methods/' . $key, $body + ['cards' => Methods::cards(Methods::find($admin, $key) ?? [])]), $key)
+                : $admin->api->put('/payment-methods/' . $key, $body);
             $admin->notice('✅ روش پرداخت ذخیره شد');
         }
         $method = Json::part($answer, 'method');

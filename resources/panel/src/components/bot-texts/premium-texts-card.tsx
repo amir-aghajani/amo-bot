@@ -98,7 +98,7 @@ export function PremiumTextsCard() {
     return failure.error ? (
       <ErrorState what="ایموجی پرمیوم متن‌ها" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
     ) : (
-      <Skeleton className="h-56 w-full rounded-xl" />
+      <Skeleton className="h-56 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری ایموجی پرمیوم متن‌ها" />
     )
   }
 
@@ -440,7 +440,7 @@ function EmojiList({ premium, items, errors, error, busy, onChange }: EmojiListP
       >
         {none && (
           // In «ایموجی دیگر»'s place: a swap taken off with nothing to pick from hands it the focus.
-          <div data-add tabIndex={-1} className="rounded-xl outline-none">
+          <div data-add tabIndex={-1} className="rounded-xl outline-none focus-visible:focus-ring">
             <EmptyState
               compact
               framed
@@ -570,9 +570,11 @@ function EmojiRow({ row, refused, none, full, busy, picking, except, onToggle, o
   const where = row.use === null ? 'با ذخیره به کار می‌رود' : whereOf(row.use)
   const waits = row.use === null || row.id === row.saved ? null : row.id === null ? 'با ذخیره برداشته می‌شود' : 'با ذخیره به کار می‌رود'
 
-  // Escape anywhere in the row — its swap just pressed, or the picker — gives the picker up, the focus back on its swap.
+  // Escape anywhere in the row — its swap just pressed, or the picker — gives the picker up, the focus back on its swap;
+  // not in the picker's own question (a dialog inside the row), whose Escape closes the question alone.
   const onKeyDown = (event: KeyboardEvent<HTMLLIElement>) => {
     if (event.key !== 'Escape' || !picking) return
+    if (event.target instanceof Element && event.target.closest('dialog') !== event.currentTarget.closest('dialog')) return
     event.preventDefault()
     onClose()
   }

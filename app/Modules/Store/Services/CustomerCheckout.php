@@ -36,6 +36,7 @@ use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\Checkout;
 use App\Modules\Payments\Services\PaymentMethods;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Store\Contracts\Door;
 use App\Modules\Store\Exceptions\CheckoutRefusedException;
 use App\Modules\Store\Presenters\OrderPresenter;
 use App\Modules\Store\Presenters\PlanPresenter;
@@ -53,6 +54,7 @@ use App\Modules\Telegram\BotSettings;
 use App\Modules\Users\Models\User;
 use App\Support\Input;
 use App\Support\Money;
+use App\Support\Persian;
 use App\Support\Unit;
 use App\Support\Validation;
 use Illuminate\Database\Eloquent\Collection;
@@ -135,6 +137,7 @@ final class CustomerCheckout
         private readonly BotSettings $bot,
         private readonly DiscountCodes $codes,
         private readonly DepositSettings $deposits,
+        private readonly CustomerGates $gates,
     ) {}
 
     /**
@@ -179,11 +182,12 @@ final class CustomerCheckout
     /**
      * Buy `plan_id` on `server_id`, paid with `method_id`: the plan on sale now (onSale()), a server it sells on today
      * (ServerSelector::resolve()), at the customer's price (Pricing: a first-purchase or agent price when theirs); its
-     * service named as `name_mode` asks (clientName()); at the amount the website showed, when it says (asShown()).
+     * service named as `name_mode` asks (clientName()); through the mini app, held to the bot's gates for how it is paid
+     * once it is priced (CustomerGates::holdBackPayment()); at the amount the website showed, when it says (asShown()).
      *
      * @param array<string, mixed> $input
      * @throws ValidationException 422 on `plan_id`, `server_id`, `name_mode`, `client_name`, `method_id` or
-     *                             `expected_amount`
+     *                             `expected_amount`; on `status` the number the bot asks at a card payment
      * @throws NoServerAvailableException 422 on `server_id`: another server of the plan sells, not this one
      * @throws RequestKeyReusedException 422 on `idempotency_key`
      * @throws MethodUnavailableException 422 on `method_id`: the method not open to the customer (switched off, an older
@@ -194,7 +198,7 @@ final class CustomerCheckout
      * @throws CheckoutRefusedException 409 on `expected_amount`: another price now; 503: the shop takes no orders while
      *                                  its bot is switched off
      */
-    public function purchase(User $customer, array $input, string $key): CheckoutResult
+    public function purchase(Door $door, User $customer, array $input, string $key): CheckoutResult
     {
         $this->ordering($customer);
         $plan = Plan::query()->find(Input::integerOf($input['plan_id'] ?? null) ?? 0);
@@ -213,6 +217,7 @@ final class CustomerCheckout
         $name = $this->clientName($customer, $key, $input, $server);
         $method = $this->method($customer, $input, OrderType::Purchase);
         $quote = $this->quote($customer, $key, $input, fn(?string $code): Quote => $this->pricing->purchase($customer, $plan, $server, $code));
+        $this->gates->holdBackPayment($door, $customer, OrderType::Purchase, $method, $quote->amount());
         $this->asShown($customer, $key, $input, $quote->amount());
 
         return $this->checkout->pay($customer, $method, OrderType::Purchase, $quote->amount(), fn(?OrderKey $key): Order => $this->orders->openPurchase($customer, $plan, $server, $key, $quote, $name), $key);
@@ -222,7 +227,8 @@ final class CustomerCheckout
      * The name a purchase asks for its service on `$server` — `name_mode`, with `client_name` the name typed for `custom`
      * — as ClientNaming::requested() judges it; null for the shop's pattern. A random name is worked out from the key, so
      * two requests sent with one key at once ask the same. Made again with its key, the request asks what its order was
-     * made with, judged no more: a random name is not drawn anew, nor a typed one refused for the service carrying it.
+     * made with, judged no more: a random name is not drawn anew, nor a typed one refused for the service carrying it —
+     * read as its order keeps it (Persian digits as Latin ones, as ClientNaming reads a typed name).
      *
      * @param array<string, mixed> $input
      * @throws ValidationException 422 on `name_mode` or `client_name`
@@ -240,7 +246,7 @@ final class CustomerCheckout
         return match ($mode) {
             ClientNameMode::Sequential => null,
             ClientNameMode::Random => $keyed->client_name,
-            ClientNameMode::Custom => $typed,
+            ClientNameMode::Custom => Persian::latinDigits($typed),
         };
     }
 
@@ -279,7 +285,8 @@ final class CustomerCheckout
      * Buy a service the customer builds: `gb` GB for `days` days on `server_id` (it may be left out while the builder
      * sells on one server), paid with `method_id` — while the builder is offered, within its bounds, at the customer's
      * price (Pricing::custom()), a purchase without a plan (OrderService::openCustomPurchase()); its service named as
-     * `name_mode` asks, as a plan's purchase (clientName()); at the amount the website showed, when it says (asShown()).
+     * `name_mode` asks, as a plan's purchase (clientName()); held to the bot's gates for how it is paid as a plan's
+     * purchase is; at the amount the website showed, when it says (asShown()).
      *
      * @param array<string, mixed> $input
      * @throws ValidationException 422 on `status` while the builder is not offered; on `gb`, `days`, `server_id`,
@@ -293,7 +300,7 @@ final class CustomerCheckout
      * @throws CheckoutRefusedException 409 on `expected_amount`: another price now; 503: the shop takes no orders while
      *                                  its bot is switched off
      */
-    public function buildService(User $customer, array $input, string $key): CheckoutResult
+    public function buildService(Door $door, User $customer, array $input, string $key): CheckoutResult
     {
         $this->ordering($customer);
         [$gb, $days] = self::package($input);
@@ -311,6 +318,7 @@ final class CustomerCheckout
         $name = $this->clientName($customer, $key, $input, $server);
         $method = $this->method($customer, $input, OrderType::Purchase);
         $quote = $this->quote($customer, $key, $input, fn(?string $code): Quote => $this->pricing->custom($customer, $price, $server, $code));
+        $this->gates->holdBackPayment($door, $customer, OrderType::Purchase, $method, $quote->amount());
         $this->asShown($customer, $key, $input, $quote->amount());
 
         return $this->checkout->pay($customer, $method, OrderType::Purchase, $quote->amount(), fn(?OrderKey $key): Order => $this->orders->openCustomPurchase($customer, $price->gb, $price->days, $server, $key, $quote, $name), $key);
@@ -365,7 +373,8 @@ final class CustomerCheckout
 
     /**
      * Renew the customer's service as renewal() previews it — by `method`, on a plan or with a package built
-     * (OrderService::openPreviewed()) —, paid with `method_id`; at the amount the website showed, when it says (asShown()).
+     * (OrderService::openPreviewed()) —, paid with `method_id`, held to the bot's gates for how it is paid as a purchase
+     * is; at the amount the website showed, when it says (asShown()).
      *
      * @param array<string, mixed> $input
      * @throws ValidationException 422 on `method`, `status`, `plan_id`, `gb`, `days`, `method_id` or `expected_amount`
@@ -379,7 +388,7 @@ final class CustomerCheckout
      * @throws CheckoutRefusedException 409 on `expected_amount`: another price now; 503: the shop takes no orders while
      *                                  its bot is switched off
      */
-    public function renew(User $customer, Subscription $subscription, array $input, string $key): CheckoutResult
+    public function renew(Door $door, User $customer, Subscription $subscription, array $input, string $key): CheckoutResult
     {
         $this->ordering($customer);
         // The order a key made is with what the request names — a package built; the plan picked for a service without
@@ -402,6 +411,7 @@ final class CustomerCheckout
         $preview = $this->renewal($subscription, $input);
         $method = $this->method($customer, $input, OrderType::Renewal);
         $quote = $this->quote($customer, $key, $input, fn(?string $code): Quote => $this->renewals->priced($subscription, $preview, $code));
+        $this->gates->holdBackPayment($door, $customer, OrderType::Renewal, $method, $quote->amount());
         $this->asShown($customer, $key, $input, $quote->amount());
 
         return $this->checkout->pay($customer, $method, OrderType::Renewal, $quote->amount(), fn(?OrderKey $key): Order => $this->orders->openPreviewed($customer, $subscription, $preview, $key, $quote), $key);
@@ -427,8 +437,8 @@ final class CustomerCheckout
 
     /**
      * Buy extra traffic, time or devices for the customer's service — the amount under the kind's field (`gb`, `days`,
-     * `devices`, a whole number as typed) — at what it costs now (CustomerExtras::quote()), paid with `method_id`; at the
-     * amount the website showed, when it says (asShown()).
+     * `devices`, a whole number as typed) — at what it costs now (CustomerExtras::quote()), paid with `method_id`, held to
+     * the bot's gates for how it is paid as a purchase is; at the amount the website showed, when it says (asShown()).
      *
      * @param array<string, mixed> $input
      * @throws ValidationException 422 on `status` while the service cannot take it; on `gb`/`days`/`devices` for an
@@ -442,7 +452,7 @@ final class CustomerCheckout
      * @throws CheckoutRefusedException 409 on `expected_amount`: another price now; 503: the shop takes no orders while
      *                                  its bot is switched off
      */
-    public function extra(User $customer, Subscription $subscription, ExtraKind $kind, array $input, string $key): CheckoutResult
+    public function extra(Door $door, User $customer, Subscription $subscription, ExtraKind $kind, array $input, string $key): CheckoutResult
     {
         $this->ordering($customer);
         $typed = Input::wholeOf($input[$kind->field()] ?? null);
@@ -455,6 +465,7 @@ final class CustomerCheckout
         $price = $this->extras->quote($subscription, $kind, $quantity);
         $method = $this->method($customer, $input, $kind->orderType());
         $quote = $this->quote($customer, $key, $input, fn(?string $code): Quote => $this->pricing->extra($customer, $subscription, $kind, $price, $code));
+        $this->gates->holdBackPayment($door, $customer, $kind->orderType(), $method, $quote->amount());
         $this->asShown($customer, $key, $input, $quote->amount());
 
         return $this->checkout->pay($customer, $method, $kind->orderType(), $quote->amount(), fn(?OrderKey $key): Order => $this->orders->openExtra($customer, $subscription, $kind, $quantity, $price, $key, $quote), $key);
@@ -462,10 +473,11 @@ final class CustomerCheckout
 
     /**
      * Charge the customer's wallet by `amount` (read as the bot reads one: Persian digits, separators, «تومان», and the
-     * API's own "50000.00"), within the wallet's bounds, paid with any way but the wallet.
+     * API's own "50000.00"), within the wallet's bounds, paid with any way but the wallet — through the mini app, held to
+     * the bot's gates for how it is paid (CustomerGates::holdBackPayment()).
      *
      * @param array<string, mixed> $input
-     * @throws ValidationException 422 on `amount` or `method_id`
+     * @throws ValidationException 422 on `amount` or `method_id`; on `status` the number the bot asks at a card payment
      * @throws RequestKeyReusedException 422 on `idempotency_key`
      * @throws MethodUnavailableException 422 on `method_id`: the method not open to the customer (switched off, an older
      *                                    account asked, their block list), the price outside its bounds, or its cards
@@ -474,7 +486,7 @@ final class CustomerCheckout
      * @throws TooManyAttemptsException 429
      * @throws CheckoutRefusedException 503: the shop takes no orders while its bot is switched off
      */
-    public function topUp(User $customer, array $input, string $key): CheckoutResult
+    public function topUp(Door $door, User $customer, array $input, string $key): CheckoutResult
     {
         $this->ordering($customer);
         $amount = Input::amountOf($input['amount'] ?? null, Unit::Toman);
@@ -487,6 +499,7 @@ final class CustomerCheckout
             throw ValidationException::on('amount', $this->orders->topUpBounds());
         }
         $method = $this->method($customer, $input, OrderType::WalletTopUp);
+        $this->gates->holdBackPayment($door, $customer, OrderType::WalletTopUp, $method, Money::normalize($amount));
 
         return $this->checkout->pay($customer, $method, OrderType::WalletTopUp, Money::normalize($amount), fn(?OrderKey $key): Order => $this->orders->openTopUp($customer, $amount, $key), $key);
     }

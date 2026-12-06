@@ -45,8 +45,8 @@ use Illuminate\Support\Carbon;
  * typed amount answers its question once (CustomerCards::reply()) — pressed or answered again, by anyone, nothing more is
  * given (in an agent's shop, nothing more is drawn from their pool). Every change goes through SubscriptionActions under
  * the presser's name (Actor::groupAdmin()), by its rules; a refusal is a popup and the view as the service now stands.
- * The admin's own account and an agent's are only read (CustomerCards::mayChange()); a service of anyone but this
- * customer is not found.
+ * The admin's own account, an agent's and a seat of the management are only read (CustomerCards::mayChange()); a
+ * service of anyone but this customer is not found.
  */
 final class CustomerServices implements GroupHandler, AnswersPrompts
 {
@@ -196,7 +196,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
 
             return;
         }
-        CustomerCards::mayChange($reply->user, $reply->admin);
+        $this->cards->mayChange($reply->user, $reply->admin);
         if ($reply->kind === self::DELETE_TYPED) {
             $this->refunded($reply, $service);
 
@@ -297,7 +297,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
         } else {
             $lines[] = '🛍 ' . Persian::number($total) . ' سرویس' . ($pages > 1 ? ' · صفحه ' . Persian::number($page) . ' از ' . Persian::number($pages) : '');
             foreach ($services as $service) {
-                $lines[] = implode(' · ', [self::icon($service) . ' <code>' . self::name($service->remote_name) . '</code>', self::plan($service), self::name($service->server->name), Messages::expiry($service->expires_at, $service->duration_hours)]);
+                $lines[] = implode(' · ', [self::icon($service) . ' <code>' . self::name($service->remote_name) . '</code>', self::plan($service), self::name($service->server->name), Messages::expiry($service->expires_at, $service->duration_hours, $service->isExpiredByTraffic())]);
             }
         }
 
@@ -318,14 +318,15 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
 
     /**
      * A service's view: its words, then what its state allows — «🔄 همگام‌سازی», «➕ زمان و حجم», «⏸ غیرفعال» or «▶️ فعال»,
-     * «🗑 حذف» — and «⬅️ سرویس‌ها». The admin's own account or an agent's gets only the way back and why.
+     * «🗑 حذف» — and «⬅️ سرویس‌ها». The admin's own account, an agent's or a seat of the management gets only the way
+     * back and why.
      *
      * @return array{string, list<list<array<string, mixed>>>}
      */
     private function view(User $user, User $admin, Subscription $service): array
     {
         $toList = CustomerCards::button('⬅️ سرویس‌ها', CustomerCards::data(self::PREFIX, self::OPEN, $user->id));
-        $locked = CustomerCards::lockOf($user, $admin);
+        $locked = $this->cards->lockOf($user, $admin);
         if ($locked !== null) {
             return [self::text($user, $service) . "\n\n" . $locked, InlineKeyboard::make()->row($toList)->build()['inline_keyboard']];
         }
@@ -362,7 +363,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
             '📍 لوکیشن: ' . self::name($service->server->name),
             '🚦 وضعیت: ' . self::state($service),
             '📊 مصرف: ' . Messages::bytes($service->usedBytes()) . ' از ' . Messages::traffic($service->traffic_limit_bytes) . ($remaining === null ? '' : ' · مانده: ' . Messages::bytes($remaining)),
-            '📅 پایان: ' . Messages::expiry($service->expires_at, $service->duration_hours),
+            '📅 پایان: ' . Messages::expiry($service->expires_at, $service->duration_hours, $service->isExpiredByTraffic()),
             '👥 تعداد کاربر: ' . Messages::devices($service->ip_limit),
             '🔗 لینک: <code>' . htmlspecialchars($service->subscription_url) . '</code>',
         ];
@@ -415,7 +416,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
      */
     private function sync(CardPress $press, Subscription $service): void
     {
-        CustomerCards::mayChange($press->user, $press->admin);
+        $this->cards->mayChange($press->user, $press->admin);
         $this->actions->sync($service, Actor::groupAdmin($press->admin));
         $now = self::serviceOf($press->user, $service->id);
         if ($now === null) {
@@ -434,7 +435,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
      */
     private function showExtend(CardPress $press, Subscription $service): void
     {
-        CustomerCards::mayChange($press->user, $press->admin);
+        $this->cards->mayChange($press->user, $press->admin);
         if (!$this->offered($service, SubscriptionAction::Extend)) {
             $this->showService($press, $service, self::STALE, alert: true);
 
@@ -464,7 +465,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
      */
     private function askExtend(CardPress $press, Subscription $service, int $days, int $gigabytes): void
     {
-        CustomerCards::mayChange($press->user, $press->admin);
+        $this->cards->mayChange($press->user, $press->admin);
         if (!$this->offered($service, SubscriptionAction::Extend)) {
             $this->showService($press, $service, self::STALE, alert: true);
 
@@ -483,7 +484,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
      */
     private function extend(CardPress $press, Subscription $service, int $days, int $gigabytes, string $nonce): void
     {
-        CustomerCards::mayChange($press->user, $press->admin);
+        $this->cards->mayChange($press->user, $press->admin);
         $this->cards->once($press, self::PREFIX, $nonce, fn() => $this->give($service, $press->admin, $days, $gigabytes));
         $this->refresh($press, $service->id, sprintf(self::EXTENDED, Messages::gift($days, Traffic::bytesOfGb($gigabytes)), $service->remote_name));
     }
@@ -495,7 +496,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
      */
     private function askAmount(CardPress $press, Subscription $service): void
     {
-        CustomerCards::mayChange($press->user, $press->admin);
+        $this->cards->mayChange($press->user, $press->admin);
         if (!$this->offered($service, SubscriptionAction::Extend)) {
             $this->showService($press, $service, self::STALE, alert: true);
 
@@ -522,7 +523,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
      */
     private function askSwitchOff(CardPress $press, Subscription $service): void
     {
-        CustomerCards::mayChange($press->user, $press->admin);
+        $this->cards->mayChange($press->user, $press->admin);
         if (!$this->offered($service, SubscriptionAction::Disable)) {
             $this->showService($press, $service, self::STALE, alert: true);
 
@@ -536,7 +537,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
     /** @throws DomainRuleException */
     private function disable(CardPress $press, Subscription $service): void
     {
-        CustomerCards::mayChange($press->user, $press->admin);
+        $this->cards->mayChange($press->user, $press->admin);
         $this->actions->disable($service, Actor::groupAdmin($press->admin), null);
         $this->refresh($press, $service->id, self::DISABLED);
     }
@@ -544,7 +545,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
     /** @throws DomainRuleException */
     private function enable(CardPress $press, Subscription $service): void
     {
-        CustomerCards::mayChange($press->user, $press->admin);
+        $this->cards->mayChange($press->user, $press->admin);
         $this->actions->enable($service, Actor::groupAdmin($press->admin));
         $this->refresh($press, $service->id, self::ENABLED);
     }
@@ -561,7 +562,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
      */
     private function askDelete(CardPress $press, Subscription $service, ?string $word = null, bool $alert = false): void
     {
-        CustomerCards::mayChange($press->user, $press->admin);
+        $this->cards->mayChange($press->user, $press->admin);
         if (!$this->offered($service, SubscriptionAction::Delete)) {
             $this->showService($press, $service, self::STALE, alert: true);
 
@@ -638,7 +639,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
      */
     private function askRefund(CardPress $press, Subscription $service): void
     {
-        CustomerCards::mayChange($press->user, $press->admin);
+        $this->cards->mayChange($press->user, $press->admin);
         if (!$this->offered($service, SubscriptionAction::Delete)) {
             $this->showService($press, $service, self::STALE, alert: true);
 
@@ -699,7 +700,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
      */
     private function delete(CardPress $press, Subscription $service, int $refund, ?string $stamp = null): void
     {
-        CustomerCards::mayChange($press->user, $press->admin);
+        $this->cards->mayChange($press->user, $press->admin);
         try {
             $this->actions->delete($service, Actor::groupAdmin($press->admin), null, false, giveBack: $refund > 0 ? (string) $refund : null, fingerprint: $refund > 0 ? $stamp : null);
         } catch (ValidationException $e) {

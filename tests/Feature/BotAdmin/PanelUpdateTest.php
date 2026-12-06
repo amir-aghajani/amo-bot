@@ -94,9 +94,9 @@ final class PanelUpdateTest extends BotTestCase
 
         $this->tapAs(Nav::to('ppu', 'start'));
         self::assertStringContainsString('پشتیبان بگیرید', $this->said()[0], 'asked first, in the panel\'s words');
-        self::assertContains(Nav::to('ppu', 'go'), $this->callbacks(0));
+        self::assertContains(Nav::to('ppu', 'go', $this->next), $this->callbacks(0), 'the yes names the version asked of');
 
-        $this->tapAs(Nav::to('ppu', 'go'));
+        $this->tapAs(Nav::to('ppu', 'go', $this->next));
         self::assertStringContainsString('دانلود و بررسی امضا', implode("\n", $this->said()), 'begun, its steps shown');
         $this->stepUntilInstalled();
         self::assertStringContainsString('به‌روز شد', implode("\n", $this->said()), 'installed');
@@ -127,6 +127,22 @@ final class PanelUpdateTest extends BotTestCase
         self::assertContains(Nav::to('ppu', 'back'), $this->callbacks(0), 'offered to the owner');
         $this->tapAs(Nav::to('ppu', 'rollback'));
         self::assertSame(Application::VERSION, (string) file_get_contents("{$this->folder}/app/marker.txt"), 'the version before in the app\'s place again');
+    }
+
+    /**
+     * A yes begins the version it was asked of, as the panel sends the one on its screen: a yes naming another than the
+     * newest — the newest changed between the question and the yes — is refused, and nothing begins.
+     */
+    public function testAYesBeginsTheVersionItWasAskedOfAlone(): void
+    {
+        $this->publish();
+        [$major] = array_map(intval(...), explode('.', Application::VERSION));
+
+        $this->tapAs(Nav::to('ppu', 'go', ($major + 1) . '.0.0'));
+        self::assertNotNull($this->popup(), 'refused, said');
+        $this->tapAs(Nav::to('ppu'));
+        self::assertStringNotContainsString('دانلود و بررسی امضا', $this->said()[0], 'nothing begun');
+        self::assertContains(Nav::to('ppu', 'start'), $this->callbacks(0), 'the newest still offered');
     }
 
     public function testTheUpdateIsTheOwnersAlone(): void

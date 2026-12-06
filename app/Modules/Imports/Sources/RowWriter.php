@@ -5,16 +5,21 @@ declare(strict_types=1);
 namespace App\Modules\Imports\Sources;
 
 use App\Core\Application;
+use App\Core\Exceptions\ValidationException;
 use App\Core\Security\Encrypter;
+use App\Modules\Imports\Exceptions\ImportRefusedException;
 use App\Modules\Imports\Models\Import;
 use App\Modules\Imports\Staging\Table;
 use Illuminate\Database\Connection;
+use Illuminate\Database\LostConnectionDetector;
+use Illuminate\Database\QueryException;
 
 /**
  * Stages rows into `import_rows` a batch at a time, each batch written together with where the reading got to — in one
  * transaction, so a reading stopped anywhere (its time up, the process killed) has staged every row once. A row is
  * kept as the migrator reads it: its columns (all the source's when it names none), a missing one null, every value
- * valid UTF-8, its secrets encrypted with APP_KEY.
+ * valid UTF-8, its secrets encrypted with APP_KEY. One row larger than the host's database takes in a statement refuses
+ * the reading in its source's words (`tooLarge`), as every step would meet it again.
  */
 final class RowWriter
 {
@@ -27,6 +32,9 @@ final class RowWriter
      * default; XAMPP's 1 MB).
      */
     public const BATCH_BYTES = 256 * 1024;
+
+    /** MySQL's number for a statement larger than its max_allowed_packet. */
+    private const PACKET_TOO_LARGE = 1153;
 
     /** Where the import's reading keeps how many rows it has staged in all. */
     public const STAGED = 'staged';
@@ -43,12 +51,19 @@ final class RowWriter
     /** The bytes of the rows waiting to be flushed. */
     private int $bytes = 0;
 
-    /** @param array<string, Table> $tables */
+    /**
+     * @param array<string, Table> $tables
+     * @param array{string, string}|null $tooLarge The field and the words the reading is refused with when a batch is
+     *                                             larger than this host's database takes in one statement — a row past
+     *                                             its max_allowed_packet, which every step would meet again —; null
+     *                                             leaves the database's error as it came
+     */
     public function __construct(
         private readonly Connection $db,
         private readonly Encrypter $encrypter,
         private readonly Import $import,
         private readonly array $tables,
+        private readonly ?array $tooLarge = null,
     ) {}
 
     /** Text as valid UTF-8: what is not is replaced, never refused. */
@@ -104,21 +119,78 @@ final class RowWriter
      *
      * @param array<string, mixed> $reading
      * @param array<string, list<string>>|null $schema
+     * @throws ValidationException `tooLarge`'s refusal: a batch past the database's max_allowed_packet
      */
     public function flush(array $reading, ?array $schema = null): void
     {
         $reading[self::STAGED] = (int) ($this->import->reading[self::STAGED] ?? 0) + count($this->pending);
-        $this->db->transaction(function () use ($reading, $schema): void {
+        $statement = 0;
+        $this->db->beginTransaction();
+        try {
             foreach (array_chunk($this->pending, self::BATCH) as $batch) {
+                $statement = self::bytesOf($batch);
                 $this->db->table('import_rows')->insert($batch);
             }
+            $statement = 0;
             $this->import->reading = $reading;
             if ($schema !== null) {
                 $this->import->schema = $schema;
             }
             $this->import->save();
-        });
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            // What went wrong is what is said: MySQL closes the connection after a statement past its packet, so the
+            // rollback's own failure would say only that.
+            try {
+                $this->db->rollBack();
+            } catch (\Throwable) {
+            }
+            if ($this->tooLarge !== null && $e instanceof QueryException && $this->pastPacket($e, $statement)) {
+                throw ImportRefusedException::on(...$this->tooLarge);
+            }
+
+            throw $e;
+        }
         $this->pending = [];
         $this->bytes = 0;
+    }
+
+    /**
+     * Whether the database refused the insert of `$statement` bytes (0: no insert) for its size: MySQL's
+     * ER_NET_PACKET_TOO_LARGE (1153) — or, for a statement many times past its max_allowed_packet, the connection the
+     * server closes without saying why, told by the statement being larger than the server, asked once more, takes. The
+     * database's own words are read, never the exception's whole message: that quotes the statement, rows and all.
+     */
+    private function pastPacket(QueryException $e, int $statement): bool
+    {
+        if (($e->errorInfo[1] ?? null) === self::PACKET_TOO_LARGE || str_contains((string) ($e->errorInfo[2] ?? ''), 'max_allowed_packet')) {
+            return true;
+        }
+        if ($statement === 0 || !(new LostConnectionDetector())->causedByLostConnection($e->getPrevious() ?? $e)) {
+            return false;
+        }
+
+        try {
+            $most = $this->db->selectOne('SELECT @@max_allowed_packet AS most');
+        } catch (\Throwable) {
+            return false;
+        }
+
+        return is_object($most) && is_numeric($most->most ?? null) && $statement > (int) $most->most;
+    }
+
+    /**
+     * The bytes an insert of `$batch` sends, about: its values, with room for the statement around them.
+     *
+     * @param list<array{import_id: int, table_name: string, data: string}> $batch
+     */
+    private static function bytesOf(array $batch): int
+    {
+        $bytes = 1024;
+        foreach ($batch as $row) {
+            $bytes += strlen($row['table_name']) + strlen($row['data']) + 32;
+        }
+
+        return $bytes;
     }
 }

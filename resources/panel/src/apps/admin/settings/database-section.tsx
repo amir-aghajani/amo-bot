@@ -46,7 +46,8 @@ export function DatabaseSection({ settings, disabled }: { settings: DatabaseSett
       description="قبل از ذخیره، اتصال با مقادیر جدید تست می‌شود و اگر برقرار نشود چیزی تغییر نمی‌کند."
       disabled={disabled}
       actions={
-        <Button variant="secondary" size="sm" icon={DatabaseZap} busy={test.busy} disabled={busy} onClick={check}>
+        // Held, not disabled, while a save runs: the button keeps the focus.
+        <Button variant="secondary" size="sm" icon={DatabaseZap} busy={test.busy} aria-disabled={busy} onClick={check}>
           تست اتصال
         </Button>
       }

@@ -150,7 +150,7 @@ final class BotFirstPurchasePricesTest extends BotTestCase
 
         $this->send($this->tap(SubscriptionHandler::serviceCallback($service->id)));
         self::assertContains(SubscriptionHandler::serviceCallback($service->id, 'renew'), $this->callbacks(0), '«تمدید سرویس» on its screen');
-        self::assertContains(SubscriptionHandler::serviceCallback($service->id, 'autorenew'), $this->callbacks(0), 'and «تمدید خودکار»');
+        self::assertContains(SubscriptionHandler::autoRenewCallback($service->id, false), $this->callbacks(0), 'and «تمدید خودکار», on as the shop starts services');
 
         $this->send($this->tap(RenewalHandler::checkoutCallback($service->id)));
         self::assertStringContainsString('<b>' . Money::format('150000') . '</b>', $this->said()[0], 'renewed at the plan\'s price');

@@ -15,11 +15,13 @@ use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\RenewalMethod;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\WalletService;
 use App\Support\Traffic;
 use Illuminate\Support\Carbon;
 use Tests\DatabaseTestCase;
+use Tests\Fakes\FakeProvider;
 
 /**
  * A refund takes back what its order gave, as far as the service still has it: a service's renewals and extras,
@@ -188,6 +190,53 @@ final class RefundsInEveryOrderTest extends DatabaseTestCase
         // The renewal's period had begun on 10-12 (NextPeriodTask yet to start it): the days bought begin it first, so what
         // was left of the two days' traffic went with that period, and its device limit went back to the plan's then.
         $this->inEveryOrder($twoDaysLeft, $build, refundedAt: '2026-11-13 12:00:00', ended: true, then: [2 => 1, 4 => '2026-10-12 12:00:00']);
+    }
+
+    public function testARefundThatGivesBackTimeRunsAgainAServiceItsPanelSwitchedOffAsItEnded(): void
+    {
+        $week = $this->plan(['ip_limit' => 1, 'duration_hours' => 7 * 24], $this->server);
+        // 25 days left, replaced by a week from now: its refund gives back the 18 days it took.
+        $service = $this->newService(['expires_at' => now()->addDays(25)]);
+        $renewal = $this->renewBy($service, $week, RenewalMethod::ResetTime);
+        // The week ran out: the panel switched its client off by itself, and the shop read it ended.
+        Carbon::setTestNow('2026-10-18 12:00:00');
+        FakeProvider::mirror($service, enabled: false);
+        $this->service(ProvisioningService::class)->inspect($service);
+        self::assertSame(SubscriptionStatus::Expired, $service->refresh()->status);
+
+        $this->refund($renewal);
+
+        self::assertSame([SubscriptionStatus::Active, '2026-11-04 12:00:00'], [$service->refresh()->status, $service->expires_at?->format('Y-m-d H:i:s')], 'running again to its old end');
+        self::assertTrue(FakeProvider::$clients[$this->server->id][$service->remote_name]->enabled, 'its client switched on again with it');
+    }
+
+    public function testARefundThatGivesBackTimeLeavesSupportsSwitchOff(): void
+    {
+        $week = $this->plan(['ip_limit' => 1, 'duration_hours' => 7 * 24], $this->server);
+        $service = $this->newService(['expires_at' => now()->addDays(25)]);
+        $renewal = $this->renewBy($service, $week, RenewalMethod::ResetTime);
+        $this->service(ProvisioningService::class)->setEnabled($service, false);
+        Carbon::setTestNow('2026-10-18 12:00:00');
+
+        $this->refund($renewal);
+
+        self::assertSame(SubscriptionStatus::Disabled, $service->refresh()->status);
+        self::assertFalse(FakeProvider::$clients[$this->server->id][$service->remote_name]->enabled, 'support\'s switch as it was');
+    }
+
+    public function testARefundThatTakesFromAServiceStillUsedUpLeavesItsClientOff(): void
+    {
+        $service = $this->newService(['expires_at' => now()->addDays(10)]);
+        $traffic = $this->paidExtra($service, ExtraKind::Traffic, 10, '18000');
+        // Its 40 GB used up: the panel switched its client off.
+        $service->forceFill(['download_bytes' => 40 * Traffic::GIGABYTE])->save();
+        FakeProvider::mirror($service, enabled: false);
+        $this->service(ProvisioningService::class)->inspect($service);
+
+        $this->refund($traffic);
+
+        self::assertSame([SubscriptionStatus::Expired, 30 * Traffic::GIGABYTE], [$service->refresh()->status, $service->traffic_limit_bytes]);
+        self::assertFalse(FakeProvider::$clients[$this->server->id][$service->remote_name]->enabled, 'still used up: left off');
     }
 
     /**

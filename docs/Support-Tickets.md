@@ -72,7 +72,9 @@ each later message (the customer's, or an answer from a panel, the website or th
 
 **A bot admin's reply to any of a ticket's reports is the answer**, sent to the customer: words, or a photo with a
 caption. The bot says under it «✅ پاسخ برای مشتری فرستاده شد.», or why not — not a bot admin, written anonymously
-(turn "Remain anonymous" off in the group), a photo without a caption, a voice or a file. A ticket's reports are kept
+(turn "Remain anonymous" off in the group), a photo without a caption, a voice or a file. A reply to a closed ticket
+opens it again, which the group hears on a line of its own («🔓 تیکت #… دوباره باز شد.»), «🔒 بستن تیکت» back under it.
+A ticket's reports are kept
 while it is open, however old; a closed one's go a week after they were sent by default — reply to a newer one, or
 answer from the panel ([Report group](Telegram-Group.md), [the task schedule](Running-In-Production.md#the-task-schedule)).
 

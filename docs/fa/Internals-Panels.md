@@ -27,7 +27,7 @@ resources/panel/
     components/shell/  sidebar, rail, drawer, topbar, the nav tree
     components/ui/  shadcn primitives, restyled
     lib/            the data layer, failures, formatting, session, small hooks
-    test/           the test server, the API-contract checker, render helpers, row fixtures
+    test/           the lib tests' fake server, the API-contract checker, the hooks' providers, a row fixture
     index.css       design tokens and the few global rules
 ```
 
@@ -97,7 +97,7 @@ Session را تمام می‌کند مگر درخواست یک ورود بوده
 | هوک | برای |
 |---|---|
 | `useForm` | هر فرمی که با API حرف می‌زند: مقدارها، خطاهای فیلد از یک 422، یک خطای فرم، <code dir="ltr">submit()</code> (یک mutation بی‌صدا)، `dirty`، و — برای فرمی که از نسخه سرور پیروی می‌کند — `elsewhere` |
-| `useSettingsGroup` | یک کارت تنظیمات: یک `useForm` که از نسخه سرور پیروی می‌کند — پیش‌نویس تغییرکرده نگه داشته می‌شود، و `elsewhere` وقتی آن نسخه زیر آن عوض شده — و ذخیره‌اش را در کش صفحه ادغام می‌کند |
+| `useSettingsGroup` | یک کارت تنظیمات: یک `useForm` که از نسخه سرور پیروی می‌کند — پیش‌نویس تغییرکرده نگه داشته می‌شود، و `elsewhere` وقتی آن نسخه زیر آن عوض شده — و ذخیره‌اش را در کش صفحه ادغام می‌کند؛ بعد از ذخیره، هر رمز (فیلدی که همزاد <code dir="ltr">clear_</code> دارد) و `current_password` مالک دوباره خالی می‌شود (`secretsBlank`) |
 | `useRows` | فهرستی که ادمین ترتیبش را تعیین می‌کند (پلن‌ها، دسته‌بندی‌ها…): patch، جابه‌جایی و حذف خوش‌بینانه (optimistic)، برای هر فهرست هر بار یک درخواست |
 | `usePagedList` | فهرستی که سرور صفحه‌بندی‌اش می‌کند: جست‌وجو، تب وضعیت، فیلترها، مرتب‌سازی و صفحه، که در آدرس فهرست نگه داشته می‌شوند |
 | `useSelection` | ردیف‌هایی که در سراسر یک فهرست صفحه‌بندی‌شده تیک خورده‌اند؛ <code dir="ltr">selection.follow()</code> نسخه‌های تیک‌خورده را با فهرست هماهنگ نگه می‌دارد |
@@ -219,7 +219,7 @@ toastها — به بالاترین پنجره portal می‌شوند (`componen
 
 | نیاز | کامپوننت‌ها |
 |---|---|
-| یک صفحه | `Page` (عرض ستونش)، `PageHeader`، `SectionedPage` (با یک انتخاب‌گر بخش در گوشی‌ها) |
+| یک صفحه | `Page` (ستونش: `wide` برای لیست‌ها، `default` برای کارت‌ها یا کارت تنظیمات با لیستش، `narrow` برای یک فرم)، `PageHeader`، `PageSection` (هر بخش بعد از اولی: یک خط جداکننده و عنوانش)، `SectionedPage` (انتخاب‌گر بخش در گوشی؛ `widths` برای ستون خود یک بخش) |
 | یک فهرست | `ListView` (هر بار یک وضعیت)، `SortableHead`، `Pagination`، `RowMenu`، `RowTitleButton`/`RowTitleLink`، `PhoneFacts` (زیر عنوان یک ردیف در گوشی)، `Dash` |
 | فیلترها | `SearchBox`، `FilterSelect`، `DateFilter` + `DateRangePicker` (شمسی)، `CustomerFilter`، `ListTotal` |
 | فهرستی که ادمین ترتیبش را تعیین می‌کند | `OrderHead`/`OrderCell`، `EditMenu`، `RemoveConfirm` (components/sortable-list)، `useEditor` + `EditorModal` |
@@ -273,7 +273,7 @@ toastها — به بالاترین پنجره portal می‌شوند (`componen
 <code dir="ltr">.dark</code> تعریف می‌کند، که در <code dir="ltr">@theme inline</code> به نام‌های Tailwind نگاشته می‌شوند: چهار
 سطح تقریبا خنثی، خط‌های باریک و پرکننده‌ها به شکل alpha، سه رنگ متن (هر کدام دست‌کم 4.5:1)، یک رنگ اصلی وارونه، آبی فقط برای
 لینک‌ها، focus و آنچه انتخاب شده، و خانواده‌های وضعیت سبز، کهربایی و قرمز — لبه قرمز (<code dir="ltr">--danger-line</code>) دست‌کم 3:1 روی
-سطح‌ها، که `src/index.css.test.ts` آن را در هر دو تم بررسی می‌کند. مقیاس تایپوگرافی نام‌های خودش را دارد (`text-caption` …
+سطح‌ها، در هر دو تم. مقیاس تایپوگرافی نام‌های خودش را دارد (`text-caption` …
 `text-display`)؛ <code dir="ltr">cn()</code> در `lib/utils` به tailwind-merge یاد می‌دهد که این‌ها اندازه‌اند. تم تیره پیش‌فرض
 است و تم «system» وجود ندارد؛ هر index.html تم ذخیره‌شده را پیش از اولین رندر اعمال می‌کند.
 
@@ -302,18 +302,20 @@ isolate را به شکل یک مربع یا یک فاصله می‌کشند: `li
   هرگز `setState` در یک effect — oxlint این را اعمال می‌کند، و هیچ کامنت lint-disable در درخت نیست.
 - هر `Button` همان <code dir="ltr">type="button"</code> است مگر بگوید <code dir="ltr">type="submit"</code>.
 - ذخیره‌سازی مرورگر فقط برای راحتی‌هاست، از راه `lib/storage` (ممکن است رد کند).
-- دستور `pnpm check` باید سبز باشد: نوع‌های API و فهرست جستجوی تنظیمات به‌روز (`pnpm settings:index`)، `tsc`، oxlint، knip (هیچ چیز بی‌استفاده)، Prettier، تست‌ها.
+- دستور `pnpm check` باید سبز باشد: نوع‌های API و فهرست جستجوی تنظیمات به‌روز (`pnpm settings:index`)، `tsc`، oxlint، knip (هیچ چیز بی‌استفاده)، Prettier، تست‌های `lib`.
 
 ## تست‌ها
 
-تست‌ها کنار چیزی که تست می‌کنند به شکل <code dir="ltr">\*.test.ts[x]</code> قرار دارند (Vitest، happy-dom، با ترتیب تصادفی، در
-UTC). `src/test/setup` به هر تست یک سرور فیک تازه به‌جای `fetch` می‌دهد (`src/test/server`): تست با
+تست‌ها منطق `src/lib` را پوشش می‌دهند — تابع‌ها و hookهایش —، هر کدام کنار چیزی که تست می‌کند به شکل
+<code dir="ltr">\*.test.ts[x]</code> (Vitest، happy-dom، با ترتیب تصادفی، در UTC). هیچ تست رندر کامپوننت یا صفحه‌ای نگه داشته
+نشده: هر صفحه با نگاه کردن به آن بررسی می‌شود. `src/test/setup` به هر تست یک سرور فیک تازه به‌جای `fetch` می‌دهد (`src/test/server`): تست با
 <code dir="ltr">server().on(method, path, answer)</code> به مسیرها جواب می‌دهد (<code dir="ltr">json()</code>،
 <code dir="ltr">refusal()</code>، `offline`، `silent`…)، درخواست‌ها را با <code dir="ltr">hold()</code> نگه می‌دارد، و آنچه
 فرستاده شده را می‌خواند. درخواستی که هیچ مسیری جوابش ندهد تست را ناموفق می‌کند، و همین‌طور درخواستی که توصیف API آن را
-نمی‌پذیرد (`src/test/contract`، همزاد فرانت‌اندی بررسی تست‌های PHP)؛ <code dir="ltr">unchecked()</code> عمدا یک درخواست بدشکل
-را راه می‌دهد. `src/test/render` wrapperهای <code dir="ltr">providers()</code> و <code dir="ltr">signedIn()</code> و
-<code dir="ltr">until()</code> را دارد، که به‌جای تایمرها منتظر event loop می‌ماند؛ `src/test/rows` ردیف‌های کامل API را می‌سازد.
+نمی‌پذیرد (`src/test/contract`، همزاد فرانت‌اندی بررسی تست‌های PHP، با تستی برای خودش)؛ <code dir="ltr">unchecked()</code> عمدا
+یک درخواست بدشکل را راه می‌دهد. `src/test/render` تابع <code dir="ltr">providers()</code>، یعنی query client و مسیریابی که یک
+hook روی آن‌ها می‌ایستد، و <code dir="ltr">until()</code> را دارد، که به‌جای تایمرها منتظر event loop می‌ماند؛ `src/test/rows`
+یک ردیف کامل API را می‌سازد.
 زمان فیک می‌شود، هرگز منتظرش نمی‌مانیم. [تست](Testing.md#پنل‌ها) را ببینید.
 
 ## صفحه‌ها
@@ -398,7 +400,8 @@ true است که سرور چیز دیگری ذخیره کند. تب جزئیات
 
 - ماژول `components/discounts/window` — بازه زمانی یک کد یا فروش ویژه. هر سر آن به شکل یک روز شمسی و یک ساعت به ساعت فروشگاه
   تایپ می‌شود، به شکل `YYYY-MM-DDTHH:00` فرستاده می‌شود (سرور منطقه زمانی فروشگاه را اعمال می‌کند) و در همان منطقه پس خوانده
-  می‌شود، ساعت مرورگر هر چه باشد. `WindowField` یک سر را می‌کشد؛ `OrderKindsField` و `PlansField` فهرست‌های تیک «اعمال روی»
+  می‌شود، ساعت مرورگر هر چه باشد؛ پایانی که با دقیقه ذخیره شده (<code dir="ltr">keptWindowEnd()</code>، مثلا ۱۸:۳۰ یک کد
+  واردشده) همان‌طور فرستاده می‌شود تا وقتی روز یا ساعتش عوض نشده. `WindowField` یک سر را می‌کشد؛ `OrderKindsField` و `PlansField` فهرست‌های تیک «اعمال روی»
   هستند، که در آن‌ها «همه» یعنی همه، حالا و آینده (`null`).
 - ماژول `components/rewards/prize-fields` — `PlanSelect` و `PrizeAmountField`، که خانه‌های گردونه، جایزه قرعه‌کشی، کدهای هدیه و
   جایزه دعوت از آن‌ها استفاده می‌کنند. هر پلنی را می‌شود داد، حتی پلنی که در فروش نیست.
@@ -408,8 +411,8 @@ true است که سرور چیز دیگری ذخیره کند. تب جزئیات
 - **تنظیمات ربات** (`pages/bot-settings.tsx`) یک صفحه بخش‌بندی‌شده است، با یک کارت برای هر گروه تنظیمات. کارتی که مقدارهایش
   عدد یا فهرست تایپ‌شده‌اند `reads` را می‌دهد، پس «۵۰٬۰۰۰» و «50000» تغییری نیستند.
 - **متن‌های ربات**: ویرایشگر یک عبارت را همان‌طور که تلگرام نشان می‌دهد پیش‌نمایش می‌کند، با parse کردنش به عنصرهای React
-  (`telegram-html.tsx`، هرگز `innerHTML`)، و `wording-problem.ts` در حین تایپ بررسی‌های سرور را عینا پیاده می‌کند؛ تستش همان caseهای
-  تست‌های PHP را اجرا می‌کند تا این دو نتوانند از هم فاصله بگیرند. داور همچنان سرور است. «ایموجی پرمیوم متن‌ها» اولین
+  (`telegram-html.tsx`، هرگز `innerHTML`)، و `wording-problem.ts` در حین تایپ بررسی‌های سرور را عینا پیاده می‌کند. داور همچنان
+  سرور است. «ایموجی پرمیوم متن‌ها» اولین
   کارت صفحه است (`premium-texts-card.tsx`، همان بخش <code dir="ltr">/bot-texts</code> جستجوی تنظیمات): کلید و فهرست یک
   `useSettingsGroup` که کل آن با <code dir="ltr">PUT /bot/premium-texts</code> ذخیره می‌شود، و بررسی یک mutation جدا که
   پاسخش جای خوانده‌شده را می‌گیرد (بررسی ردشده کارت را دوباره می‌خواند: سرور همان را نگه می‌دارد که پیش‌تر یافته بود)؛ فهرستش `emojis` پاسخ است و انتخاب هر ردیف یک مورد از پیش‌نویس (<code dir="ltr">refusalsAfter()</code> هر رد را کنار ردیف خودش نگه می‌دارد)؛ ذخیره یک متن، یا منوی شروع (`pages/keyboards.tsx`)، کارت را برای شمارش‌هایش دوباره می‌خواند. فایل `emoji-map.ts` همان
@@ -482,8 +485,7 @@ PATCH ذخیره می‌کند (`useMiniAppGroup`)، که پاسخش جای آن
 این hook آنچه تلگرام می‌کشید را در state خود نگه می‌دارد و همان‌طور که تلگرام جواب می‌دهد جواب می‌دهد، و پیام هر پنجره دیگری را
 نادیده می‌گیرد. frame با عوض شدن تم، گوشی یا ذخیره یک کارت دوباره باز می‌شود — با همان Session —؛ «باز کردن دوباره» یک
 Session تازه باز می‌کند، و وقتی Sessionی تمام شد پوششی روی گوشی آن را می‌گوید. صفحه پنل فقط صفحه‌های خود سایت را در frame
-نشان می‌دهد، و پوشه مینی‌اپ به سایت اجازه می‌دهد آن را در frame نشان دهد (`vite.config.ts`، که `frame-policy.test.ts` آن را
-نگه می‌دارد).
+نشان می‌دهد، و پوشه مینی‌اپ به سایت اجازه می‌دهد آن را در frame نشان دهد (`vite.config.ts`).
 
 تنظیمات پنل
 (`apps/admin/settings`) گروه‌های config.php را از راه `useConfigGroup` ویرایش می‌کنند؛ بخش به‌روزرسانی یک به‌روزرسانی را در هر

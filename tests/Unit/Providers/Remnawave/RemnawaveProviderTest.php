@@ -420,6 +420,16 @@ final class RemnawaveProviderTest extends TestCase
             self::assertSame('A028', $e->errorCode);
             self::assertSame(['GET /api/users/by-username/amir_1', 'POST /api/users/7/actions/disable'], $this->panel->calls());
         }
+
+        // Switched off, then the PATCH refused: the switch is on the panel, a failure after a write.
+        $provider = $this->provider([self::answer(self::user(['status' => 'EXPIRED'])), self::answer(self::user(['status' => 'DISABLED'])), self::refusal(400, 'Validation failed', 'A999')]);
+        try {
+            $provider->updateClient(new ClientSpec('amir_1', enabled: false));
+            self::fail('the patch was refused');
+        } catch (RemnawaveApiException $e) {
+            self::assertTrue($e->mayHaveBeenDone(), 'switched off already: whoever asked reads the panel');
+            self::assertSame(['GET /api/users/by-username/amir_1', 'POST /api/users/7/actions/disable', 'PATCH /api/users'], $this->panel->calls());
+        }
     }
 
     public function testAnUpdateOfAUserThePanelDoesNotHaveIsNotFound(): void

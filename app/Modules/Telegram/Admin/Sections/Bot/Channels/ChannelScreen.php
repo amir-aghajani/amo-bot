@@ -19,7 +19,8 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * still its admin and when that was last looked at; «🔍 بررسی دوباره», moved up or down the list, and «🗑 حذف», asked
  * first with the panel's words.
  *
- * Actions: `check`, `up`, `down`, `del` (asks), `gone` — each with the id.
+ * Actions: `check`, `up` / `down` (its place from 1 as drawn: moved only from there), `del` (asks), `gone` — each with
+ * the id first.
  */
 final class ChannelScreen extends BaseScreen
 {
@@ -56,7 +57,7 @@ final class ChannelScreen extends BaseScreen
             case 'up':
             case 'down':
                 $target = $action === 'up' ? $at - 1 : $at + 1;
-                if (!isset($channels[$target])) {
+                if (!self::stillAt($args, 1, $at + 1) || !isset($channels[$target])) {
                     return $this->view($channels, $at);
                 }
                 [$channels[$at], $channels[$target]] = [$channels[$target], $channels[$at]];
@@ -104,8 +105,8 @@ final class ChannelScreen extends BaseScreen
         ]);
         $view->row(Button::to('🔍 بررسی دوباره', self::ID, 'check', $id)->styled($admin ? null : 'primary'), $link !== null && str_starts_with($link, 'https://') ? Button::url('🔗 باز کردن', $link) : null)
             ->row(
-                $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id) : null,
-                $at < count($channels) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id) : null,
+                $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $at + 1) : null,
+                $at < count($channels) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $at + 1) : null,
                 $link !== null ? Button::copy(Words::copy('لینک'), $link) : null,
             )
             ->row(Button::to(Words::DELETE . ' کانال', self::ID, 'del', $id)->danger());

@@ -110,7 +110,7 @@ export function PaymentRulesCard({ customer }: { customer: UserRow }) {
         {failure.error ? (
           <ErrorState variant="inline" what="روش‌های پرداخت" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
         ) : data === undefined ? (
-          <Skeleton className="h-24 w-full rounded-lg" />
+          <Skeleton className="h-24 w-full rounded-lg" aria-busy="true" aria-label="در حال بارگذاری روش‌های پرداخت" />
         ) : data.methods.length === 0 ? (
           <p className="text-body text-muted-foreground">فروشگاه جز کیف پول روش پرداختی ندارد.</p>
         ) : (

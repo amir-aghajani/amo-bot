@@ -7,9 +7,9 @@ namespace App\Modules\Subscriptions\Exceptions;
 use App\Core\Exceptions\DomainRuleException;
 
 /**
- * The «تمدید خودکار» switch set while the service is not offered it (AutoRenewal::offeredFor()): it does not run, never
- * ends, has lost its plan, or the wallet is off or does not take its renewal price. A 422 on `auto_renew`; nothing
- * changed.
+ * The «تمدید خودکار» switch turned on while the service is not offered it (AutoRenewal::offeredFor()): it does not run,
+ * never ends, has lost its plan, or the wallet is off or does not take its renewal price — or set at all for a service
+ * handed to another customer since it was read. A 422 on `auto_renew`; nothing changed.
  */
 final class AutoRenewUnavailableException extends DomainRuleException
 {

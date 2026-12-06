@@ -209,10 +209,10 @@ function ProblemsCard({ state }: { state: ImportState }) {
               className="w-full sm:w-auto"
             />
             {failure.error ? (
-              <ErrorState what="لیست" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
+              <ErrorState what="موارد" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
             ) : read.data ? (
               read.data.problems.length === 0 ? (
-                <EmptyState compact framed title="موردی نیست" />
+                <EmptyState compact framed title="موردی پیدا نشد" />
               ) : (
                 <>
                   <ul aria-label="موارد" className="grid divide-y divide-border overflow-hidden rounded-xl border border-border text-body">
@@ -244,7 +244,7 @@ function ProblemsCard({ state }: { state: ImportState }) {
                 </>
               )
             ) : (
-              <Skeleton className="h-32 w-full rounded-xl" />
+              <Skeleton className="h-32 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری موارد" />
             )}
           </div>
         )}

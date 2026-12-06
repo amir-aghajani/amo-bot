@@ -25,8 +25,10 @@ interface PaginationProps {
  * — the field goes to any page —, so the row fits a 320px screen.
  */
 export function Pagination({ page, lastPage, total, unit, onChange, disabled = false }: PaginationProps) {
+  // Held to the list's pages first: a number past the last, typed on the last page, is no turn.
   const go = (to: number) => {
-    if (to !== page) onChange(Math.min(lastPage, Math.max(1, to)))
+    const next = Math.min(lastPage, Math.max(1, to))
+    if (next !== page) onChange(next)
   }
 
   return (

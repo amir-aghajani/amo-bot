@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Core\Sms;
 
+use App\Core\Http\AnswerCap;
 use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Exception\GuzzleException;
 
@@ -27,6 +28,11 @@ final class IpPanelSender implements SmsSender, ReportsCredit
 
     /** The most of IPPanel's own words a refusal carries. */
     private const REASON_MAX = 300;
+
+    /** The most of IPPanel's answer read, bytes (AnswerCap): its JSON is a few hundred. */
+    private const ANSWER_MOST = 1024 * 1024;
+
+    private const TOO_LARGE = 'پاسخ IPPanel بزرگ‌تر از ۱ مگابایت بود و خوانده نشد؛ آدرس API پیامک را بررسی کنید.';
 
     public function __construct(
         private readonly ClientInterface $http,
@@ -86,11 +92,15 @@ final class IpPanelSender implements SmsSender, ReportsCredit
             $options['json'] = $json;
         }
 
+        $stopped = false;
         try {
-            $response = $this->http->request($method, rtrim($this->baseUrl, '/') . $path, $options);
+            $response = $this->http->request($method, rtrim($this->baseUrl, '/') . $path, $options + AnswerCap::options(self::ANSWER_MOST, $stopped));
         } catch (GuzzleException $e) {
             // Not chained: the client's exception carries the request, and so the key in its header.
-            throw SmsFailedException::because($this->redacted(self::unreachable($e)));
+            throw SmsFailedException::because($stopped ? self::TOO_LARGE : $this->redacted(self::unreachable($e)));
+        }
+        if (AnswerCap::past($response, self::ANSWER_MOST)) {
+            throw SmsFailedException::because(self::TOO_LARGE);
         }
 
         $status = $response->getStatusCode();

@@ -34,6 +34,9 @@ use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\WalletService;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Database\Query\Grammars\SQLiteGrammar;
 use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\DatabaseTestCase;
@@ -441,6 +444,35 @@ final class DiscountsTest extends DatabaseTestCase
 
         self::assertSame($code->id, $theirs?->discount_code_id, "she took the code's last use");
         self::assertSame(0, Order::query()->where('user_id', $this->ali->id)->count(), 'he ordered nothing');
+    }
+
+    public function testTheUsesAreCountedByALockingReadUnderTheCodesLock(): void
+    {
+        // Under MySQL's repeatable read a plain count after the code's row lock may read the snapshot the checkout's
+        // transaction took before it (an agent's shop reads its own row first), without the order another customer just
+        // made with the code. SQLite has no row locks: the lock each read asks for is written into its SQL as a comment.
+        $code = $this->discountCode('LAST', 10, ['max_uses' => 1]);
+        $db = $this->db();
+        $grammar = $db->getQueryGrammar();
+        $db->setQueryGrammar(new class ($db) extends SQLiteGrammar {
+            protected function compileLock(QueryBuilder $query, $value): string
+            {
+                return $value === false ? '/* shared lock */' : '/* update lock */';
+            }
+        });
+        $counts = [];
+        try {
+            $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use (&$counts): void {
+                if (str_contains($query->sql, 'AS uses_all')) {
+                    $counts[] = $query->sql;
+                }
+            }, fn() => $this->service(DiscountCodes::class)->reserve($code->id, $this->ali));
+        } finally {
+            $db->setQueryGrammar($grammar);
+        }
+
+        self::assertCount(1, $counts);
+        self::assertStringContainsString('/* shared lock */', $counts[0], 'the orders made with it committed by now, whatever the transaction read before');
     }
 
     public function testAnOrderMadeWithACodeExpiresOnceItsHoldIsOverAndGivesItsUseBack(): void

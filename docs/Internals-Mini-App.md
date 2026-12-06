@@ -26,8 +26,7 @@ resources/panel/
     ui/              the app's own kit: Screen, Section and Row, Button, MainAction, Sheet, fields, states, the tab bar,
                      the preview's mark
     parts/           what several screens share (the checkout's ways to pay, a discount code, the price)
-    screens/<area>/  a file per route, its default export the screen; its parts/ and its tests beside it
-    test/            the tests' address and render helpers
+    screens/<area>/  a file per route, its default export the screen; its parts/ beside it
 ```
 
 It shares the panels' libraries — `lib/api` (`apiClient`, `ApiError`), `lib/api-types`, `lib/format`, `lib/statuses`,
@@ -80,8 +79,8 @@ holds `{name}`, its `#{name}` end there or left off after a link with a `#` of i
 `http` or `https`, two slashes, a host with no name or password before it and no `%` in it, no backslash, no second
 address in it. A scheme no VPN app has is refused whatever the shop says — `lib/import-address`'s `REFUSED_SCHEMES` and
 `REFUSED_PREFIXES` (`ms-`, `x-apple`), the list the server (`Tutorials\Support\ImportUrl`) and the panel's editor refuse
-to save, a proxy's config (`vless`, `vmess`, `trojan`…) among them, which `ImportUrlTest` and `open-page.test` hold the
-page's copy and the server's to —, and so is a web address (`http`, `https`: the mini app opens those itself). A
+to save, a proxy's config (`vless`, `vmess`, `trojan`…) among them, which `ImportUrlTest` holds the server's copy to and
+`lib/import-address.test` the page's —, and so is a web address (`http`, `https`: the mini app opens those itself). A
 template whose own words hold another address (`://`, as written or decoded up to three times: `holdsAddress()`, the
 server's rule too) is left out — a guide saved before that rule. Every web link the address holds, as written and decoded once as an
 app decodes a parameter, must be written with two slashes and lead to that one host, which the page shows (so a link
@@ -110,13 +109,15 @@ Telegram's header, background and bottom bar in the theme's colours, and follows
 `telegram/` is the one place that touches `window.Telegram.WebApp`, typed for the parts the app uses:
 
 - `webapp.ts` — `telegram()` (the object while the page was opened from Telegram with launch data, else `null`),
-  `inTelegram()`, `supports(version)` and `when(version, call)`: every feature is asked of the client's Bot API version
-  first, since an older client lacks it and the script throws on a method it does not have; `when()` also swallows a
-  client's throw. `openLink()` (Telegram's browser, the app staying open), `openTelegramLink()` (a `t.me` address inside
-  Telegram), `shareToChat()` and `confirmBox()` — each a browser's own outside Telegram.
+  `supports(version)` and `when(version, call)`: every feature is asked of the client's Bot API version first, since an
+  older client lacks it and the script throws on a method it does not have; `when()` also swallows a client's throw.
+  `openLink()` (Telegram's browser, the app staying open), `openTelegramLink()` (a `t.me` address inside Telegram) and
+  `shareToChat()` — the page's own new tab outside Telegram, which only the gate uses —, `downloadFile()` (Telegram's
+  prompt to save a file, Bot API 8.0, else the address in its browser) and `confirmBox()` (Telegram's confirm box, the
+  page's own on a client older than Bot API 6.2).
 - `buttons.ts` — `useBackButton(onBack)`: Telegram's back button held by a stack, the latest holder's handler called, so
-  a `Sheet` over a `Screen` closes before the screen goes back; `useMainButton()`: Telegram's main button, or one the
-  screen draws in a browser.
+  a `Sheet` over a `Screen` closes before the screen goes back; `useMainButton()`: Telegram's main button, put away
+  while a sheet is open over the screen.
 - `haptics.ts` — `tap()`, `result()`, `selection()`.
 - `theme.ts` — `startTelegram()`, `goFullscreen()`, `setAccent()`.
 - `biometric.ts` — Telegram's `BiometricManager` (Bot API 7.2): `biometrics()` (null where the device has none),
@@ -148,8 +149,8 @@ The rest of `lib/`:
 
 - `store.ts` — `store`, the Store API client typed by the description (`StoreWrite`: a wrong body is a compile error),
   the bearer token on every request; `pictureUrl()` for a picture only the customer may read (a service's QR card, a
-  ticket's picture) as an object URL; `requestKey()`, a new `Idempotency-Key` — one per checkout attempt, kept across
-  its retries; `problemOf()`, the customer's words for a failure (with «کد پیگیری» for a server failure);
+  ticket's picture) as an object URL; `requestKey()`, a new `Idempotency-Key` — one per checkout attempt or ticket
+  message, kept across its retries; `problemOf()`, the customer's words for a failure (with «کد پیگیری» for a server failure);
   `signedOut()`, `needsRecentSignIn()`, `fieldProblem()`.
 - `query.ts` — the query client: only a read that got no answer is retried (twice), a read is fresh for 20 seconds and
   read again as the app comes back into view (Telegram minimises it often), a write fails at once when offline and is a
@@ -205,8 +206,8 @@ The panels' «پیش‌نمایش» opens the real app in a frame that answers a
 ([the server's side](Internals-Website-API.md#mini-app-settings)). The app tells it from Telegram's own launch by
 `previewToken()` (`telegram/webapp`): the token telegram-web-app.js read off the fragment
 (`Telegram.WebView.initParams`) while there is no launch data, and only a bearer token's characters — else `null`;
-`inPreview()` is whether there is one. A preview counts as inside Telegram (`telegram()` gives the object,
-`inTelegram()` is true), since its frame plays Telegram's part.
+`inPreview()` is whether there is one. A preview counts as inside Telegram (`telegram()` gives the object), since its
+frame plays Telegram's part.
 
 - **Signing in**: `lib/session` takes the preview's token as the session — `GET /me` with it, never kept in the
   device's storage, never traded for another. Its `401` is the preview's end: the app says so («پیش‌نمایش تمام شده
@@ -220,25 +221,14 @@ The panels' «پیش‌نمایش» opens the real app in a frame that answers a
 
 ## Tests
 
-The mini app's tests run in the panels' Vitest suite, beside what they test, against the same fake server, every
-request held to the API description ([Testing](Testing.md#the-panels)). The suite's page is the owner's panel, so
-**every mini app test file starts with**
-`vi.mock('@/apps/app/config', () => import('@/apps/app/test/config'))`: the app's address in its tests — store key
-`0123456789abcdef01234567`, its requests under `/api/store/v1/0123456789abcdef01234567`. Then `test/app.tsx`:
-
-- `screen(element, { at, route, shop, account })` — a screen as the signed-in customer sees it: the providers, a router
-  at `at` under the pattern `route`, a bearer token on every request, and `GET /` and `GET /me` already answered
-  (`null` leaves either to the test);
-- `shop()`, `account()` — those answers: a shop with every program on, no colour or logo of its own; customer 7
-  (Telegram 42), signed in by the mini app a moment ago;
-- `telegram(overrides)` — a fake Telegram on the window (a client of Bot API 8.0, opened by customer 42), with
-  `mainButton.press()`, `backButton.press()` and haptics spies.
-
-`npx vitest run src/apps/app` runs them alone (paths from `resources/panel`, Vitest's root).
+No test renders the app: a screen is checked by looking at it, in the panel's «پیش‌نمایش» — the real app as one of the
+shop's customers sees it, read-only ([The preview](#the-preview)). What it shares with the panels (`lib/format`,
+`lib/jalali`, `lib/import-address`…) is tested in the panels' Vitest suite, `app/open.html`'s copy of the import
+address's lists by `lib/import-address.test` ([Testing](Testing.md#the-panels)).
 
 ## Where to start
 
 - A new screen: a file under `screens/<area>/` whose default export is the screen, its lazy route in `APP_ROUTES`, built
-  from `ui/`, with its test beside it.
+  from `ui/`, and looked at in the panel's «پیش‌نمایش».
 - A new Store API call: its operation in `resources/api/openapi.yaml`, `pnpm api:types`, then `store.get<T>()` or a
   typed write; a write that may ask a recent sign-in goes through `withRecentSignIn()`.

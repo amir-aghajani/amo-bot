@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Owner\Payments;
 
+use App\Core\Security\Encrypter;
 use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Sections\Owner\Forms\DescribedForm;
 use App\Modules\Telegram\Admin\Sections\Owner\Forms\FormScreen;
@@ -13,11 +14,13 @@ use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use Illuminate\Database\Connection;
 
 /**
  * A card of a card method added or edited (a row of the panel's CardsEditor): its number, holder, bank, daily cap and
  * switch — a new one walked, an edit on its card; a card payments were shown keeps its number —, saved with the
- * method's other cards in one PUT (Methods::saveCards()). A refusal names the card by its place («کارت ۲: …»). While the
+ * method's other cards as they are now in one PUT, under the method's lock (Methods::saveCards(), Methods::locked()); an
+ * edited card deleted meanwhile is said gone, nothing saved. A refusal names the card by its place («کارت ۲: …»). While the
  * shop has customer groups a new card has no switch: it is made off and its groups open at once (pickGroups()), so a
  * card meant for a group is never shown to everyone meanwhile (and kept off, as the form said, when every group is
  * deleted before it is made); a shop without groups adds it as before.
@@ -30,6 +33,11 @@ final class PaymentCardFormScreen extends FormScreen
 
     /** What a new card is told while the shop has groups, over its fields. */
     public const MADE_OFF = 'ℹ️ کارت غیرفعال ساخته می‌شود؛ بعد از ساختن، انتخاب کنید به کدام گروه‌ها نشان داده شود، یا به همه، و فعالش کنید.';
+
+    public function __construct(Encrypter $crypt, private readonly Connection $db)
+    {
+        parent::__construct($crypt);
+    }
 
     protected function screen(): string
     {
@@ -131,8 +139,7 @@ final class PaymentCardFormScreen extends FormScreen
 
     protected function save(Admin $admin, array $state, DescribedForm $form): View
     {
-        $method = Methods::find($admin, (int) ($state['method'] ?? 0)) ?? [];
-        $cards = Methods::cards($method);
+        $methodId = (int) ($state['method'] ?? 0);
         $typed = $form->payload(self::draftOf($state));
         // The shop's groups read again as it is saved: a new card is made off while there are any (a group made since the
         // form opened too), and its groups opened at once — and when the form said it would be (every group deleted
@@ -141,23 +148,36 @@ final class PaymentCardFormScreen extends FormScreen
         if ($grouped) {
             $typed['enabled'] = false;
         }
-        if (self::isNew($state)) {
-            $cards[] = $typed;
-        } else {
-            foreach ($cards as $index => $card) {
-                if ($card['id'] === (int) $state['key']) {
-                    $cards[$index] = $typed + $card;
+        // The method's cards as they are now, read and saved under its lock: another admin's change at the same moment
+        // stays. An edited card gone since is saved nowhere: null.
+        $saved = Methods::locked($this->db, $admin, function () use ($admin, $state, $methodId, $typed): ?array {
+            $method = Methods::find($admin, $methodId) ?? [];
+            $cards = Methods::cards($method);
+            $before = array_column($cards, 'id');
+            if (self::isNew($state)) {
+                $cards[] = $typed;
+            } else {
+                $index = array_search((int) $state['key'], $before, true);
+                if ($index === false) {
+                    return null;
                 }
+                $cards[$index] = $typed + $cards[$index];
             }
-        }
-        $saved = Methods::saveCards($admin, $this->crypt, $method, $cards);
+
+            return ['method' => Methods::saveCards($admin, $this->crypt, $method, $cards), 'before' => $before];
+        }, $methodId);
         $admin->forget(self::ID);
+        if ($saved === null) {
+            $admin->notice('⚠️ این کارت دیگر نیست؛ چیزی ذخیره نشد');
+
+            return $admin->open(PaymentCardsScreen::ID, 'show', [$methodId]);
+        }
         if ($grouped) {
-            return self::pickGroups($admin, $saved, array_column($cards, 'id'));
+            return self::pickGroups($admin, $saved['method'], $saved['before']);
         }
         $admin->notice(self::isNew($state) ? '✅ کارت اضافه شد' : '✅ کارت ذخیره شد');
 
-        return self::isNew($state) ? $admin->open(PaymentCardsScreen::ID, 'show', [(int) ($method['id'] ?? 0)]) : $admin->open(PaymentCardScreen::ID, 'show', [(int) $state['key']]);
+        return self::isNew($state) ? $admin->open(PaymentCardsScreen::ID, 'show', [$methodId]) : $admin->open(PaymentCardScreen::ID, 'show', [(int) $state['key']]);
     }
 
     /**

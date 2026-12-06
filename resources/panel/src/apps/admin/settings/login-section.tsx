@@ -5,6 +5,7 @@ import { SecretInput } from '@/components/secret-input'
 import { SectionCard } from '@/components/section-card'
 import { Input } from '@/components/ui/input'
 import { useSession } from '@/lib/auth'
+import { queryKeys } from '@/lib/query-keys'
 import { useForm } from '@/lib/use-form'
 
 /**
@@ -28,7 +29,9 @@ export function LoginSection({ disabled }: { disabled: boolean }) {
 
   const save = async (): Promise<boolean> => {
     const renamed = values.username.trim() !== session.name
-    if ((await form.submit(() => changeCredentials(values))) === undefined) return false
+    // Every linked Telegram account goes with the old login, and the bot admin role its link gave it: the card under
+    // this one and the customers' lists and pages show them.
+    if ((await form.submit(() => changeCredentials(values), { invalidates: [queryKeys.ownerTelegram, queryKeys.users, queryKeys.everyUser] })) === undefined) return false
     toast.success(renamed && values.password !== '' ? 'نام کاربری و رمز عبور عوض شد' : renamed ? 'نام کاربری عوض شد' : 'رمز عبور عوض شد')
     // The passwords typed go with the save.
     form.reset({ username: values.username.trim(), current_password: '', password: '', password_confirmation: '' })

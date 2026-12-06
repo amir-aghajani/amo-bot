@@ -33,6 +33,18 @@ final class Validation
         return "{$label} حداکثر {$max} کاراکتر است.";
     }
 
+    /** «نام باید یک خط متن باشد، بدون کاراکترهای کنترلی.» — a one-line field that came with a line break or a control character. */
+    public static function oneLine(string $label): string
+    {
+        return "{$label} باید یک خط متن باشد، بدون کاراکترهای کنترلی.";
+    }
+
+    /** «یادداشت نباید کاراکتر کنترلی داشته باشد.» — a few lines that came with a control character other than a line break or a tab. */
+    public static function noControl(string $label): string
+    {
+        return "{$label} نباید کاراکتر کنترلی داشته باشد.";
+    }
+
     /**
      * «سقف روزانه را به تومان و بدون اعشار بنویسید؛ خالی یعنی بدون سقف.» — money typed that is no whole Toman; `$blank`
      * says what leaving it blank means, where it may be.

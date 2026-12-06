@@ -42,7 +42,7 @@ export default function ClaimScreen() {
   const problem = claim.isError ? (fieldProblem(claim.error, 'link') ?? problemOf(claim.error)) : undefined
 
   return (
-    <Screen back title="افزودن سرویس با لینک" bottom="action">
+    <Screen back title="افزودن سرویس با لینک">
       {shop === undefined ? (
         shopRead.isError ? (
           <ErrorView error={shopRead.error} retry={() => void shopRead.refetch()} />
@@ -70,7 +70,8 @@ export default function ClaimScreen() {
                 invalid={problem !== undefined}
                 onChange={(event) => {
                   setLink(event.target.value)
-                  claim.reset()
+                  // A refusal is of the text sent; a claim still under way keeps its busy button (no second one).
+                  if (claim.isError) claim.reset()
                 }}
               />
             )}

@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Modules\Catalog\DTO\Package;
+use App\Modules\Catalog\Services\CustomServices;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
+use App\Modules\Orders\Services\Pricing;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Enums\ClientNameMode;
@@ -235,6 +237,21 @@ final class BotCustomServicesTest extends BotTestCase
 
         $this->send($this->tap(PurchaseHandler::reopenCallback($order->id)));
         self::assertSame([$this->checkoutText('آلمان', '170000')], $this->said());
+    }
+
+    public function testPayAgainOfABuiltServiceKeepsTheCodeItWasOrderedWith(): void
+    {
+        $this->customServicesOn([$this->germany]);
+        $this->discountCode('NOWRUZ', 20);
+        $quote = $this->service(Pricing::class)->custom($this->ali, $this->service(CustomServices::class)->quote(50, 30), $this->germany, 'NOWRUZ');
+        $order = $this->service(OrderService::class)->openCustomPurchase($this->ali, 50, 30, $this->germany, quote: $quote);
+
+        $this->send($this->tap(PurchaseHandler::reopenCallback($order->id)));
+        self::assertStringStartsWith($this->checkoutText('آلمان', '136000'), $this->said()[0], 'at the price it was ordered at');
+        self::assertContains(DiscountCodeHandler::removeCallback($this->at(50, 30, $this->germany)), $this->callbacks(0), 'its code applied');
+
+        $this->send($this->tap($this->pay(50, 30, $this->germany)));
+        self::assertSame([OrderStatus::Fulfilled, 1], [$order->refresh()->status, Order::query()->count()], 'paying it found that very order');
     }
 
     /** The GB step as the builder of customServicesOn() words it. */

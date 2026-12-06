@@ -12,16 +12,19 @@ use App\Modules\Imports\Budget;
 use App\Modules\Imports\Contracts\Migrator;
 use App\Modules\Imports\Exceptions\ImportRefusedException;
 use App\Modules\Imports\Models\Import;
+use App\Modules\Imports\Staging\Schema;
 use App\Modules\Telegram\Messages;
+use App\Support\Persian;
 use Illuminate\Database\Connection;
 use Psr\Http\Message\UploadedFileInterface;
 use Psr\Log\LoggerInterface;
 
 /**
  * A backup file as the source: kept in the import's folder as uploaded (keep()), unpacked to a plain dump.sql a step at
- * a time, then read on a step at a time from where the step before stopped (stage()) — a statement's byte offset and
- * the rows of it staged already, saved in `imports.reading` with each batch of rows, so a step stopped anywhere stages
- * no row twice. Every table seen goes to `imports.schema` with its columns as the reading comes to it.
+ * a time, then read on a step at a time from where the step before stopped (stage()) — a statement's byte offset, the
+ * rows of it staged already and where its next row starts, saved in `imports.reading` with each batch of rows, so a step
+ * stopped anywhere stages no row twice, nor reads a long INSERT's staged rows again. Every table seen goes to
+ * `imports.schema` with its columns as the reading comes to it.
  */
 final class DumpSource
 {
@@ -137,7 +140,8 @@ final class DumpSource
 
     /**
      * The reading itself. The budget is asked after each row staged and after each other statement: a step stops after
-     * a row, saving the statement's offset and the rows of it staged, or between statements, saving the next one's.
+     * a row, saving the statement's offset, the rows of it staged and where the next starts, or between statements,
+     * saving the next one's.
      *
      * @param resource $file
      */
@@ -148,12 +152,14 @@ final class DumpSource
         $data = ($reading['data'] ?? false) === true;
         $unmapped = array_values(array_filter((array) ($reading['unmapped'] ?? []), is_string(...)));
         $skip = (int) ($reading['skip'] ?? 0);
+        $next = is_int($reading['row'] ?? null) ? $reading['row'] : null;
         $names = new Names($migrator->tables());
         $reader = new DumpReader($file, (int) ($reading['offset'] ?? 0), is_string($reading['delimiter'] ?? null) && $reading['delimiter'] !== '' ? $reading['delimiter'] : ';');
-        $rows = new RowWriter($this->db, $this->encrypter, $import, $migrator->tables());
-        // Where to go on from (`offset`, `skip`), and how far it read (`read`, past `offset` inside a long INSERT).
+        $rows = new RowWriter($this->db, $this->encrypter, $import, $migrator->tables(), ['file', ImportRefusedException::ROW_TOO_LARGE]);
+        // Where to go on from (`offset`, `skip` — and inside a long INSERT, `row`: where its next row starts), and how far
+        // it read (`read`, past `offset` inside a long INSERT).
         $save = static function (int $offset, int $skip, bool $done) use (&$schema, &$data, &$unmapped, $reader, $rows, $size, $reading): void {
-            $rows->flush(['offset' => $offset, 'skip' => $skip, 'read' => $reader->offset(), 'delimiter' => $reader->delimiter(), 'size' => $size, 'data' => $data, 'unmapped' => $unmapped, 'done' => $done] + $reading, $schema);
+            $rows->flush(['offset' => $offset, 'skip' => $skip, 'row' => $skip > 0 ? $reader->offset() : null, 'read' => $reader->offset(), 'delimiter' => $reader->delimiter(), 'size' => $size, 'data' => $data, 'unmapped' => $unmapped, 'done' => $done] + $reading, $schema);
         };
 
         while (($statement = $reader->next()) !== null) {
@@ -162,6 +168,9 @@ final class DumpSource
             $table = $names->table($source);
             $named = $table ?? $source;
             $columns = $statement->columns === null ? null : $names->columns($table, array_map(RowWriter::utf8(...), $statement->columns));
+            if (!isset($schema[$named]) && ($statement->kind === DumpStatement::CREATE || $columns !== null) && count($schema) >= Schema::TABLES_MOST) {
+                throw ImportRefusedException::on('file', sprintf(ImportRefusedException::TOO_MANY_TABLES, Persian::number(Schema::TABLES_MOST)));
+            }
 
             if ($statement->kind === DumpStatement::CREATE) {
                 $schema[$named] = $columns ?? [];
@@ -177,7 +186,9 @@ final class DumpSource
                         $this->logger->warning('Import #{import}: rows of {table} passed over: its INSERT names no columns and no CREATE TABLE of it came before', ['import' => $import->id, 'table' => $table]);
                     }
                 } elseif ($table !== null) {
-                    $row = 0;
+                    // Gone on inside it: from its next row on, the rows staged before not read again — or, a reading an
+                    // earlier version saved, read again and passed over.
+                    $row = $skip > 0 && $next !== null && $reader->seek($next) ? $skip : 0;
                     foreach ($reader->rows() as $values) {
                         if (++$row <= $skip) {
                             continue;

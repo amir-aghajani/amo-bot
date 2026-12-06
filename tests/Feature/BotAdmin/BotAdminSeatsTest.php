@@ -30,6 +30,7 @@ use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Modules\Telegram\Reports\GroupButtons;
 use App\Modules\Telegram\Session\SessionStore;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Enums\UserStatus;
@@ -170,6 +171,30 @@ final class BotAdminSeatsTest extends BotTestCase
         self::assertSame([SeatKind::Owner, $bot->id], [$seat?->kind, $seat?->shop()->id]);
     }
 
+    public function testAShopPickedThenGoneOpensTheMainShopKeepingNothingOfIt(): void
+    {
+        $this->owner();
+        $ours = $this->receipt($this->cardPayment($this->topUpOrder($this->customer(['telegram_id' => 8801]), '70000.00'), $this->cardMethod()));
+        // The chat worked an agent's shop deleted since: its pick and a screen's state are still kept.
+        $session = $this->service(SessionStore::class)->load(self::OWNER);
+        $session->put(Admin::FACT, ['shop' => 999_999, 'screens' => ['pyv' => ['walk' => $ours->id]]]);
+        $session->save();
+
+        // A tap meant for the gone shop is done nowhere, the main shop's own payment of the same id included.
+        $this->tapAs(Nav::to('pyv', 'ok', $ours->id));
+        self::assertStringContainsString(Words::SHOP_GONE, $this->said()[0] ?? '');
+        self::assertStringContainsString('مدیریت فروشگاه', $this->said()[0] ?? '');
+        self::assertSame(PaymentStatus::AwaitingReview, $ours->refresh()->status);
+        $fact = $this->service(SessionStore::class)->load(self::OWNER)->get(Admin::FACT);
+        self::assertIsArray($fact);
+        self::assertArrayNotHasKey('shop', $fact, 'the pick dropped');
+        self::assertSame([], $fact['screens'], 'nothing of the other shop\'s screens kept');
+
+        // From then on, the main shop as ever.
+        $this->sayAs('/admin');
+        self::assertStringNotContainsString(Words::SHOP_GONE, $this->said()[0] ?? '');
+    }
+
     public function testOnlyTheOwnersSeatSwitchesShops(): void
     {
         $bot = $this->agentBot();
@@ -214,10 +239,18 @@ final class BotAdminSeatsTest extends BotTestCase
         $seats = $this->service(AdminSeats::class);
         $admin = $this->customer(['telegram_id' => 7100, 'role' => UserRole::Admin, 'status' => UserStatus::Banned]);
         self::assertNull($seats->of($admin), 'the main bot\'s admin');
+        self::assertFalse($seats->exempt($admin), 'nor passes the bot\'s gates, the role notwithstanding');
+        self::assertTrue($seats->exempt($this->webCustomer(['role' => UserRole::Admin])), 'one not banned does, a Telegram account or none');
+        // Nor in the report group: a bot admin by role passes the chat's gates (AdminSeats::exempt()), never one banned.
+        $groups = $this->service(GroupButtons::class);
+        $this->customer(['telegram_id' => 7200, 'role' => UserRole::Admin]);
+        self::assertNotNull($groups->admin(['id' => 7200]), 'an admin not banned presses');
+        self::assertNull($groups->admin(['id' => 7100]), 'the main bot\'s report group');
 
         $bot = $this->agentBot();
         $theirs = CurrentBot::run($bot, fn(): User => $this->customer(['telegram_id' => 7300, 'role' => UserRole::Admin, 'status' => UserStatus::Banned]));
         self::assertNull(CurrentBot::run($bot, static fn(): ?AdminSeat => $seats->of($theirs)), 'an agent\'s bot\'s');
+        self::assertNull(CurrentBot::run($bot, static fn(): ?User => $groups->admin(['id' => 7300])), 'an agent\'s bot\'s report group');
     }
 
     public function testTheSeatEndsOnTheNextUpdateOnceTheRoleIsTaken(): void
@@ -344,7 +377,7 @@ final class BotAdminSeatsTest extends BotTestCase
             $this->service(UserActions::class)->setRole($owner, Actor::groupAdmin($this->customer(['telegram_id' => 7300, 'role' => UserRole::Admin])), ['role' => 'customer']);
             self::fail('an admin in the report group changed the owner\'s role');
         } catch (ActorRefusedException $e) {
-            self::assertSame(ActorRefusedException::OWNER_ROLE, $e->getMessage(), 'nor does an admin in the report group');
+            self::assertSame(ActorRefusedException::ADMIN_ACCOUNT, $e->getMessage(), 'nor does an admin in the report group: a seat of the management is the panels\' to change');
         }
         self::assertSame($roles, [$owner->refresh()->role, $second->refresh()->role], 'nothing changed');
 

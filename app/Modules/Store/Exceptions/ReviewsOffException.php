@@ -6,10 +6,13 @@ namespace App\Modules\Store\Exceptions;
 
 use App\Core\Exceptions\DomainRuleException;
 
-/** The website shows and takes no reviews (`reviews_enabled` off, the default): GET and POST /reviews are a 404. */
+/**
+ * The website or the mini app shows and takes no reviews (its `reviews_enabled` off, a website's default): GET and POST
+ * /reviews are a 404, in words that read right through either door.
+ */
 final class ReviewsOffException extends DomainRuleException
 {
-    public const MESSAGE = 'این وب‌سایت نظرات مشتریان را نشان نمی‌دهد و نظری نمی‌گیرد.';
+    public const MESSAGE = 'نظرات مشتریان خاموش است: نظری نشان داده نمی‌شود و نظر تازه‌ای گرفته نمی‌شود.';
 
     public function __construct()
     {

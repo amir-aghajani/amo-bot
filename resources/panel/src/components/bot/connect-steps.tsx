@@ -25,7 +25,7 @@ export function ConnectSteps({ group, creating, onCreate }: { group: ReportGroup
     <div className="grid gap-4">
       <ol className="grid gap-2.5 text-body">
         <Step n={1}>
-          در تلگرام یک گروه بسازید (یا گروهی خالی که دارید) و از تنظیمات گروه گزینه <span dir="ltr">Topics</span> (تاپیک‌ها) را روشن کنید.
+          در تلگرام یک گروه بسازید (یا گروهی خالی که دارید) و از تنظیمات گروه گزینه <bdi dir="ltr">Topics</bdi> (تاپیک‌ها) را روشن کنید.
         </Step>
         <Step n={2}>دکمه «افزودن ربات به گروه» را بزنید و همان گروه را انتخاب کنید؛ ربات با دسترسی «مدیریت تاپیک‌ها» مدیر گروه می‌شود.</Step>
         <Step n={3}>ربات تاپیک‌ها را خودش می‌سازد و وصل شدن گروه همین‌جا دیده می‌شود.</Step>

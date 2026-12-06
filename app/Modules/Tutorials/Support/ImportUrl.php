@@ -23,9 +23,9 @@ final class ImportUrl
 
     /**
      * Schemes that are no VPN app's, never one whatever the shop writes — the panels', the mini app's and its bridge
-     * page's own list too (resources/panel/src/lib/import-address.ts, which ImportUrlTest and the bridge's open-page.test
-     * hold this to): what runs a script, reads the device's files or is no app's address (a browser's own pages, Java's
-     * and Windows' archives and help files); what starts or installs any app (an Android intent or app link, iOS's app
+     * page's own list too (resources/panel/src/lib/import-address.ts, which ImportUrlTest holds this to, and
+     * lib/import-address.test the bridge page's copy): what runs a script, reads the device's files or is no app's
+     * address (a browser's own pages, Java's and Windows' archives and help files); what starts or installs any app (an Android intent or app link, iOS's app
      * installs, App Store and shortcuts, Java's jnlp, a shell); the system's searches, help, manual pages and settings;
      * network shares and file servers, remote logins; the system's own handlers — mail, texts, calls, Telegram, the app
      * store, calendars; a proxy's own config (vless, vmess, ss, trojan…), which is no app's address but the server it would

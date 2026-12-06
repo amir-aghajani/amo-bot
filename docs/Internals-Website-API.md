@@ -83,7 +83,9 @@ password), a Google account, or any mix (`Enums\WayIn`). The ways in:
   `prove()` runs any proof under the address's sign-in throttle and turns a failed proof into a 422 on its field for a
   signed-in customer (a 401 would tell the site their session ended); `open()` refuses a banned customer and opens the
   session. `Oidc\IdTokenVerifier` checks signature, issuer, audience and times; `Oidc\Jwks` keeps each provider's keys
-  in a file and refreshes for an unknown `kid` at most once a minute. A website with neither Telegram's nor Google's
+  in a file and asks the provider again — for an unknown `kid`, or keys over an hour old — at most once a minute,
+  whatever came of the last ask (`REFRESH_SECONDS`): a provider out of reach holds no sign-in for the whole outgoing
+  timeout each time; the keys kept stand in meanwhile, and with none kept the sign-in is refused at once. A website with neither Telegram's nor Google's
   sign-in on is handed no nonce (`POST /auth/nonce`: a 422, `SignInRefusedException::idTokenOff()`).
 - **Telegram's redirect flow** is code + PKCE with the verifier kept by the browser: the shop stores only the challenge
   under a one-time `state`. A code and state carried to another browser come without the verifier and open nothing. A
@@ -216,9 +218,11 @@ services only add the API's shape and limits.
   page's animation (the server draws; the page only shows); `Rewards\Services\LotteryBoard` reads the nightly draw for one
   customer, counting their entries as `Lottery::entries()` will. A free test and a spin first ask what the bot's gates
   ask before anything free (`CustomerGates`: a Telegram account, the customer's own number while the shop asks it, the
-  required channels joined — `ChannelMembership::missingFor()` —; the shop's admins pass). Through the mini app, the
+  required channels joined — `ChannelMembership::missingFor()` —; the shop's admins pass, and whoever manages the shop
+  from the bot). Through the mini app, the
   bot's own door, an order, a gift code and a service claimed by its link ask the number and the channels too
-  (`CustomerGates::holdBack()`, from their controllers: the door is the request's). A program switched off is a 404
+  (`CustomerGates::holdBack()`, `holdBackOrder()`, from their controllers: the door is the request's); a card
+  payment's number once the order is priced and something is to pay (`holdBackPayment()`). A program switched off is a 404
   (`ProgramOffException`) — the wheel's refusals, the bot's words, a 422 on `status`. Nothing of these is sent in
   Telegram: the page shows it.
 - **Receipts** (`CustomerReceipts`) are taken as the bot takes them, and auto-approve as the bot's do only when the

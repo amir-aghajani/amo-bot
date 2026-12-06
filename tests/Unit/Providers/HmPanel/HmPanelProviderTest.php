@@ -444,6 +444,25 @@ final class HmPanelProviderTest extends TestCase
         self::assertCount(2, $this->panel->calls());
     }
 
+    /** The key's calls a minute run out during a customer's claim: the claim fails alone, the server stays in use. */
+    public function testAClaimThatMeetsTheRateLimitFailsAloneAndSaysNothingOfThePanelsHealth(): void
+    {
+        $provider = $this->provider([self::json(429, ['statusCode' => 429, 'message' => 'ThrottlerException: Too Many Requests'])]);
+
+        $thrown = null;
+        try {
+            $provider->findClientByLink(self::link('https://hm.example/s/9f8e7d6c5b'));
+        } catch (ProviderException $e) {
+            $thrown = $e;
+        }
+
+        self::assertNotNull($thrown);
+        self::assertTrue($thrown->saysNothing(), 'no backoff from a customer\'s claim');
+        self::assertFalse($thrown->unavailable());
+        self::assertSame(429, $thrown->getCode());
+        self::assertSame(['GET /api/v1/clients/lookup'], $this->panel->calls(), 'no further value asked');
+    }
+
     public function testALinkNoClientHasIsNoneAndOnlyAFewOfItsValuesAreAsked(): void
     {
         $gone = static fn(): Response => self::json(404, ['statusCode' => 404, 'message' => 'Client not found']);

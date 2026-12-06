@@ -169,7 +169,10 @@ export function Failed({ order }: { order: StoreOrder }) {
   )
 }
 
-/** Cancelled — unpaid, or by support — or refunded: the payment's last note, and the way to buy it again. */
+/** What ordering a cancelled order again is called, by its kind: «خرید دوباره» for the rest. */
+const AGAIN: Partial<Record<OrderType, string>> = { wallet_topup: 'شارژ دوباره', renewal: 'تمدید دوباره' }
+
+/** Cancelled — unpaid, or by support — or refunded: the payment's last note, and the way to order it again. */
 export function Closed({ order }: { order: StoreOrder }) {
   const navigate = useNavigate()
   const note = order.payments[0]?.note ?? null
@@ -190,7 +193,7 @@ export function Closed({ order }: { order: StoreOrder }) {
       <Outcome tone="danger" icon={CircleX} title="این سفارش لغو شد" text="پرداختی برای آن کامل نشد، یا پشتیبانی آن را لغو کرد." />
       {note !== null && <Notice tone="warning">{note}</Notice>}
       <OrderFacts order={order} />
-      <PayAgain order={order} label="خرید دوباره" />
+      <PayAgain order={order} label={AGAIN[order.type] ?? 'خرید دوباره'} />
     </>
   )
 }

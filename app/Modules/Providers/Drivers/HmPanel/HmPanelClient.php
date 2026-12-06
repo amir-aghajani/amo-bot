@@ -155,7 +155,7 @@ final class HmPanelClient
         $said = self::said(is_array($body) ? $body : []);
 
         throw match (true) {
-            $status === 401 => new AuthenticationException("The panel refused the API key (HTTP 401): {$said}", AuthenticationFailure::Token, $said, self::HINT_KEY),
+            $status === 401 => new AuthenticationException("The panel refused the API key (HTTP 401): {$said}", AuthenticationFailure::Token, $said, self::HINT_KEY, httpStatus: 401),
             $status === 403 && preg_match(self::MISSING_SCOPE, $said, $scope) === 1 => AuthenticationException::insufficientScope($said, self::scopeHint([$scope[1]])),
             $status === 404 && $said === self::CLIENT_NOT_FOUND => new NotFoundException("HMPanel {$method} {$path}: {$said}"),
             // Nest's words name the route asked for: the panel's address, which no message repeats.

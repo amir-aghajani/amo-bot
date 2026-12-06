@@ -9,16 +9,17 @@ use Illuminate\Support\Carbon;
 
 /**
  * Whether the shop's window lets a customer renew a service now (Services\CustomerRenewal::window()) and, while it does
- * not, what will: a date (its deadline less the window's days), the window's days before the deadline a service still
- * waiting for its first connection will have, or its traffic falling to the window's percent. None of them: its end.
+ * not, what will: a date (its deadline less the window's days — or, unlimited traffic and no days set, less the
+ * window's percent of its term), so many days before the deadline a service still waiting for its first connection will
+ * have, or its traffic falling to the window's percent. None of them: its end.
  */
 final class RenewalWindow
 {
     public function __construct(
         public readonly bool $open,
-        /** Closed: when its deadline comes within the window's days. */
+        /** Closed: when its deadline comes within the window's days (or the window's percent of its term). */
         public readonly ?Carbon $opensAt = null,
-        /** Closed, its clock not started: within so many days of the deadline it will have. */
+        /** Closed, its clock not started: within so many days of the deadline it will have (the term's share in whole days). */
         public readonly ?int $daysBefore = null,
         /** Closed: once at most this percent of its traffic is left. */
         public readonly ?int $percent = null,

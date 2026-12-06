@@ -3,16 +3,15 @@
  * main.tsx, so a phone that cannot reach telegram.org still opens the app), typed here for the parts the app uses. Each
  * feature is asked of the client's Bot API version first (isVersionAtLeast): an older client lacks it, and the script
  * throws on a method it does not have, or on words it will not take — the app goes on without it. Outside Telegram (a
- * browser) there is no launch data: `inTelegram()` is false, and a call here does nothing or takes the page's own way (a
- * new tab, the page's confirm box) — which only app.tsx's gate (its way to the bot) and the tests see: a browser is shown
- * no screen. A panel's preview has no launch data either, but its frame answers the script as Telegram does: it counts as
- * inside Telegram.
+ * browser) there is no launch data: `telegram()` is null, and a call here does nothing or takes the page's own way (a
+ * new tab) — which only app.tsx's gate sees (its way to the bot): a browser is shown no screen. A panel's preview has no
+ * launch data either, but its frame answers the script as Telegram does: it counts as inside Telegram.
  */
 
 type Callback = () => void
 
 /** A button at the bottom of Telegram's screen: its main one, and the secondary one beside it (Bot API 7.10). */
-export interface BottomButton {
+interface BottomButton {
   isVisible: boolean
   isProgressVisible: boolean
   setParams: (params: {
@@ -151,11 +150,6 @@ export function telegram(): TelegramWebApp | null {
   const app = window.Telegram?.WebApp
 
   return app !== undefined && (app.initData !== '' || inPreview()) ? app : null
-}
-
-/** Whether the page runs inside Telegram, opened from the shop's bot (or in a panel's preview of it). */
-export function inTelegram(): boolean {
-  return telegram() !== null
 }
 
 /** Whether the client has what Bot API `version` brought; false outside Telegram. */

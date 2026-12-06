@@ -6,6 +6,7 @@ namespace Tests\Feature\BotAdmin;
 
 use App\Core\Drivers\Registry;
 use App\Modules\Admin\Api\ImportsController;
+use App\Modules\Imports\Exceptions\ImportRefusedException;
 use App\Modules\Imports\Imports;
 use App\Modules\Imports\Models\Import;
 use App\Modules\Imports\Records\ImportedCustomer;
@@ -66,31 +67,31 @@ final class PanelImportsTest extends BotTestCase
         self::assertNotContains(Nav::to('ppin', 'l'), $this->window());
 
         $this->tapAs(Nav::to('ppip', 'p', 0));
-        self::assertContains(Nav::to('ppip', 's', 0, $berlin->id), $this->callbacks(0), 'a server on the same connector');
-        $this->tapAs(Nav::to('ppip', 'k', 0));
+        self::assertContains(Nav::to('ppip', 's', 0, $berlin->id, $id), $this->callbacks(0), 'a server on the same connector');
+        $this->tapAs(Nav::to('ppip', 'k', 0, $id));
         self::assertSame('skip', $this->choices()['panels']['de']['action'] ?? null, 'saved at once');
-        $this->tapAs(Nav::to('ppip', 's', 0, $berlin->id));
+        $this->tapAs(Nav::to('ppip', 's', 0, $berlin->id, $id));
         self::assertSame(['action' => 'server', 'server_id' => $berlin->id], $this->choices()['panels']['de'] ?? null);
 
         $this->tapAs(Nav::to('ppic'));
         self::assertStringContainsString('شماره موبایل‌ها', $this->said()[0]);
-        $this->tapAs(Nav::to('ppic', 't', 2));
+        $this->tapAs(Nav::to('ppic', 't', 2, 0, $id));
         self::assertFalse($this->choices()['phones'] ?? true, 'a switch flipped, saved at once');
 
         // A switch that goes with another: held off while that one is off, given back as it was once it is on again.
         $plans = $this->switchOf('پلن‌ها');
         $plansOn = $this->switchOf('پلن‌ها روشن بیایند');
-        $this->tapAs(Nav::to('ppic', 't', $plansOn, 1));
+        $this->tapAs(Nav::to('ppic', 't', $plansOn, 1, $id));
         self::assertTrue($this->choices()['plans_on'] ?? false);
-        $this->tapAs(Nav::to('ppic', 't', $plans, 0));
+        $this->tapAs(Nav::to('ppic', 't', $plans, 0, $id));
         self::assertSame([false, false], [$this->choices()['plans'] ?? null, $this->choices()['plans_on'] ?? null], 'no plans, none to come on');
         self::assertContains('🔒 پلن‌ها روشن بیایند', $this->buttonLabels($this->windowCall()), 'held while «پلن‌ها» is off');
-        $this->tapAs(Nav::to('ppic', 't', $plans, 1));
+        $this->tapAs(Nav::to('ppic', 't', $plans, 1, $id));
         self::assertSame([true, true], [$this->choices()['plans'] ?? null, $this->choices()['plans_on'] ?? null], 'given back as it was');
 
         $this->tapAs(Nav::to('ppi', 'start'));
-        self::assertContains(Nav::to('ppi', 'go'), $this->callbacks(0), 'asked first');
-        $this->tapAs(Nav::to('ppi', 'go'));
+        self::assertContains(Nav::to('ppi', 'go', $id), $this->callbacks(0), 'asked first');
+        $this->tapAs(Nav::to('ppi', 'go', $id));
         $this->tapUntil('انتقال تمام شد');
         self::assertSame('25000.00', User::query()->where('telegram_id', 501)->sole()->balance(), 'written');
         self::assertStringContainsString('مشتری‌ها', implode("\n", $this->said()), 'what it did of each kind');
@@ -101,9 +102,31 @@ final class PanelImportsTest extends BotTestCase
         self::assertSame(0, Import::query()->count(), 'its record deleted');
     }
 
+    public function testManyPanelsAreShownAPageAtATimeEachButtonNamingItsOwn(): void
+    {
+        $this->reviewed(morePanels: 24);
+        $id = Import::query()->sole()->id;
+
+        $this->tapAs(Nav::to('ppip'));
+        $page = $this->callbacks($this->windowCall());
+        self::assertContains(Nav::to('ppip', 'p', 9), $page);
+        self::assertNotContains(Nav::to('ppip', 'p', 10), $page, 'ten a page');
+        self::assertContains(Nav::to('ppip', Nav::SHOW, 2), $page, 'the next page');
+
+        $this->tapAs(Nav::to('ppip', Nav::SHOW, 3));
+        $page = $this->callbacks($this->windowCall());
+        self::assertSame([Nav::to('ppip', 'p', 20), Nav::to('ppip', 'p', 24)], [$page[0], $page[4]], 'the last panels, by their places among all');
+        self::assertStringContainsString('P24', $this->said()[0]);
+        self::assertStringNotContainsString('P9 ', $this->said()[0]);
+
+        $this->tapAs(Nav::to('ppip', 'k', 24, $id));
+        self::assertContains(Nav::to('ppip', 'p', 24), $this->callbacks($this->windowCall()), 'a choice saved keeps the page');
+    }
+
     public function testAPanelsServersArePagedPastOneKeyboard(): void
     {
         $berlin = $this->reviewed();
+        $id = Import::query()->sole()->id;
         $last = $berlin;
         for ($n = 1; $n < 100; $n++) {
             $last = $this->fakeServer("Node {$n}");
@@ -111,20 +134,20 @@ final class PanelImportsTest extends BotTestCase
 
         $this->tapAs(Nav::to('ppip', 'p', 0));
         self::assertLessThanOrEqual(100, count(array_merge(...$this->inlineKeyboard(0))), 'within the keyboard\'s 100 buttons');
-        self::assertContains(Nav::to('ppip', 's', 0, $berlin->id), $this->callbacks(0), 'the first page, from its button of before');
+        self::assertContains(Nav::to('ppip', 's', 0, $berlin->id, $id), $this->callbacks(0), 'the first page, from its button of before');
         self::assertContains(Nav::to('ppip', 'p', 0, 2), $this->callbacks(0), 'the next page');
-        self::assertContains(Nav::to('ppip', 'k', 0), $this->callbacks(0), 'left behind, on every page');
+        self::assertContains(Nav::to('ppip', 'k', 0, $id), $this->callbacks(0), 'left behind, on every page');
 
         $this->tapAs(Nav::to('ppip', 'p', 0, 3));
-        self::assertContains(Nav::to('ppip', 's', 0, $last->id), $this->callbacks(0), 'the last servers on the last page');
-        self::assertNotContains(Nav::to('ppip', 's', 0, $berlin->id), $this->callbacks(0));
-        self::assertContains(Nav::to('ppip', 'k', 0), $this->callbacks(0));
-        $this->tapAs(Nav::to('ppip', 's', 0, $last->id));
+        self::assertContains(Nav::to('ppip', 's', 0, $last->id, $id), $this->callbacks(0), 'the last servers on the last page');
+        self::assertNotContains(Nav::to('ppip', 's', 0, $berlin->id, $id), $this->callbacks(0));
+        self::assertContains(Nav::to('ppip', 'k', 0, $id), $this->callbacks(0));
+        $this->tapAs(Nav::to('ppip', 's', 0, $last->id, $id));
         self::assertSame(['action' => 'server', 'server_id' => $last->id], $this->choices()['panels']['de'] ?? null, 'picked from a later page');
 
         $this->tapAs(Nav::to('ppip', 'p', 0));
-        self::assertContains(Nav::to('ppip', 's', 0, $last->id), $this->callbacks(0), 'opened again at the server picked');
-        self::assertContains(Words::PICKED . 'سرور «Node 99»', $this->buttonLabels(0));
+        self::assertContains(Nav::to('ppip', 's', 0, $last->id, $id), $this->callbacks(0), 'opened again at the server picked');
+        self::assertContains(Words::PICKED . 'سرور «' . Fmt::name('Node 99') . '»', $this->buttonLabels(0));
     }
 
     public function testTheWarningsAndWhatStaysBehindOpenFromTheReviewEachWhole(): void
@@ -188,9 +211,72 @@ final class PanelImportsTest extends BotTestCase
         self::assertContains(Nav::to('ppi'), $this->window(), 'back to the review');
 
         // A tap of before, once the review is over: the imports.
-        $this->tapAs(Nav::to('ppi', 'cancelled'));
+        $this->tapAs(Nav::to('ppi', 'cancelled', Import::query()->sole()->id));
         $this->tapAs(Nav::to('ppin', 'w', 2));
         self::assertContains(Nav::to('ppis'), $this->window(), 'a new import offered');
+    }
+
+    /**
+     * A button names the import it is of: a switch, a panel's choice or a yes of another import's review — an older
+     * window's, of one cancelled since — changes nothing of the one under way; and a report's delete never cancels an
+     * import under way. A new import is not offered beside it.
+     */
+    public function testAButtonOfAnotherImportChangesNothing(): void
+    {
+        $berlin = $this->reviewed();
+        $id = Import::query()->sole()->id;
+        $other = $id + 1;
+
+        $this->tapAs(Nav::to('ppic', 't', 2, 0, $other));
+        self::assertSame('⚠️ ' . Words::OLD_BUTTON, $this->popup(), 'said');
+        $this->tapAs(Nav::to('ppip', 'k', 0, $other));
+        $this->tapAs(Nav::to('ppip', 's', 0, $berlin->id, $other));
+        self::assertNull(Import::query()->sole()->choices, 'no choice saved');
+
+        $this->tapAs(Nav::to('ppi', 'go', $other));
+        $this->tapAs(Nav::to('ppi', 'cancelled', $other));
+        $this->tapAs(Nav::to('ppio', 'gone', $id));
+        self::assertSame('review', Import::query()->sole()->phase->value, 'neither started, cancelled nor deleted');
+
+        $this->tapAs(Nav::to('ppis'));
+        self::assertStringContainsString('آنچه در ربات قبلی پیدا شد', $this->lastSaid(), 'the one under way, not a new one');
+        $this->tapAs(Nav::to('ppid'));
+        self::assertStringContainsString('آنچه در ربات قبلی پیدا شد', $this->lastSaid());
+    }
+
+    /**
+     * A start refused — the import read before this version, say (READ_BEFORE) — is said over the review, whole (a
+     * popup would cut it at 200 characters), where «⏹ لغو انتقال» is, as the panel says it under its review; nothing
+     * starts.
+     */
+    public function testARefusedStartIsSaidOverTheReview(): void
+    {
+        $this->reviewed();
+        $import = Import::query()->sole();
+        $survey = (array) $import->survey;
+        unset($survey['counts']['emojis']);
+        $import->forceFill(['survey' => $survey])->save();
+
+        $this->tapAs(Nav::to('ppi', 'go', $import->id));
+        self::assertStringContainsString(Fmt::e(ImportRefusedException::READ_BEFORE), $this->lastSaid(), 'said whole');
+        self::assertStringContainsString('آنچه در ربات قبلی پیدا شد', $this->lastSaid(), 'over the review');
+        self::assertContains(Nav::to('ppi', 'cancel'), $this->window(), '«⏹ لغو انتقال» on it');
+        self::assertSame('review', $import->refresh()->phase->value, 'nothing started');
+    }
+
+    /** A report deleted meanwhile — in the panel, or by the yes tapped twice — opens the imports, never a refusal. */
+    public function testAReportGoneMeanwhileOpensTheImports(): void
+    {
+        $this->reviewed();
+        $id = Import::query()->sole()->id;
+        $this->tapAs(Nav::to('ppi', 'cancelled', $id));
+
+        $this->tapAs(Nav::to('ppio', 'gone', $id));
+        self::assertSame(0, Import::query()->count());
+        foreach ([Nav::to('ppio', 'gone', $id), Nav::to('ppio', 'show', $id), Nav::to('ppiq', 'show', $id), Nav::to('ppiq', 'pg', $id, 2)] as $tap) {
+            $this->tapAs($tap);
+            self::assertStringContainsString('هنوز انتقالی انجام نشده است', $this->lastSaid(), $tap);
+        }
     }
 
     public function testImportsAreTheOwnersAlone(): void
@@ -208,12 +294,15 @@ final class PanelImportsTest extends BotTestCase
      * @param list<LeftBehind> $left
      * @param list<string> $warnings
      */
-    private function reviewed(array $left = [], array $warnings = []): Server
+    private function reviewed(array $left = [], array $warnings = [], int $morePanels = 0): Server
     {
         $this->fakePanel();
         $berlin = $this->sellingServer('Berlin', ['base_url' => 'https://berlin.test']);
         FakeProvider::put($berlin, new ClientInfo(name: 'ali_1', enabled: true, subscriptionUrl: 'https://berlin.test/sub/ali_1'));
         $this->migrator->panels = [new ImportedPanel('de', 'DE', 'x-ui_single', 'https://berlin.test', FakeProvider::driver(), null, ['base_url' => 'https://berlin.test', 'api_token' => 't'], 1)];
+        for ($n = 1; $n <= $morePanels; $n++) {
+            $this->migrator->panels[] = new ImportedPanel("p{$n}", "P{$n}", 'x-ui_single', "https://p{$n}.test", FakeProvider::driver(), null, ['base_url' => "https://p{$n}.test", 'api_token' => 't'], 0);
+        }
         $this->migrator->customers = [new ImportedCustomer('1', 501, 'ali', balance: '25000')];
         $this->migrator->services = [new ImportedService('s1', '1', 'de', 'ali_1')];
         if ($left !== [] || $warnings !== []) {

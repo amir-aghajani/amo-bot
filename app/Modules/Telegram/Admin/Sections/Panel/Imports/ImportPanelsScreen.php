@@ -11,6 +11,7 @@ use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Json;
+use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words as Vocabulary;
 
@@ -20,12 +21,17 @@ use App\Modules\Telegram\Admin\Ui\Words as Vocabulary;
  * new server, or nowhere; a panel no connector speaks to says why. A choice is saved at once (PUT …/choices, every
  * choice as it stands).
  *
- * Actions: `p` (n, page: panel n's choices, its servers a page at a time — no page, the picked one's), `s` (n, server
- * id), `a` (n: added as a new server), `k` (n: left behind).
+ * The panels a page at a time (PER_PAGE; opened with the page, else the one last shown of this import's). Actions: `p`
+ * (n, page: panel n's choices, its servers a page at a time — no page, the picked one's), `s` (n, server id, import),
+ * `a` (n, import: added as a new server), `k` (n, import: left behind). A panel's place is its import's own: a choice
+ * from another import's review is saved for none.
  */
 final class ImportPanelsScreen extends BaseScreen
 {
     public const ID = 'ppip';
+
+    /** The panels a page shows, each with its lines and its button. */
+    private const PER_PAGE = 10;
 
     public function allows(AdminSeat $seat): bool
     {
@@ -38,21 +44,30 @@ final class ImportPanelsScreen extends BaseScreen
         if ($import === null) {
             return $admin->open(ImportsScreen::ID);
         }
+        $id = (int) ($import['id'] ?? 0);
+        if (isset($args[0])) {
+            $admin->remember(self::ID, ['page' => self::page($args), 'import' => $id]);
+        }
+        $state = $admin->state(self::ID);
+        // A page at a time (a keyboard takes 100 buttons, a message 4096 characters): the page last shown of this import's.
+        [$shown, $page, $pages] = View::slice(self::panels($import), ($state['import'] ?? null) === $id ? (int) ($state['page'] ?? 1) : 1, self::PER_PAGE);
         $servers = self::servers($admin);
         $view = View::make('🖥 پنل‌ها', ...ImportsScreen::under())
             ->line('سرویس‌های هر پنل روی سروری از فروشگاه که به همان پنل وصل است، با نام کاربری‌شان پیدا می‌شوند. پلن‌ها هم روی همان سرورها فروخته می‌شوند. روی پنل‌ها چیزی تغییر نمی‌کند.');
         $buttons = [];
-        foreach (self::panels($import) as $n => $panel) {
+        foreach ($shown as $at => $panel) {
+            // Its place among the import's panels, as its button carries it.
+            $n = ($page - 1) * self::PER_PAGE + $at;
             $choice = self::choiceOf($import, $panel);
-            $view->line()->line("\u{200F}🖥 <b>" . Fmt::e((string) ($panel['name'] ?? '')) . '</b> · ' . Fmt::ltr((string) ($panel['type'] ?? '')) . ' · ' . Fmt::number((int) ($panel['services'] ?? 0)) . ' سرویس');
+            $view->line()->line("\u{200F}🖥 <b>" . Fmt::e(Fmt::name((string) ($panel['name'] ?? ''))) . '</b> · ' . Fmt::ltr((string) ($panel['type'] ?? '')) . ' · ' . Fmt::number((int) ($panel['services'] ?? 0)) . ' سرویس');
             if (is_string($panel['url'] ?? null)) {
                 $view->line(Fmt::ltr($panel['url']));
             }
             $view->line('<i>' . Fmt::e(self::where($panel, $choice, $servers)) . '</i>');
-            $buttons[] = Button::to('🖥 ' . (string) ($panel['name'] ?? '') . ': ' . self::brief($choice, $servers), self::ID, 'p', $n);
+            $buttons[] = Button::to('🖥 ' . Fmt::name((string) ($panel['name'] ?? '')) . ': ' . self::brief($choice, $servers), self::ID, 'p', $n);
         }
 
-        return $view->grid(1, ...$buttons)->back(ImportsScreen::ID);
+        return $view->grid(1, ...$buttons)->pager($page, $pages, self::ID, Nav::SHOW)->back(ImportsScreen::ID);
     }
 
     public function act(Admin $admin, string $action, array $args): View
@@ -67,11 +82,11 @@ final class ImportPanelsScreen extends BaseScreen
             case 'p':
                 return $this->panel($admin, $import, $panel, $n, isset($args[1]) ? self::page($args, 1) : null);
             case 's':
-                return $this->choose($admin, $import, $panel, ['action' => 'server', 'server_id' => self::id($args, 1)]);
+                return $this->choose($admin, $import, $panel, ['action' => 'server', 'server_id' => self::id($args, 1)], self::id($args, 2));
             case 'a':
-                return $this->choose($admin, $import, $panel, ['action' => 'add', 'server_id' => null]);
+                return $this->choose($admin, $import, $panel, ['action' => 'add', 'server_id' => null], self::id($args, 1));
             case 'k':
-                return $this->choose($admin, $import, $panel, ['action' => 'skip', 'server_id' => null]);
+                return $this->choose($admin, $import, $panel, ['action' => 'skip', 'server_id' => null], self::id($args, 1));
         }
 
         return $this->show($admin, []);
@@ -88,7 +103,8 @@ final class ImportPanelsScreen extends BaseScreen
     {
         $choice = self::choiceOf($import, $panel);
         $servers = self::servers($admin);
-        $view = View::make("\u{200F}🖥 " . (string) ($panel['name'] ?? ''), ...ImportsScreen::under('پنل‌ها'))
+        $id = (int) ($import['id'] ?? 0);
+        $view = View::make("\u{200F}🖥 " . Fmt::name((string) ($panel['name'] ?? '')), ...ImportsScreen::under('پنل‌ها'))
             ->card([
                 'نوع' => Fmt::ltr((string) ($panel['type'] ?? '')),
                 'آدرس' => is_string($panel['url'] ?? null) ? Fmt::ltr($panel['url']) : null,
@@ -98,7 +114,7 @@ final class ImportPanelsScreen extends BaseScreen
             return $view->line()->line('⚠️ ' . Fmt::e(is_string($panel['unsupported'] ?? null) ? $panel['unsupported'] : 'AmoBot به این نوع پنل وصل نمی‌شود.') . ' سرویس‌های این پنل منتقل نمی‌شوند.')
                 ->back(self::ID);
         }
-        $view->line()->line('<b>سرویس‌های «' . Fmt::e((string) ($panel['name'] ?? '')) . '» کجا بروند؟</b>')
+        $view->line()->line('<b>سرویس‌های «' . Fmt::e(Fmt::name((string) ($panel['name'] ?? ''))) . '» کجا بروند؟</b>')
             ->line('<i>' . Fmt::e(self::where($panel, $choice, $servers)) . '</i>');
         $choices = [];
         [$pickedAt, $suggestedAt] = [null, null];
@@ -110,7 +126,7 @@ final class ImportPanelsScreen extends BaseScreen
             $suggested = ($server['id'] ?? null) === ($panel['suggested_server_id'] ?? false);
             $pickedAt ??= $picked ? count($choices) : null;
             $suggestedAt ??= $suggested ? count($choices) : null;
-            $choices[] = Button::to(($picked ? Vocabulary::PICKED : '') . 'سرور «' . (string) ($server['name'] ?? '') . '»' . ($suggested ? ' ⭐️ پیشنهادی' : ''), self::ID, 's', $n, (int) ($server['id'] ?? 0));
+            $choices[] = Button::to(($picked ? Vocabulary::PICKED : '') . 'سرور «' . Fmt::name((string) ($server['name'] ?? '')) . '»' . ($suggested ? ' ⭐️ پیشنهادی' : ''), self::ID, 's', $n, (int) ($server['id'] ?? 0), $id);
         }
         // Opened afresh: at the server picked, else the one suggested.
         $page ??= intdiv($pickedAt ?? $suggestedAt ?? 0, View::CHOICES_MOST) + 1;
@@ -121,20 +137,26 @@ final class ImportPanelsScreen extends BaseScreen
 
         // The shop's servers a page at a time (a keyboard takes 100 buttons); the panel added or left behind on every page.
         return $view->paged(1, $choices, $page, static fn(int $at): array => [self::ID, 'p', [$n, $at]])
-            ->row($addable ? Button::to((($choice['action'] ?? null) === 'add' ? Vocabulary::PICKED : '') . '➕ افزودن به‌عنوان سرور تازه', self::ID, 'a', $n) : null)
-            ->row(Button::to((($choice['action'] ?? 'skip') === 'skip' ? Vocabulary::PICKED : '') . '🚫 منتقل نشود', self::ID, 'k', $n))
+            ->row($addable ? Button::to((($choice['action'] ?? null) === 'add' ? Vocabulary::PICKED : '') . '➕ افزودن به‌عنوان سرور تازه', self::ID, 'a', $n, $id) : null)
+            ->row(Button::to((($choice['action'] ?? 'skip') === 'skip' ? Vocabulary::PICKED : '') . '🚫 منتقل نشود', self::ID, 'k', $n, $id))
             ->back(self::ID);
     }
 
     /**
-     * Panel `$panel`'s choice saved, beside every other choice as it stands.
+     * Panel `$panel`'s choice saved, beside every other choice as it stands — when the button was of this import's review
+     * (`$of`), else nothing.
      *
      * @param array<string, mixed> $import
      * @param array<string, mixed> $panel
      * @param array{action: string, server_id: int|null} $choice
      */
-    private function choose(Admin $admin, array $import, array $panel, array $choice): View
+    private function choose(Admin $admin, array $import, array $panel, array $choice, int $of): View
     {
+        if ($of !== (int) ($import['id'] ?? 0)) {
+            $admin->notice('⚠️ ' . Vocabulary::OLD_BUTTON);
+
+            return $this->show($admin, []);
+        }
         $choices = Words::choices($import);
         $panels = Json::part($choices, 'panels');
         $panels[(string) ($panel['key'] ?? '')] = $choice;
@@ -200,7 +222,7 @@ final class ImportPanelsScreen extends BaseScreen
     {
         foreach ($servers as $server) {
             if (($server['id'] ?? null) === $id) {
-                return (string) ($server['name'] ?? '');
+                return Fmt::name((string) ($server['name'] ?? ''));
             }
         }
 

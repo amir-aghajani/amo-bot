@@ -16,7 +16,7 @@ import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import type { DiscountSwitchRequest, SaleRow, SalesResponse } from '@/lib/api-types'
-import { formatNumber } from '@/lib/format'
+import { formatPercent } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { DISCOUNT_STATE } from '@/lib/statuses'
 import { useRows } from '@/lib/use-rows'
@@ -88,7 +88,7 @@ export function SalesPage() {
                 </TableCell>
                 <TableCell>
                   <div className="grid gap-0.5">
-                    <span className="tabular">{formatNumber(sale.percent)}٪</span>
+                    <span className="tabular">{formatPercent(sale.percent)}</span>
                     <span className="text-footnote text-muted-foreground">{saleTargets(sale)}</span>
                   </div>
                 </TableCell>

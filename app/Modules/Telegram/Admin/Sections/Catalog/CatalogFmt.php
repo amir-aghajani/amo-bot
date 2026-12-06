@@ -16,8 +16,8 @@ use App\Support\Traffic;
 /**
  * How the catalogue's screens say a plan's things — its price («رایگان» for none to pay), traffic, term and devices, its
  * category, its button and badge, whose extras prices it sells at, in the panel's words — and the little they share: the
- * shop menu they are under, a row's chip, a name's premium emoji (whether it has one, the one typed), a row moved among
- * its neighbours.
+ * shop menu they are under, a row's chip, a name set apart for a Persian line, a name's premium emoji (whether it has
+ * one, the one typed), a row moved among its neighbours.
  */
 final class CatalogFmt
 {
@@ -32,6 +32,9 @@ final class CatalogFmt
 
     /** A plan's button colour in the bot's plan list: the client's own, or one of Telegram's styles. */
     public const STYLES = ['' => 'پیش‌فرض (رنگ خودکار)', 'primary' => 'اصلی (آبی)', 'success' => 'موفقیت (سبز)', 'danger' => 'خطر (قرمز)'];
+
+    /** A price of nothing to pay, as the screens say it (price()) and the plan form reads it back. */
+    public const FREE = 'رایگان';
 
     /** How many buttons share a plan's button's row in the bot's plan list. */
     public const ROWS = [1 => 'یک ردیف کامل', 2 => 'دو در ردیف', 3 => 'سه در ردیف'];
@@ -65,14 +68,20 @@ final class CatalogFmt
         return explode(' ', $chip)[0];
     }
 
-    /** What a plan costs: its amount, «رایگان» for 0, «—» for none. */
+    /** A plan's, a category's or a server's name in a Persian line (plain text), as every screen sets one (Fmt::name()). */
+    public static function name(string $name, int $most = PHP_INT_MAX): string
+    {
+        return Fmt::name($name, $most);
+    }
+
+    /** What a plan costs: its amount, «رایگان» (FREE) for 0, «—» for none. */
     public static function price(string|int|null $amount): string
     {
         if ($amount === null || $amount === '') {
             return Fmt::NONE;
         }
 
-        return (float) $amount == 0.0 ? 'رایگان' : Fmt::money($amount);
+        return (float) $amount == 0.0 ? self::FREE : Fmt::money($amount);
     }
 
     /** A plan's traffic in gigabytes as it holds them (decimals allowed): «۳۰ گیگابایت», «نامحدود» for 0. */
@@ -88,13 +97,14 @@ final class CatalogFmt
     }
 
     /**
-     * A plan's category as its card says it (plain text): its name, «(غیرفعال)» after it while customers do not see it.
+     * A plan's category as its card says it (plain text): its name (name()), «(غیرفعال)» after it while customers do not
+     * see it.
      *
      * @param array<string, mixed> $category
      */
     public static function category(array $category): string
     {
-        return (string) ($category['name'] ?? '') . ((bool) ($category['is_active'] ?? true) ? '' : ' (' . Fmt::bare(Words::INACTIVE) . ')');
+        return self::name((string) ($category['name'] ?? '')) . ((bool) ($category['is_active'] ?? true) ? '' : ' (' . Fmt::bare(Words::INACTIVE) . ')');
     }
 
     /** Whose prices a plan's extras are sold at: «قیمت‌های این پلن» for its own list, else «قیمت‌های فروشگاه». */
@@ -211,6 +221,21 @@ final class CatalogFmt
         }
 
         return null;
+    }
+
+    /**
+     * Row `$id`'s place, from 1, among the rows `$same` says are its kind (a plan among its category's) — what its 🔼/🔽
+     * carry, so a tap from another place (a double tap, an older window) moves nothing —; null for a row not there.
+     *
+     * @param list<array<string, mixed>> $rows In their order
+     * @param \Closure(array<string, mixed>): bool $same
+     */
+    public static function placeOf(array $rows, int $id, \Closure $same): ?int
+    {
+        $ids = array_map(static fn(array $row): int => (int) ($row['id'] ?? 0), array_values(array_filter($rows, $same)));
+        $at = array_search($id, $ids, true);
+
+        return $at === false ? null : $at + 1;
     }
 
     /** «۳ از ۸»: a row's place in its list. */

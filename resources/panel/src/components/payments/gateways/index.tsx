@@ -2,7 +2,6 @@ import type { ComponentType, ReactNode } from 'react'
 import {
   BadgeCheck,
   Banknote,
-  Bitcoin,
   Box,
   CircleDollarSign,
   Coins,
@@ -29,7 +28,7 @@ import { formatMinutes } from '@/lib/format'
 
 /**
  * A method of a driver the panel knows, by its driver: a card's (`manual`), the wallet, CubePay's, Zarinpal's,
- * AtlasPay's, AbanGateway's, Plisio's, AqayePardakht's, Variza's, Bluepal's, Rialit's, Rikhtam's (crypto), NOWPayments'.
+ * AtlasPay's, AbanGateway's, AqayePardakht's, Variza's, Bluepal's, Rialit's, Rikhtam's (crypto), NOWPayments'.
  */
 type Registered = Exclude<PaymentMethodRow, UnregisteredMethodRow>
 type DriverKey = Registered['driver']
@@ -48,7 +47,6 @@ const GATEWAYS: { [Key in DriverKey]: GatewayUi<MethodOf<Key>> } = {
   zarinpal: { icon: Landmark, Note: ConfirmedByGateway },
   atlaspay: { icon: Globe, Note: ConfirmedByGateway },
   abangateway: { icon: MessageSquareText, Note: ConfirmedByGateway },
-  plisio: { icon: Bitcoin, Note: ConfirmedByGateway },
   aqayepardakht: { icon: WalletCards, Note: ConfirmedByGateway },
   variza: { icon: HandCoins, Note: ConfirmedByGateway },
   bluepal: { icon: Banknote, Note: ConfirmedByGateway },

@@ -45,7 +45,8 @@ export function GiftCodeSheet({ open, onClose }: { open: boolean; onClose: () =>
     if (code.trim() !== '' && !redeem.isPending) redeem.mutate(code)
   }
   const close = () => {
-    redeem.reset()
+    // A refusal is forgotten; a code still being redeemed is not (opened again, the sheet waits for it).
+    if (redeem.isError) redeem.reset()
     onClose()
   }
 

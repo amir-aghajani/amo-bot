@@ -13,6 +13,7 @@ use App\Modules\Imports\Exceptions\ImportRefusedException;
 use App\Modules\Imports\Models\Import;
 use App\Support\Input;
 use Illuminate\Database\Connection;
+use Illuminate\Database\QueryException;
 
 /**
  * The other bot's database as the source, read and never written: tried at once when the owner gives it, kept
@@ -66,7 +67,7 @@ final class DatabaseSource
      * Read on from where the import's reading stopped — the first step plans it: which tables, which columns, their rows
      * counted — until every table the migrator reads is staged (true) or the budget is spent.
      *
-     * @throws ValidationException under `connection`: the database cannot be read on
+     * @throws ValidationException under `connection`: the database cannot be read on, or a row is too large for this host
      */
     public function stage(Import $import, Migrator $migrator, Budget $budget): bool
     {
@@ -83,6 +84,10 @@ final class DatabaseSource
             }
 
             return $this->read($import, $pdo, $reading, $migrator, $budget);
+        } catch (QueryException $e) {
+            // This host's own database failed a write: not the other database's reading, and its message quotes the
+            // statement — the staged rows, their secrets too — so it is never worded for the owner.
+            throw $e;
         } catch (\PDOException $e) {
             throw ImportRefusedException::on('connection', sprintf(ImportRefusedException::CONNECTION_LOST, trim($e->getMessage())));
         }
@@ -155,7 +160,7 @@ final class DatabaseSource
      */
     private function read(Import $import, \PDO $pdo, array $reading, Migrator $migrator, Budget $budget): bool
     {
-        $rows = new RowWriter($this->db, $this->encrypter, $import, $migrator->tables());
+        $rows = new RowWriter($this->db, $this->encrypter, $import, $migrator->tables(), ['connection', ImportRefusedException::ROW_TOO_LARGE]);
         /** @var list<array{table: string, source: string, select: array<string, string>, key: string|null, after: string|null, offset: int}> $tables */
         $tables = $reading['tables'];
         $current = (int) $reading['current'];

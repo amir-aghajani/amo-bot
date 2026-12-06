@@ -94,7 +94,7 @@ export function ScheduleSection() {
   const failed = failure.error && <ErrorState what="زمان‌بندی کارها" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
 
   // A later read that fails is said over the form, which keeps its draft.
-  if (!read.data) return failed || <Skeleton className="h-96 w-full rounded-xl" />
+  if (!read.data) return failed || <Skeleton className="h-96 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری زمان‌بندی کارها" />
 
   return (
     <>

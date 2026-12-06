@@ -7,6 +7,7 @@ namespace App\Modules\Subscriptions\Services;
 use App\Core\Database\Sequence;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Security\ReadableCode;
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Services\Bots;
 use App\Modules\Catalog\Exceptions\NoServerAvailableException;
 use App\Modules\Orders\Models\Order;
@@ -85,14 +86,15 @@ final class ClientNaming
     ) {}
 
     /**
-     * The next name for this customer on this server, by the shop's pattern — a `$test` account's by the test pattern. A
-     * name a service there already carries (a username can move between Telegram accounts) is skipped for the next.
+     * The next name for this customer on this server, by their shop's pattern — a `$test` account's by the test pattern —,
+     * whichever shop the code works in (a server's bulk move is every shop's). A name a service there already carries (a
+     * username can move between Telegram accounts) is skipped for the next.
      *
      * @throws NoServerAvailableException when no name the pattern makes is free there
      */
     public function next(User $user, Server $server, bool $test = false): string
     {
-        $pattern = $test ? $this->settings->testPattern() : $this->settings->pattern();
+        $pattern = CurrentBot::run($user->shop(), fn(): ClientNamePattern => $test ? $this->settings->testPattern() : $this->settings->pattern());
         $max = min(ClientNamePattern::NAME_MAX, $this->rule($server)->max ?? ClientNamePattern::NAME_MAX);
 
         return $this->free($server, fn(): string => $this->render($pattern, $user, $max), "نام آزادی برای کلاینت روی «{$server->name}» پیدا نشد؛ الگوی نام کاربری سرویس را در تنظیمات ربات بررسی کنید.");

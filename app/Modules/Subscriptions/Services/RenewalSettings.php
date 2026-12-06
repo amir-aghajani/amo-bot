@@ -18,7 +18,8 @@ use App\Modules\Subscriptions\Enums\RenewalMethod;
 /**
  * The admin's renewal rules («تمدید سرویس» in the bot settings, two groups). `renewal`: whether the traffic a period
  * leaves unused carries into the renewed one or is lost when the paid period ends (the days left always carry); when a
- * customer may renew — only within so many days of the end, or with so little of the traffic left (0: either way off) —;
+ * customer may renew — only within so many days of the end, or with so little of the traffic (an unlimited service's: of
+ * its term) left (0: either way off) —;
  * and how a renewal adds its package (Enums\RenewalMethod): the methods offered (one at least), the customer picking among
  * them when there is more than one, and the one automatic renewal uses (one of those on). `auto_renew` («تمدید خودکار»):
  * how many days before its deadline a service is renewed from the wallet, and whether a new service starts with the
@@ -97,7 +98,10 @@ final class RenewalSettings implements DeclaresSettings
         return $this->settings->read($this->windowDays);
     }
 
-    /** With at most what percent of its traffic left a customer may renew a running service; 0 — however much is left. */
+    /**
+     * With at most what percent of its traffic left a customer may renew a running service — of its term, for unlimited
+     * traffic while no days are set (CustomerRenewal::window()); 0 — however much is left.
+     */
     public function windowPercent(): int
     {
         return $this->settings->read($this->windowPercent);

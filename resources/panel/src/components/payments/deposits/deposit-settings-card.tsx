@@ -35,8 +35,8 @@ function awaitsForApp(settings: DepositSettingsResponse | undefined, settingUp: 
 
 /**
  * «تایید خودکار واریز» on the payment methods page, once its settings are read — a placeholder meanwhile, the failure
- * with a retry in its place. While ForApp's first message is awaited (awaitsForApp), it reads them again every few
- * seconds.
+ * with a retry in its place (over the cards, once they are there). While ForApp's first message is awaited
+ * (awaitsForApp), it reads them again every few seconds.
  */
 export function DepositSettings() {
   const [settingUp, setSettingUp] = useState(false)
@@ -45,17 +45,14 @@ export function DepositSettings() {
     refetchInterval: (query) => (awaitsForApp(query.state.data, settingUp) ? WAITING_POLL_MS : false),
   })
   const failure = useReadFailure(read)
-  if (!read.data) {
-    return failure.error ? (
-      <ErrorState what="تنظیمات تایید خودکار واریز" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
-    ) : (
-      <Skeleton className="h-40 w-full max-w-[48rem] rounded-xl" />
-    )
-  }
+  const failed = failure.error && <ErrorState what="تنظیمات تایید خودکار واریز" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
+  if (!read.data) return failed || <Skeleton className="h-40 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری تنظیمات تایید خودکار واریز" />
 
-  // A settings group's width (as a narrow page's), not the list's above it.
+  // The page's column, as its list above (the page's section around it): its cards stacked as one group. A later read
+  // that fails is said over them, which keep their draft.
   return (
-    <div className="grid w-full max-w-[48rem] gap-6">
+    <div className="grid gap-4">
+      {failed}
       <DepositSettingsCard settings={read.data} onSettingUp={() => setSettingUp(true)} />
     </div>
   )

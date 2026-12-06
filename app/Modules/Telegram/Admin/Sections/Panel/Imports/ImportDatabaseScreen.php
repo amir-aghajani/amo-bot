@@ -15,7 +15,7 @@ use App\Modules\Telegram\Admin\Ui\View;
 /**
  * «اتصال به دیتابیس» of a new import: the old bot's MySQL database — its host, port, name, user and password (typed,
  * taken away once read, kept encrypted until sent) —, connected to read-only: tried at once, each refusal under the field
- * at fault, and its reading begun.
+ * at fault, and its reading begun. While another import is under way, ImportsScreen opens instead (ImportStartScreen's).
  */
 final class ImportDatabaseScreen extends DraftScreen
 {
@@ -24,6 +24,11 @@ final class ImportDatabaseScreen extends DraftScreen
     public function allows(AdminSeat $seat): bool
     {
         return Access::main($seat);
+    }
+
+    public function show(Admin $admin, array $args): View
+    {
+        return ImportStartScreen::underWay($admin) ? $admin->open(ImportsScreen::ID) : parent::show($admin, $args);
     }
 
     protected function screen(): string

@@ -36,6 +36,21 @@ final class SalesOrdersTest extends BotTestCase
         $this->plan = $this->plan(['name' => 'Basic', 'price' => '50000.00'], $this->server);
     }
 
+    public function testAnOrderOpenedAfreshFromTheShopsListGoesBackThereWhateverACustomersListSaidBefore(): void
+    {
+        $this->owner();
+        $order = $this->topUpOrder($this->ali, '50000.00');
+
+        $this->send($this->tap(Nav::to('orv', 'show', $order->id, 'from.uslo'), chat: 7001));
+        self::assertContains(Nav::to('uslo'), $this->callbacks(0), 'from the customer\'s orders: back there');
+        $this->send($this->tap(Nav::to('orv', 'show', $order->id), chat: 7001));
+        self::assertContains(Nav::to('uslo'), $this->callbacks(0), 'its own buttons keep it');
+
+        $this->send($this->tap(Nav::to('orv', 'show', $order->id, 'from.or'), chat: 7001));
+        self::assertContains(Nav::to('or'), $this->callbacks(0), 'opened again from the shop\'s list: back to the list');
+        self::assertNotContains(Nav::to('uslo'), $this->callbacks(0));
+    }
+
     public function testAStuckOrderIsRetriedUntilItIsDelivered(): void
     {
         $this->owner();
@@ -51,13 +66,13 @@ final class SalesOrdersTest extends BotTestCase
         $this->send($this->tap(Nav::to('or'), chat: 7001));
         self::assertContains('🆘 نیازمند رسیدگی (۱)', $this->buttonLabels(0), 'the stuck tab counts what waits');
         $this->send($this->tap(Nav::to('or', 'f', 'status', 'stuck'), chat: 7001));
-        self::assertContains(Nav::to('orv', 'show', $order->id), $this->callbacks(0));
+        self::assertContains(Nav::to('orv', 'show', $order->id, 'from.or'), $this->callbacks(0), 'opened afresh from the list');
 
         $this->send($this->tap(Nav::to('orv', 'show', $order->id), chat: 7001));
         self::assertStringContainsString('سفارش ' . Fmt::id($order->id), $this->said()[0]);
         self::assertStringContainsString('تحویل انجام نشد', $this->said()[0], 'why it is stuck, said first');
 
-        self::assertContains(Nav::to('pyv', 'show', $payment->id), $this->callbacks(0), 'its payment, on its own screen');
+        self::assertContains(Nav::to('pyv', 'show', $payment->id, 'from.orv.' . $order->id), $this->callbacks(0), 'its payment, on its own screen, its way back the order');
         self::assertContains(Nav::to('orv', 'rt', $order->id), $this->callbacks(0));
         self::assertNotContains(Nav::to('orv', 'cx', $order->id), $this->callbacks(0), 'paid: not cancelled here');
 
@@ -69,7 +84,7 @@ final class SalesOrdersTest extends BotTestCase
         $this->send($this->tap(Nav::to('orv', 'rt', $order->id), chat: 7001));
         self::assertStringContainsString('تحویل داده شد', (string) $this->popup());
         self::assertSame(OrderStatus::Fulfilled, $order->refresh()->status, 'delivered through the panel\'s route');
-        self::assertContains(Nav::to('sbv', 'show', (int) $order->subscription_id), $this->callbacks($this->windowCall()), 'the service it made');
+        self::assertContains(Nav::to('sbv', 'show', (int) $order->subscription_id, 'from.orv.' . $order->id), $this->callbacks($this->windowCall()), 'the service it made, its way back the order');
         self::assertNotContains(Nav::to('orv', 'rt', $order->id), $this->callbacks($this->windowCall()), 'delivered: nothing to retry');
     }
 
@@ -97,6 +112,17 @@ final class SalesOrdersTest extends BotTestCase
         self::assertNotContains(Nav::to('orv', 'cx', $order->id), $this->callbacks($this->windowCall()), 'cancelled: no cancelling again');
     }
 
+    public function testTheSalesTotalSaysItIsCountedAfterRefundsAsThePanelDoes(): void
+    {
+        $this->owner();
+        $this->buy($this->ali, $this->plan, $this->server);
+        $this->topUpOrder($this->ali, '20000.00');
+
+        $this->send($this->tap(Nav::to('or'), chat: 7001));
+
+        self::assertStringContainsString('💰 ۱ سفارش فروخته‌شده · جمع ' . Fmt::money('50000') . ' (بعد از بازپرداخت)', $this->said()[0], 'the unpaid top-up not counted');
+    }
+
     public function testTheListIsNarrowedByTypeDaysACustomerAndASearch(): void
     {
         $this->owner();
@@ -111,8 +137,8 @@ final class SalesOrdersTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('or'), chat: 7001));
         self::assertStringContainsString('نوع: شارژ کیف پول', $this->said()[0]);
-        self::assertContains(Nav::to('orv', 'show', $topUp->id), $this->callbacks(0));
-        self::assertNotContains(Nav::to('orv', 'show', $purchase->id), $this->callbacks(0));
+        self::assertContains(Nav::to('orv', 'show', $topUp->id, 'from.or'), $this->callbacks(0));
+        self::assertNotContains(Nav::to('orv', 'show', $purchase->id, 'from.or'), $this->callbacks(0));
 
         // Days typed: a range long before these orders leaves nothing.
         $this->send($this->tap(Nav::to('orf', 'dc'), chat: 7001));
@@ -122,16 +148,16 @@ final class SalesOrdersTest extends BotTestCase
         self::assertStringContainsString('سفارشی پیدا نشد', $this->said()[0]);
 
         $this->send($this->tap(Nav::to('or', 'unx'), chat: 7001));
-        self::assertContains(Nav::to('orv', 'show', $purchase->id), $this->callbacks(0), 'every narrowing off');
-        self::assertContains(Nav::to('orv', 'show', $topUp->id), $this->callbacks(0));
+        self::assertContains(Nav::to('orv', 'show', $purchase->id, 'from.or'), $this->callbacks(0), 'every narrowing off');
+        self::assertContains(Nav::to('orv', 'show', $topUp->id, 'from.or'), $this->callbacks(0));
 
         // A customer's own orders, as a customer's page links them.
         $this->send($this->tap(Nav::to('or', 'user', $sara->id), chat: 7001));
-        self::assertSame([Nav::to('orv', 'show', $topUp->id)], array_values(array_filter($this->callbacks(0), static fn(string $data): bool => str_starts_with($data, 'a:orv:'))));
+        self::assertSame([Nav::to('orv', 'show', $topUp->id, 'from.or')], array_values(array_filter($this->callbacks(0), static fn(string $data): bool => str_starts_with($data, 'a:orv:'))));
 
         $this->send($this->tap(Nav::to('or', 'unx'), chat: 7001));
         $this->send($this->tap(Nav::to('or', 'search'), chat: 7001));
         $this->send($this->message('Basic', chat: 7001));
-        self::assertSame([Nav::to('orv', 'show', $purchase->id)], array_values(array_filter($this->callbacks($this->windowCall()), static fn(string $data): bool => str_starts_with($data, 'a:orv:'))));
+        self::assertSame([Nav::to('orv', 'show', $purchase->id, 'from.or')], array_values(array_filter($this->callbacks($this->windowCall()), static fn(string $data): bool => str_starts_with($data, 'a:orv:'))));
     }
 }

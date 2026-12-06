@@ -14,6 +14,7 @@ use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
+use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
@@ -29,9 +30,9 @@ use App\Modules\Telegram\Messages;
  * asked first, with what would go back to the customer's wallet (SubscriptionRefund). On the seat's own service
  * (Customer::own()) only «📥 به‌روزرسانی از پنل» and the link are offered: the rest is another admin's.
  *
- * Actions (each with the service's id): `sy`, `en`, `di` (asks) → `dig` | `din`; `mv` (servers) → `mvs` (server: asks)
- * → `mvg` (server) → `mvl` (server: without the previous one); `tr` (asks the id) → `trg` (Telegram id); the delete's,
- * SubscriptionRefund::ACTIONS.
+ * Actions (each with the service's id): `sy`, `en`, `di` (asks) → `dig` | `din`; `mv` (servers; page) → `mvs` (server:
+ * asks) → `mvg` (server) → `mvl` (server: without the previous one); `tr` (asks the id) → `trg` (Telegram id); the
+ * delete's, SubscriptionRefund::ACTIONS.
  */
 final class SubscriptionScreen extends BaseScreen
 {
@@ -90,7 +91,7 @@ final class SubscriptionScreen extends BaseScreen
                     ->example('استفاده خارج از قوانین')
                     ->limits(Sales::NOTE_LIMIT));
             case 'mv':
-                return $this->servers($admin, self::service($admin, $id));
+                return $this->servers($admin, self::service($admin, $id), self::page($args, 1));
             case 'mvs':
                 $service = self::service($admin, $id);
                 $target = Sales::serverName($admin, self::id($args, 1));
@@ -177,17 +178,18 @@ final class SubscriptionScreen extends BaseScreen
     }
 
     /**
-     * «🔀 انتقال به سرور دیگر»: the servers it may go to — those that cannot take it now listed with the server's reason.
+     * «🔀 انتقال به سرور دیگر»: the servers it may go to, View::CHOICES_MOST a page (page `$page`) — those that cannot take
+     * it now listed with the server's reason.
      *
      * @param array<string, mixed> $service
      */
-    private function servers(Admin $admin, array $service): View
+    private function servers(Admin $admin, array $service, int $page): View
     {
         $id = (int) ($service['id'] ?? 0);
         $server = Json::part($service, 'server');
         [$choices, $closed] = Sales::targets($admin, [(int) ($server['id'] ?? 0)], self::ID, 'mvs', [$id]);
         $view = View::make(self::MOVE, ...Sales::under(Sales::SERVICES, self::name($service)))
-            ->card(['سرور فعلی' => Fmt::e((string) ($server['name'] ?? ''))]);
+            ->card(['سرور فعلی' => Fmt::e(Fmt::name((string) ($server['name'] ?? '')))]);
         if ($closed !== []) {
             $view->section('⛔️ سرورهایی که الان سرویس نمی‌گیرند')->lines(...$closed);
         }
@@ -195,7 +197,7 @@ final class SubscriptionScreen extends BaseScreen
             $view->line()->line('سروری نیست که این سرویس الان به آن منتقل شود.');
         }
 
-        return $view->grid(1, ...$choices)->help(Fmt::e(self::MOVING))->back(self::ID, 'show', $id);
+        return $view->paged(1, $choices, $page, static fn(int $to): array => [self::ID, 'mv', [$id, $to]])->help(Fmt::e(self::MOVING))->back(self::ID, 'show', $id);
     }
 
     /**
@@ -213,7 +215,7 @@ final class SubscriptionScreen extends BaseScreen
                 throw $refusal;
             }
             $service = self::service($admin, $id);
-            $from = (string) (Json::part($service, 'server')['name'] ?? '');
+            $from = Fmt::name((string) (Json::part($service, 'server')['name'] ?? ''));
 
             return Sales::choose(
                 $admin,
@@ -224,7 +226,7 @@ final class SubscriptionScreen extends BaseScreen
                 Button::to(Words::CANCEL, self::ID, 'show', $id),
             );
         }
-        $to = (string) (Json::part($service, 'server')['name'] ?? '');
+        $to = Fmt::name((string) (Json::part($service, 'server')['name'] ?? ''));
         $admin->notice(Sales::MOVE . ' سرویس ' . self::name($service) . ' به «' . $to . '» منتقل شد' . ($leave ? '؛ کلاینت قبلی روی سرور قبلی ماند' : ''));
 
         return $this->view($admin, $service);
@@ -250,10 +252,9 @@ final class SubscriptionScreen extends BaseScreen
         );
     }
 
-
     /**
-     * The service's time (HTML lines): when it ends, as the bot words it — its date and what is left, a bar of the term
-     * used while it runs —, its term while it waits for the first connection, never — or, deleted, the date on record —;
+     * The service's time (HTML lines): when it ends, as the bot words it — its date and what is left («حجم تمام شده» once
+     * its traffic is used up), a bar of the term used while it runs —, its term while it waits for the first connection, never — or, deleted, the date on record —;
      * then the period it was renewed into and the shop's own removal of it, when they are coming.
      *
      * @param array<string, mixed> $service
@@ -274,7 +275,10 @@ final class SubscriptionScreen extends BaseScreen
         } else {
             $end = Fmt::moment($expires);
             $start = Fmt::moment(Json::text($service, 'starts_at'));
-            $lines[] = 'پایان: <b>' . Fmt::e(Messages::expiry($end, $hours)) . '</b>' . (Json::on($service, 'expiring_soon') ? ' ⏳' : '');
+            // Its traffic used up before its date: said so in place of the days left, as the customer's card says it.
+            $traffic = Json::part($service, 'traffic');
+            $depleted = (int) ($traffic['limit'] ?? 0) > 0 && (int) ($traffic['used'] ?? 0) >= (int) ($traffic['limit'] ?? 0);
+            $lines[] = 'پایان: <b>' . Fmt::e(Messages::expiry($end, $hours, $depleted)) . '</b>' . (Json::on($service, 'expiring_soon') ? ' ⏳' : '');
             if ($end !== null && $start !== null && $end > $start) {
                 $lines[] = Sales::bar(now()->getTimestamp() - $start->getTimestamp(), $end->getTimestamp() - $start->getTimestamp()) . ' · مدت ' . Fmt::hours($hours);
             } elseif ($hours > 0) {
@@ -328,8 +332,8 @@ final class SubscriptionScreen extends BaseScreen
         $view = View::make(Icons::SERVICES . ' ' . (string) ($service['name'] ?? ''), ...Sales::under(Sales::SERVICES))->card([
             'وضعیت' => Fmt::e(Sales::word(Sales::SUBSCRIPTION_STATUS, $status)) . ($status === 'disabled' && Json::text($service, 'disabled_at') !== null ? ' · از ' . Fmt::date(Json::text($service, 'disabled_at'), true) : ''),
             ...Sales::customerFacts(Json::part($service, 'user')),
-            'پلن' => $test ? 'اکانت تست رایگان' : ($plan !== null ? Fmt::e($plan) : ($claimed ? 'بدون پلن' : 'سرویس دلخواه')),
-            'سرور' => Fmt::e((string) ($server['name'] ?? '')),
+            'پلن' => $test ? 'اکانت تست رایگان' : ($plan !== null ? Fmt::e(Fmt::name($plan)) : ($claimed ? 'بدون پلن' : 'سرویس دلخواه')),
+            'سرور' => Fmt::e(Fmt::name((string) ($server['name'] ?? ''))),
             'کاربر هم‌زمان' => Messages::devices((int) ($service['ip_limit'] ?? 0)) . ($devices === [] ? '' : ' · از ' . Fmt::date(Json::text($devices, 'from')) . ': ' . Messages::devices((int) ($devices['devices'] ?? 0))),
             'تمدید خودکار' => $hours > 0 && !$test ? Fmt::onOff(Json::on($service, 'auto_renew')) : null,
             ($claimed ? 'افزودن با لینک' : 'خرید') => Sales::when($service, $claimed ? 'claimed_at' : 'created_at'),
@@ -367,7 +371,7 @@ final class SubscriptionScreen extends BaseScreen
         );
         $view->row(...Sales::customerButtons(Json::part($service, 'user')));
         if ($admin->opens(self::SERVER)) {
-            $view->row(Button::to(Icons::SERVERS . ' سرور ' . (string) ($server['name'] ?? ''), self::SERVER, 'show', (int) ($server['id'] ?? 0)));
+            $view->row(Button::to(Icons::SERVERS . ' سرور ' . Fmt::name((string) ($server['name'] ?? '')), self::SERVER, 'show', (int) ($server['id'] ?? 0)));
         }
         // What switches it off or ends it, last.
         $view->row(
@@ -375,6 +379,8 @@ final class SubscriptionScreen extends BaseScreen
             Json::on($changes, 'delete') ? Button::to(Words::DELETE . ' سرویس', self::ID, 'de', $id)->danger() : null,
         );
 
-        return $view->back(CustomerRowsScreen::back($admin, self::ID, $id, SubscriptionsScreen::ID))->refresh(self::ID, 'show', $id);
+        [$back, $at] = CustomerRowsScreen::back($admin, self::ID, $id, SubscriptionsScreen::ID);
+
+        return $view->back($back, Nav::SHOW, ...$at)->refresh(self::ID, 'show', $id);
     }
 }

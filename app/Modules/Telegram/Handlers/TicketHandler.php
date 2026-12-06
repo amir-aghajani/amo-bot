@@ -337,7 +337,8 @@ final class TicketHandler implements Handler
                 TicketStatus::Answered => BotText::TicketStatusAnswered,
                 TicketStatus::Closed => BotText::TicketStatusClosed,
             }),
-            'service' => $service !== null ? $this->texts->part(BotText::TicketService, ['client' => $service->shownAs()]) : '',
+            // A service handed to someone else since keeps the name its new customer gave it to themselves: the client name alone.
+            'service' => $service !== null ? $this->texts->part(BotText::TicketService, ['client' => $service->user_id === $ticket->user_id ? $service->shownAs() : $service->remote_name]) : '',
             'rated' => $ticket->rating !== null ? $this->texts->part(BotText::TicketRating, ['rating' => Persian::digits($ticket->rating)]) : '',
         ];
         $room = Limits::MESSAGE - self::ROOM;

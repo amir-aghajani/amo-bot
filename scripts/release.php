@@ -33,6 +33,12 @@ $root = dirname(__DIR__);
 require $root . '/vendor/autoload.php';
 $options = getopt('', ['no-build', 'composer:', 'trusted-key:']);
 
+// The signing key, read before anything runs and taken out of the environment, so the commands run below (pnpm build —
+// vite and every package it loads —, composer) do not inherit it. The release workflow builds the panels in a step
+// without the key and runs this with --no-build.
+$secret = getenv('RELEASE_SIGNING_KEY');
+putenv('RELEASE_SIGNING_KEY');
+
 $version = version($root);
 $name = "amobot-{$version}";
 $buildDir = $root . '/build';
@@ -54,14 +60,15 @@ foreach (['admin', 'agent', 'app'] as $panel) {
 step('Copying the app');
 remove($stage);
 @unlink($zip);
-mkdir($stage, 0o775, true);
+makeDirectory($stage);
 
-// What a running shop reads. The panels' sources, the API's description, the tests and the tooling stay out.
+// What a running shop reads. The panels' sources, the API's description, the tests and the tooling stay out. Every file
+// written here is checked: a release missing one — a folder's deny rule above all — is never built.
 foreach (['app', 'bin', 'bootstrap', 'config', 'database', 'public', 'routes', 'resources/assets'] as $dir) {
     copyTree($root . '/' . $dir, $stage . '/' . $dir);
 }
 foreach (['.htaccess', 'composer.json', 'composer.lock', 'LICENSE', 'README.md', 'resources/release-key.pub'] as $file) {
-    copy($root . '/' . $file, $stage . '/' . $file);
+    copyFile($root . '/' . $file, $stage . '/' . $file);
 }
 // The key the next update is checked with is the one this release carries.
 if (trim((string) file_get_contents($root . '/resources/release-key.pub')) === '') {
@@ -73,9 +80,9 @@ if (trim((string) file_get_contents($root . '/resources/release-key.pub')) === '
 Files::ownerOnly(Files::processOwns($root));
 foreach (['cache', 'logs', 'sessions', 'updates', 'uploads'] as $dir) {
     Files::writableDirectory($stage . '/storage/' . $dir) || fail("Could not make storage/{$dir}.");
-    touch($stage . '/storage/' . $dir . '/.gitkeep');
+    touch($stage . '/storage/' . $dir . '/.gitkeep') || fail("Could not write storage/{$dir}/.gitkeep.");
 }
-copy($root . '/storage/.htaccess', $stage . '/storage/.htaccess');
+copyFile($root . '/storage/.htaccess', $stage . '/storage/.htaccess');
 
 step('Installing the PHP packages (composer install --no-dev)');
 run(composer($options) . ' install --no-dev --optimize-autoloader --classmap-authoritative --no-interaction --no-progress', $stage);
@@ -84,7 +91,7 @@ run(composer($options) . ' install --no-dev --optimize-autoloader --classmap-aut
 // here): the PHP packages and the shipped assets refuse the web too, for a host where the project sits in the web root.
 // bin/'s rule is a plain refusal (app/'s also forwards the mini app's address into public/app/).
 foreach (['vendor', 'resources'] as $dir) {
-    copy($root . '/bin/.htaccess', $stage . '/' . $dir . '/.htaccess');
+    copyFile($root . '/bin/.htaccess', $stage . '/' . $dir . '/.htaccess');
 }
 
 step('Writing ' . basename($zip));
@@ -96,12 +103,11 @@ fwrite(STDOUT, '  sha256 ' . hash_file('sha256', $zip) . PHP_EOL);
 
 step('Writing release.json, the manifest the updater reads');
 $manifest = manifest($root, $stage, $zip, $version);
-file_put_contents($buildDir . '/release.json', $manifest);
+file_put_contents($buildDir . '/release.json', $manifest) !== false || fail('Could not write build/release.json.');
 
-$secret = getenv('RELEASE_SIGNING_KEY');
 @unlink($buildDir . '/release.json.sig');
 if (is_string($secret) && trim($secret) !== '') {
-    file_put_contents($buildDir . '/release.json.sig', sign($manifest, $secret, trustedKey($root, $options)) . PHP_EOL);
+    file_put_contents($buildDir . '/release.json.sig', sign($manifest, $secret, trustedKey($root, $options)) . PHP_EOL) !== false || fail('Could not write build/release.json.sig.');
     step('Signed: build/release.json.sig');
 } else {
     step('Unsigned: RELEASE_SIGNING_KEY is not set, and no shop updates itself to an unsigned release (the release workflow signs it).');
@@ -239,13 +245,29 @@ function run(string $command, string $cwd): void
     }
 }
 
+/** One file copied, or the build stopped: a release never ships without it. */
+function copyFile(string $from, string $to): void
+{
+    if (!is_file($from) || !copy($from, $to)) {
+        fail("Could not copy {$from} to {$to}.");
+    }
+}
+
+/** A folder made (with its parents), or the build stopped. */
+function makeDirectory(string $path): void
+{
+    if (!is_dir($path) && !@mkdir($path, 0o775, true) && !is_dir($path)) {
+        fail("Could not make {$path}.");
+    }
+}
+
 /** @param list<string> $exclude File names (at the top of the tree) to leave out. */
 function copyTree(string $from, string $to, array $exclude = []): void
 {
     if (!is_dir($from)) {
         fail("Missing {$from}.");
     }
-    @mkdir($to, 0o775, true);
+    makeDirectory($to);
     $items = new RecursiveIteratorIterator(
         new RecursiveDirectoryIterator($from, FilesystemIterator::SKIP_DOTS),
         RecursiveIteratorIterator::SELF_FIRST,
@@ -258,9 +280,9 @@ function copyTree(string $from, string $to, array $exclude = []): void
         }
         $target = $to . '/' . $relative;
         if ($item->isDir()) {
-            @mkdir($target, 0o775, true);
+            makeDirectory($target);
         } else {
-            copy($item->getPathname(), $target);
+            copyFile($item->getPathname(), $target);
         }
     }
 }
@@ -294,9 +316,9 @@ function archive(string $stage, string $zip, string $name): void
         $items = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($stage, FilesystemIterator::SKIP_DOTS));
         foreach ($items as $item) {
             /** @var SplFileInfo $item */
-            $archive->addFile($item->getPathname(), $name . '/' . str_replace('\\', '/', substr($item->getPathname(), strlen($stage) + 1)));
+            $archive->addFile($item->getPathname(), $name . '/' . str_replace('\\', '/', substr($item->getPathname(), strlen($stage) + 1))) || fail("Could not add {$item->getPathname()} to {$zip}.");
         }
-        $archive->close();
+        $archive->close() || fail("Could not write {$zip}.");
 
         return;
     }

@@ -8,8 +8,10 @@ use App\Core\Mail\MailBody;
 use App\Core\Mail\MailMessage;
 
 /**
- * Sent instead of a reset code to an address without an account: it has none. The request answers the same, in the
- * same time, either way, so only the address's owner learns which.
+ * Sent instead of a reset code to an address without an account: it has none. The request answers the same either way,
+ * so only the address's owner learns which — in the same time too where PHP closes a request early, every such email
+ * going after the answer (EmailSignIn::forgot()); elsewhere an address told already that day, sent nothing, answers
+ * sooner.
  */
 final class NoAccount
 {

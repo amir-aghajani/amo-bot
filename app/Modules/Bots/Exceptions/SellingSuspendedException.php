@@ -31,10 +31,13 @@ final class SellingSuspendedException extends DomainRuleException
         parent::__construct(self::MESSAGE);
     }
 
-    /** @throws self while the shop's selling is suspended */
+    /**
+     * @throws self while the shop's selling is suspended, as the database has it now (Bot::sellsNow()): the caller's copy
+     *              of the shop — a bot's poller keeps one a while — may be older than a suspension, or than its end
+     */
     public static function unlessSelling(Bot $shop): void
     {
-        if (!$shop->sells()) {
+        if (!$shop->sellsNow()) {
             throw new self();
         }
     }

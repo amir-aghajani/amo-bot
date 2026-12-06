@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { keys, queryClient } from '@/apps/app/lib/query'
-import { fieldProblem, problemOf, store } from '@/apps/app/lib/store'
+import { fieldProblem, problemOf, requestKey, store } from '@/apps/app/lib/store'
 import { keepTicket } from '@/apps/app/screens/support/parts/words'
 import { result } from '@/apps/app/telegram/haptics'
-import { isTransportError } from '@/lib/api'
+import { ApiError, isTransportError } from '@/lib/api'
 import type { StoreTicketDetail, StoreTicketMessage, StoreTicketResponse } from '@/lib/api-types'
 
 /*
@@ -12,13 +12,16 @@ import type { StoreTicketDetail, StoreTicketMessage, StoreTicketResponse } from 
  * one at a time, in the order written (`POST /tickets/{id}/messages`, a form when it has a picture). Once the shop has
  * it, the ticket it answers is kept (lib/query) and its new message takes the sent one's place — keeping its bubble and
  * its picture from the device. One that failed stays with the shop's words for why, to send again or let go; one refused
- * for its picture alone may go without it. A message that got no answer may have arrived all the same, and the
- * write takes no Idempotency-Key: before it goes again, the ticket is read, and found there it is not sent twice.
+ * for its picture alone may go without it. A message that got no answer, or met the shop's failure, may have arrived all
+ * the same: it goes under an Idempotency-Key of its own, the same each time it goes again, so the shop never writes it
+ * twice — and before it goes again the ticket is read, and found there it is taken as it is.
  */
 
 export interface Outgoing {
   /** Its bubble's key, kept by the message it becomes. */
   key: string
+  /** Its write's `Idempotency-Key`: made once, the same each time it goes; the next message has its own. */
+  idempotencyKey: string
   body: string
   file: Blob | null
   /** The picture's address on the device, for its bubble. */
@@ -30,7 +33,7 @@ export interface Outgoing {
   problem: string | null
   /** The shop refused its picture (the ticket's 20 pictures, the day's room): it may go without it. */
   pictureRefused: boolean
-  /** No answer came: the shop may have it. */
+  /** No answer came, or the shop failed, and the ticket was not read since: the shop may have it. */
   unanswered: boolean
 }
 
@@ -67,7 +70,8 @@ export function useOutbox(ticketId: number) {
   const taken = useRef(new Map<number, Adopted>())
   const busy = useRef(false)
   const write = useMutation({
-    mutationFn: ({ body, file }: { body: string; file: Blob | null }) => store.post(`/tickets/${ticketId}/messages`, file === null ? { body } : { body, file }),
+    mutationFn: ({ body, file, idempotencyKey }: { body: string; file: Blob | null; idempotencyKey: string }) =>
+      store.post(`/tickets/${ticketId}/messages`, file === null ? { body } : { body, file }, { idempotencyKey }),
     meta: { quiet: true },
   })
 
@@ -95,6 +99,8 @@ export function useOutbox(ticketId: number) {
     await queryClient.cancelQueries({ queryKey: keys.ticket(ticketId), exact: true })
     // The messages it cannot be: those shown already, and those other messages sent from here became.
     const known = new Set([...(queryClient.getQueryData<StoreTicketResponse>(keys.ticket(ticketId))?.ticket.messages.map((message) => message.id) ?? []), ...taken.current.keys()])
+    // Whether the shop is known not to have it: never sent, or the ticket read since without it.
+    let absent = !item.unanswered
     try {
       if (item.unanswered) {
         const { ticket } = await store.get<StoreTicketResponse>(`/tickets/${ticketId}`)
@@ -105,13 +111,17 @@ export function useOutbox(ticketId: number) {
           return
         }
         ticket.messages.forEach((message) => known.add(message.id))
+        absent = true
       }
-      const { ticket } = await write.mutateAsync({ body: item.body, file: item.file })
+      const { ticket } = await write.mutateAsync({ body: item.body, file: item.file, idempotencyKey: item.idempotencyKey })
       keepTicket(ticket)
       adopt(item, messageFor(ticket, item, known, false))
     } catch (error) {
       result('error')
-      change(item.key, { state: 'failed', problem: problemOf(error), pictureRefused: item.file !== null && fieldProblem(error, 'file') !== undefined, unanswered: isTransportError(error) })
+      // It may have arrived: the ticket not read since it got no answer, or the write itself got none or met the shop's
+      // failure (a timeout before PHP finished). Only a refusal (a 4xx) of the write says it did not.
+      const unanswered = !absent || isTransportError(error) || (error instanceof ApiError && error.status >= 500)
+      change(item.key, { state: 'failed', problem: problemOf(error), pictureRefused: item.file !== null && fieldProblem(error, 'file') !== undefined, unanswered })
     }
   }
 
@@ -131,6 +141,7 @@ export function useOutbox(ticketId: number) {
     counter += 1
     const item: Outgoing = {
       key: `outgoing-${counter}`,
+      idempotencyKey: requestKey(),
       body,
       file,
       preview: file === null ? null : URL.createObjectURL(file),
@@ -144,7 +155,10 @@ export function useOutbox(ticketId: number) {
     void pump()
   }
 
-  /** Send a failed message again — without its picture when `withoutPicture`. */
+  /**
+   * Send a failed message again, under its own key — without its picture when `withoutPicture`: the shop refused that
+   * picture before anything was written under the key.
+   */
   const retry = (key: string, withoutPicture = false) => {
     const item = list.current.find((entry) => entry.key === key)
     if (item === undefined) return

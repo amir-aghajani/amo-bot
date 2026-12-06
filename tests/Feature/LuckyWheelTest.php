@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Modules\Agency\Services\AgencyStanding;
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Notifications\Models\Notification;
 use App\Modules\Orders\Enums\OrderPricing;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Payments\Services\PaymentService;
@@ -189,6 +190,23 @@ final class LuckyWheelTest extends DatabaseTestCase
         self::assertSame(WheelRefusal::TooSoon, $this->refused(fn() => $this->wheel()->spin($this->ali))->reason, 'it counts for the cooldown: no second service');
     }
 
+    public function testAServiceWonWhoseMessageFailsIsWonOnceAndItsCostKept(): void
+    {
+        $this->wheelOn(['wheel_cost' => 5000]);
+        $this->wallet($this->ali, '5000');
+        $this->wheelPrize('سرویس هدیه', ['kind' => RewardKind::Plan, 'amount' => null, 'plan_id' => $this->plan(['name' => 'هدیه'], $this->server)->id]);
+
+        // The customer's notice of the delivered service cannot be kept (the database refused it, a bug of the card's).
+        $spun = $this->whileListening('eloquent.creating: ' . Notification::class, static fn() => throw new \RuntimeException('The notice broke.'), fn() => $this->wheel()->spin($this->ali));
+
+        self::assertNotNull($spun->given, 'the service was given: a message that fails takes nothing back');
+        self::assertFalse($spun->refunded);
+        $spin = WheelSpin::query()->with('order')->sole();
+        self::assertSame([null, OrderStatus::Fulfilled], [$spin->outcome, $spin->order?->status]);
+        self::assertSame('0.00', $this->ali->balance(), 'the cost kept');
+        self::assertSame(WheelRefusal::TooSoon, $this->refused(fn() => $this->wheel()->spin($this->ali))->reason, 'it counts for the cooldown: no second service');
+    }
+
     public function testASliceIsDrawnAmongTheEnabledOnesThatCanReachTheCustomer(): void
     {
         $this->wheelPrize('خاموش', ['enabled' => false, 'weight' => 10_000]);
@@ -237,6 +255,25 @@ final class LuckyWheelTest extends DatabaseTestCase
         $this->wheelPrize('پوچ', ['kind' => RewardKind::Nothing, 'amount' => null]);
 
         self::assertSame('پوچ', $this->wheel()->spin($this->ali)->spin->label);
+    }
+
+    public function testAPlanTheOwnerKeepsFromAnAgentsSaleIsNeverDrawn(): void
+    {
+        $bot = $this->agentBot();
+
+        CurrentBot::run($bot, function (): void {
+            $reza = $this->customer(['telegram_id' => 7003]);
+            $this->wheelOn();
+            $plan = $this->plan(['name' => 'هدیه', 'traffic_gb' => 10], $this->server);
+            $plan->forceFill(['hidden_by_owner' => true])->save();
+            $this->wheelPrize('سرویس هدیه', ['kind' => RewardKind::Plan, 'amount' => null, 'plan_id' => $plan->id, 'weight' => 10_000]);
+            $this->wheelPrize('پوچ', ['kind' => RewardKind::Nothing, 'amount' => null]);
+
+            $spun = $this->wheel()->spin($reza);
+
+            self::assertSame('پوچ', $spun->spin->label, 'left out of the draw, never drawn to be refunded');
+            self::assertNull($spun->failure);
+        });
     }
 
     public function testAnAgentsShopHasItsOwnWheel(): void

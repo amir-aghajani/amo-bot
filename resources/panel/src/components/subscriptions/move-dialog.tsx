@@ -11,6 +11,7 @@ import { useMoveBatch, type MoveBatch, type Outcome } from '@/components/subscri
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { SubscriptionRow } from '@/lib/api-types'
+import { isolate } from '@/lib/direction'
 import { formatNumber } from '@/lib/format'
 
 interface MoveDialogProps {
@@ -111,8 +112,8 @@ function MoveBody({ subscriptions, batch, servers: readServers, onClose }: { sub
           reason={question.reason}
           question={
             question.others > 0
-              ? `این سرویس و ${formatNumber(question.others)} سرویس دیگر همین سرور بدون حذف از «${question.subscription.server.name}» منتقل شوند؟ کلاینت‌های قبلی روی آن سرور می‌مانند تا سرور دوباره جواب بدهد، بعد خودکار حذف می‌شوند.`
-              : `بدون حذف از «${question.subscription.server.name}» منتقل شود؟ کلاینت قبلی روی آن سرور می‌ماند تا سرور دوباره جواب بدهد، بعد خودکار حذف می‌شود.`
+              ? `این سرویس و ${formatNumber(question.others)} سرویس دیگر همین سرور بدون حذف از «${isolate(question.subscription.server.name)}» منتقل شوند؟ کلاینت‌های قبلی روی آن سرور می‌مانند تا سرور دوباره جواب بدهد، بعد خودکار حذف می‌شوند.`
+              : `بدون حذف از «${isolate(question.subscription.server.name)}» منتقل شود؟ کلاینت قبلی روی آن سرور می‌ماند تا سرور دوباره جواب بدهد، بعد خودکار حذف می‌شود.`
           }
           skipLabel="انتقال بدون حذف از سرور قبلی"
           cancelLabel="لغو انتقال"
@@ -139,8 +140,9 @@ function MoveBody({ subscriptions, batch, servers: readServers, onClose }: { sub
           <Button ref={way} variant="ghost" size="sm" hidden={running && asking} onClick={running ? batch.stopAfterThis : onClose}>
             {running ? 'توقف بعد از این سرویس' : started ? 'بستن' : 'انصراف'}
           </Button>
+          {/* Held, not disabled, until a server is picked (and from the press on): it keeps the focus it has. */}
           {!started && (
-            <Button size="sm" icon={ArrowLeftRight} disabled={batch.target === '' || queue.length === 0 || running} onClick={batch.start}>
+            <Button size="sm" icon={ArrowLeftRight} aria-disabled={batch.target === '' || queue.length === 0 || running} onClick={batch.start}>
               انتقال {formatNumber(queue.length)} سرویس
             </Button>
           )}
@@ -169,7 +171,7 @@ function OutcomeLine({ subscription, outcome }: { subscription: SubscriptionRow;
 /** A line's icon and words, `from` being the server the service was on. */
 function describe(outcome: Outcome | undefined, from: string): { icon: ReactNode; status: string } {
   if (outcome === undefined) {
-    return { icon: <Circle className="size-4 text-faint" aria-hidden />, status: `روی ${from}` }
+    return { icon: <Circle className="size-4 text-faint" aria-hidden />, status: `روی ${isolate(from)}` }
   }
   switch (outcome.state) {
     case 'moving':
@@ -177,10 +179,13 @@ function describe(outcome: Outcome | undefined, from: string): { icon: ReactNode
     case 'asking':
       return { icon: <TriangleAlert className="size-4 text-warning" aria-hidden />, status: 'منتظر تصمیم شما' }
     case 'moved':
-      return { icon: <Check className="size-4 text-success" aria-hidden />, status: outcome.left ? `منتقل شد به ${outcome.server} · کلاینت قبلی روی ${from} ماند` : `منتقل شد به ${outcome.server}` }
+      return {
+        icon: <Check className="size-4 text-success" aria-hidden />,
+        status: outcome.left ? `منتقل شد به ${isolate(outcome.server)} · کلاینت قبلی روی ${isolate(from)} ماند` : `منتقل شد به ${isolate(outcome.server)}`,
+      }
     case 'cancelled':
-      return { icon: <CircleSlash className="size-4 text-muted-foreground" aria-hidden />, status: `لغو شد؛ روی ${from} ماند` }
+      return { icon: <CircleSlash className="size-4 text-muted-foreground" aria-hidden />, status: `لغو شد؛ روی ${isolate(from)} ماند` }
     case 'failed':
-      return { icon: <X className="size-4 text-danger" aria-hidden />, status: `روی ${from}` }
+      return { icon: <X className="size-4 text-danger" aria-hidden />, status: `روی ${isolate(from)}` }
   }
 }

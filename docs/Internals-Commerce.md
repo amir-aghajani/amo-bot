@@ -259,9 +259,9 @@ upgrade).
 ## Payments
 
 A payment method is a row: a gateway driver (`Payments\Drivers\*`, registered in `payment.drivers`) with its settings
-and a label. Fourteen drivers ship: the wallet (built in, one row per shop, settles at once), the outside row (built in
+and a label. Thirteen drivers ship: the wallet (built in, one row per shop, settles at once), the outside row (built in
 too, support's alone, above), card-to-card (a manual gateway: shows a card, waits for a receipt), and CubePay,
-Zarinpal, AtlasPay, AbanGateway, Plisio, AqayePardakht, Variza, Bluepal, Rialit, Rikhtam's crypto payments and NOWPayments
+Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza, Bluepal, Rialit, Rikhtam's crypto payments and NOWPayments
 (online gateways: the customer pays on their page, and they are asked what came of it — Variza, which answers no
 question, tells it by a signed webhook; NOWPayments' signed notice names the payment to ask about; Rialit's unsigned
 webhook and Rikhtam's crypto word only make the shop ask —
@@ -383,7 +383,8 @@ order's status — cancel it, wait for its delivery, or refund it. A renewal's o
 `devices` — as far as the service still has them: what a later renewal started afresh, and what only the last renewal
 standing undoes, is handed on to it ([the take-back](Internals-Services.md#renewals-extras-and-reminders)); once —
 `taken_back_at` is written with the row and checked under the service's hold —, its client switched on or off as the
-panel had it. Only a delivered order is taken back from, and never from a service another customer has now
+panel had it, but for one the panel switched off as it ran out, which what is given back runs again
+(`ProvisioningService::onAfter()`). Only a delivered order is taken back from, and never from a service another customer has now
 (`RefundRefusedException::serviceChangedHands()`, asked first and again under the hold: a transfer since; a merge
 moves the orders with the services). A refusal, or a panel that fails, leaves the payment unrefunded:
 `PaymentActions::refund()` asks it before `PaymentService::refund()`, and hands that the order's state it judged by

@@ -7,7 +7,8 @@ namespace App\Core\Http;
 /**
  * The id of the request being answered: made by RequestIdMiddleware, sent in `X-Request-Id` and every error body, and
  * written on every log line (RequestIdProcessor). The panels show it on a server failure («کد پیگیری») so the owner can
- * find the log lines. It lasts to the end of the process, so shutdown lines carry it too; the CLI has none.
+ * find the log lines. A web request's lasts to the end of the process, so shutdown lines carry it too; one served inside
+ * another gives the outer one's back, and the CLI has none (RequestIdMiddleware).
  */
 final class RequestId
 {
@@ -29,6 +30,12 @@ final class RequestId
 
     /** Start answering the request `$id`. */
     public static function begin(string $id): void
+    {
+        self::$current = $id;
+    }
+
+    /** A request served inside this process is answered: back to `$id`, the one it was served in — or, null, to none. */
+    public static function restore(?string $id): void
     {
         self::$current = $id;
     }

@@ -843,6 +843,72 @@ final class AdminSubscriptionsApiTest extends HttpTestCase
         self::assertSame([], $this->telegram()->calls(), 'nor was the customer told');
     }
 
+    public function testADeleteThePreviousServerRefusesAfterSwitchingTheOldClientOffKeepsTheMove(): void
+    {
+        $logs = $this->logs();
+        $target = $this->movingTarget();
+        $subscription = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1'));
+        // A connector that switches the client off before deleting it, then is refused the delete.
+        FakeProvider::$onCall = function (int $server, string $call) use ($subscription): void {
+            if ($call === 'deleteClient' && $server === $this->server->id) {
+                FakeProvider::mirror($subscription, enabled: false);
+            }
+        };
+        FakeProvider::$refusing = [$this->server->id => ['deleteClient']];
+
+        $row = $this->decode($this->move($subscription, $target))['subscription'];
+
+        self::assertSame($target->id, $row['server']['id'], 'the move stands: the old client works no more');
+        self::assertArrayHasKey('ali_r_1', FakeProvider::$clients[$target->id], 'the new client kept');
+        self::assertSame([], FakeProvider::$deleted, 'nothing taken back');
+        self::assertSame([[$this->server->id, 'ali_r_1', $subscription->id, null]], $this->leftovers(), 'the old client written down, to be removed');
+        self::assertTrue($logs->hasWarningThatContains('did not delete client ali_r_1 of moved subscription'));
+        self::assertCount(1, $this->telegram()->sentTo(1001), 'the customer gets the new link');
+    }
+
+    public function testADeleteThatTimedOutAfterSwitchingTheOldClientOffKeepsTheMove(): void
+    {
+        $target = $this->movingTarget();
+        $subscription = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1'));
+        // The client switched off before its delete, which then never answers.
+        FakeProvider::$onCall = function (int $server, string $call) use ($subscription): void {
+            if ($call === 'deleteClient' && $server === $this->server->id) {
+                FakeProvider::mirror($subscription, enabled: false);
+            }
+        };
+        FakeProvider::$failing = [$this->server->id => ['deleteClient' => ConnectionFailure::Timeout]];
+
+        $row = $this->decode($this->move($subscription, $target))['subscription'];
+
+        self::assertSame($target->id, $row['server']['id'], 'the move stands: the old client works no more');
+        self::assertSame([], FakeProvider::$deleted, 'nothing taken back');
+        self::assertSame([[$this->server->id, 'ali_r_1', $subscription->id, null]], $this->leftovers(), 'the old client written down, to be removed');
+    }
+
+    public function testADeleteWhoseReadBeforeItTimedOutTakesTheNewClientBackWithoutAsking(): void
+    {
+        $target = $this->movingTarget();
+        $subscription = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1'));
+        $calls = [];
+        // A connector's read before the delete timed out: nothing was sent.
+        FakeProvider::$onCall = function (int $server, string $call) use (&$calls): void {
+            $calls[] = [$server, $call];
+            if ($call === 'deleteClient' && $server === $this->server->id) {
+                throw (new ConnectionException(ConnectionFailure::Timeout, 'Operation timed out'))->beforeWrite();
+            }
+        };
+
+        $response = $this->move($subscription, $target);
+
+        self::assertSame(502, $response->getStatusCode());
+        self::assertArrayHasKey('previous', $this->decode($response)['errors'], 'the cue to leave the previous server out');
+        self::assertSame([['server' => $target->id, 'name' => 'ali_r_1']], FakeProvider::$deleted, 'the new client taken back');
+        $after = array_slice($calls, (int) array_search([$this->server->id, 'deleteClient'], $calls, true) + 1);
+        self::assertNotContains($this->server->id, array_column($after, 0), 'the previous panel not asked again after it');
+        self::assertSame($this->server->id, $subscription->refresh()->server_id);
+        self::assertSame([], $this->leftovers());
+    }
+
     public function testADeleteThatTimedOutIsAskedAboutBeforeTheNewClientIsTakenBack(): void
     {
         $target = $this->movingTarget();

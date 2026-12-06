@@ -41,8 +41,8 @@ final class RedactTest extends TestCase
     public function testAKeyAnAddressCarriesInItsQueryIsTakenOut(): void
     {
         self::assertSame(
-            'Plisio is out of reach: cURL error 28 for https://api.plisio.net/api/v1/operations/5ee0?api_key=*** (timeout)',
-            Redact::text('Plisio is out of reach: cURL error 28 for https://api.plisio.net/api/v1/operations/5ee0?api_key=Sk_9f8e-7d6c5b4a (timeout)'),
+            'The gateway is out of reach: cURL error 28 for https://api.gateway.example/v1/operations/5ee0?api_key=*** (timeout)',
+            Redact::text('The gateway is out of reach: cURL error 28 for https://api.gateway.example/v1/operations/5ee0?api_key=Sk_9f8e-7d6c5b4a (timeout)'),
         );
         self::assertSame('GET /x?a=1&token=***&b=2', Redact::text('GET /x?a=1&token=abc123&b=2'));
         self::assertSame('GET /x?keys=1&monkey=2', Redact::text('GET /x?keys=1&monkey=2'), 'only a key of that name');

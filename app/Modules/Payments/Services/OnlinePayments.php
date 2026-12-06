@@ -170,7 +170,7 @@ final class OnlinePayments
                 if (!$e->held && ($closed === null || $closed->copy()->addHours($reviewHours)->isPast())) {
                     $this->inTurn($payment, function () use ($payment, $e): void {
                         if (!$payment->status->isSettled() && !self::isHeld($payment)) {
-                            $this->hold($payment, sprintf('the gateway could not say what came of what its signed webhooks named on payment #%d by the time the shop gives up on it: %s', $payment->id, $e->detail), null);
+                            $this->hold($payment, sprintf('the gateway could not say what came of what its signed webhooks named on payment #%d by the time the shop gives up on it: %s', $payment->id, $e->detail), null, PaymentService::NOTE_UNFOLLOWED);
                         }
                     });
                 }
@@ -263,7 +263,7 @@ final class OnlinePayments
      * ask(), its turn taken and the payment read afresh: paid or refunded is paid without asking; never opened on its
      * gateway, or held and since cancelled by support, is closed; held and not decided by support (awaitsDecision()) is
      * support's — the customer who asks is told so. One the gateway closes after saying money came in on it is closed,
-     * then held (hold()).
+     * then held (hold()). One whose driver is no longer installed cannot be asked: pending, it is held; else closed.
      *
      * @return array{OnlineState, OnlineSettlement|null}
      * @throws GatewayUnavailableException `held` when this answer held it, or it is held and support has not decided it
@@ -278,6 +278,17 @@ final class OnlinePayments
         }
         if (self::isHeld($payment)) {
             throw new GatewayUnavailableException('Held for support: ' . $payment->invoice['held'], held: true);
+        }
+        if ($this->gateways->find($payment->method->driver) === null) {
+            // Its gateway's driver taken out of the shop since (a gateway gone): nothing can ask it now. A closed one
+            // stays closed; a pending one is support's, who look at the gateway itself — no word of money to the customer.
+            if ($payment->status !== PaymentStatus::Pending) {
+                return [OnlineState::Closed, null];
+            }
+            $detail = sprintf('payment #%d\'s gateway (%s) is no longer installed in this shop, so it cannot be asked what came of it', $payment->id, $payment->method->driver);
+            $this->hold($payment, $detail, $by, PaymentService::NOTE_GATEWAY_GONE, money: false);
+
+            throw new GatewayUnavailableException($detail, held: true);
         }
         $gateway = $this->gateways->forPayment($payment);
         if (!$gateway instanceof OnlineGateway) {
@@ -325,12 +336,13 @@ final class OnlinePayments
     /**
      * Leaves a payment to support — its gateway answered what does not fit it (another order, a smaller amount, an
      * underpayment its customer accepted), kept money on it unsettled too long, or closed it after saying money had come
-     * in on it: never settled by the shop's own asking from then on — the gateway would only say "verified before" —, its
+     * in on it; what its signed webhooks named on it could not be followed up; or its gateway's driver is no longer
+     * installed: never settled by the shop's own asking from then on — the gateway would only say "verified before" —, its
      * note (`$note`) saying so on the payments screen, the log what the gateway said, and the report group told once
      * (ShopReports::heldPayment()), in one transaction. One whose order had closed already (dropped unpaid, or paid
      * another way: awaitsDecision() but not awaitsSupport()) has its customer told unprompted that it reached the shop
      * and support is checking it — nothing else would tell them their money arrived —, unless it is held for no money the
-     * gateway said came (`$money` false: too many things named on it).
+     * gateway said came (`$money` false: too many things named on it, its driver gone).
      */
     private function hold(Payment $payment, string $detail, ?string $by, string $note = PaymentService::NOTE_HELD, bool $money = true): void
     {
@@ -384,7 +396,7 @@ final class OnlinePayments
                 $things[(string) json_encode($thing)] = true;
             }
             if (!isset($things[(string) json_encode($word[$field])]) && count($things) >= self::HEARD_MOST) {
-                $this->hold($payment, sprintf('the gateway\'s signed webhooks named more than %d of its own payments for payment #%d (its reference there %s): one past them may be the one paid — support decides', self::HEARD_MOST, $payment->id, $payment->reference ?? '-'), null, money: false);
+                $this->hold($payment, sprintf('the gateway\'s signed webhooks named more than %d of its own payments for payment #%d (its reference there %s): one past them may be the one paid — support decides', self::HEARD_MOST, $payment->id, $payment->reference ?? '-'), null, PaymentService::NOTE_UNFOLLOWED, money: false);
 
                 return true;
             }

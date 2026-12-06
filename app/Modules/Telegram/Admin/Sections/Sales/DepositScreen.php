@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Sales;
 
+use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
@@ -34,11 +35,11 @@ final class DepositScreen extends BaseScreen
         $id = self::id($args);
         $row = $rows[$id] ?? $rows[(string) $id] ?? null;
 
-        return is_array($row) ? $this->view($row) : $admin->open(DepositsScreen::ID);
+        return is_array($row) ? $this->view($admin, $row) : $admin->open(DepositsScreen::ID);
     }
 
     /** @param array<string, mixed> $deposit */
-    private function view(array $deposit): View
+    private function view(Admin $admin, array $deposit): View
     {
         $amount = Json::text($deposit, 'amount');
         $rial = Json::text($deposit, 'amount_rial');
@@ -63,9 +64,11 @@ final class DepositScreen extends BaseScreen
             ->note(Fmt::e($said));
 
         if ($payment !== []) {
+            $id = (int) ($deposit['id'] ?? 0);
             $view->row(
-                Button::to(Icons::PAYMENTS . ' پرداخت ' . Fmt::id($paymentId), PaymentScreen::ID, 'show', $paymentId),
-                Button::to(Icons::ORDERS . ' سفارش ' . Fmt::id($orderId), OrderScreen::ID, 'show', $orderId),
+                // Their way back is this deposit (CustomerRowsScreen::origin()) — the payment's out of the review queue.
+                Button::to(Icons::PAYMENTS . ' پرداخت ' . Fmt::id($paymentId), PaymentScreen::ID, 'show', $paymentId, ...CustomerRowsScreen::origin($admin, self::ID, $id, PaymentScreen::ID, $paymentId)),
+                Button::to(Icons::ORDERS . ' سفارش ' . Fmt::id($orderId), OrderScreen::ID, 'show', $orderId, ...CustomerRowsScreen::origin($admin, self::ID, $id, OrderScreen::ID, $orderId)),
             )->row(...Sales::customerButtons(Json::part($payment, 'customer')));
         }
 

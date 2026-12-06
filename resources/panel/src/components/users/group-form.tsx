@@ -10,6 +10,7 @@ import { SwitchRow } from '@/components/switch-row'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import type { CustomerGroupRequest, CustomerGroupResponse, CustomerGroupRow, CustomerGroupSavedResponse } from '@/lib/api-types'
+import { useMainShop } from '@/lib/auth'
 import { formatNumber } from '@/lib/format'
 import { useForm } from '@/lib/use-form'
 import { useUnsavedGuard } from '@/lib/use-unsaved-guard'
@@ -22,8 +23,13 @@ interface GroupFormProps {
   onCancel: () => void
 }
 
-/** What a customer of a «همکار» group pays, in the words the group's form and its list's badge say it in. */
-export const AGENT_PRICING_HINT = 'مشتری‌های این گروه مثل نماینده‌ها قیمت نماینده پلن‌ها را می‌پردازند.'
+/**
+ * What a customer of a «همکار» group pays, in the words the group's form and its list's badge say it in: an agent's shop
+ * has no agents to be like (`mainShop` false).
+ */
+export function agentPricingHint(mainShop: boolean): string {
+  return mainShop ? 'مشتری‌های این گروه مثل نماینده‌ها قیمت نماینده پلن‌ها را می‌پردازند.' : 'مشتری‌های این گروه قیمت نماینده پلن‌ها را می‌پردازند.'
+}
 
 /** Who joins a group that takes its members' referrals in (CustomerGroups), in the words its form and its mark say it in. */
 const WITH_REFERRALS_HINT =
@@ -54,6 +60,7 @@ export function GroupForm({ group, invalidates, onSaved, onCancel }: GroupFormPr
     agent_pricing: group?.agent_pricing ?? false,
     with_referrals: group?.with_referrals ?? false,
   })
+  const mainShop = useMainShop()
   const [asking, setAsking] = useState(false)
   // Asked and gone back: the submit, back in its place, takes the focus again.
   const back = useRef(false)
@@ -89,7 +96,14 @@ export function GroupForm({ group, invalidates, onSaved, onCancel }: GroupFormPr
       <Field id="group_name" label="نام گروه" error={error('name')} hint="فقط برای شما؛ مشتری آن را نمی‌بیند. پیام همگانی را می‌شود فقط برای یک گروه فرستاد.">
         <Input value={values.name} onChange={(e) => set('name', e.target.value)} placeholder="VIP" autoFocus={!group} />
       </Field>
-      <SwitchRow label="همکار" hint={AGENT_PRICING_HINT} checked={values.agent_pricing} onCheckedChange={(checked) => set('agent_pricing', checked)} error={error('agent_pricing')} bordered={false} />
+      <SwitchRow
+        label="همکار"
+        hint={agentPricingHint(mainShop)}
+        checked={values.agent_pricing}
+        onCheckedChange={(checked) => set('agent_pricing', checked)}
+        error={error('agent_pricing')}
+        bordered={false}
+      />
       <SwitchRow
         label={WITH_REFERRALS}
         hint={pulling ? `${WITH_REFERRALS_HINT} روشن کردنش با ذخیره، زیرمجموعه‌های ${formatNumber(members)} عضو فعلی را هم به گروه می‌آورد.` : WITH_REFERRALS_HINT}
@@ -151,8 +165,8 @@ function PullInQuestion({ name, members, agentPricing, busy, onCancel, onConfirm
         <UsersRound className="size-4" aria-hidden />«{WITH_REFERRALS}» روشن شود؟
       </p>
       <p className="text-body text-muted-foreground">
-        زیرمجموعه‌های {formatNumber(members)} عضو فعلی «{name}»، و زیرمجموعه‌های آن‌ها تا آخر زنجیره، همین حالا عضو گروه می‌شوند؛ خاموش کردنش بعدا کسی را بیرون نمی‌آورد. مدیران ربات و نماینده‌ها
-        این‌طور عضو نمی‌شوند.
+        زیرمجموعه‌های {formatNumber(members)} عضو فعلی «<bdi>{name}</bdi>»، و زیرمجموعه‌های آن‌ها تا آخر زنجیره، همین حالا عضو گروه می‌شوند؛ خاموش کردنش بعدا کسی را بیرون نمی‌آورد. مدیران ربات و
+        نماینده‌ها این‌طور عضو نمی‌شوند.
       </p>
       {agentPricing && <p className="text-body text-muted-foreground">این گروه «همکار» است؛ آن‌ها هم قیمت نماینده می‌پردازند.</p>}
       <ConfirmActions size="sm" cancelLabel="برگشت" confirmLabel="روشن شود" busy={busy} focusCancel onCancel={onCancel} onConfirm={onConfirm} />

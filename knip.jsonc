@@ -1,6 +1,6 @@
 // knip (`pnpm knip`, in `pnpm check`): the panels' files, exports, types and dependencies that nothing uses. Its entries
-// are its own reading of vite.config.ts — both panels' pages and what they load —, the unit tests and package.json's
-// scripts; a test counts as a caller.
+// are its own reading of vite.config.ts — both panels' pages and what they load —, the tests of src/lib (and of
+// src/test's API-contract checker) and package.json's scripts; a test counts as a caller.
 {
   "$schema": "./node_modules/knip/schema-jsonc.json",
   // The mini app is built apart (`vite build --mode app`), so knip, which reads vite.config.ts as the panels' build,
@@ -11,6 +11,11 @@
     // Vitest reads its setup files from Vite's root (resources/panel); knip reads them from here.
     "entry": ["resources/panel/src/**/*.test.{ts,tsx}", "resources/panel/src/test/setup.ts", "resources/panel/src/test/global-setup.ts"],
   },
-  // Generated from the API description, a type per schema: one no screen names yet is no dead code.
-  "ignoreIssues": { "resources/panel/src/lib/api-types.ts": ["exports", "types"] },
+  "ignoreIssues": {
+    // Generated from the API description, a type per schema: one no screen names yet is no dead code.
+    "resources/panel/src/lib/api-types.ts": ["exports", "types"],
+    // The server's test (tests/Unit/Tutorials/ImportUrlTest) reads the refused schemes' lists from this file's source, as
+    // `export const …`: one truth in both languages.
+    "resources/panel/src/lib/import-address.ts": ["exports"],
+  },
 }

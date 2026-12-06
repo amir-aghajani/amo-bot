@@ -5,9 +5,9 @@ import { toast } from 'sonner'
 import { CheckList, optionsRead } from '@/components/check-list'
 import { Disclosure } from '@/components/disclosure'
 import { OrderKindsField, PlanReachField, targetsRead } from '@/components/discounts/targets'
-import { windowEnd, windowRequest, type WindowEnd } from '@/components/discounts/window'
+import { keptWindowEnd, windowRequest, type WindowEnd } from '@/components/discounts/window'
 import { WindowField } from '@/components/discounts/window-field'
-import { Field } from '@/components/field'
+import { Field, FieldGroup } from '@/components/field'
 import { FormActions } from '@/components/form-footer'
 import { MoneyField } from '@/components/money-field'
 import { PageTabs, type PageTab } from '@/components/page-tabs'
@@ -16,7 +16,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import type { DiscountCodeRequest, DiscountCodeRow, DiscountType, OwnOrderType } from '@/lib/api-types'
-import { formatNumber } from '@/lib/format'
+import { amountDraft, formatNumber } from '@/lib/format'
 import { planOptionsQuery } from '@/lib/queries'
 import { DISCOUNT_TYPE } from '@/lib/statuses'
 import { asAmount, asWhole, trimmed, useForm } from '@/lib/use-form'
@@ -29,12 +29,15 @@ interface CodeFormProps {
   onCancel: () => void
 }
 
-/** The form's draft: amounts as typed, each end of the window a Jalali day and an hour. */
+/** The form's draft: amounts as typed, each end of the window a Jalali day and an hour (a saved end kept to the minute). */
 interface Draft {
   code: string
   note: string
   type: DiscountType
+  /** What it takes off, in its type's unit: a percent, or Toman. */
   value: string
+  /** What was typed for the other types, for a switch back: a percent never carries over into Toman. */
+  kept: Partial<Record<DiscountType, string>>
   max_discount: string
   min_amount: string
   order_types: OwnOrderType[] | null
@@ -43,8 +46,9 @@ interface Draft {
   category_ids: number[] | null
   server_ids: number[] | null
   first_purchase_only: boolean
-  starts: WindowEnd
-  ends: WindowEnd
+  /** The window's ends, under the names the server refuses them by. */
+  starts_at: WindowEnd
+  ends_at: WindowEnd
   max_uses: string
   per_user: string
   enabled: boolean
@@ -62,7 +66,7 @@ function randomCode(): string {
 }
 
 /** A saved number as the admin would type it: "50000.00" → "50000"; none → ''. */
-const typed = (amount: string | null) => (amount === null ? '' : String(Number(amount)))
+const typed = (amount: string | null) => (amount === null ? '' : amountDraft(amount))
 
 /** The draft as the API takes it: only the fields its type reads. */
 function requestOf(draft: Draft): DiscountCodeRequest {
@@ -78,8 +82,8 @@ function requestOf(draft: Draft): DiscountCodeRequest {
     category_ids: draft.category_ids,
     server_ids: draft.server_ids,
     first_purchase_only: draft.first_purchase_only,
-    starts_at: windowRequest(draft.starts),
-    ends_at: windowRequest(draft.ends),
+    starts_at: windowRequest(draft.starts_at),
+    ends_at: windowRequest(draft.ends_at),
     max_uses: draft.max_uses,
     per_user: draft.per_user,
     enabled: draft.enabled,
@@ -119,6 +123,7 @@ export function CodeForm({ code, invalidates, onSaved, onCancel }: CodeFormProps
       note: code?.note ?? '',
       type: code?.type ?? 'percent',
       value: typed(code?.value ?? null),
+      kept: {},
       max_discount: typed(code?.max_discount ?? null),
       min_amount: typed(code?.min_amount ?? null),
       order_types: code ? code.order_types : null,
@@ -126,14 +131,19 @@ export function CodeForm({ code, invalidates, onSaved, onCancel }: CodeFormProps
       category_ids: everyPlan ? null : (code.categories ?? []).map((category) => category.id),
       server_ids: code?.servers ? code.servers.map((server) => server.id) : null,
       first_purchase_only: code?.first_purchase_only ?? false,
-      starts: windowEnd(code?.starts_at ?? null),
-      ends: windowEnd(code?.ends_at ?? null, '23'),
+      starts_at: keptWindowEnd(code?.starts_at ?? null),
+      ends_at: keptWindowEnd(code?.ends_at ?? null, '23'),
       max_uses: code?.max_uses === null || code === null ? '' : String(code.max_uses),
       per_user: code?.per_user === null || code === null ? '' : String(code.per_user),
       enabled: code?.enabled ?? true,
     },
     { reads: readOf },
   )
+
+  /** Another type: its own value back (blank for one not typed yet), the one typed for this type kept for a switch back. */
+  const pick = (type: DiscountType) => {
+    if (type !== values.type) patch({ type, value: values.kept[type] ?? '', kept: { ...values.kept, [values.type]: values.value } })
+  }
 
   const save = handleSubmit(async () => {
     const body = requestOf(values)
@@ -167,7 +177,9 @@ export function CodeForm({ code, invalidates, onSaved, onCancel }: CodeFormProps
       </Field>
 
       <div className="grid gap-3">
-        <PageTabs as="choice" size="sm" className="w-fit" aria-label="نوع تخفیف" value={values.type} tabs={TYPES} onChange={(type) => set('type', type)} />
+        <FieldGroup label="نوع تخفیف" error={error('type')}>
+          <PageTabs as="choice" size="sm" className="w-fit" aria-label="نوع تخفیف" value={values.type} tabs={TYPES} onChange={pick} />
+        </FieldGroup>
         {values.type === 'percent' && (
           <div className="grid gap-4 sm:grid-cols-2">
             <Field id="code_value" label="درصد تخفیف" error={error('value')} hint="بین 1 تا 100">
@@ -203,15 +215,22 @@ export function CodeForm({ code, invalidates, onSaved, onCancel }: CodeFormProps
       <OrderKindsField value={values.order_types} onChange={(kinds) => set('order_types', kinds)} error={error('order_types')} />
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <WindowField id="code_starts" label="شروع" value={values.starts} onChange={(starts) => set('starts', starts)} error={error('starts_at')} open="از همین حالا" />
-        <WindowField id="code_ends" label="پایان" value={values.ends} onChange={(ends) => set('ends', ends)} error={error('ends_at')} open="بدون پایان؛ برای کد ساعتی، روز و ساعت پایانش را بنویسید." />
+        <WindowField id="code_starts" label="شروع" value={values.starts_at} onChange={(starts) => set('starts_at', starts)} error={error('starts_at')} open="از همین حالا" />
+        <WindowField
+          id="code_ends"
+          label="پایان"
+          value={values.ends_at}
+          onChange={(ends) => set('ends_at', ends)}
+          error={error('ends_at')}
+          open="بدون پایان؛ برای کد ساعتی، روز و ساعت پایانش را بنویسید."
+        />
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id="code_max_uses" label="سقف کل استفاده" optional error={error('max_uses')} hint="خالی یعنی بدون سقف؛ سفارشی که پرداخت نشود و لغو شود، سهمش را پس می‌دهد.">
           <Input dir="ltr" inputMode="numeric" autoComplete="off" value={values.max_uses} onChange={(e) => set('max_uses', e.target.value)} />
         </Field>
-        <Field id="code_per_user" label="سقف استفاده هر مشتری" optional error={error('per_user')} hint={values.per_user.trim() === '1' ? 'یک‌بار مصرف برای هر مشتری.' : 'خالی یعنی بدون سقف.'}>
+        <Field id="code_per_user" label="سقف استفاده هر مشتری" optional error={error('per_user')} hint={asWhole(values.per_user) === 1 ? 'یک‌بار مصرف برای هر مشتری.' : 'خالی یعنی بدون سقف.'}>
           <Input dir="ltr" inputMode="numeric" autoComplete="off" value={values.per_user} onChange={(e) => set('per_user', e.target.value)} />
         </Field>
       </div>

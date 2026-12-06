@@ -72,14 +72,14 @@ export function LogoCard({ miniApp }: { miniApp: MiniAppSettings }) {
 
   return (
     <Card>
-      <CardHeader className="border-b border-border pb-4">
+      <CardHeader className="pb-4">
         <CardHeading>
-          <CardTitle>لوگو</CardTitle>
+          <CardTitle className="text-heading">لوگو</CardTitle>
           <CardDescription>نشان فروشگاه در مینی‌اپ. تصویر مربعی بهترین نتیجه را می‌دهد؛ بدون لوگو، مینی‌اپ حرف اول نامش را نشان می‌دهد.</CardDescription>
         </CardHeading>
       </CardHeader>
 
-      <CardContent className="flex flex-wrap items-start gap-5 pt-5">
+      <CardContent className="flex flex-wrap items-start gap-5 pb-5">
         {miniApp.logo ? (
           <img src={mediaUrl('/mini-app/logo', { v: String(version) })} alt="لوگوی فعلی مینی‌اپ" className="size-24 shrink-0 rounded-2xl border border-border object-cover" />
         ) : (
@@ -110,7 +110,7 @@ export function LogoCard({ miniApp }: { miniApp: MiniAppSettings }) {
             </Button>
             {miniApp.logo && (
               <Button
-                variant="ghost"
+                variant="danger"
                 size="sm"
                 icon={Trash2}
                 aria-disabled={busy}

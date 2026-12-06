@@ -37,8 +37,8 @@ use Illuminate\Database\UniqueConstraintViolationException;
  *
  * A use is an order made with the code that is neither cancelled nor refunded: either gives its use back. A quote counts
  * uses without the customer's own unpaid orders (their checkout may be reopening one); the order that takes a use counts
- * again under the code's row lock (reserve()), so the last use goes to one customer only — and a use their own other
- * unpaid order holds is said so. Wrong codes are rate-limited per customer (tried()).
+ * again under the code's row lock, by a locking read (reserve()), so the last use goes to one customer only — and a use
+ * their own other unpaid order holds is said so. Wrong codes are rate-limited per customer (tried()).
  */
 final class DiscountCodes
 {
@@ -90,7 +90,9 @@ final class DiscountCodes
     {
         $text = self::normalize($typed);
         $code = $text === '' || mb_strlen($text) > self::CODE_MAX ? null : DiscountCode::query()->where('code', $text)->first();
-        if ($code === null) {
+        // MySQL's collation finds a code whatever the accents typed («GÖÖD» finds «GOOD»): only the code itself holds, as
+        // normalize() reads it (a row an older version kept otherwise holds too).
+        if ($code === null || self::normalize($code->code) !== $text) {
             throw new DiscountCodeRefusedException(self::NOT_FOUND);
         }
         self::judge($code, $user, $target, $amount);
@@ -144,9 +146,11 @@ final class DiscountCodes
 
     /**
      * Takes one use of the code for the order the customer's checkout is creating. Called inside OrderService::open()'s
-     * transaction: the code's row is locked and its uses counted again, so two customers cannot both take its last use.
-     * A use held by the customer's own other unpaid order (the quote spared it) is said so, with that order's number:
-     * paying it uses the code there, and its payment time running out frees it (ExpireOrdersTask).
+     * transaction: the code's row is locked and its uses counted again by a locking read — under MySQL's repeatable read
+     * a plain count could read a snapshot the transaction took before the lock, without the order another customer just
+     * made with it —, so two customers cannot both take its last use. A use held by the customer's own other unpaid
+     * order (the quote spared it) is said so, with that order's number: paying it uses the code there, and its payment
+     * time running out frees it (ExpireOrdersTask).
      *
      * @throws DiscountCodeRefusedException switched off, gone, or no use left
      */
@@ -156,13 +160,13 @@ final class DiscountCodes
         if ($code === null || !$code->enabled) {
             throw new DiscountCodeRefusedException($code === null ? self::NOT_FOUND : self::OFF);
         }
-        $refusal = self::usesRefusal($code, ...self::uses($code, $user, sparingPending: false));
+        $refusal = self::usesRefusal($code, ...self::uses($code, $user, sparingPending: false, locking: true));
         if ($refusal === null) {
             return;
         }
 
         $held = $code->orders()->where('user_id', $user->id)->where('status', OrderStatus::Pending->value)->latest('id')->value('id');
-        if ($held !== null && self::usesRefusal($code, ...self::uses($code, $user, sparingPending: true)) === null) {
+        if ($held !== null && self::usesRefusal($code, ...self::uses($code, $user, sparingPending: true, locking: true)) === null) {
             throw new DiscountCodeRefusedException(sprintf(self::HELD_BY_YOU, $held));
         }
 
@@ -317,11 +321,12 @@ final class DiscountCodes
 
     /**
      * The code's uses in all and the customer's own. With `$sparingPending`, the customer's own unpaid orders are left
-     * out: a checkout opened again finds its open order and takes no new use.
+     * out: a checkout opened again finds its open order and takes no new use. `$locking`: counted by a locking read, the
+     * orders committed by now whatever the transaction read before (reserve(), under the code's row lock).
      *
      * @return array{int, int}
      */
-    private static function uses(DiscountCode $code, User $user, bool $sparingPending): array
+    private static function uses(DiscountCode $code, User $user, bool $sparingPending, bool $locking = false): array
     {
         $row = Order::query()
             ->where('discount_code_id', $code->id)
@@ -329,6 +334,7 @@ final class DiscountCodes
             ->when($sparingPending, static fn(Builder $query) => $query->where(static fn(Builder $spared) => $spared
                 ->where('user_id', '!=', $user->id)
                 ->orWhere('status', '!=', OrderStatus::Pending->value)))
+            ->when($locking, static fn(Builder $query) => $query->sharedLock())
             ->toBase()
             ->selectRaw('COUNT(*) AS uses_all, COALESCE(SUM(CASE WHEN user_id = ? THEN 1 ELSE 0 END), 0) AS uses_theirs', [$user->id])
             ->first();

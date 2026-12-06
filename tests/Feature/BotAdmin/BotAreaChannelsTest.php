@@ -51,6 +51,7 @@ final class BotAreaChannelsTest extends BotTestCase
         $this->send($this->message(Messages::MENU_SUPPORT, chat: self::OWNER));
         self::assertNotSame(Admin::INPUT, $this->service(SessionStore::class)->load(self::OWNER)->state());
         self::assertSame(1, BotChannel::query()->count());
+        $middle = $this->channel(-1001000000008, 'کانال میانی');
 
         $this->telegram()->on('getChat', static fn(): array => ['id' => -1001000000001, 'type' => 'channel', 'title' => 'اخبار فروشگاه', 'username' => 'shop_news']);
         $this->telegram()->on('getChatMember', static fn(): array => ['status' => 'administrator', 'user' => ['id' => FakeTelegram::BOT_ID]]);
@@ -61,9 +62,15 @@ final class BotAreaChannelsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('chv', 'show', $news->id), chat: self::OWNER));
         self::assertStringContainsString('@shop_news', $this->said()[0]);
-        self::assertContains(Nav::to('chv', 'up', $news->id), $this->callbacks(0));
-        $this->send($this->tap(Nav::to('chv', 'up', $news->id), chat: self::OWNER));
-        self::assertSame([$news->id, $first->id], BotChannel::query()->orderBy('sort')->pluck('id')->all());
+        self::assertContains(Nav::to('chv', 'up', $news->id, 3), $this->callbacks(0), 'its place in the list carried');
+        $this->send($this->tap(Nav::to('chv', 'up', $news->id, 3), chat: self::OWNER));
+        self::assertSame([$first->id, $news->id, $middle->id], BotChannel::query()->orderBy('sort')->pluck('id')->all());
+        self::assertContains(Nav::to('chv', 'up', $news->id, 2), $this->offered(), 'drawn where it now is');
+        // The same 🔼 again (a double tap, the old window), or the other channel's from before: from a place it is no
+        // longer at, nothing moves.
+        $this->send($this->tap(Nav::to('chv', 'up', $news->id, 3), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('chv', 'up', $middle->id, 2), chat: self::OWNER));
+        self::assertSame([$first->id, $news->id, $middle->id], BotChannel::query()->orderBy('sort')->pluck('id')->all());
 
         $this->send($this->tap(Nav::to('chv', 'check', $news->id), chat: self::OWNER));
         self::assertStringContainsString('مدیر است', (string) $this->popup());

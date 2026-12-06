@@ -1081,12 +1081,13 @@ function phpString(text) {
 function phpOf() {
   const lines = []
   for (const { section, hint, alias, rows } of indexed()) {
-    const head = `'hint' => ${phpString(hint ?? '')}, 'alias' => ${phpString(alias ?? '')}`
+    // Each on a line of its own once the section has settings: split here, never inside the words (a hint with a comma).
+    const words = [`'hint' => ${phpString(hint ?? '')}`, `'alias' => ${phpString(alias ?? '')}`]
     if (rows.length === 0) {
-      lines.push(`        ${phpString(section)} => [${head}, 'settings' => []],`)
+      lines.push(`        ${phpString(section)} => [${words.join(', ')}, 'settings' => []],`)
       continue
     }
-    lines.push(`        ${phpString(section)} => [`, `            ${head.replace(', ', `,\n            `)},`, `            'settings' => [`)
+    lines.push(`        ${phpString(section)} => [`, ...words.map((word) => `            ${word},`), `            'settings' => [`)
     for (const row of rows) {
       const fields = ['key', 'title', 'hint', 'card', 'part'].map((name) => `'${name}' => ${phpString(row[name] ?? '')}`)
       lines.push(`                [${fields.join(', ')}],`)

@@ -70,7 +70,7 @@ final class PlanServersScreen extends BaseScreen
         if ($servers === [] && $admin->seat->isOwner()) {
             $view->row(Button::to(Icons::SERVERS . ' افزودن سرور در «سرورها»', self::SERVERS));
         }
-        $view->paged(1, array_map(static fn(array $entry): Button => Button::to('➖ برداشتن ' . self::name((int) $entry['server_id'], $servers), self::ID, 'del', (int) $entry['server_id'])->danger(), $entries), self::page($args), static fn(int $page): array => [self::ID, Nav::SHOW, [$page]]);
+        $view->paged(1, array_map(static fn(array $entry): Button => Button::to('➖ برداشتن ' . self::name((int) $entry['server_id'], $servers, 36), self::ID, 'del', (int) $entry['server_id'])->danger(), $entries), self::page($args), static fn(int $page): array => [self::ID, Nav::SHOW, [$page]]);
 
         return $view->help('مشتری هنگام خرید یکی از این سرورها را انتخاب می‌کند و یک اشتراک روی همه اینباندهای آن ردیف می‌گیرد. «کل سرور» یعنی هر اینباندی که روی سرور قابل فروش باشد، حالا و در آینده. تا پلن ذخیره نشود، چیزی ذخیره نمی‌شود.')
             ->back(PlanEditScreen::ID, 'sum', 'servers');
@@ -94,7 +94,7 @@ final class PlanServersScreen extends BaseScreen
             case 'all':
                 if ($server !== null && !in_array($id, array_column($entries, 'server_id'), true)) {
                     PlanEditScreen::put($admin, ['servers' => [...$entries, ['server_id' => $id, 'all_inbounds' => true, 'inbound_ids' => []]]], 'servers');
-                    $admin->notice('✅ «' . $server['name'] . '» به پلن اضافه شد');
+                    $admin->notice('✅ «' . CatalogFmt::name((string) $server['name']) . '» به پلن اضافه شد');
                 }
                 break;
             case 'in':
@@ -147,7 +147,7 @@ final class PlanServersScreen extends BaseScreen
                 }
                 if (!in_array((int) $server['id'], array_column($entries, 'server_id'), true)) {
                     PlanEditScreen::put($admin, ['servers' => [...$entries, ['server_id' => (int) $server['id'], 'all_inbounds' => false, 'inbound_ids' => $ids]]], 'servers');
-                    $admin->notice('✅ «' . $server['name'] . '» با ' . Persian::number(count($ids)) . ' اینباند به پلن اضافه شد');
+                    $admin->notice('✅ «' . CatalogFmt::name((string) $server['name']) . '» با ' . Persian::number(count($ids)) . ' اینباند به پلن اضافه شد');
                 }
                 $admin->forget(self::ID);
                 break;
@@ -177,12 +177,16 @@ final class PlanServersScreen extends BaseScreen
         foreach ($entries as $entry) {
             $server = CatalogFmt::find($servers, (int) $entry['server_id']);
             if ($server === null) {
+                // Not among the choices: kept from an agent's shop by the main shop — or, in the main shop, which keeps
+                // nothing from itself, deleted since the form opened.
                 $lines[] = '• ' . Fmt::e(self::name((int) $entry['server_id'], $servers));
-                $lines[] = '⚠️ پشتیبانی فروشگاه اصلی این سرور را برای این فروشگاه پنهان کرده است؛ پلن روی آن فروخته نمی‌شود.';
+                $lines[] = $admin->seat->shop()->isMain()
+                    ? '⚠️ این سرور دیگر نیست؛ آن را از پلن بردارید تا پلن ذخیره شود.'
+                    : '⚠️ پشتیبانی فروشگاه اصلی این سرور را برای این فروشگاه پنهان کرده است؛ پلن روی آن فروخته نمی‌شود.';
                 continue;
             }
             if (self::soldWhole($server)) {
-                $lines[] = '• ' . Fmt::e((string) $server['name']) . ' · کل سرور';
+                $lines[] = '• ' . Fmt::e(CatalogFmt::name((string) $server['name'])) . ' · کل سرور';
                 if (is_string($server['unsellable_reason'] ?? null)) {
                     $lines[] = '⚠️ ' . Fmt::e($server['unsellable_reason'] . ' تا درست نشود، مشتری این سرور را نمی‌بیند.');
                 }
@@ -191,7 +195,7 @@ final class PlanServersScreen extends BaseScreen
             }
             $all = (bool) $entry['all_inbounds'];
             $inbounds = array_filter((array) ($server['inbounds'] ?? []), static fn(mixed $inbound): bool => is_array($inbound) && ($all ? self::sellable($inbound) : in_array((int) ($inbound['id'] ?? 0), $entry['inbound_ids'], true)));
-            $lines[] = '• ' . Fmt::e((string) $server['name']) . ' · ' . ($all ? 'کل سرور · ' . Persian::number(count($inbounds)) . ' اینباند قابل فروش' : Persian::number(count($inbounds)) . ' اینباند انتخاب‌شده');
+            $lines[] = '• ' . Fmt::e(CatalogFmt::name((string) $server['name'])) . ' · ' . ($all ? 'کل سرور · ' . Persian::number(count($inbounds)) . ' اینباند قابل فروش' : Persian::number(count($inbounds)) . ' اینباند انتخاب‌شده');
             if (is_string($server['unsellable_reason'] ?? null)) {
                 $lines[] = '⚠️ ' . Fmt::e($server['unsellable_reason'] . ' تا درست نشود، مشتری این سرور را نمی‌بیند.');
             } elseif ($inbounds === []) {
@@ -216,11 +220,11 @@ final class PlanServersScreen extends BaseScreen
         [$shown, $page] = View::slice($remaining, $page, View::CHOICES_MOST);
         foreach ($shown as $server) {
             if (is_string($server['unsellable_reason'] ?? null)) {
-                $view->line('⚠️ ' . Fmt::e((string) $server['name']) . ': ' . Fmt::e($server['unsellable_reason'] . ' تا درست نشود، مشتری این پلن را روی آن نمی‌بیند.'));
+                $view->line('⚠️ ' . Fmt::e(CatalogFmt::name((string) $server['name'])) . ': ' . Fmt::e($server['unsellable_reason'] . ' تا درست نشود، مشتری این پلن را روی آن نمی‌بیند.'));
             }
         }
         $view->paged(1, array_map(static fn(array $server): Button => Button::to(
-            (is_string($server['unsellable_reason'] ?? null) ? '⚠️ ' : CatalogFmt::emoji(Words::ACTIVE) . ' ') . Fmt::cut((string) $server['name'], 24) . ' · ' . (self::soldWhole($server) ? 'کل سرور' : Persian::number(self::sellableCount($server)) . ' اینباند'),
+            (is_string($server['unsellable_reason'] ?? null) ? '⚠️ ' : CatalogFmt::emoji(Words::ACTIVE) . ' ') . CatalogFmt::name((string) $server['name'], 24) . ' · ' . (self::soldWhole($server) ? 'کل سرور' : Persian::number(self::sellableCount($server)) . ' اینباند'),
             self::ID,
             'pick',
             (int) $server['id'],
@@ -236,7 +240,7 @@ final class PlanServersScreen extends BaseScreen
      */
     private function mode(Admin $admin, array $server): View
     {
-        $view = View::make(Icons::SERVERS . ' ' . (string) $server['name'], ...PlanEditScreen::under(Fmt::bare(self::TITLE)));
+        $view = View::make(Icons::SERVERS . ' ' . CatalogFmt::name((string) $server['name']), ...PlanEditScreen::under(Fmt::bare(self::TITLE)));
         if (is_string($server['unsellable_reason'] ?? null)) {
             $view->line('⚠️ ' . Fmt::e($server['unsellable_reason'] . ' تا درست نشود، مشتری این پلن را روی آن نمی‌بیند.'));
         }
@@ -261,7 +265,7 @@ final class PlanServersScreen extends BaseScreen
     {
         $pick = $admin->state(self::ID);
         $ticked = array_map(intval(...), (array) ($pick['ids'] ?? []));
-        $view = View::make('☑️ اینباندهای «' . (string) $server['name'] . '»', ...PlanEditScreen::under(Fmt::bare(self::TITLE)))
+        $view = View::make('☑️ اینباندهای «' . CatalogFmt::name((string) $server['name']) . '»', ...PlanEditScreen::under(Fmt::bare(self::TITLE)))
             ->line('اینباندهایی را که این پلن روی آن‌ها فروخته می‌شود علامت بزنید؛ 🚫 روی پنل غیرفعال است.');
         $buttons = [];
         foreach ((array) ($server['inbounds'] ?? []) as $inbound) {
@@ -304,12 +308,17 @@ final class PlanServersScreen extends BaseScreen
         return $entries;
     }
 
-    /** @param list<array<string, mixed>> $servers */
-    private static function name(int $id, array $servers): string
+    /**
+     * A server of the plan by its name, set apart for a Persian line and cut to `$most` (CatalogFmt::name()); one the
+     * form's choices lack by its number.
+     *
+     * @param list<array<string, mixed>> $servers
+     */
+    private static function name(int $id, array $servers, int $most = PHP_INT_MAX): string
     {
         $server = CatalogFmt::find($servers, $id);
 
-        return $server !== null ? (string) $server['name'] : 'سرور ' . Persian::digits((string) $id);
+        return $server !== null ? CatalogFmt::name((string) $server['name'], $most) : 'سرور ' . Persian::digits((string) $id);
     }
 
     /**

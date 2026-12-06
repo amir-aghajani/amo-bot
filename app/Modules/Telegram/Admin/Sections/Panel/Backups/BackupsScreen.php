@@ -108,8 +108,8 @@ final class BackupsScreen extends BaseScreen
     }
 
     /**
-     * A backup file sent under the screen; false — said in a popup (Admin::send()) — when Telegram would not take it (a bot
-     * sends no file past 50 MB) or was out of reach.
+     * A backup file sent under the screen; false — said in a popup (Admin::send()) — when Telegram would not take it or was
+     * out of reach. One past the 50 MB a bot may send never gets here: the bridge refuses it unread (PanelBridge::file()).
      */
     public static function deliver(Admin $admin, ApiFile $file, string $caption): bool
     {

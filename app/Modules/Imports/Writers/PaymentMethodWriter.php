@@ -56,9 +56,10 @@ final class PaymentMethodWriter
 
         $descriptor = $this->gateways->find($record->driver)?->describe();
         $label = $record->label ?? $descriptor->label ?? $record->driver;
-        // The form's own defaults under what the other bot kept: a switch or a fee it never had is the form's default.
-        $input = $record->config + ($descriptor?->form->values(static fn(): mixed => null) ?? []) + self::bounds($record->minAmount, $record->maxAmount)
-            + ['driver' => $record->driver, 'label' => $label, 'enabled' => false];
+        // The form's own defaults under what the other bot kept: a switch or a fee it never had is the form's default. Its
+        // driver, its name and its switch the import's alone, whatever a record says: a method always comes switched off.
+        $input = ['driver' => $record->driver, 'label' => $label, 'enabled' => false] + $record->config
+            + ($descriptor?->form->values(static fn(): mixed => null) ?? []) + self::bounds($record->minAmount, $record->maxAmount);
         try {
             // The method and its link together.
             $this->db->transaction(function () use ($run, $record, $input): void {

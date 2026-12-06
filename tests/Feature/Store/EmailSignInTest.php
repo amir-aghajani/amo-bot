@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Store;
 
+use App\Core\Http\AfterResponse;
+use App\Core\Mail\MailAfterResponse;
+use App\Core\Mail\Mailer;
+use App\Core\Mail\MailMessage;
 use App\Modules\Accounts\Models\AuthChallenge;
 use App\Modules\Accounts\Models\CustomerSession;
 use App\Modules\Accounts\Services\AuthChallenges;
@@ -11,12 +15,15 @@ use App\Modules\Accounts\Services\EmailSignIn;
 use App\Modules\Auth\Exceptions\SignInRefusedException;
 use App\Modules\Auth\Services\SignInThrottle;
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Store\Api\AuthController;
 use App\Modules\Store\Models\Website;
 use App\Modules\Users\Enums\UserStatus;
 use App\Modules\Users\Models\User;
 use Illuminate\Support\Carbon;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Tests\Fakes\RecordingMailTransport;
 use Tests\HttpTestCase;
@@ -164,6 +171,62 @@ final class EmailSignInTest extends HttpTestCase
         self::assertSame(0, AuthChallenge::query()->count());
         self::assertSame(429, $this->forgot('nobody@example.com')->getStatusCode(), 'and it waits the minute an address with an account would: the wait tells nothing either');
         self::assertCount(1, $this->mail->sent());
+    }
+
+    /**
+     * Where PHP closes a request early, the email goes once the answer is out — the code and the "no account here" alike,
+     * so how long the mail server takes shows in no answer's time. One that does not go then gives back what it counted:
+     * the address may ask again at once, and a "no account here" one is sent on the next ask.
+     */
+    public function testWhereTheRequestClosesEarlyTheEmailGoesAfterTheAnswer(): void
+    {
+        $after = new AfterResponse($this->app()->container(), new NullLogger(), closes: true);
+        $this->swap(MailAfterResponse::class, new MailAfterResponse($this->service(Mailer::class), $after, new NullLogger()), EmailSignIn::class, AuthController::class);
+        $this->webCustomer();
+
+        foreach ([self::WEB_EMAIL => 'کد', 'nobody@example.com' => 'این ایمیل حسابی در این فروشگاه ندارد'] as $address => $words) {
+            self::assertSame(202, $this->forgot($address)->getStatusCode(), $address);
+            self::assertSame([], $this->mail->to($address), "{$address}: nothing sent before the answer");
+            $after->run(static fn(): bool => true);
+            self::assertCount(1, $this->mail->to($address), "{$address}: sent after it");
+            self::assertStringContainsString($words, (string) $this->mail->to($address)[0]->getTextBody(), $address);
+        }
+
+        Carbon::setTestNow(now()->addDay());
+        $this->mail->reset();
+        $this->mail->failing('SMTP down');
+        foreach ([self::WEB_EMAIL, 'nobody@example.com'] as $address) {
+            self::assertSame(202, $this->forgot($address)->getStatusCode(), "{$address}: the answer came before the mail server failed");
+            $after->run(static fn(): bool => true);
+        }
+        self::assertSame([], $this->mail->sent());
+
+        $this->mail->failing(null);
+        foreach ([self::WEB_EMAIL, 'nobody@example.com'] as $address) {
+            self::assertSame(202, $this->forgot($address)->getStatusCode(), "{$address}: what it counted was given back");
+            $after->run(static fn(): bool => true);
+            self::assertCount(1, $this->mail->to($address), "{$address}: sent now — the day's \"no account here\" turn given back too");
+        }
+    }
+
+    /** What an email not sent gives back failing in turn (throttle files unwritable) is logged, and stops no other email. */
+    public function testAGiveBackThatFailsStopsNoOtherEmailSentAfterTheAnswer(): void
+    {
+        $logs = $this->logs();
+        $after = new AfterResponse($this->app()->container(), new NullLogger(), closes: true);
+        $mails = new MailAfterResponse($this->service(Mailer::class), $after, $this->service(LoggerInterface::class));
+        $this->swap(MailAfterResponse::class, $mails);
+        $this->mail->failing('SMTP down');
+        $givenBack = [];
+
+        $mails->send(new MailMessage('a@example.com', 'کد', '<p>کد</p>', 'کد'), static fn() => throw new \RuntimeException('throttle folder not writable'));
+        $mails->send(new MailMessage('b@example.com', 'کد', '<p>کد</p>', 'کد'), static function () use (&$givenBack): void {
+            $givenBack[] = 'b';
+        });
+        $after->run(static fn(): bool => true);
+
+        self::assertSame(['b'], $givenBack, 'the second email was still tried, and gave back what it counted');
+        self::assertTrue($logs->hasErrorThatContains('not sent gives back failed'));
     }
 
     public function testAResetCodeIsTheAccountsAndTakesFiveTries(): void

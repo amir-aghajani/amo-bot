@@ -80,10 +80,10 @@ final class ServerScreen extends BaseScreen
                 $server = (array) ($admin->api->get("/servers/{$id}")['server'] ?? []);
 
                 return $admin->confirm(
-                    '«' . (string) ($server['name'] ?? '') . '» حذف شود؟',
+                    '«' . Fmt::name((string) ($server['name'] ?? '')) . '» حذف شود؟',
                     Button::to(Words::yes('حذف شود', '🗑'), self::ID, 'gone', $id),
                     Button::to(Words::CANCEL, self::ID, 'show', $id),
-                    '«' . Fmt::e((string) ($server['name'] ?? '')) . '» حذف می‌شود؛ این کار برگشت‌پذیر نیست.' . "\n"
+                    '«' . Fmt::e(Fmt::name((string) ($server['name'] ?? ''))) . '» حذف می‌شود؛ این کار برگشت‌پذیر نیست.' . "\n"
                     . 'اینباندهایش، جایش در پلن‌ها، تاریخچه هدیه‌ها و انتقال‌هایش و فهرست کلاینت‌هایی که انتقال‌ها روی پنلش گذاشته‌اند هم پاک می‌شود، با اطلاعات اتصال و توکنش؛ سفارش‌ها سابقه‌شان را نگه می‌دارند. خود پنل دست نمی‌خورد.' . "\n\n"
                     . '<i>فقط وقتی ممکن است که هیچ اشتراکی روی این سرور ثبت نشده باشد؛ در غیر این صورت آن را غیرفعال کنید.</i>',
                     danger: true,
@@ -125,7 +125,7 @@ final class ServerScreen extends BaseScreen
         $counts = Json::part($server, 'counts');
         $address = (string) ($server['base_url'] ?? '');
         $reason = is_string($server['unsellable_reason'] ?? null) ? $server['unsellable_reason'] : null;
-        $view = View::make(Icons::SERVERS . ' ' . (string) ($server['name'] ?? ''), Words::ROOT, Fmt::bare(ServersScreen::TITLE));
+        $view = View::make(Icons::SERVERS . ' ' . Fmt::name((string) ($server['name'] ?? '')), Words::ROOT, Fmt::bare(ServersScreen::TITLE));
         if ($reason !== null) {
             $view->line('⚠️ فعلا چیزی روی این سرور فروخته یا به آن منتقل نمی‌شود: ' . Fmt::e($reason));
         }
@@ -255,6 +255,6 @@ final class ServerScreen extends BaseScreen
         }
         $shop = $admin->seat->shop();
 
-        return $text . ' · ' . Fmt::number($here) . ' در «' . Fmt::e((string) $this->shops->shop($shop)['name']) . '» · ' . Fmt::number($all - $here) . ' در ' . ($shop->isMain() ? 'فروشگاه نماینده‌ها' : 'فروشگاه‌های دیگر');
+        return $text . ' · ' . Fmt::number($here) . ' در «' . Fmt::e(Fmt::name((string) $this->shops->shop($shop)['name'])) . '» · ' . Fmt::number($all - $here) . ' در ' . ($shop->isMain() ? 'فروشگاه نماینده‌ها' : 'فروشگاه‌های دیگر');
     }
 }

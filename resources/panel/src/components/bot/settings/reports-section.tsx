@@ -114,7 +114,7 @@ function TopicsCard({ settings }: { settings: BotSettingsData }) {
       ) : failure.error ? (
         <ErrorState what="بخش‌های گزارش" error={failure.error} onRetry={() => void refetch()} retrying={failure.retrying} />
       ) : (
-        <Skeleton className="h-64 w-full" />
+        <Skeleton className="h-64 w-full" aria-busy="true" aria-label="در حال بارگذاری بخش‌های گزارش" />
       )}
     </SectionCard>
   )

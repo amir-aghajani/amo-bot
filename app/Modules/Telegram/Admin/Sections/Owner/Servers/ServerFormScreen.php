@@ -55,7 +55,7 @@ final class ServerFormScreen extends FormScreen
     {
         $path = [UiWords::ROOT, Fmt::bare(ServersScreen::TITLE)];
 
-        return self::isNew($state) ? $path : [...$path, (string) ($state['name'] ?? '')];
+        return self::isNew($state) ? $path : [...$path, Fmt::name((string) ($state['name'] ?? ''))];
     }
 
     protected function saveLabel(array $state): string

@@ -57,7 +57,7 @@ export function AgentsList() {
   const mainShop = useMainShop()
 
   // Refused (a note too long, ended meanwhile), the dialog says why. The program's numbers and each level's count one
-  // agent fewer.
+  // agent fewer, and a renewal request of theirs still waiting is closed with it.
   const revoke = useMutation({
     mutationFn: ({ agent, note }: { agent: AgentRow; note: string }) => api.post(`/agency/agents/${agent.id}/revoke`, { note }),
     onSuccess: (_result, { agent }) => {
@@ -65,7 +65,7 @@ export function AgentsList() {
       list.remove(agent.id)
       setRevoking(null)
     },
-    meta: { quiet: true, invalidates: [queryKeys.agency, queryKeys.agencyLevels] },
+    meta: { quiet: true, invalidates: [queryKeys.agency, queryKeys.agencyLevels, queryKeys.agencyRequests] },
   })
 
   // The agent's selling stopped by hand (their bot and services run on), and let go again — each told to the agent.
@@ -131,7 +131,7 @@ export function AgentsList() {
                   {/* The level's column is the menu's first item on a phone: its words here. */}
                   <PhoneFacts>
                     <span>
-                      {agent.level.name} · {formatPricePerGb(agent.level.price_per_gb)}
+                      <bdi>{agent.level.name}</bdi> · {formatPricePerGb(agent.level.price_per_gb)}
                     </span>
                   </PhoneFacts>
                 </TableCell>

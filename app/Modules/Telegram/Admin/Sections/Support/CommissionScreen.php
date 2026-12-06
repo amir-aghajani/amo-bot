@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Support;
 
+use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
 use App\Modules\Telegram\Admin\Sections\Sales\Sales;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Fmt;
@@ -14,7 +15,8 @@ use App\Modules\Telegram\Admin\Ui\View;
 
 /**
  * One commission (a row of CommissionsScreen's page): what it paid and at what rate, to whom, from whose payment and
- * order, and when, in one card — with the ways to that payment, that order and both customers.
+ * order, and when, in one card — with the ways to that payment, that order and both customers (the payment's and the
+ * order's «⬅️ بازگشت» coming back to it).
  */
 final class CommissionScreen extends KeptRowScreen
 {
@@ -35,6 +37,8 @@ final class CommissionScreen extends KeptRowScreen
         $orderId = is_int($order['id'] ?? null) ? $order['id'] : 0;
         $type = (string) ($order['type'] ?? '');
         $created = is_string($row['created_at'] ?? null) ? $row['created_at'] : null;
+        // Their «⬅️ بازگشت» comes back here (CustomerRowsScreen::opened()), the payment not counted part of the receipts queue.
+        $from = CustomerRowsScreen::FROM . self::ID . '.' . (is_int($row['id'] ?? null) ? $row['id'] : 0);
 
         $view = View::make(ReferralsScreen::COMMISSION . ' پورسانت ' . Fmt::id(is_int($row['id'] ?? null) ? $row['id'] : null), ...ReferralsScreen::under(Fmt::bare(ReferralsScreen::COMMISSIONS)))
             ->card([
@@ -48,8 +52,8 @@ final class CommissionScreen extends KeptRowScreen
 
         return $view->grid(
             2,
-            $paymentId > 0 ? Links::to($admin, Icons::PAYMENTS . ' صفحه پرداخت', Links::PAYMENT, Nav::SHOW, $paymentId) : null,
-            $orderId > 0 ? Links::to($admin, Icons::ORDERS . ' صفحه سفارش', Links::ORDER, Nav::SHOW, $orderId) : null,
+            $paymentId > 0 ? Links::to($admin, Icons::PAYMENTS . ' صفحه پرداخت', Links::PAYMENT, Nav::SHOW, $paymentId, $from) : null,
+            $orderId > 0 ? Links::to($admin, Icons::ORDERS . ' صفحه سفارش', Links::ORDER, Nav::SHOW, $orderId, $from) : null,
             Links::customer($admin, $referrer, 'صفحه معرف'),
             Links::customer($admin, $customer, 'صفحه زیرمجموعه'),
         )->back(CommissionsScreen::ID);

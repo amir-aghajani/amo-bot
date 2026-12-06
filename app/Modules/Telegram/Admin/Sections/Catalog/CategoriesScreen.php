@@ -40,7 +40,7 @@ final class CategoriesScreen extends BaseScreen
         }
         foreach ($rows as $category) {
             $view->row(Button::to(
-                CatalogFmt::dot((bool) ($category['is_active'] ?? false)) . ' ' . Fmt::cut((string) $category['name'], 30) . ' · ' . Fmt::plain(Fmt::number((int) (($category['counts'] ?? [])['plans'] ?? 0))) . ' پلن',
+                CatalogFmt::dot((bool) ($category['is_active'] ?? false)) . ' ' . CatalogFmt::name((string) $category['name'], 30) . ' · ' . Fmt::plain(Fmt::number((int) (($category['counts'] ?? [])['plans'] ?? 0))) . ' پلن',
                 CategoryScreen::ID,
                 Nav::SHOW,
                 (int) $category['id'],

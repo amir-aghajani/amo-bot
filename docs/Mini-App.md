@@ -29,17 +29,18 @@ Each part shows only while the shop offers it, as the bot's buttons do.
   to pay, and offers each customer the methods the bot would ([who may use a method](Payment-Methods.md#who-may-use-a-method)).
   While an unpaid order would expire within a day, its pay screen says until when — «مهلت پرداخت: تا ساعت ۱۴:۳۰», «فردا»
   before the hour for tomorrow; a receipt for an order that expired, or from a customer on the method's block list, is
-  refused in the same words as on the website.
+  refused in the same words as on the website. Ordering again («پرداخت دوباره») opens the checkout with the order's
+  discount code, checked again there.
 - **Services** — each service's page: its usage, end and devices, its subscription link to copy and the shop's QR card
-  (enlarged with a tap, kept with a long press), and «اتصال سریع», which adds the link with one tap to each app whose
+  (enlarged with a tap, kept with a long press on a phone, or downloaded on a computer), and «اتصال سریع», which adds the link with one tap to each app whose
   guide in «آموزش» has an import address — v2rayNG, Happ, Hiddify and Streisand by default, those of the customer's
   device first ([Tutorials](Tutorials.md#quick-connect-addresses)) —; Telegram opens only web addresses, so the tap goes
   through a small page of the shop's that hands the link to the app at a tap on its button, and says to install the app
   and tap again when it did not open.
-  Then renewing — early too, within the shop's renewal window —, extra traffic, time and devices, «تمدید خودکار», a new
-  link, the customer's own name for the service ([Services](Services.md#a-customers-own-name-for-a-service)), handing it
-  to another customer, a ticket about it, and adding a service by its link ([Services added by their
-  link](Service-Claims.md)).
+  Then renewing — early too, within the shop's renewal window —, extra traffic, time and devices, «تمدید خودکار» (while
+  on, always to turn off), a new link, the customer's own name for the service
+  ([Services](Services.md#a-customers-own-name-for-a-service)), handing it to another customer, a ticket about it, and
+  adding a service by its link ([Services added by their link](Service-Claims.md)).
 - **Wallet** — the balance, a top-up, the history of the wallet and of the orders — each order's invoice, which
   «ذخیره تصویر» draws as a picture to keep —, gift codes, and sending money to another customer
   ([Bot settings](Bot-Settings.md#wallet-transfers)).
@@ -148,7 +149,7 @@ Telegram draws it — before you switch it on, too: it works while the app is of
 What Telegram draws around the app is drawn too: with «تمام‌صفحه روی گوشی» on, the app takes the whole screen as
 Telegram does, its header giving way to the floating «بستن» and ⋯ over the app's top; the main button, the back button,
 the app's questions and the fingerprint's prompt (acted out: a button stands in for the touch) are Telegram's own. A
-link the app opens goes to a new tab; a Telegram link is only named.
+link the app opens, and a file it saves (a guide's document), go to a new tab; a Telegram link is only named.
 
 ## The bot's buttons
 

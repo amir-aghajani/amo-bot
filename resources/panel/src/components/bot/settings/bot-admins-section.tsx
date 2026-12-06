@@ -16,7 +16,7 @@ export function BotAdminsSection() {
 
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="pb-4">
         <CardHeading>
           <CardTitle className="text-heading">مدیریت فروشگاه از ربات</CardTitle>
           <CardDescription>
@@ -25,7 +25,7 @@ export function BotAdminsSection() {
           </CardDescription>
         </CardHeading>
       </CardHeader>
-      <CardContent className="grid gap-4">
+      <CardContent className="grid gap-5 pb-5">
         {mainShop ? (
           <div className="grid gap-1.5 text-body">
             <p>در ربات اصلی، مدیر ربات همان دسترسی مالک را دارد:</p>

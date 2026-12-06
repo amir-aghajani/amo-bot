@@ -14,7 +14,8 @@ use App\Modules\Payments\Models\Payment;
  */
 final class ReceiptInReviewException extends DomainRuleException
 {
-    public const MESSAGE = 'رسید سفارش #%d هنوز در حال بررسی پشتیبانی است؛ لطفا تا اعلام نتیجه صبر کنید و بعد رسید تازه بفرستید یا پرداخت کارت به کارت تازه‌ای شروع کنید.';
+    /** %d: the order, a left-to-right mark (U+200E) before it — after the Persian words it would read «12#». */
+    public const MESSAGE = "رسید سفارش \u{200E}#%d هنوز در حال بررسی پشتیبانی است؛ لطفا تا اعلام نتیجه صبر کنید و بعد رسید تازه بفرستید یا پرداخت کارت به کارت تازه‌ای شروع کنید.";
 
     /** @param Payment $inReview The customer's payment whose receipt support is reviewing */
     public function __construct(public readonly Payment $inReview)

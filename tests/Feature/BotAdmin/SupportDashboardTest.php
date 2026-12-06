@@ -72,7 +72,7 @@ final class SupportDashboardTest extends BotTestCase
         $this->send($this->tap(Nav::to('db', 'q', 'open_tickets'), chat: 7001));
         self::assertStringContainsString('● 🟡 در انتظار پاسخ', (string) json_encode($this->inlineKeyboard(0), JSON_UNESCAPED_UNICODE), 'on the count\'s tab');
         self::assertStringNotContainsString('🔎', $this->said()[0], 'no search left on it');
-        self::assertContains(Nav::to('tkv', 'show', $ticket->id), $this->callbacks(0), 'every one the count counted');
+        self::assertContains(Nav::to('tkv', 'show', $ticket->id, 'from.tk'), $this->callbacks(0), 'every one the count counted');
 
         $this->send($this->tap(Nav::to('db', 'r', 7), chat: 7001));
         self::assertStringContainsString('۷ روز گذشته', $this->said()[0]);
@@ -143,7 +143,7 @@ final class SupportDashboardTest extends BotTestCase
         self::assertStringContainsString('آخرین سفارش‌ها', $this->said()[0]);
         self::assertStringContainsString('۱ سفارش آخر، تازه‌ترین اول', $this->said()[0], 'the latest, not how many there are');
         self::assertContains(Sales::mark(Sales::ORDER_STATUS, 'pending') . ' #' . Persian::digits($order->id) . ' · شارژ کیف پول · ۷۰٬۰۰۰ تومان · Sara', $this->buttonLabels(0), 'a row: its state, number, what, amount and customer');
-        self::assertContains(Nav::to('orv', 'show', $order->id), $this->callbacks(0));
+        self::assertContains(Nav::to('orv', 'show', $order->id, 'from.dbr.o'), $this->callbacks(0), 'its way back: the latest orders');
 
         $this->send($this->tap(Nav::to('dbr', 'show', 'u'), chat: 7001));
         self::assertStringContainsString('کاربران جدید', $this->said()[0]);

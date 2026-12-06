@@ -160,7 +160,7 @@ function CustomerView({ id, servers = shopServerChoices, serverPage, traffic, ag
         </div>
 
         <div className="grid min-w-0 content-start gap-4">
-          <WalletCard customer={user} credit={agency?.credit_limit ?? null} invalidates={elsewhere} onChanged={changed} />
+          <WalletCard customer={user} credit={agency?.credit_limit ?? null} invalidates={elsewhere} onChanged={changed} adjustable={detail.data.wallet_adjustable} />
           <ReferralCard customer={user} referral={referral} />
           {/* While the shop has loyalty tiers: one the customer is on, or the next to reach. */}
           {(loyalty.tier || loyalty.next) && <LoyaltyCard loyalty={loyalty} />}

@@ -45,6 +45,7 @@ final class BotGroupSource implements SettingsSource
         foreach (CurrentBot::run($admin->seat->shop(), fn(): array => $this->screen->names($this->group)) as $name) {
             $body[$name] = $name === $field ? $value : ($values[$name] ?? null);
         }
+
         return Json::part($admin->api->put('/bot/settings/' . $this->group, $body), 'settings');
     }
 }

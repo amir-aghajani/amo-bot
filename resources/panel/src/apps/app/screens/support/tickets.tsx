@@ -32,7 +32,7 @@ export default function TicketsScreen() {
   const unread = list.data?.pages[0]?.meta.unread ?? 0
 
   return (
-    <Screen back={backTo('/')} title="پشتیبانی" subtitle={unread > 0 ? `${formatNumber(unread)} تیکت با پاسخ تازه` : undefined} bottom="action">
+    <Screen back={backTo('/')} title="پشتیبانی" subtitle={unread > 0 ? `${formatNumber(unread)} تیکت با پاسخ تازه` : undefined}>
       <Section>
         <Row icon={BookOpen} tint="#34c759" title="آموزش و راهنمای اتصال" subtitle="جواب بیشتر سوال‌ها همین‌جاست" to="/tutorial" />
       </Section>

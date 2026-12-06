@@ -107,7 +107,7 @@ final class AgentHiddenScreen extends BaseScreen
 
         $view->row(...array_map(static fn(string $key, array $one): Button => Button::to(($key === $tab ? UiWords::CHIP : '') . $one[0], self::ID, 'tab', $key), array_keys(self::TABS), self::TABS));
         $buttons = array_map(static fn(array $one): Button => Button::to(
-            (Json::on($one, 'hidden') ? '🙈 ' : '👁 ') . (string) ($one['name'] ?? '') . (($one['is_active'] ?? true) === true ? '' : ' (غیرفعال)'),
+            (Json::on($one, 'hidden') ? '🙈 ' : '👁 ') . Fmt::name((string) ($one['name'] ?? '')) . (($one['is_active'] ?? true) === true ? '' : ' (غیرفعال)'),
             self::ID,
             $action,
             (int) ($one['id'] ?? 0),

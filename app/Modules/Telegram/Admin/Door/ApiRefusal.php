@@ -29,7 +29,7 @@ final class ApiRefusal extends \RuntimeException
 
     /**
      * Every message, the general one and each field's, as lines a chat shows; a field's under its own label when one is
-     * given.
+     * given. One message is said as it is, several a bulleted line each.
      *
      * @param array<string, string> $labels By field
      */
@@ -38,14 +38,15 @@ final class ApiRefusal extends \RuntimeException
         $lines = [];
         foreach ($this->errors as $field => $messages) {
             foreach ($messages as $message) {
-                $lines[] = isset($labels[$field]) ? "• {$labels[$field]}: {$message}" : "• {$message}";
+                $lines[] = isset($labels[$field]) ? "{$labels[$field]}: {$message}" : $message;
             }
         }
-        if ($lines === []) {
-            return $this->getMessage();
-        }
 
-        return count($lines) === 1 ? ltrim($lines[0], '• ') : implode("\n", $lines);
+        return match (count($lines)) {
+            0 => $this->getMessage(),
+            1 => $lines[0],
+            default => '• ' . implode("\n• ", $lines),
+        };
     }
 
     /** The first message for `$field`, or null. */

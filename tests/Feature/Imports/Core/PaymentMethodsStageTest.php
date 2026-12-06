@@ -95,9 +95,21 @@ final class PaymentMethodsStageTest extends ImportTestCase
         self::assertStringStartsWith("\u{2068}آبان گیت وی\u{2069}: کلید API آبان گیت وی با", (string) $problem['detail']);
     }
 
+    /** A record whose values name a switch, a driver or a name of their own still makes the method the import says: off. */
+    public function testAGatewayComesSwitchedOffWhateverItsRecordSays(): void
+    {
+        $run = $this->runOf();
+
+        $this->methods()->write($run, new ImportedPaymentMethod('zarinpal', 'zarinpal', ['merchant_id' => self::MERCHANT, 'enabled' => '1', 'driver' => 'manual', 'label' => 'روشن']));
+
+        $zarinpal = PaymentMethod::query()->where('driver', 'zarinpal')->sole();
+        self::assertSame(['زرین‌پال', false], [$zarinpal->label, $zarinpal->enabled]);
+        self::assertSame(['created' => 1, 'linked' => 0, 'skipped' => 0], self::tallied($run)['payment_methods']);
+    }
+
     /**
      * What the bots keep of each gateway that comes, run through its own form (the readers' evidence, Payments): it
-     * saves, switched off; and what they keep of the two that stay behind is refused, wanting what neither keeps.
+     * saves, switched off; and what they keep of NOWPayments, which stays behind, is refused, wanting what neither keeps.
      */
     public function testWhatTheBotsKeepOfAGatewayIsWhatItsFormTakes(): void
     {
@@ -110,7 +122,6 @@ final class PaymentMethodsStageTest extends ImportTestCase
             new ImportedPaymentMethod('atlaspay', 'atlaspay', ['api_key' => 'atlas_key_123456']),
             new ImportedPaymentMethod('rialit', 'rialit', ['api_key' => 'rialit_key_123456']),
             new ImportedPaymentMethod('nowpayment', 'nowpayments', ['api_key' => 'NOWP-KEY-0123456789', 'ipn_secret' => 'ipn-secret-123']),
-            new ImportedPaymentMethod('plisio', 'plisio', ['api_key' => 'plisio-secret-key-0123456789']),
         ];
         foreach ($kept as $record) {
             $this->methods()->write($run, $record);
@@ -118,11 +129,10 @@ final class PaymentMethodsStageTest extends ImportTestCase
 
         self::assertSame(['aqayepardakht' => false, 'atlaspay' => false, 'cubepay' => false, 'rialit' => false, 'variza' => false], PaymentMethod::query()->whereNotIn('driver', ['wallet', 'outside'])->orderBy('driver')->pluck('enabled', 'driver')->all(), 'one of a driver: the second CubePay linked to the first');
         self::assertSame(['card' => 'random'], array_intersect_key($this->settings(PaymentMethod::query()->where('driver', 'variza')->sole()), ['card' => true]), 'the card a payment goes to, the form\'s default');
-        self::assertSame(['created' => 5, 'linked' => 1, 'skipped' => 2], self::tallied($run)['payment_methods']);
+        self::assertSame(['created' => 5, 'linked' => 1, 'skipped' => 1], self::tallied($run)['payment_methods']);
         $refused = array_column($run->problems(), 'detail', 'source_key');
-        self::assertSame(['nowpayment', 'plisio'], array_keys($refused));
+        self::assertSame(['nowpayment'], array_keys($refused));
         self::assertStringContainsString('نرخ هر دلار', (string) $refused['nowpayment']);
-        self::assertStringContainsString('نرخ هر دلار', (string) $refused['plisio']);
     }
 
     public function testTheCardSettingsConfigureTheMethodTheCardsStageMadeAndKeepItsCards(): void
@@ -265,6 +275,21 @@ final class PaymentMethodsStageTest extends ImportTestCase
         $again = $this->runOf();
         $this->rules()->write($again, new ImportedMethodRule('card:1001', '1001', 'card', false));
         self::assertSame(['created' => 0, 'linked' => 1, 'skipped' => 0], self::tallied($again)['method_rules']);
+    }
+
+    /** A customer an import brought and the owner deleted since takes their rule with them: counted as removed, no row. */
+    public function testTheRuleOfACustomerTheOwnerDeletedIsCountedAsRemoved(): void
+    {
+        $run = $this->runOf();
+        $method = $this->importedCardMethod($run);
+        $this->brought('1001', ['telegram_id' => 1001])->delete();
+
+        $this->rules()->write($run, new ImportedMethodRule('card:1001', '1001', 'card', false));
+
+        self::assertSame(0, PaymentMethodUser::query()->where('payment_method_id', $method->id)->count());
+        self::assertSame(['created' => 0, 'linked' => 0, 'skipped' => 1], self::tallied($run)['method_rules']);
+        self::assertSame([], $run->problems(), 'not «مشتری‌اش منتقل نشده بود»: it came, and was deleted');
+        self::assertSame(1, $run->counts()['reasons']['removed'] ?? null);
     }
 
     public function testNoAllowWhileCardPaymentsGoToSupportsPrivateChat(): void

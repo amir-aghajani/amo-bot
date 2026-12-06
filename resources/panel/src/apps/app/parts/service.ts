@@ -28,11 +28,22 @@ export function serviceTitle(service: Pick<StoreSubscription, 'name' | 'label'>)
 
 const STATUS_TONE: Record<SubscriptionStatus, Tone> = { active: 'success', expired: 'warning', disabled: 'danger', deleted: 'hint' }
 
-/** Where the service stands, as its badge says it: a new one that waits for its first connection is said so. */
-export function statusOf(service: StoreSubscription): { label: string; tone: Tone } {
-  if (service.status === 'active' && service.term.awaits_first_use) return { label: 'منتظر اولین اتصال', tone: 'accent' }
+/**
+ * Where the service stands, as its badge says it — in the bot's order (its service card's status): deleted or disabled
+ * first; then one whose traffic is used up says that, ended or not marked so yet (Subscription::isExpiredByTraffic()) —
+ * the days its term still has stay on its ring, for extra traffic runs it again —; then one whose deadline passed is
+ * expired, before the shop next reads its panel too (isExpiredByTime()); a new one that waits for its first connection
+ * is said so.
+ */
+export function statusOf(service: StoreSubscription, now: number = Date.now()): { label: string; tone: Tone } {
+  const { status } = service
+  const { limit_bytes: limit, used_bytes: used } = service.traffic
+  const { expires_at: expires } = service.term
+  if ((status === 'active' || status === 'expired') && limit > 0 && used >= limit) return { label: 'حجم تمام شده', tone: STATUS_TONE.expired }
+  if (status === 'active' && expires !== null && new Date(expires).getTime() <= now) return { label: SUBSCRIPTION_STATUS.expired.label, tone: STATUS_TONE.expired }
+  if (status === 'active' && service.term.awaits_first_use) return { label: 'منتظر اولین اتصال', tone: 'accent' }
 
-  return { label: SUBSCRIPTION_STATUS[service.status].label, tone: STATUS_TONE[service.status] }
+  return { label: SUBSCRIPTION_STATUS[status].label, tone: STATUS_TONE[status] }
 }
 
 /**

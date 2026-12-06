@@ -14,14 +14,15 @@ export function SecretInput({ className, ...props }: Omit<ComponentProps<typeof 
 
   return (
     <div className="relative" dir="ltr">
-      <Input type={reveal ? 'text' : 'password'} autoComplete="new-password" spellCheck={false} className={cn('pe-9', className)} {...props} />
-      {/* A toggle keeps one name — its pressed state says whether the value shows —, as the icon alone changes. */}
+      <Input type={reveal ? 'text' : 'password'} autoComplete="new-password" spellCheck={false} className={cn('pe-9 max-md:pe-11', className)} {...props} />
+      {/* A toggle keeps one name — its pressed state says whether the value shows —, as the icon alone changes. As tall as
+          the field, and on a phone as wide: a finger's 44px. */}
       <button
         type="button"
         onClick={() => setReveal((value) => !value)}
         aria-label="نمایش"
         aria-pressed={reveal}
-        className="absolute inset-y-0 end-0 flex w-9 items-center justify-center rounded-e-lg text-faint transition-colors outline-none hover:text-foreground focus-visible:focus-ring"
+        className="absolute inset-y-0 end-0 flex w-9 items-center justify-center rounded-e-lg text-faint transition-colors outline-none hover:text-foreground focus-visible:focus-ring max-md:w-11"
       >
         {reveal ? <EyeOff className="size-4" aria-hidden /> : <Eye className="size-4" aria-hidden />}
       </button>

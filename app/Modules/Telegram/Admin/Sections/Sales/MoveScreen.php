@@ -22,8 +22,8 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * it on the question whether to carry on without it (the rest on that server following the answer) or cancel; a target
  * that refuses one stops it, the next would fail the same way.
  *
- * Actions: `t` (id), `pa` (the page), `pn` (none), `pick` (servers), `to` (server: asks), `go` (server: starts — a move
- * kept, until `end`, shown as it stands), `run` (on), `yes` / `nope` (the question's answer), `stop`, `end`.
+ * Actions: `t` (id), `pa` (the page), `pn` (none), `pick` (servers; page), `to` (server: asks), `go` (server: starts —
+ * a move kept, until `end`, shown as it stands), `run` (on), `yes` / `nope` (the question's answer), `stop`, `end`.
  */
 final class MoveScreen extends ListScreen
 {
@@ -127,7 +127,7 @@ final class MoveScreen extends ListScreen
     {
         $id = (int) ($row['id'] ?? 0);
 
-        return Button::to(Words::tick(isset($this->ticked[$id])) . (string) ($row['name'] ?? '') . ' · ' . (string) (Json::part($row, 'server')['name'] ?? '') . ' · ' . Fmt::cut(Sales::customer(Json::part($row, 'user')), 14), self::ID, 't', $id);
+        return Button::to(Words::tick(isset($this->ticked[$id])) . (string) ($row['name'] ?? '') . ' · ' . Fmt::name((string) (Json::part($row, 'server')['name'] ?? '')) . ' · ' . Fmt::cut(Sales::customer(Json::part($row, 'user')), 14), self::ID, 't', $id);
     }
 
     protected function extra(View $view, Admin $admin): void
@@ -167,7 +167,7 @@ final class MoveScreen extends ListScreen
                 $admin->remember(self::ID, ['ticked' => []]);
                 break;
             case 'pick':
-                return $ticked === [] ? $this->show($admin, []) : $this->targets($admin, $ticked);
+                return $ticked === [] ? $this->show($admin, []) : $this->targets($admin, $ticked, self::page($args));
             case 'to':
                 return $this->asking($admin, $ticked, self::id($args));
             case 'go':
@@ -266,12 +266,12 @@ final class MoveScreen extends ListScreen
     }
 
     /**
-     * The servers the ticked services may go to: not one every one of them is on already; one that cannot take a service
-     * now listed with its reason.
+     * The servers the ticked services may go to, View::CHOICES_MOST a page (page `$page`): not one every one of them is on
+     * already; one that cannot take a service now listed with its reason.
      *
      * @param array<int, array{n: string, s: int, sn: string}> $ticked
      */
-    private function targets(Admin $admin, array $ticked): View
+    private function targets(Admin $admin, array $ticked, int $page): View
     {
         $on = array_values(array_unique(array_column($ticked, 's')));
         // A server every ticked service is on already is no target; one some are on is (those stay where they are).
@@ -285,7 +285,7 @@ final class MoveScreen extends ListScreen
             $view->line()->line('سروری نیست که این سرویس‌ها الان به آن منتقل شوند.');
         }
 
-        return $view->grid(1, ...$choices)->help(Fmt::e(self::MOVING))->back(self::ID);
+        return $view->paged(1, $choices, $page, static fn(int $to): array => [self::ID, 'pick', [$to]])->help(Fmt::e(self::MOVING))->back(self::ID);
     }
 
     /**

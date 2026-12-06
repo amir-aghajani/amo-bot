@@ -10,7 +10,9 @@ use App\Modules\Payments\Models\Payment;
 use App\Modules\Settings\Services\BotSettingsScreen;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Admin\Door\ApiFile;
+use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Ui\Admin;
+use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
@@ -428,8 +430,8 @@ final class BotAdminFoundationTest extends BotTestCase
         self::assertSame([['text' => Words::REFRESH, 'callback_data' => Nav::to(Screens::HOME)]], $this->inlineKeyboard(0)[count($this->inlineKeyboard(0)) - 1]);
 
         $this->send($this->tap(Nav::to(Screens::HOME, 'q', 'payments_to_review'), chat: self::OWNER));
-        self::assertContains(Nav::to('pyv', 'show', $waiting->id), $this->callbacks(0), 'the receipt waiting');
-        self::assertNotContains(Nav::to('pyv', 'show', (int) Payment::query()->where('order_id', $bought->id)->value('id')), $this->callbacks(0), 'filtered as counted: the paid one left out');
+        self::assertContains(Nav::to('pyv', 'show', $waiting->id, 'from.py'), $this->callbacks(0), 'the receipt waiting');
+        self::assertNotContains(Nav::to('pyv', 'show', (int) Payment::query()->where('order_id', $bought->id)->value('id'), 'from.py'), $this->callbacks(0), 'filtered as counted: the paid one left out');
     }
 
     public function testTheHomeWithoutTheDashboardStillSaysWhatWaits(): void
@@ -464,10 +466,13 @@ final class BotAdminFoundationTest extends BotTestCase
 
         $this->send($this->message('@ali_r', chat: self::OWNER));
         $found = $this->callbacks($this->windowCall());
-        foreach ([Nav::to('usv', 'show', $ali->id), Nav::to('orv', 'show', $order->id), Nav::to('pyv', 'show', $payment), Nav::to('sbv', 'show', $service)] as $card) {
+        foreach ([Nav::to('usv', 'show', $ali->id), Nav::to('orv', 'show', $order->id, 'from.sr.found'), Nav::to('pyv', 'show', $payment, 'from.sr.found'), Nav::to('sbv', 'show', $service, 'from.sr.found')] as $card) {
             self::assertContains($card, $found);
         }
         self::assertStringContainsString('🔎 «' . Fmt::ltr('@ali_r') . '» · ۱ مشتری · ۱ سفارش · ۱ پرداخت · ۱ سرویس', implode("\n", $this->said()));
+        // A row's way back: what was found, again.
+        $this->send($this->tap(Nav::to(Screens::SEARCH, 'show', 'found'), chat: self::OWNER));
+        self::assertStringContainsString('۱ مشتری · ۱ سفارش · ۱ پرداخت · ۱ سرویس', implode("\n", $this->said()));
 
         // A phone typed the Iranian way, in Persian digits.
         $this->send($this->tap(Nav::to(Screens::SEARCH), chat: self::OWNER));
@@ -523,6 +528,93 @@ final class BotAdminFoundationTest extends BotTestCase
         self::assertStringStartsWith('<b>' . Icons::WALLET . ' ', $this->said()[0] ?? '', 'the card');
         self::assertNotSame(Admin::INPUT, $this->service(SessionStore::class)->load(self::OWNER)->state(), 'no question waits');
         self::assertTrue($this->service(BotSettingsScreen::class)->present()['enabled']);
+    }
+
+    public function testARefusalPastWhatAPopupHoldsIsSaidOverTheWindowWhole(): void
+    {
+        $long = trim(str_repeat('این کار انجام نشد، چون یکی از شرط‌هایش دیگر برقرار نیست. ', 6));
+        self::assertFalse(Admin::fits($long));
+        $screen = new class ($long) extends BaseScreen {
+            public function __construct(private readonly string $long) {}
+
+            public function show(Admin $admin, array $args): View
+            {
+                return View::make('صفحه آزمایش');
+            }
+
+            public function act(Admin $admin, string $action, array $args): View
+            {
+                switch ($action) {
+                    case 'long':
+                        throw new ApiRefusal(422, $this->long);
+                    case 'short':
+                        throw new ApiRefusal(422, 'کوتاه است.');
+                    case 'warn':
+                        $admin->alert($this->long);
+
+                        return $this->show($admin, []);
+                    case 'stay':
+                        $admin->alert($this->long);
+
+                        return View::stay();
+                }
+
+                return $this->show($admin, $args);
+            }
+        };
+        $this->owner(UserRole::Admin);
+        $window = [
+            'text' => "پنجره\nسطر <دوم>",
+            'entities' => [['type' => 'bold', 'offset' => 0, 'length' => 5]],
+            'reply_markup' => ['inline_keyboard' => [[['text' => 'دکمه', 'callback_data' => Nav::to('zzr')]]]],
+        ];
+
+        $this->opening('zzr', $screen, function () use ($long, $window): void {
+            // A refusal too long for a popup: over the window as it stands, its words and buttons kept.
+            $this->send($this->tap(Nav::to('zzr', 'long'), self::OWNER, $window));
+            $edit = array_search('editMessageText', $this->calls(), true);
+            self::assertNotFalse($edit, 'the window, in place');
+            self::assertSame('<b>⚠️ ' . Fmt::e($long) . "</b>\n\n<b>پنجره</b>\nسطر &lt;دوم&gt;", $this->params($edit)['text']);
+            self::assertSame($window['reply_markup'], $this->markup($edit), 'its buttons as they were');
+            self::assertNull($this->popup(), 'no popup cut short');
+
+            // One that fits: the popup, as ever.
+            $this->send($this->tap(Nav::to('zzr', 'short'), self::OWNER, $window));
+            self::assertSame('کوتاه است.', $this->popup());
+            self::assertNotContains('editMessageText', $this->calls());
+
+            // A screen's own warning, too long: atop the screen it shows next, whole.
+            $this->send($this->tap(Nav::to('zzr', 'warn'), self::OWNER, $window));
+            self::assertStringStartsWith('<b>⚠️ ' . Fmt::e($long) . '</b>', $this->said()[0] ?? '');
+            self::assertNull($this->popup());
+
+            // …and with no screen after it, over the window as it stands.
+            $over = '<b>⚠️ ' . Fmt::e($long) . "</b>\n\n<b>پنجره</b>\nسطر &lt;دوم&gt;";
+            $this->send($this->tap(Nav::to('zzr', 'stay'), self::OWNER, $window));
+            $edit = array_search('editMessageText', $this->calls(), true);
+            self::assertNotFalse($edit);
+            self::assertSame($over, $this->params($edit)['text']);
+            self::assertNull($this->popup());
+
+            // A window that says one already: the new one in its place, never two stacked.
+            $warning = '⚠️ ' . $long;
+            $units = static fn(string $text): int => intdiv(strlen((string) mb_convert_encoding($text, 'UTF-16LE', 'UTF-8')), 2);
+            $warned = [
+                'text' => $warning . "\n\n" . $window['text'],
+                'entities' => [['type' => 'bold', 'offset' => 0, 'length' => $units($warning)], ['type' => 'bold', 'offset' => $units($warning . "\n\n"), 'length' => 5]],
+                'reply_markup' => $window['reply_markup'],
+            ];
+            $this->send($this->tap(Nav::to('zzr', 'long'), self::OWNER, $warned));
+            $edit = array_search('editMessageText', $this->calls(), true);
+            self::assertNotFalse($edit);
+            self::assertSame($over, $this->params($edit)['text']);
+
+            // A picture's window, its picture not at hand to draw again: the popup says what it holds.
+            $picture = ['photo' => [['file_id' => 'pic-1', 'width' => 90, 'height' => 90]], 'caption' => 'تصویر', 'reply_markup' => $window['reply_markup']];
+            $this->send($this->tap(Nav::to('zzr', 'stay'), self::OWNER, $picture));
+            self::assertStringStartsWith('⚠️ این کار انجام نشد', (string) $this->popup());
+            self::assertSame([], $this->said());
+        });
     }
 
     public function testAHubSaysWhatIsInItAndLaysItsEntriesRightToLeft(): void

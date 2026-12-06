@@ -49,7 +49,11 @@ final class AgencyRequestScreen extends BaseScreen
         $id = self::id($args);
         switch ($action) {
             case 'no':
-                $row = self::row($admin, $id) ?? [];
+                // A window kept from before the list moved on: the list, never a question naming nobody («#0»).
+                $row = self::row($admin, $id);
+                if ($row === null) {
+                    return $admin->open(AgencyRequestsScreen::ID);
+                }
                 $renewal = self::renewal($row);
 
                 return Words::withNote(
@@ -157,7 +161,7 @@ final class AgencyRequestScreen extends BaseScreen
             ->card([
                 ($renewal ? 'نماینده' : 'مشتری') => Words::who($row['user'] ?? null) . (($row['user_status'] ?? null) === 'banned' ? ' · ⛔️ مسدود' : '') . ($gone ? ' · دیگر نماینده نیست' : ''),
                 'وضعیت' => Fmt::e(AgencyRequestsScreen::STATUSES[$status] ?? $status),
-                'سطح' => $level === null ? null : Fmt::e((string) ($level['name'] ?? '')) . ' · هر گیگابایت ' . Fmt::money((string) ($level['price_per_gb'] ?? '0')),
+                'سطح' => $level === null ? null : Fmt::e(Fmt::name((string) ($level['name'] ?? ''))) . ' · هر گیگابایت ' . Fmt::money((string) ($level['price_per_gb'] ?? '0')),
                 // A renewal: the agent's end now while it is not approved (an agent no more has none, as the panel's), the end the program's term gives while it waits, the end it gave once approved.
                 'پایان نمایندگی' => $renewal && !$gone && $status !== 'approved' ? AgencyEnd::current($end('expires_at')) : null,
                 'تمدید با مدت نمایندگی' => $renewal && $status === 'pending' && $end('term_end') !== null ? AgencyEnd::words(AgencyEnd::of($end('term_end'))) : null,

@@ -73,7 +73,7 @@ php bin/console bot:info            # every bot's identity and webhook state
 آن را با بارگذاری خودکار تغییرات سرو می‌کند (<code dir="ltr">http://127.0.0.1:5173/app/{key}/</code>)، و `composer serve`
 آخرین `pnpm build` را (<code dir="ltr">http://127.0.0.1:8080/app/…</code>).
 
-- **در مرورگر** داده راه‌اندازی‌ای در کار نیست، پس مینی‌اپ کسی را وارد نمی‌کند: می‌گوید آن را از ربات باز کنید. صفحه‌هایش در تست‌هایشان امتحان می‌شوند، هر کدام با یک تلگرام فیک و جواب‌های فروشگاه و حساب ([ساختار داخلی: مینی‌اپ](Internals-Mini-App.md#تست‌ها)).
+- **در مرورگر** داده راه‌اندازی‌ای در کار نیست، پس مینی‌اپ کسی را وارد نمی‌کند: می‌گوید آن را از ربات باز کنید. صفحه‌هایش به جای آن در «پیش‌نمایش» پنل دیده می‌شوند، خود مینی‌اپ همان‌طور که یکی از کاربران فروشگاه آن را می‌بیند، فقط برای دیدن ([مینی‌اپ تلگرام](Mini-App.md#پیش‌نمایش))؛ هیچ تستی آن‌ها را رندر نمی‌کند ([تست](Testing.md#پنل‌ها)).
 - **در تلگرام**: تلگرام مینی‌اپ را فقط از آدرس https باز می‌کند، و داده راه‌اندازی‌اش را با توکن ربات امضا می‌کند. از یک ربات توسعه مال خودتان استفاده کنید، هرگز ربات واقعی یک فروشگاه — روشن کردن مینی‌اپ دکمه منوی همان ربات را تنظیم می‌کند. `composer serve` را از راه یک تونل https (هر سرویس تونلی) در دسترس بگذارید، آدرس تونل را `APP_URL` کنید («تنظیمات پنل › برنامه»)، `pnpm build` را اجرا کنید، و مینی‌اپ را در «مینی‌اپ تلگرام» روشن کنید: دکمه منوی ربات کنار جای نوشتن پیام آن را باز می‌کند (یا «📱 اپلیکیشن فروشگاه» منوی اصلی، در منوی شیشه‌ای). بعد از هر تغییر دوباره `pnpm build` و مینی‌اپ را دوباره باز کنید. وقتی کارتان تمام شد `APP_URL` را برگردانید؛ ذخیره بعدی تنظیمات مینی‌اپ، تا وقتی مینی‌اپ باز نمی‌شود، دکمه منو را دوباره برمی‌دارد.
 
 ## بررسی‌ها
@@ -130,9 +130,9 @@ app/
     Installer      the web installer's API (/api/install)
     Notifications  what the shop tells a customer: kept for their website, sent to Telegram or by email
     Orders         the order's lifecycle
-    Payments       gateways (wallet, card-to-card, CubePay, Zarinpal, AtlasPay, AbanGateway, Plisio, AqayePardakht,
-                   Variza, Bluepal, Rialit, Rikhtam's crypto, NOWPayments, and "outside": money support took for an
-                   order it made),
+    Payments       gateways (wallet, card-to-card, CubePay, Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza,
+                   Bluepal, Rialit, Rikhtam's crypto, NOWPayments, and "outside": money support took for an order it
+                   made),
                    the bank deposits that approve card payments (ForApp, Rikhtam), the checkout, the settlement
     Providers      the VPN panels: the contract, 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel,
                    Hiddify Manager and S-UI, servers and inbounds

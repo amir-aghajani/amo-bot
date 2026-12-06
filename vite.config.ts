@@ -45,13 +45,13 @@ const SHARED_SOURCE = (id: string) => PANEL_SOURCES.test(id) && !OWN_APPS.test(i
  * Who may show the mini app in a frame (its folder's app/.htaccess, written by the build): Telegram's web client, and the
  * site itself — the panels' preview of the app (components/mini-app/preview), on the same site.
  */
-export const MINI_APP_FRAME_ANCESTORS = "frame-ancestors 'self' https://web.telegram.org"
+const MINI_APP_FRAME_ANCESTORS = "frame-ancestors 'self' https://web.telegram.org"
 
 /**
  * The mini app's folder's own rules (public/app/.htaccess, written by the build): who may frame it, and its pages — a
  * build file as it is, a missing one a 404, any other address the app's page —, said in the folder itself.
  */
-export const MINI_APP_HTACCESS = [
+const MINI_APP_HTACCESS = [
   '# Written by the build (vite.config.ts). The mini app opens inside Telegram: its web client (web.telegram.org) shows',
   '# it in a frame, which public/.htaccess refuses every other page — and so does the preview in the panels, on this',
   '# site. Its folder lets those two frame it, and no other.',
@@ -79,7 +79,7 @@ export const MINI_APP_HTACCESS = [
  * no picture from anywhere else. The panels frame the site's own pages alone (the mini app's preview); the mini app
  * frames nothing.
  */
-export function pagePolicy(miniApp: boolean, html: string): string {
+function pagePolicy(miniApp: boolean, html: string): string {
   const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, script = '']) => `'sha256-${createHash('sha256').update(script).digest('base64')}'`)
 
   return [
@@ -286,16 +286,14 @@ export default defineConfig(({ command, mode }) => {
       strictPort: true,
       proxy: { '/api': 'http://127.0.0.1:8080' },
     },
-    // `pnpm test`: the unit tests beside what they test (src/**/*.test.ts[x]), in a happy-dom page at the owner's panel
-    // (/admin/, which lib/config reads), every request answered by src/test/server and held to the API description
-    // (src/test/global-setup), in UTC, shuffled each run so no test leans on another. A frame (the mini app's preview)
-    // opens nothing and says nothing of it: its address is set and its page never asked for.
+    // `pnpm test`: the tests of the panels' logic — src/lib's, and src/test's API-contract checker — beside what they test
+    // (src/**/*.test.ts[x]; no component or page is tested), in a happy-dom page at the owner's panel (/admin/, which
+    // lib/config reads), every request answered by src/test/server and held to the API description
+    // (src/test/global-setup), in UTC, shuffled each run so no test leans on another.
     test: {
       include: ['src/**/*.test.{ts,tsx}'],
       environment: 'happy-dom',
-      environmentOptions: {
-        happyDOM: { url: 'http://localhost/admin/', settings: { enableIframePageLoading: true, navigation: { disableChildFrameNavigation: true } } },
-      },
+      environmentOptions: { happyDOM: { url: 'http://localhost/admin/' } },
       env: { TZ: 'UTC' },
       globalSetup: ['src/test/global-setup.ts'],
       setupFiles: ['src/test/setup.ts'],

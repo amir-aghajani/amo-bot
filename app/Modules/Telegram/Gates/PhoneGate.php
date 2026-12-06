@@ -17,8 +17,8 @@ use App\Modules\Telegram\Texts\BotTexts;
  * else's gets PhoneNotYours and the button again — and, while the shop takes Iranian numbers alone, another country's
  * gets PhoneNotIranian, kept nowhere (as does a customer whose number on file is one). A number the rule takes is never
  * asked again. The card then goes on through the next gates to the `contact` route (ContactHandler: the menu) — a gate
- * never opens the menu itself. A card that comes unasked — the rule off, a number on file it takes, a bot admin, a
- * customer support excused — passes as it is: nothing the shop did not ask for is stored.
+ * never opens the menu itself. A card that comes unasked — the rule off, a number on file it takes, whoever manages
+ * the shop, a customer support excused — passes as it is: nothing the shop did not ask for is stored.
  */
 final class PhoneGate implements Gate
 {

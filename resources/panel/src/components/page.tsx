@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 
@@ -25,8 +25,9 @@ export function useReadFailure(read: Read, of: unknown = null): { error: Error |
 }
 
 /**
- * The column a page lives in. `wide` for lists and tables (they use the screen), `default` for pages of cards,
- * `narrow` for a single form or a settings group, `dashboard` for the overview — the Console's widths.
+ * The column a page lives in, centred. `wide` for lists and tables (they use the screen), `default` for pages of cards
+ * and for a settings card with its list, `narrow` for a single form or a settings group, `dashboard` for the overview —
+ * the Console's widths. What is inside fills the column: nothing narrows itself in it.
  */
 const WIDTHS = {
   wide: 'max-w-[100rem]',
@@ -39,6 +40,45 @@ export type PageWidth = keyof typeof WIDTHS
 
 export function Page({ width = 'wide', children }: { width?: PageWidth; children: ReactNode }) {
   return <div className={cn('mx-auto flex w-full min-w-0 flex-1 flex-col gap-6 px-4 pt-6 pb-12 md:px-8 md:pt-8', WIDTHS[width])}>{children}</div>
+}
+
+type PageSectionProps = {
+  /** A line under the title. */
+  description?: ReactNode
+  /** The section's own actions, at the end of its title's row. */
+  actions?: ReactNode
+  children: ReactNode
+} & (
+  | { title: string; label?: never }
+  /** No title of its own: the section opens with its own titled card, whose title the heading would repeat — named for assistive tech. */
+  | { title?: never; label: string }
+)
+
+/**
+ * A part of a page after its first — the list under a settings card, the settings under a list —: a hairline across the
+ * column and the page's gap under it, then its title (the dashboard's section heading), a line under it and its content.
+ */
+export function PageSection({ title, label, description, actions, children }: PageSectionProps) {
+  const id = useId()
+
+  return (
+    <section aria-labelledby={title ? id : undefined} aria-label={label} className="grid min-w-0 grid-cols-1 gap-4 border-t border-border pt-6">
+      {(title || description || actions) && (
+        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+          <div className="grid min-w-0 gap-0.5">
+            {title && (
+              <h2 id={id} className="text-heading font-semibold">
+                {title}
+              </h2>
+            )}
+            {description && <p className="max-w-3xl text-footnote text-muted-foreground">{description}</p>}
+          </div>
+          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+        </div>
+      )}
+      {children}
+    </section>
+  )
 }
 
 /** A page's place while its chunk arrives: the header's shape and a block, in the widest column a page takes. */

@@ -48,8 +48,8 @@ use App\Support\Validation;
  * its «⬅️ بازگشت» this page again.
  *
  * Actions (the id first): `bd` (page), `e`, `h`, `t`, `emo`, `lka`, `ipt`, `md` (ask), `bx`, `emx`, `tog` (1|0), `ft`
- * (1|0), `mv`, `mvt` (platform), `up`, `down`, `lk`, `lkx` (n, hash: asks), `lkd` (n, hash), `imp`, `ip` (preset), `pv`,
- * `pvd` (the window the preview was asked from), `del` (asks), `gone`. The answers: `e`, `h`, `t`, `emo`, `lka`, `lku`,
+ * (1|0), `mv`, `mvt` (platform), `up` / `down` (its place from 1 as drawn: moved only from there), `lk`, `lkx` (n, hash:
+ * asks), `lkd` (n, hash), `imp`, `ip` (preset), `pv`, `pvd` (the window the preview was asked from), `del` (asks), `gone`. The answers: `e`, `h`, `t`, `emo`, `lka`, `lku`,
  * `ipt`, `md`, `ml` (media id: a link's label).
  */
 final class GuideScreen extends BaseScreen
@@ -158,7 +158,10 @@ final class GuideScreen extends BaseScreen
                 break;
             case 'up':
             case 'down':
-                $ids = CatalogFmt::moved(Json::rows($platform, 'guides'), $id, $action === 'up' ? -1 : 1, static fn(array $row): bool => true);
+                // Only from the place its button was drawn at: a second tap (a double tap, an older window) moves nothing
+                // again, the row shown where it now is.
+                $guides = Json::rows($platform, 'guides');
+                $ids = self::stillAt($args, 1, CatalogFmt::placeOf($guides, $id, static fn(array $row): bool => true)) ? CatalogFmt::moved($guides, $id, $action === 'up' ? -1 : 1, static fn(array $row): bool => true) : null;
                 if ($ids !== null) {
                     $admin->api->post("/tutorials/platforms/{$platformId}/guides/reorder", ['ids' => $ids]);
                     $admin->notice($action === 'up' ? Words::UP . ' یک جا بالاتر رفت' : Words::DOWN . ' یک جا پایین‌تر رفت');
@@ -510,8 +513,8 @@ final class GuideScreen extends BaseScreen
             ->row(Button::to('🔀 انتقال به دستگاه دیگر', self::ID, 'mv', $id), TutorialsFmt::activeSwitch($active, self::ID, $id))
             ->row(Button::to(Words::edit('ایموجی پرمیوم'), self::ID, 'emo', $id), $premium ? Button::to('🚫 برداشتن ایموجی پرمیوم', self::ID, 'emx', $id) : null)
             ->row(
-                $at !== false && $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id) : null,
-                $at !== false && $at < count($guides) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id) : null,
+                $at !== false && $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $at + 1) : null,
+                $at !== false && $at < count($guides) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $at + 1) : null,
             )
             ->row(Button::to(Words::DELETE . ' آموزش', self::ID, 'del', $id)->danger());
         if (!TutorialsFmt::here($admin)) {

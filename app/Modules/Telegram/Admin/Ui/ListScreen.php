@@ -258,6 +258,11 @@ abstract class ListScreen extends BaseScreen
                 }
                 break;
             case 'search':
+                // Only a list that takes a search asks one: a crafted button narrows no other by a search it cannot clear.
+                if (!$this->searchable()) {
+                    break;
+                }
+
                 return $admin->ask(new Prompt('چه چیزی جستجو شود؟', $this->screen(), 'search', hint: Fmt::e($this->searchHint())));
             case 'clear':
                 $admin->remember($this->screen(), ['search' => '', 'page' => 1]);
@@ -273,7 +278,9 @@ abstract class ListScreen extends BaseScreen
     {
         $this->here = $admin;
         if ($action === 'search') {
-            $admin->remember($this->screen(), ['search' => mb_substr($answer->text(), 0, 100), 'page' => 1]);
+            if ($this->searchable()) {
+                $admin->remember($this->screen(), ['search' => mb_substr($answer->text(), 0, 100), 'page' => 1]);
+            }
 
             return $this->show($admin, []);
         }

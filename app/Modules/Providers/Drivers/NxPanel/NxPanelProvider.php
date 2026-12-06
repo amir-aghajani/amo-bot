@@ -215,7 +215,7 @@ final class NxPanelProvider implements ProviderInterface
      */
     public function updateClient(ClientSpec $spec): ClientInfo
     {
-        $user = $this->user($spec->name);
+        $user = $this->userBefore($spec->name);
         $id = Raw::int($user, 'id');
         $switched = !$spec->enabled && $this->switchedOn($user);
 
@@ -241,7 +241,7 @@ final class NxPanelProvider implements ProviderInterface
      */
     public function rotateClientCredentials(string $name): ClientInfo
     {
-        $user = $this->user($name);
+        $user = $this->userBefore($name);
         $id = Raw::int($user, 'id');
         $config = $user['config'] ?? null;
         $oldId = Raw::string($user, 'subId');
@@ -294,7 +294,7 @@ final class NxPanelProvider implements ProviderInterface
      */
     public function setClientEnabled(string $name, bool $enabled): void
     {
-        $user = $this->user($name);
+        $user = $this->userBefore($name);
         if (self::enabled($user) === $enabled) {
             return;
         }
@@ -310,7 +310,7 @@ final class NxPanelProvider implements ProviderInterface
     /** NX-Panel deletes a user for good: its name is free again. */
     public function deleteClient(string $name): void
     {
-        $this->client->delete(self::path(Raw::int($this->user($name), 'id')));
+        $this->client->delete(self::path(Raw::int($this->userBefore($name), 'id')));
         unset($this->ids[$name]);
     }
 
@@ -373,7 +373,7 @@ final class NxPanelProvider implements ProviderInterface
      */
     public function resetClientTraffic(string $name): void
     {
-        $answer = $this->client->post(self::USERS . '/bulk/reset-traffic', ['ids' => [Raw::int($this->user($name), 'id')]]);
+        $answer = $this->client->post(self::USERS . '/bulk/reset-traffic', ['ids' => [Raw::int($this->userBefore($name), 'id')]]);
         if (Raw::int($answer, 'matched', 1) === 0) {
             unset($this->ids[$name]);
 
@@ -453,6 +453,19 @@ final class NxPanelProvider implements ProviderInterface
         }
 
         return $this->named($name) ?? throw new NotFoundException("NX-Panel has no user \"{$name}\".");
+    }
+
+    /**
+     * The user by this name, read before a write on it: a failure of the read sent no write
+     * (ProviderException::readBefore()).
+     *
+     * @return array<string, mixed>
+     * @throws NotFoundException when the panel has none
+     * @throws ProviderException
+     */
+    private function userBefore(string $name): array
+    {
+        return ProviderException::readBefore(fn(): array => $this->user($name));
     }
 
     /**

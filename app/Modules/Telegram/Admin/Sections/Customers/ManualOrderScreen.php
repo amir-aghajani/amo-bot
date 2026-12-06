@@ -25,6 +25,7 @@ use App\Support\Input;
 use App\Support\Money;
 use App\Support\Persian;
 use App\Support\Unit;
+use App\Support\Validation;
 
 /**
  * «➕ افزودن سفارش» (the panel's dialog of that name; an admin's own account refused, ActorRefusedException::ownOrder()):
@@ -39,7 +40,7 @@ use App\Support\Unit;
  *
  * Its draft is the screen's state (`user`, `kind`, `plan`, `server`, `gb`, `days`, `devices`, `payment`, `amount`,
  * `name`, `note`, `nonce`). Actions, each with the customer's id first: `new`, `k` (kind; `_`: the kinds asked again),
- * `pl` (plans page), `p` (plan), `srv` (the servers), `s` (server), `pay`, `pm` (payment), `amt`, `amtp` (amount picked),
+ * `pl` (plans page), `p` (plan), `srv` (servers page), `s` (server), `pay`, `pm` (payment), `amt`, `amtp` (amount picked),
  * `gb` / `days` / `dev` (asked) and `gbq` / `dq` / `vq` (number picked), `name`, `nskip`, `note`, `ntskip`, `make` (an
  * order no longer written: nothing made, the window left as it is).
  */
@@ -61,11 +62,14 @@ final class ManualOrderScreen extends BaseScreen
 
     private const KINDS = ['plan' => Icons::PLANS . ' یکی از پلن‌ها', 'custom' => Icons::CUSTOM . ' سرویس دلخواه'];
 
-    /** Support's own numbers: each field's question, what 0 means, its quick picks, its quick action and its bound. */
+    /**
+     * Support's own numbers: each field's question, what 0 means, its quick picks, its quick action, its bound and the
+     * panel's refusal past it (ManualOrders).
+     */
     private const NUMBERS = [
-        'gb' => ['حجم (گیگابایت)', '۰ یعنی نامحدود', [10, 30, 50, 100], 'gbq', Package::MAX_GB],
-        'days' => ['مدت (روز)', '۰ یعنی بدون پایان', [7, 30, 60, 90], 'dq', Package::MAX_DAYS],
-        'devices' => ['تعداد کاربر', '۰ یعنی نامحدود', [1, 2, 3, 5], 'vq', CustomServiceSettings::MAX_DEVICES],
+        'gb' => ['حجم (گیگابایت)', '۰ یعنی نامحدود', [10, 30, 50, 100], 'gbq', Package::MAX_GB, ManualOrders::NOT_GB],
+        'days' => ['مدت (روز)', '۰ یعنی بدون پایان', [7, 30, 60, 90], 'dq', Package::MAX_DAYS, ManualOrders::NOT_DAYS],
+        'devices' => ['تعداد کاربر', '۰ یعنی نامحدود', [1, 2, 3, 5], 'vq', CustomServiceSettings::MAX_DEVICES, ManualOrders::NOT_DEVICES],
     ];
 
     public function __construct(private readonly SessionPresenter $shops) {}
@@ -121,7 +125,7 @@ final class ManualOrderScreen extends BaseScreen
             case 'p':
                 return $this->pickPlan($admin, $id, (int) $arg);
             case 'srv':
-                return $this->servers($admin, $id);
+                return $this->servers($admin, $id, max(1, (int) $arg));
             case 's':
                 return $this->pickServer($admin, $id, (int) $arg);
             case 'pay':
@@ -169,22 +173,32 @@ final class ManualOrderScreen extends BaseScreen
         if ($id === 0 || $this->draft($admin, $id) === null) {
             return $this->show($admin, $args);
         }
+        // The panel's own bounds (ManualOrders) refuse an answer here, the question asked again — not after «✔️ ثبت».
         switch ($action) {
             case 'gb':
             case 'days':
             case 'devices':
                 $unit = ['gb' => Unit::Gigabyte, 'days' => Unit::Day, 'devices' => Unit::Device][$action];
                 $number = $answer->amount($unit) ?? throw new ApiRefusal(422, 'یک عدد بدون اعشار بنویسید؛ ' . self::NUMBERS[$action][1] . '.');
+                if ($number > self::NUMBERS[$action][4]) {
+                    throw ApiRefusal::typed($action, sprintf(self::NUMBERS[$action][5], self::NUMBERS[$action][4]));
+                }
                 $admin->remember(self::ID, [$action => $number]);
                 break;
             case 'amt':
                 $amount = $answer->amount(Unit::Toman) ?? throw new ApiRefusal(422, 'مبلغ را به تومان و بدون اعشار بنویسید، مثل ۱۵۰۰۰۰ یا «۱۵۰ هزار تومان».');
+                if ($amount <= 0 || $amount > ManualOrders::AMOUNT_MAX) {
+                    throw ApiRefusal::typed('amount', sprintf(ManualOrders::NOT_AN_AMOUNT, Money::format(ManualOrders::AMOUNT_MAX)));
+                }
                 $admin->remember(self::ID, ['amount' => $amount]);
                 break;
             case 'name':
                 $admin->remember(self::ID, ['name' => $answer->latin()]);
                 break;
             case 'note':
+                if (mb_strlen($answer->text()) > Input::NOTE_MAX) {
+                    throw ApiRefusal::typed('note', Validation::tooLong('توضیح', Input::NOTE_MAX));
+                }
                 $admin->remember(self::ID, ['note' => $answer->text()]);
                 break;
         }
@@ -269,7 +283,7 @@ final class ManualOrderScreen extends BaseScreen
 
         return [
             'سرویس' => match (true) {
-                $plan !== null => '«' . Fmt::e(Customer::text($plan, 'name')) . '»',
+                $plan !== null => '«' . Fmt::e(Fmt::name(Customer::text($plan, 'name'))) . '»',
                 $kind === 'custom' => Fmt::bare(self::KINDS['custom']),
                 default => null,
             },
@@ -342,7 +356,7 @@ final class ManualOrderScreen extends BaseScreen
     {
         $gb = self::gbOf($plan['traffic_gb'] ?? 0);
 
-        return (Customer::text($plan, 'name') ?? '') . ' · ' . Fmt::money(Customer::money($plan['price'] ?? null)) . ' · ' . ($gb > 0 ? Fmt::number($gb) . ' گیگ' : 'نامحدود') . ' · ' . Fmt::hours(Customer::int($plan, 'duration_hours'));
+        return Fmt::name(Customer::text($plan, 'name')) . ' · ' . Fmt::money(Customer::money($plan['price'] ?? null)) . ' · ' . ($gb > 0 ? Fmt::number($gb) . ' گیگ' : 'نامحدود') . ' · ' . Fmt::hours(Customer::int($plan, 'duration_hours'));
     }
 
     /** A package in the panel's words: "۳۰ گیگابایت · ۳۰ روز · ۱ کاربر". */
@@ -404,14 +418,15 @@ final class ManualOrderScreen extends BaseScreen
     }
 
     /**
-     * A server as the order may pick it: its id and name, and why it cannot take an order now (null when it can).
+     * A server as the order may pick it: its id and name (as a line shows it: Fmt::name()), and why it cannot take an order
+     * now (null when it can).
      *
      * @param array<string, mixed> $server
      * @return array{id: int, name: string, reason: string|null}
      */
     private static function choice(array $server, ?string $reason): array
     {
-        return ['id' => Customer::int($server, 'id'), 'name' => Customer::text($server, 'name') ?? '', 'reason' => $reason];
+        return ['id' => Customer::int($server, 'id'), 'name' => Fmt::name(Customer::text($server, 'name')), 'reason' => $reason];
     }
 
     /**
@@ -449,28 +464,33 @@ final class ManualOrderScreen extends BaseScreen
         return null;
     }
 
-    private function servers(Admin $admin, int $id): View
+    /** The servers to pick among, page `$page` of them past one keyboard's worth (View::paged()). */
+    private function servers(Admin $admin, int $id, int $page = 1): View
     {
         $choices = $this->serverChoices($admin, $id);
         $current = ($this->draft($admin, $id) ?? [])['server'] ?? null;
         $view = $this->step($admin, $id, 'روی کدام سرور؟');
-        foreach ($choices as $choice) {
-            // Why a server cannot take it is more than its button holds: said over the buttons.
+        // Why a server of the page cannot take it is more than its button holds: said over the buttons.
+        foreach (View::slice($choices, $page, View::CHOICES_MOST)[0] as $choice) {
             if ($choice['reason'] !== null) {
                 $view->line('⛔️ ' . Fmt::e($choice['name']) . ': ' . Fmt::e($choice['reason']));
             }
+        }
+        $buttons = [];
+        foreach ($choices as $choice) {
             $mark = match (true) {
                 $choice['id'] === $current => Words::PICKED,
                 $choice['reason'] !== null => '⛔️ ',
                 default => Icons::SERVERS . ' ',
             };
-            $view->row(Button::to($mark . $choice['name'], self::ID, 's', $id, $choice['id']));
+            $buttons[] = Button::to($mark . $choice['name'], self::ID, 's', $id, $choice['id']);
         }
         if ($choices === []) {
             $view->line('سروری برای این سرویس نیست.');
         }
 
-        return $view->row(Button::to(Words::edit('نوع سرویس'), self::ID, 'k', $id, '_'), $this->leave($id, is_int($current)));
+        return $view->paged(1, $buttons, $page, static fn(int $at): array => [self::ID, 'srv', [$id, $at]])
+            ->row(Button::to(Words::edit('نوع سرویس'), self::ID, 'k', $id, '_'), $this->leave($id, is_int($current)));
     }
 
     private function pickServer(Admin $admin, int $id, int $serverId): View
@@ -595,7 +615,7 @@ final class ManualOrderScreen extends BaseScreen
         $server = $this->server($admin, $id);
         $gb = $kind === 'plan' ? self::gbOf($plan['traffic_gb'] ?? 0) : self::gbOf($draft['gb'] ?? 0);
         $service = $kind === 'plan'
-            ? ($plan === null ? 'این پلن دیگر پیدا نشد' : '«' . Fmt::e(Customer::text($plan, 'name')) . '» · ' . self::package($gb, Customer::int($plan, 'duration_hours'), Customer::int($plan, 'ip_limit')))
+            ? ($plan === null ? 'این پلن دیگر پیدا نشد' : '«' . Fmt::e(Fmt::name(Customer::text($plan, 'name'))) . '» · ' . self::package($gb, Customer::int($plan, 'duration_hours'), Customer::int($plan, 'ip_limit')))
             : Fmt::bare(self::KINDS['custom']) . ' · ' . self::package($gb, Customer::int($draft, 'days') * 24, Customer::int($draft, 'devices'));
         $payment = (string) ($draft['payment'] ?? 'free');
         $amount = is_int($draft['amount'] ?? null) ? $draft['amount'] : 0;
@@ -693,15 +713,16 @@ final class ManualOrderScreen extends BaseScreen
         $view = View::make($title, ...Customer::under(Customer::known($admin, $id)))
             ->card([
                 'سفارش' => Fmt::id($number),
-                'سرویس' => $service === null ? null : Fmt::ltr(Customer::text($service, 'name')) . (is_array($service['server'] ?? null) ? ' · ' . Fmt::e(Customer::text($service['server'], 'name')) : ''),
+                'سرویس' => $service === null ? null : Fmt::ltr(Customer::text($service, 'name')) . (is_array($service['server'] ?? null) ? ' · ' . Fmt::e(Fmt::name(Customer::text($service['server'], 'name'))) : ''),
             ]);
         if ($words !== '') {
             $view->line(Fmt::e($words));
         }
 
+        // Their «⬅️ بازگشت» comes to the customer's page, as this screen's own does: this outcome is not drawn again.
         return $view->row(
-            Button::to(Icons::ORDERS . ' سفارش ' . Fmt::id($number), 'orv', Nav::SHOW, $number),
-            $service === null ? null : Button::to(Icons::SERVICES . ' سرویس', 'sbv', Nav::SHOW, Customer::int($service, 'id')),
+            Button::to(Icons::ORDERS . ' سفارش ' . Fmt::id($number), 'orv', Nav::SHOW, $number, ...CustomerRowsScreen::origin($admin, CustomerScreen::ID, $id, 'orv', $number)),
+            $service === null ? null : Button::to(Icons::SERVICES . ' سرویس', 'sbv', Nav::SHOW, Customer::int($service, 'id'), ...CustomerRowsScreen::origin($admin, CustomerScreen::ID, $id, 'sbv', Customer::int($service, 'id'))),
         )
             ->row(Button::to(Words::add('سفارش دیگر'), self::ID, 'new', $id))
             ->back(CustomerScreen::ID, Nav::SHOW, $id);

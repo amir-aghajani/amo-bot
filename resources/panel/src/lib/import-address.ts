@@ -3,8 +3,8 @@
  * it is, `{link_encoded}` the link encoded, `{name}` the service's name encoded — and the address the mini app fills in
  * from it. One set of rules wherever it is read: the panel's editor (components/tutorials/import-field), the mini app
  * (apps/app/parts/tutorial), the server (Tutorials\Support\ImportUrl, whose test reads the lists here) and the bridge page
- * to an app (app/open.html, a static page with a copy of the lists and of fillImport(), held to these by its test, which
- * holds the server's lists to them too).
+ * to an app (app/open.html, a static page with a copy of the lists, held to these by import-address.test, and its own
+ * reading of what fillImport() makes).
  */
 
 /** The longest a template may be, in characters (ImportUrl::MAX). */

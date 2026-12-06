@@ -32,6 +32,8 @@ final class Messages
     private const EXPIRY_DAYS_LEFT = '%days% روز مانده';
     private const EXPIRY_HOURS_LEFT = '%hours% ساعت مانده';
     private const EXPIRY_ENDED = 'تمام شده';
+    /** Its date still ahead, but its traffic used up: it has ended all the same (the status word «⚠️ حجم تمام شده»). */
+    private const EXPIRY_DEPLETED = 'حجم تمام شده';
 
     // When automatic renewal renews a service (autoRenews()): so many days before its end, or — by «ریست زمان», which
     // throws away the term left — shortly before it.
@@ -254,9 +256,10 @@ final class Messages
 
     /**
      * When a service ends: "۲۷ آذر ۱۴۰۵ (۹۰ روز مانده)" (with the hour and hours left on its last day), "⏳ در انتظار
-     * اولین اتصال (۹۰ روز)" while its clock waits for the first connection, "نامحدود" for no term.
+     * اولین اتصال (۹۰ روز)" while its clock waits for the first connection, "نامحدود" for no term. A service whose traffic
+     * ran out (`$depleted`) before its date says so in place of the time left: "۲۷ آذر ۱۴۰۵ (حجم تمام شده)".
      */
-    public static function expiry(?\DateTimeInterface $at, int $hours): string
+    public static function expiry(?\DateTimeInterface $at, int $hours, bool $depleted = false): string
     {
         if ($at === null) {
             return $hours > 0 ? self::fill(self::EXPIRY_PENDING, ['term' => self::duration($hours)]) : self::UNLIMITED;
@@ -266,6 +269,7 @@ final class Messages
         $lastDay = $left > 0 && $left < ServiceTerms::DAY;
         $note = match (true) {
             $left <= 0 => self::EXPIRY_ENDED,
+            $depleted => self::EXPIRY_DEPLETED,
             $lastDay => self::fill(self::EXPIRY_HOURS_LEFT, ['hours' => Persian::digits((int) ceil($left / ServiceTerms::HOUR))]),
             default => self::fill(self::EXPIRY_DAYS_LEFT, ['days' => Persian::digits((int) ceil($left / ServiceTerms::DAY))]),
         };

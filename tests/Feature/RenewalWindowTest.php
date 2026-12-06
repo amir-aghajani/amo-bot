@@ -19,9 +19,9 @@ use Tests\DatabaseTestCase;
 
 /**
  * «آستانه مجاز تمدید» and «روش‌های تمدید» as CustomerRenewal keeps them for every door: a running service may be renewed
- * once its deadline is within the window's days, or once at most the window's percent of its traffic is left — any
- * time with both off, an ended one always, one without a deadline by its traffic alone (one that never ends by time at
- * once while no percent holds it) —, with words for from when; and
+ * once its deadline is within the window's days, or once at most the window's percent of its traffic is left — of its
+ * term, for unlimited traffic and no days set —, any time with both off, an ended one always, one without a deadline by
+ * its traffic alone (one that never ends by time at once while no percent holds it) —, with words for from when; and
  * the preview is by a method the shop offers, the first when none is asked.
  */
 final class RenewalWindowTest extends DatabaseTestCase
@@ -76,8 +76,26 @@ final class RenewalWindowTest extends DatabaseTestCase
         self::assertSame('وقتی ۲۰٪ از حجم یا کمتر مانده باشد', $window->when());
 
         self::assertTrue($this->renewal()->window($this->service30(daysLeft: 25, usedGb: 24))->open, 'six of thirty: twenty percent');
-        $unlimited = $this->renewal()->window($this->service30(daysLeft: 1, overrides: ['traffic_limit_bytes' => 0]));
-        self::assertSame([false, null, 'پس از پایان آن'], [$unlimited->open, $unlimited->percent, $unlimited->when()], 'unlimited traffic never runs low: only its end opens it');
+    }
+
+    public function testWithNoTrafficToCountThePercentCountsTheShareOfTheTermLeft(): void
+    {
+        $this->window(percent: 20);
+        $unlimited = ['traffic_limit_bytes' => 0];
+        $early = $this->service30(daysLeft: 10, overrides: $unlimited);
+
+        $window = $this->renewal()->window($early);
+        self::assertSame([false, '2026-10-16 12:00:00', null, null], [$window->open, $window->opensAt?->format('Y-m-d H:i:s'), $window->daysBefore, $window->percent], 'unlimited traffic never runs low: twenty percent of its thirty days, six, before its deadline');
+        self::assertSame('از ' . Persian::date(Carbon::parse('2026-10-16 12:00:00'), withTime: true), $window->when());
+        self::assertNull($this->renewal()->preview($early), 'no checkout before then');
+        self::assertTrue($this->renewal()->window($this->service30(daysLeft: 6, overrides: $unlimited))->open, 'six of thirty days left: twenty percent');
+
+        $waiting = $this->renewal()->window($this->service30(daysLeft: null, overrides: $unlimited));
+        self::assertSame([false, null, 6, 'از ۶ روز مانده به پایان آن'], [$waiting->open, $waiting->opensAt, $waiting->daysBefore, $waiting->when()], 'its clock not started: so many days before the deadline it will have');
+        self::assertTrue($this->renewal()->window($this->service30(daysLeft: 10, overrides: $unlimited + ['duration_hours' => 0]))->open, 'a term not known (a client added by its link): nothing holds it back');
+
+        $this->window(days: 3, percent: 20);
+        self::assertSame('2026-10-19 12:00:00', $this->renewal()->window($early)->opensAt?->format('Y-m-d H:i:s'), 'with days set, they alone hold it back, as before');
     }
 
     public function testEitherRuleOpensItAndTheWordsSayBoth(): void
@@ -136,7 +154,7 @@ final class RenewalWindowTest extends DatabaseTestCase
         $this->window(percent: 20);
         self::assertTrue($this->renewal()->window($endless)->open, 'unlimited: no traffic to run low either');
         self::assertFalse($this->renewal()->window($never)->open, 'its traffic still holds it back');
-        self::assertFalse($this->renewal()->window($this->service30(daysLeft: 1, overrides: ['traffic_limit_bytes' => 0]))->open, 'one with a deadline waits for it, as before');
+        self::assertFalse($this->renewal()->window($this->service30(daysLeft: 10, overrides: ['traffic_limit_bytes' => 0]))->open, 'one with a deadline waits for the share of its term left');
     }
 
     public function testThePreviewIsByTheMethodAskedAmongThoseTheShopOffers(): void

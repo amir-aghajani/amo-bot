@@ -11,6 +11,7 @@ use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
+use App\Modules\Orders\Services\Pricing;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\PaymentActions;
@@ -20,6 +21,7 @@ use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ServiceTerms;
 use App\Modules\Subscriptions\Services\ServiceTransfers;
+use App\Modules\Telegram\Handlers\DiscountCodeHandler;
 use App\Modules\Telegram\Handlers\ExtrasHandler;
 use App\Modules\Telegram\Handlers\MenuHandler;
 use App\Modules\Telegram\Handlers\PurchaseHandler;
@@ -542,6 +544,20 @@ final class BotExtrasTest extends BotTestCase
         $this->send($this->tap($this->pay(ExtraKind::Traffic, 10, $this->wallet)));
         self::assertSame(OrderStatus::Fulfilled, $order->refresh()->status, 'paying it found that very order');
         self::assertSame(1, Order::query()->count());
+    }
+
+    public function testThePayAgainOfAnExtraMadeWithACodeKeepsIt(): void
+    {
+        $this->discountCode('NOWRUZ', 20);
+        $quote = $this->service(Pricing::class)->extra($this->ali, $this->subscription, ExtraKind::Traffic, '18000', 'NOWRUZ');
+        $order = $this->service(OrderService::class)->openExtra($this->ali, $this->subscription, ExtraKind::Traffic, 10, '18000', quote: $quote);
+
+        $this->send($this->tap(PurchaseHandler::reopenCallback($order->id)));
+        self::assertStringContainsString(Money::format($order->amount), $this->said()[0], 'at the price it was ordered at');
+        self::assertContains(DiscountCodeHandler::removeCallback($this->checkout(ExtraKind::Traffic, 10)), $this->callbacks(0), 'its code applied');
+
+        $this->send($this->tap($this->pay(ExtraKind::Traffic, 10, $this->wallet)));
+        self::assertSame([OrderStatus::Fulfilled, 1], [$order->refresh()->status, Order::query()->count()], 'paying it found that very order');
     }
 
     public function testTheRemindersPayAgainOfAnExtraWhoseServiceWentSaysSo(): void

@@ -273,7 +273,9 @@ function PlatformCard({ tutorials, tree, platform, index, onEdit, onRemove }: Pl
           <OrderControls label={platform.name} index={index} count={tree.platforms.length} held={tutorials.reorderPlatforms.isPending} onMove={(delta) => move(tutorials, tree, index, delta)} />
           <div className="ms-auto flex items-center gap-1">
             <Button variant="secondary" size="sm" asChild>
-              <Link to={to}>آموزش‌ها</Link>
+              <Link to={to}>
+                آموزش‌ها<span className="sr-only"> {platform.name}</span>
+              </Link>
             </Button>
             <EditMenu label={platform.name} editLabel="ویرایش دستگاه" onEdit={onEdit} onRemove={onRemove} />
           </div>

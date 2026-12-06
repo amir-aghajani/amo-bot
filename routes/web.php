@@ -8,8 +8,9 @@ use Slim\App;
 use Slim\Routing\RouteContext;
 
 /*
- * The site itself has nothing to show: the panels are static files under /admin/ and /agent/, served by the web server,
- * and everything PHP answers is JSON. The site's root opens the owner's panel.
+ * The site itself has nothing to show: the panels and the mini app are static files under /admin/, /agent/ and /app/,
+ * served by the web server, and PHP answers JSON (and the pictures it keeps, and an online gateway's return page). The
+ * site's root opens the owner's panel.
  */
 return static function (App $app): void {
     // Not static: Slim binds a route's closure to the container.

@@ -29,9 +29,10 @@ use Psr\Log\LoggerInterface;
  * The lucky wheel («گردونه شانس»). A spin is checked, paid and drawn in one transaction under the customer's row lock, so
  * two taps never spin twice: the cooldown since their last given spin, the slices that can reach them now
  * (Eligibility), the cost from the wallet (an agent's credit does not count). The prize is given after the commit; if
- * that fails, the cost is refunded and the spin keeps why, counting for no cooldown. A buyers-only wheel needs a
- * purchase with a price, kept (Order::keptPurchases()); bot admins spin either way. For one who goes without the
- * customers' perks (Perks) the wheel is off.
+ * that fails, the cost is refunded and the spin keeps why, counting for no cooldown — a plan's service is sent only once
+ * the spin keeps it, so a message that fails refunds nothing. A buyers-only wheel needs a purchase with a price, kept
+ * (Order::keptPurchases()); bot admins spin either way. For one who goes without the customers' perks (Perks) the wheel
+ * is off.
  */
 final class LuckyWheel
 {
@@ -128,7 +129,8 @@ final class LuckyWheel
         $landed = (int) array_search($prize, $prizes, true);
 
         try {
-            $given = $this->rewards->give($customer, $reward, self::REASON, tell: $tell);
+            // A plan's service is sent once the spin keeps it (below): a message that fails refunds nothing.
+            $given = $this->rewards->give($customer, $reward, self::REASON, tell: false);
         } catch (\Throwable $e) {
             $why = self::why($e);
             // The cost back and the spin kept as not given (no cooldown) together, or neither.
@@ -151,6 +153,9 @@ final class LuckyWheel
 
         $spin->forceFill(['order_id' => $given->order?->id, 'subscription_id' => $given->subscription?->id])->save();
         $this->logger->info('User {user} spun the lucky wheel: «{prize}» (spin {spin})', ['user' => $customer->id, 'prize' => $prize->label, 'spin' => $spin->id]);
+        if ($tell) {
+            $this->rewards->sendQuietly($given, "lucky wheel spin {$spin->id}");
+        }
 
         return new Spun($spin, $slices, $landed, $given);
     }

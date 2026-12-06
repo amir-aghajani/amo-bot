@@ -109,7 +109,11 @@ export function PaymentMethods({ choice, error }: PaymentMethodsProps) {
     )
   }
   if (methods.isError) {
-    return <ErrorView error={methods.error} retry={() => void methods.refetch()} />
+    return (
+      <Section title="روش پرداخت">
+        <ErrorView error={methods.error} retry={() => void methods.refetch()} />
+      </Section>
+    )
   }
   // None offered — none takes this amount, or none is open to this customer (a method switched off, one their account is
   // too young for, or one support blocked them from): the refusal of the way they had picked stays said above it.

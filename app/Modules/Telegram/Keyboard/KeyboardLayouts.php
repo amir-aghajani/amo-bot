@@ -27,6 +27,12 @@ final class KeyboardLayouts
     public const MAX_PER_ROW = 8;
     public const LABEL_MAX = 64;
 
+    /**
+     * A line break in a label, with the spaces around it: the panel's button dialog's LINE_BREAK, each side adding what
+     * the other's \s lacks — JavaScript's has U+FEFF, PHP's U+0085.
+     */
+    private const LINE_BREAK = '/(?:[^\S\r\n]|\x{FEFF})*[\r\n]+(?:[^\S\r\n]|\x{FEFF})*/u';
+
     /** A premium emoji's tag, or what is left of one, in a label. */
     private const PREMIUM_TAG = '~</?tg-emoji~i';
 
@@ -137,7 +143,7 @@ final class KeyboardLayouts
                 $field = "rows.{$r}.{$b}";
                 $rawButton = is_array($rawButton) ? $rawButton : [];
                 $action = is_string($rawButton['action'] ?? null) ? $rawButton['action'] : '';
-                $label = Input::text($rawButton, 'label');
+                $label = self::oneLine(Input::text($rawButton, 'label'));
                 $style = $rawButton['style'] ?? null;
                 $rawIcon = Input::text($rawButton, 'icon');
                 $icon = preg_match(KeyboardLayout::ICON_PATTERN, $rawIcon) === 1 ? $rawIcon : null;
@@ -187,6 +193,19 @@ final class KeyboardLayouts
         ValidationException::ifAny($errors);
 
         return new KeyboardLayout($type, $rows);
+    }
+
+    /**
+     * A label on one line — a button's text is one line, and the bot tells a tap by it —, as the panel's button dialog
+     * saves it: each line break with the spaces around it one space, then trimmed (JavaScript's whitespace, as the
+     * dialog's trim()); any other control character a space too. So the editor's duplicate check and this one agree.
+     */
+    private static function oneLine(string $label): string
+    {
+        $label = (string) preg_replace(self::LINE_BREAK, ' ', $label);
+        $label = (string) preg_replace('/\p{Cc}/u', ' ', $label);
+
+        return (string) preg_replace('/^[\s\x{FEFF}]+|[\s\x{FEFF}]+$/u', '', $label);
     }
 
     private static function defaultFor(string $name): KeyboardLayout

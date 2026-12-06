@@ -95,6 +95,18 @@ final class OwnerAgencyTest extends BotTestCase
         self::assertStringContainsString('درخواست رد شد', implode("\n", $this->said()));
     }
 
+    public function testARejectFromAWindowTheListHasMovedOnFromOpensTheList(): void
+    {
+        $this->agencyLevel();
+        $request = $this->agencyRequest($this->customer(['telegram_id' => 8100]));
+
+        // Never listed in this chat: the window that drew its «🚫 رد» is older than the list kept.
+        $this->send($this->tap(Nav::to('agrv', 'no', $request->id), chat: self::OWNER));
+        self::assertStringNotContainsString('#0', $this->said()[0], 'no question naming nobody');
+        self::assertStringContainsString('درخواست‌های نمایندگی', $this->said()[0], 'the list, where it is found again');
+        self::assertSame('pending', $request->refresh()->status->value);
+    }
+
     public function testAnAgentsTrafficIsTypedAsEveryTrafficQuestionTakesIt(): void
     {
         $bot = $this->agentBot(traffic: 20);
@@ -111,6 +123,13 @@ final class OwnerAgencyTest extends BotTestCase
         $this->send($this->message('۲٫۵', chat: self::OWNER));
         $this->send($this->tap(Nav::to('agt', 'nn'), chat: self::OWNER));
         self::assertSame(Traffic::bytesOfGb('17.5'), $bot->refresh()->trafficBalance(), 'a decimal, as the panel takes it');
+
+        // A fraction with its unit, typed on an Arabic keyboard («ي» for «ی»).
+        $this->send($this->tap(Nav::to('agt', 'add'), chat: self::OWNER));
+        $this->send($this->message("۱٫۵ گ\u{064A}گ", chat: self::OWNER));
+        self::assertStringContainsString('۱٫۵ گیگابایت', $this->said()[0]);
+        $this->send($this->tap(Nav::to('agt', 'nn'), chat: self::OWNER));
+        self::assertSame(Traffic::bytesOfGb('19'), $bot->refresh()->trafficBalance());
     }
 
     public function testAnAgentsPageChangesTheirTermsTrafficHiddenServersAndSelling(): void
@@ -260,7 +279,7 @@ final class OwnerAgencyTest extends BotTestCase
         $level = AgencyLevel::query()->where('name', 'الماس')->sole();
         self::assertSame('2500', (string) (int) $level->price_per_gb);
 
-        $this->send($this->tap(Nav::to('agkv', 'up', $level->id), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('agkv', 'up', $level->id, 2), chat: self::OWNER));
         self::assertSame([$level->id, $first->id], AgencyLevel::query()->orderBy('sort')->pluck('id')->all());
 
         $this->send($this->tap(Nav::to('agkv', 'del', $first->id), chat: self::OWNER));
@@ -744,6 +763,18 @@ final class OwnerAgencyTest extends BotTestCase
         $this->send($this->tap(Nav::to('agrv', 'show', $renewal->id), chat: self::OWNER));
         self::assertStringContainsString('دیگر نماینده نیست', $this->said()[0]);
         self::assertStringNotContainsString('پایان نمایندگی:', $this->said()[0], 'no end to show, as the panel\'s');
+    }
+
+    public function testALevelsArrowMovesItOnceFromThePlaceItWasDrawnAt(): void
+    {
+        [$first, $second, $third] = [$this->agencyLevel(['name' => 'برنزی']), $this->agencyLevel(['name' => 'نقره‌ای']), $this->agencyLevel(['name' => 'طلایی'])];
+
+        $this->send($this->tap(Nav::to('agkv', 'show', $third->id), chat: self::OWNER));
+        self::assertContains(Nav::to('agkv', 'up', $third->id, 3), $this->offered(), 'its place carried');
+        $this->send($this->tap(Nav::to('agkv', 'up', $third->id, 3), chat: self::OWNER));
+        // The same 🔼 again (a double tap, the old window): from a place it is no longer at, nothing moves.
+        $this->send($this->tap(Nav::to('agkv', 'up', $third->id, 3), chat: self::OWNER));
+        self::assertSame([$first->id, $third->id, $second->id], AgencyLevel::query()->orderBy('sort')->orderBy('id')->pluck('id')->all(), 'one place up, once');
     }
 
     public function testADayTheJalaliYearLacksIsRefused(): void

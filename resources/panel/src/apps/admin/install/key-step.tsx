@@ -27,7 +27,7 @@ export function KeyStep({ refusal, tried, checking, recheck }: { refusal: string
         <Field id="install_key" label="کلید نصب" error={tried && !checking ? refusal : undefined}>
           <SecretInput value={values.key} onChange={(e) => set('key', e.target.value)} autoFocus />
         </Field>
-        <Button type="submit" className="w-fit" icon={KeyRound} busy={checking} disabled={values.key.trim() === ''}>
+        <Button type="submit" className="w-fit" icon={KeyRound} busy={checking} aria-disabled={values.key.trim() === ''}>
           ادامه
         </Button>
       </form>

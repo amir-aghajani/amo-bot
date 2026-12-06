@@ -9,6 +9,7 @@ use App\Modules\Support\Enums\TicketChannel;
 use App\Modules\Support\Enums\TicketStatus;
 use App\Modules\Support\Models\Ticket;
 use App\Modules\Support\Models\TicketMessage;
+use App\Modules\Support\Services\Tickets;
 use App\Modules\Telegram\Admin\Sections\Support\TicketScreen;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Nav;
@@ -16,6 +17,7 @@ use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Models\User;
 use GuzzleHttp\Psr7\Response;
 use Tests\BotTestCase;
+use Tests\Support\FakeTelegram;
 
 /**
  * «🎧 پشتیبانی» in the bot's management (Sections\Support\Tickets*): the tickets by the panel's tabs, one customer's or
@@ -49,7 +51,7 @@ final class SupportTicketsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('tk'), chat: self::STAFF));
         self::assertStringContainsString('۱ تیکت · 🟡 در انتظار پاسخ', $this->lastSaid(), 'how many and the tab, over the rows');
-        self::assertContains(Nav::to('tkv', 'show', $ticket->id), $this->buttons(), 'the waiting one on the first tab');
+        self::assertContains(Nav::to('tkv', 'show', $ticket->id, 'from.tk'), $this->buttons(), 'the waiting one on the first tab');
 
         $this->send($this->tap(Nav::to('tkv', 'show', $ticket->id), chat: self::STAFF));
         self::assertStringContainsString('قطعی اتصال', $this->lastSaid());
@@ -108,6 +110,70 @@ final class SupportTicketsTest extends BotTestCase
 
         $this->send($this->message('کوتاه‌تر: درست شد.', chat: self::STAFF));
         self::assertSame('کوتاه‌تر: درست شد.', TicketMessage::query()->where('ticket_id', $ticket->id)->latest('id')->value('body'), 'the question still waited');
+    }
+
+    public function testAPictureTelegramHandsNoBotIsSaidAndTheQuestionWaits(): void
+    {
+        $ticket = $this->ticket($this->ali);
+        // Past 20 MB, Telegram's getFile refuses the file.
+        $this->telegram()->on('getFile', static fn(): Response => FakeTelegram::error(400, 'Bad Request: file is too big'));
+
+        $this->send($this->tap(Nav::to('tkv', 'ans', $ticket->id), chat: self::STAFF));
+        $this->send($this->message(null, ['document' => ['file_id' => 'big-1', 'file_name' => 'shot.png', 'mime_type' => 'image/png', 'file_size' => 30_000_000], 'caption' => 'این را ببینید.'], chat: self::STAFF));
+        self::assertStringContainsString('⚠️ فقط تصویر', $this->lastSaid(), 'said, never a silence');
+        self::assertStringContainsString('تا ۱۰ مگابایت', $this->lastSaid());
+        self::assertSame(1, TicketMessage::query()->where('ticket_id', $ticket->id)->count(), 'nothing sent');
+
+        $this->send($this->message('فقط متن پاسخ.', chat: self::STAFF));
+        self::assertSame('فقط متن پاسخ.', TicketMessage::query()->where('ticket_id', $ticket->id)->latest('id')->value('body'), 'the question still waited');
+    }
+
+    public function testATapThePanelRefusesAtAQuestionLeavesTheQuestionWaiting(): void
+    {
+        $ticket = $this->ticket($this->ali);
+        $this->ticketMessages($ticket, Tickets::MESSAGES_MAX - 1);
+
+        $this->send($this->tap(Nav::to('tkv', 'ans', $ticket->id), chat: self::STAFF));
+        $this->send($this->tap(Nav::to('tkv', 'qr', $ticket->id, 0), chat: self::STAFF));
+        self::assertNotNull($this->popup(), 'the ticket full: refused in a popup');
+        self::assertSame(Tickets::MESSAGES_MAX, TicketMessage::query()->where('ticket_id', $ticket->id)->count(), 'nothing sent');
+
+        // The window still shows the question, so it still waits: what is typed next is its answer, refused as the
+        // panel refuses it — never the home over a message left in the chat.
+        $this->send($this->message('پاسخ دستی', chat: self::STAFF));
+        self::assertStringContainsString('پاسخ به مشتری', $this->lastSaid(), 'the question again');
+        self::assertStringContainsString('⚠️', $this->lastSaid(), 'the panel\'s refusal over it');
+    }
+
+    public function testAQuestionsWayOutLeavesItEvenWhenWhatItOpensIsRefused(): void
+    {
+        $ticket = $this->ticket($this->ali);
+
+        $this->send($this->tap(Nav::to('tkv', 'ans', $ticket->id), chat: self::STAFF));
+        TicketMessage::query()->where('ticket_id', $ticket->id)->delete();
+        $ticket->delete();
+        $this->send($this->tap(Nav::to('tkv', 'show', $ticket->id), chat: self::STAFF));
+        self::assertNotNull($this->popup(), 'the ticket gone: refused in a popup');
+
+        // «✖️ انصراف» is the one way out: what is typed next answers no question.
+        $this->send($this->message('پاسخ دیر', chat: self::STAFF));
+        self::assertStringNotContainsString('پاسخ به مشتری', $this->lastSaid(), 'no question asked again');
+        self::assertStringNotContainsString('⚠️', $this->lastSaid(), 'nor an answer refused under it');
+    }
+
+    public function testAPictureTelegramFailsToHandOverIsSaidAndTheQuestionWaits(): void
+    {
+        $ticket = $this->ticket($this->ali);
+        $this->telegram()->on('getFile', static fn(): array => ['file_id' => 'photo-1', 'file_size' => 100, 'file_path' => 'photos/file_1.png']);
+        $this->telegram()->on('file_1.png', static fn(): Response => new Response(500));
+
+        $this->send($this->tap(Nav::to('tkv', 'ans', $ticket->id), chat: self::STAFF));
+        $this->send($this->message(null, ['photo' => [['file_id' => 'photo-1', 'file_size' => 100, 'width' => 1, 'height' => 1]], 'caption' => 'این راهنما را ببینید.'], chat: self::STAFF));
+        self::assertStringContainsString('⚠️ تلگرام فایل را به ربات نداد', $this->lastSaid(), 'said over the question');
+        self::assertSame(1, TicketMessage::query()->where('ticket_id', $ticket->id)->count(), 'nothing sent');
+
+        $this->send($this->message('فقط متن پاسخ.', chat: self::STAFF));
+        self::assertSame('فقط متن پاسخ.', TicketMessage::query()->where('ticket_id', $ticket->id)->latest('id')->value('body'), 'the question still waited');
     }
 
     public function testClosingIsAskedFirstAndOpeningAgainWhenItDropsTheRating(): void
@@ -217,13 +283,13 @@ final class SupportTicketsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('tk', 'user', $sara->id), chat: self::STAFF));
         self::assertStringContainsString('فقط تیکت‌های مشتری', $this->lastSaid());
-        self::assertSame([Nav::to('tkv', 'show', $other->id)], array_values(array_filter($this->buttons(), static fn(string $data): bool => str_starts_with($data, 'a:tkv:'))));
+        self::assertSame([Nav::to('tkv', 'show', $other->id, 'from.tk')], array_values(array_filter($this->buttons(), static fn(string $data): bool => str_starts_with($data, 'a:tkv:'))));
 
         $this->send($this->tap(Nav::to('tk', 'all'), chat: self::STAFF));
         $this->send($this->tap(Nav::to('tk', 'search'), chat: self::STAFF));
         $this->send($this->message('تمدید', chat: self::STAFF));
         self::assertStringContainsString('🔎 «تمدید»', $this->lastSaid());
-        self::assertSame([Nav::to('tkv', 'show', $other->id)], array_values(array_filter($this->buttons(), static fn(string $data): bool => str_starts_with($data, 'a:tkv:'))));
+        self::assertSame([Nav::to('tkv', 'show', $other->id, 'from.tk')], array_values(array_filter($this->buttons(), static fn(string $data): bool => str_starts_with($data, 'a:tkv:'))));
     }
 
     public function testTheOwnersAnswerIsThePanels(): void

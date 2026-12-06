@@ -15,9 +15,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
 /**
- * A VPN panel (one 3x-ui or PasarGuard installation) the shop creates clients on. Servers belong to the installation,
- * not a shop: every bot sells on them. `driver` names its connector (Contracts\PanelDriver); the connector's form is
- * kept in the connection columns and `meta` (Services\ServerService).
+ * A VPN panel (one installation of a connector's panel: 3x-ui, PasarGuard, …) the shop creates clients on. Servers
+ * belong to the installation, not a shop: every bot sells on them. `driver` names its connector (Contracts\PanelDriver);
+ * the connector's form is kept in the connection columns and `meta` (Services\ServerService).
  *
  * @property int $id
  * @property string $name

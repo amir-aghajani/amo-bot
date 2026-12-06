@@ -243,6 +243,21 @@ final class ManualOrdersApiTest extends HttpTestCase
         $this->assertRefusedUnder('idempotency_key', RequestKeyReusedException::OTHER_METHOD, $this->order($this->ali, ['payment' => 'outside'] + $body, 'key-1'));
     }
 
+    public function testARetryOfANameTypedInPersianDigitsIsTheSameRequest(): void
+    {
+        $this->loginAsAdmin();
+        $body = ['plan_id' => $this->plan->id, 'server_id' => $this->server->id, 'client_name' => 'ali۱۲', 'payment' => 'free'];
+
+        $first = $this->order($this->ali, $body, 'key-1');
+        self::assertSame(201, $first->getStatusCode(), (string) $first->getBody());
+        self::assertSame('ali12', Order::query()->sole()->client_name, 'kept as it is read');
+
+        $again = $this->order($this->ali, $body, 'key-1');
+        self::assertSame(200, $again->getStatusCode(), (string) $again->getBody());
+        self::assertSame($this->decode($first)['order']['id'], $this->decode($again)['order']['id'], 'the same order, never a refusal of its key');
+        self::assertCount(1, FakeProvider::$created);
+    }
+
     public function testAFailedDeliveryWaitsForItsRetryWhichTellsTheCustomer(): void
     {
         $this->loginAsAdmin();

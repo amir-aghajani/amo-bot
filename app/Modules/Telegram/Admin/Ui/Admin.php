@@ -9,9 +9,11 @@ use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Door\ApiFile;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Door\PanelBridge;
+use App\Modules\Telegram\Api\Limits;
 use App\Modules\Telegram\Api\TelegramApiException;
 use App\Modules\Telegram\Api\TelegramUnreachableException;
 use App\Modules\Telegram\Context;
+use App\Modules\Telegram\Texts\PlainWording;
 
 /**
  * One update of the shop's management in its bot's private chat, as its screens see it: who manages (`seat`), the
@@ -237,15 +239,24 @@ final class Admin
         $this->notices[] = $text;
     }
 
-    /** A popup to read and dismiss: a refusal, a warning. */
+    /**
+     * A popup to read and dismiss: a refusal, a warning — said atop the next screen instead, whole, when it runs past what
+     * a popup holds (fits()) or there is no tap to answer.
+     */
     public function alert(string $text): void
     {
-        if ($this->ctx->update->isCallback() && !$this->ctx->answered()) {
+        if ($this->ctx->update->isCallback() && !$this->ctx->answered() && self::fits($text)) {
             $this->ctx->answer($text, alert: true);
 
             return;
         }
         $this->notices[] = '⚠️ ' . $text;
+    }
+
+    /** Whether `$text` fits a popup whole (Limits::POPUP), counted as Telegram counts what the bot sends of it. */
+    public static function fits(string $text): bool
+    {
+        return Limits::length(PlainWording::shown($text)) <= Limits::POPUP;
     }
 
     /**
@@ -296,6 +307,18 @@ final class Admin
         $this->ctx->session->put(self::FACT, $fact);
         $this->seat = $this->seat->in($bot);
         $this->api = $this->api->for($this->seat);
+    }
+
+    /**
+     * The shop picked is gone (AdminSeats::of() fell back to the seat's own): the pick dropped, and the other shop's
+     * screens' state with it, as pickShop() drops it.
+     */
+    public function forgetShop(): void
+    {
+        $fact = $this->fact();
+        unset($fact['shop']);
+        $fact['screens'] = [];
+        $this->ctx->session->put(self::FACT, $fact);
     }
 
     /**

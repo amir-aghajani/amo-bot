@@ -9,8 +9,7 @@ use App\Modules\Telegram\Models\TelegramSession;
 /**
  * One chat's conversation: the step of a flow it is at (`state`, e.g. "topup.amount", "receipt:12") with that step's
  * scratch, and the chat's own facts, which outlive every flow (data keys starting with "_": whether a reply keyboard is
- * shown, a recent membership check, a /start link a gate held back). Handlers change it; the dispatcher saves it after
- * the update.
+ * shown, a /start link a gate held back). Handlers change it; the dispatcher saves it after the update.
  */
 final class ChatSession
 {
@@ -82,18 +81,24 @@ final class ChatSession
 
     /**
      * Leave the flow at a last step that must run once (a broadcast sent, a link changed): one conditional update of
-     * the stored state, so of two taps at the same moment only one gets true.
+     * the stored state, so of two taps at the same moment only one gets true. The other — or a tap on an old message
+     * after the chat moved on — changes nothing: the chat is read again as stored, so what the tap that won wrote, or the
+     * step the chat is at now, is never written over.
      */
     public function claim(string $state): bool
     {
         $claimed = $this->model->newQuery()->whereKey($this->model->getKey())->where('state', $state)->update(['state' => null]) === 1;
-        $this->clear();
-        if ($claimed) {
-            // The row holds no state now, so a step entered again after all (a start refused at the last moment) is written.
-            $this->model->syncOriginalAttribute('state');
+        if (!$claimed) {
+            $this->reload();
+
+            return false;
         }
 
-        return $claimed;
+        $this->clear();
+        // The row holds no state now, so a step entered again after all (a start refused at the last moment) is written.
+        $this->model->syncOriginalAttribute('state');
+
+        return true;
     }
 
     public function showsReplyKeyboard(): bool

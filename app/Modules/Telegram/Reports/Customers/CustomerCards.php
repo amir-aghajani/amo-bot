@@ -19,6 +19,7 @@ use App\Modules\Telegram\Reports\UserManagement;
 use App\Modules\Telegram\Update\CallbackData;
 use App\Modules\Telegram\Update\Update;
 use App\Modules\Users\Models\User;
+use App\Modules\Users\Services\UserActions;
 use App\Support\Persian;
 use Illuminate\Database\Eloquent\Builder;
 use Psr\Container\ContainerInterface;
@@ -32,8 +33,8 @@ use Psr\Container\ContainerInterface;
  *   about a customer of the shop (its scope: another shop's number is nobody here);
  * - the card's look: header() atop every section, back() to the front, data() and button() for the buttons, show() to
  *   rewrite the card in place and answer the press, refused() for a refusal in a popup;
- * - the rules the report group adds to every change: mayChange() — never the admin's own account nor an agent's (the
- *   panel's) — and lockOf(), the card's word for why it offers none;
+ * - the rules the report group adds to every change: mayChange() — never the admin's own account, an agent's nor a seat
+ *   of the management (the panel's) — and lockOf(), the card's word for why it offers none;
  * - typed input: ask() posts a question under the card (a ForceReply) recorded with its section, kind and arguments;
  *   reply() — from ReportGroupUpdates — takes the question (one conditional update of its record: of two replies, or
  *   two admins at once, one goes on; any later one is told it was answered) and routes the admin's reply back to that
@@ -49,7 +50,7 @@ use Psr\Container\ContainerInterface;
  */
 final class CustomerCards
 {
-    /** What only the bot's admins may do here, as the refusal says it (GroupButtons::onlyAdmins()). */
+    /** What only the shop's managers (GroupButtons::admin()) may do here, as the refusal says it (GroupButtons::onlyAdmins()). */
     public const MAY = 'کاربرها را مدیریت کنند';
 
     public const GONE = 'این کاربر دیگر پیدا نشد.';
@@ -64,8 +65,11 @@ final class CustomerCards
     /** What a recorded question's `ref` starts with: `ask:<section>:<kind>:<customer id>:<card message id>[:<arg>…]`. */
     private const PROMPT_REF = 'ask:';
 
-    /** A button that acts once, as recorded on its card's message: `once:<section>:<nonce>`. */
-    private const ONCE_REF = 'once:';
+    /**
+     * A button that acts once, as recorded on its card's message: `once:<section>:<nonce>` — a record, no message the bot
+     * sent (ReportSender's minute does not count it).
+     */
+    public const ONCE_REF = 'once:';
 
     /** The sections that ask for typed input, by their prefix without its colon. */
     private const ANSWERING = [
@@ -82,6 +86,7 @@ final class CustomerCards
         private readonly ReportGroupState $state,
         private readonly BotApi $api,
         private readonly ContainerInterface $container,
+        private readonly UserActions $accounts,
     ) {}
 
     /**
@@ -335,11 +340,12 @@ final class CustomerCards
 
     /**
      * Whether the admin may change this customer's account from the report group: never their own account (another admin
-     * or the panel does), never an agent's (the panel's).
+     * or the panel does), never an agent's, nor a seat of the management that is no admin by role — the owner's linked
+     * account, the agent's own in their bot (UserActions::seatRefusal()): the panel's.
      *
      * @throws ActorRefusedException 403
      */
-    public static function mayChange(User $user, User $admin): void
+    public function mayChange(User $user, User $admin): void
     {
         if ($user->id === $admin->id) {
             throw ActorRefusedException::ownAccount();
@@ -347,14 +353,20 @@ final class CustomerCards
         if ($user->isAgent()) {
             throw ActorRefusedException::agentAccount();
         }
+        $seat = $this->accounts->seatRefusal($user);
+        if ($seat !== null) {
+            throw $seat;
+        }
     }
 
     /** The card's word for why it offers no change (mayChange()); null when it offers them. */
-    public static function lockOf(User $user, User $admin): ?string
+    public function lockOf(User $user, User $admin): ?string
     {
         return match (true) {
             $user->id === $admin->id => '🔒 حساب خودتان است؛ با مدیر دیگری یا از پنل تغییر می‌کند.',
             $user->isAgent() => '🔒 حساب نماینده است؛ فقط از پنل یا «⚙️ مدیریت» ربات تغییر می‌کند.',
+            $this->accounts->isOwnersAccount($user) => '🔒 حساب تلگرام مالک فروشگاه است؛ فقط از پنل یا «⚙️ مدیریت» ربات تغییر می‌کند.',
+            $this->accounts->isAgentsAccount($user) => '🔒 حساب خود نماینده در این ربات است؛ فقط از پنل یا «⚙️ مدیریت» ربات تغییر می‌کند.',
             default => null,
         };
     }

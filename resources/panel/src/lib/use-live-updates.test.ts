@@ -17,7 +17,8 @@ type Area = keyof ChangesResponse['versions']
 
 /**
  * Every read a screen makes of each area — its rows or its figures come from the area's tables (the server's
- * presenters) —, written out apart from the map it checks: a screen that starts reading an area belongs here first.
+ * presenters), or a setting names one of its rows —, written out apart from the map it checks: a screen that starts
+ * reading an area belongs here first.
  */
 const DERIVED: Record<Area, QueryKey[]> = {
   users: [
@@ -35,6 +36,7 @@ const DERIVED: Record<Area, QueryKey[]> = {
     queryKeys.dashboards, // new customers, the customers in all, the latest ones and their balance
     queryKeys.massGrants, // whom a gift to a customer group would reach: its members
     queryKeys.paymentMethods, // the groups a card is shown to: one renamed, or gone
+    queryKeys.cashbackRules, // the group a rule is limited to: the same
     queryKeys.loyaltyTiers, // each tier's customers: who pays agent prices (an agent, a «همکار» group's member) may go without the perks
   ],
   servers: [
@@ -47,6 +49,7 @@ const DERIVED: Record<Area, QueryKey[]> = {
     queryKeys.dashboards, // the servers whose panel failed
     queryKeys.everyServerTestAccount, // a server's test terms, on its page
     queryKeys.testServers, // every server's test terms, and whether it gives a test now
+    queryKeys.discountCodes, // the servers a code is limited to: one renamed, or gone
   ],
   grants: [queryKeys.everyServerGrants, queryKeys.massGrants],
   migrations: [
@@ -61,11 +64,14 @@ const DERIVED: Record<Area, QueryKey[]> = {
     queryKeys.dashboards, // the same, on an agent's dashboard
     queryKeys.discountCodes, // the plans and categories a code is limited to: its reach once one is renamed or removed
     queryKeys.sales, // the same, for a timed sale
+    queryKeys.wheelPrizes, // the plan a slice gives: one renamed, or gone
+    queryKeys.giftCodes, // the plan a code gives: the same
   ],
   payment_methods: [
     queryKeys.paymentMethods,
     queryKeys.everyPaymentMethodUsers, // a method's allow and block lists, in its dialog
     queryKeys.everyUserPaymentMethods, // a customer's rule on each method, on their page
+    queryKeys.cashbackRules, // the method a rule is limited to: one renamed, or gone
   ],
   orders: [
     queryKeys.orders,

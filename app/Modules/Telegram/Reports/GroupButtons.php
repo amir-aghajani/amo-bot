@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Reports;
 
+use App\Modules\Telegram\Admin\AdminSeats;
 use App\Modules\Telegram\Api\BotApi;
 use App\Modules\Telegram\Api\Refusal;
 use App\Modules\Telegram\Api\TelegramApiException;
@@ -13,9 +14,9 @@ use App\Modules\Users\Models\User;
 use Psr\Log\LoggerInterface;
 
 /**
- * What the report group's buttons and replies share: who may act (admin(): a bot admin's own account, never anyone just
- * for being in the group, nor what a button's data says), changing a message's buttons, and the bot's word under
- * someone's message. Nothing here throws over Telegram: a failure is logged.
+ * What the report group's buttons and replies share: who may act (admin(): whoever manages the shop from its bot, by
+ * their own account — never anyone just for being in the group, nor what a button's data says), changing a message's
+ * buttons, and the bot's word under someone's message. Nothing here throws over Telegram: a failure is logged.
  */
 final class GroupButtons
 {
@@ -25,20 +26,26 @@ final class GroupButtons
     public function __construct(
         private readonly BotApi $api,
         private readonly LoggerInterface $logger,
+        private readonly AdminSeats $seats,
     ) {}
 
-    /** To anyone but a bot admin who pressed or wrote: who may (`$may`: «تیکت را ببندند»), and where that role is given. */
+    /**
+     * To anyone who pressed or wrote but manages no shop here (admin()): who may (`$may`: «تیکت را ببندند»), and where a
+     * bot admin's role is given.
+     */
     public static function onlyAdmins(string $may): string
     {
-        return "فقط مدیرهای ربات می‌توانند {$may}؛ نقش «مدیر ربات» از صفحه کاربران پنل یا از «⚙️ مدیریت» ربات داده می‌شود.";
+        return "فقط مدیران فروشگاه می‌توانند {$may}؛ نقش «مدیر ربات» از صفحه کاربران پنل یا از «⚙️ مدیریت» ربات داده می‌شود.";
     }
 
     /**
-     * The bot admin behind a Telegram account (role admin, not banned), or null for anyone else.
+     * The account behind a Telegram account that manages the shop from its bot, as its private chat lets them
+     * (AdminSeats::exempt()): a bot admin (role admin), the owner's linked account in the main bot, the agent in their own
+     * bot — never one banned —; null for anyone else.
      *
      * @param array<string, mixed>|null $from
      */
-    public static function admin(?array $from): ?User
+    public function admin(?array $from): ?User
     {
         if (!isset($from['id']) || ($from['is_bot'] ?? false) === true) {
             return null;
@@ -46,7 +53,7 @@ final class GroupButtons
 
         $user = User::query()->where('telegram_id', (int) $from['id'])->first();
 
-        return $user !== null && $user->isAdmin() && !$user->isBanned() ? $user : null;
+        return $user !== null && !$user->isBanned() && $this->seats->exempt($user) ? $user : null;
     }
 
     /**
@@ -59,10 +66,13 @@ final class GroupButtons
         return ($message['is_topic_message'] ?? false) === true ? (int) ($message['message_thread_id'] ?? 0) : null;
     }
 
-    /** The bot admin who pressed the button; null after telling anyone else why in a popup (`$notAdmin`). */
+    /**
+     * Whoever pressed the button, when they manage the shop (admin()); null after telling anyone else why in a popup
+     * (`$notAdmin`).
+     */
     public function presser(Update $update, string $notAdmin): ?User
     {
-        $admin = self::admin($update->from());
+        $admin = $this->admin($update->from());
         if ($admin === null) {
             $this->answer($update, $notAdmin, alert: true);
         }
@@ -135,8 +145,8 @@ final class GroupButtons
     }
 
     /**
-     * The bot admin who wrote `$message`; null after telling the writer why their message does nothing — written
-     * anonymously (no account to authorise), or not a bot admin (`$notAdmin`).
+     * Whoever wrote `$message`, when they manage the shop (admin()); null after telling the writer why their message does
+     * nothing — written anonymously (no account to authorise), or by anyone else (`$notAdmin`).
      *
      * @param array<string, mixed> $message
      */
@@ -148,7 +158,7 @@ final class GroupButtons
             return null;
         }
 
-        $admin = self::admin(is_array($message['from'] ?? null) ? $message['from'] : null);
+        $admin = $this->admin(is_array($message['from'] ?? null) ? $message['from'] : null);
         if ($admin === null) {
             $this->sayUnder($chatId, $message, $notAdmin);
         }

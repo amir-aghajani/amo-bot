@@ -71,7 +71,7 @@ final class CheckoutController extends ApiController
     {
         $key = $this->ordering($request, OrderType::Purchase);
 
-        return $this->answer($request, $response, $this->checkout->purchase(Customer::of($request)->user, $this->input($request), $key));
+        return $this->answer($request, $response, $this->checkout->purchase(StoreMiddleware::door($request), Customer::of($request)->user, $this->input($request), $key));
     }
 
     /**
@@ -118,7 +118,7 @@ final class CheckoutController extends ApiController
         $key = $this->ordering($request, OrderType::Renewal);
         $subscription = $this->own($request, $args);
 
-        return $this->answer($request, $response, $this->checkout->renew(Customer::of($request)->user, $subscription, $this->input($request), $key));
+        return $this->answer($request, $response, $this->checkout->renew(StoreMiddleware::door($request), Customer::of($request)->user, $subscription, $this->input($request), $key));
     }
 
     /**
@@ -201,7 +201,7 @@ final class CheckoutController extends ApiController
     {
         $key = $this->ordering($request, OrderType::WalletTopUp);
 
-        return $this->answer($request, $response, $this->checkout->topUp(Customer::of($request)->user, $this->input($request), $key));
+        return $this->answer($request, $response, $this->checkout->topUp(StoreMiddleware::door($request), Customer::of($request)->user, $this->input($request), $key));
     }
 
     /**
@@ -248,13 +248,13 @@ final class CheckoutController extends ApiController
         $key = $this->ordering($request, $kind->orderType());
         $subscription = $this->own($request, $args);
 
-        return $this->answer($request, $response, $this->checkout->extra(Customer::of($request)->user, $subscription, $kind, $this->input($request), $key));
+        return $this->answer($request, $response, $this->checkout->extra(StoreMiddleware::door($request), Customer::of($request)->user, $subscription, $kind, $this->input($request), $key));
     }
 
     /**
      * An ordering request for an order of `$type` begun: its Idempotency-Key, read before anything else — then, through
-     * the mini app, what the bot's gates ask of a customer before that order paid that way
-     * (CustomerGates::holdBackOrder()).
+     * the mini app, what the bot's gates ask of a customer before that order (CustomerGates::holdBackOrder(); how it is
+     * paid is asked once it is priced, CustomerCheckout).
      *
      * @throws RequestKeyReusedException 422 on `idempotency_key`
      * @throws ValidationException 422 on `status`
@@ -262,7 +262,7 @@ final class CheckoutController extends ApiController
     private function ordering(Request $request, OrderType $type): string
     {
         $key = IdempotencyKey::of($request);
-        $this->gates->holdBackOrder(StoreMiddleware::door($request), Customer::of($request)->user, $type, $this->input($request));
+        $this->gates->holdBackOrder(StoreMiddleware::door($request), Customer::of($request)->user, $type);
 
         return $key;
     }

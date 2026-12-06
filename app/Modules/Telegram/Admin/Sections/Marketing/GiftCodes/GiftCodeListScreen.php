@@ -129,6 +129,6 @@ final class GiftCodeListScreen extends ListScreen
             return Fmt::money(is_numeric($code['amount'] ?? null) ? (string) $code['amount'] : '0');
         }
 
-        return is_array($code['plan'] ?? null) ? 'سرویس «' . (string) ($code['plan']['name'] ?? '') . '»' : 'پلن حذف شده';
+        return is_array($code['plan'] ?? null) ? 'سرویس «' . Fmt::name((string) ($code['plan']['name'] ?? '')) . '»' : 'پلن حذف شده';
     }
 }

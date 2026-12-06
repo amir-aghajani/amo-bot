@@ -6,11 +6,52 @@ import { toLatinDigits, tomanOf, wholeOf } from '@/lib/format'
 import { runMutation } from '@/lib/query-client'
 import { sameData } from '@/lib/utils'
 
-interface SubmitOptions {
+interface SubmitOptions<T> {
   /** Called with a 422's field errors (to open the section that holds them, say). */
   onInvalid?: (errors: FieldErrors) => void
   /** Reads the save changes on other screens, refetched once it succeeds (`meta.invalidates`, lib/query-client). */
   invalidates?: readonly QueryKey[]
+  /**
+   * The form as the server keeps it once what was sent is saved, when that is not what was sent: a secret it never shows
+   * again blank (`secretsBlank`). It becomes the baseline, and each value still as sent takes its value from it.
+   */
+  saved?: (sent: T) => T
+}
+
+/** What precedes a secret's own name in its «پاک کردن» flag (`clear_token`): a field with such a twin is a secret. */
+const CLEAR = 'clear_'
+
+/** The owner's password a save proves itself with (a move of the Bot API's address): spent once sent, never kept. */
+const PROOF = 'current_password'
+
+/**
+ * The values sent, as the server keeps them once saved: each secret (a field with its `clear_` twin) blank and not
+ * cleared — what it held is the server's now and is never shown again, nor sent with the next save —, and the owner's
+ * password that proved the save (`current_password`) blank. Values with neither come back as they are.
+ */
+export function secretsBlank<T extends object>(sent: T): T {
+  const values = sent as Record<string, unknown>
+  const secrets = Object.keys(values).filter((key) => key.startsWith(CLEAR) && key.slice(CLEAR.length) in values)
+  const proved = typeof values[PROOF] === 'string' && values[PROOF] !== ''
+  if (secrets.length === 0 && !proved) return sent
+  const next = { ...values }
+  for (const flag of secrets) {
+    next[flag] = false
+    next[flag.slice(CLEAR.length)] = ''
+  }
+  if (proved) next[PROOF] = ''
+  return next as T
+}
+
+/** The values on screen once a save went: each one still as sent is the saved copy's; what was typed meanwhile stays. */
+function afterSave<T extends object>(values: T, sent: T, saved: T): T {
+  if (values === sent) return saved
+  if (saved === sent) return values
+  const shown = values as Record<string, unknown>
+  const before = sent as Record<string, unknown>
+  const next = { ...shown }
+  for (const [key, value] of Object.entries(saved)) if (Object.is(shown[key], before[key])) next[key] = value
+  return next as T
 }
 
 interface FormOptions<T> {
@@ -183,12 +224,13 @@ export function useForm<T extends object>(initial: T | (() => T), { follow = fal
 
   /**
    * Run a request as a quiet mutation of the panels' cache (the form shows its own failure); `invalidates` is refetched
-   * once it succeeds. Success makes what was sent the new baseline (a newer copy held is gone). A 422 becomes field errors — a refusal under a name
-   * the form has no field for (the connection, the subject's state) becomes the form error —; any other failure the form
-   * error. Resolves to the result, or undefined when it failed.
+   * once it succeeds. Success makes what was sent — as the server keeps it (`saved`) — the new baseline (a newer copy
+   * held is gone). A 422 becomes field errors — a refusal under a name the form has no field for (the connection, the
+   * subject's state) becomes the form error —; any other failure the form error. Resolves to the result, or undefined
+   * when it failed.
    */
   const submit = useCallback(
-    async <R>(request: () => Promise<R>, { onInvalid, invalidates }: SubmitOptions = {}): Promise<R | undefined> => {
+    async <R>(request: () => Promise<R>, { onInvalid, invalidates, saved }: SubmitOptions<T> = {}): Promise<R | undefined> => {
       const sent = draft.values
       setBusy(true)
       setDraft((current) => ({ ...current, errors: {}, refusal: null, refused: null }))
@@ -196,7 +238,8 @@ export function useForm<T extends object>(initial: T | (() => T), { follow = fal
         const result = await runMutation(queryClient, request, { quiet: true, invalidates })
         // What was sent is the server's copy now: a newer one held meanwhile is gone under it; it is touched only when
         // typed in since it was sent.
-        setDraft((current) => ({ ...current, baseline: sent, newer: null, touched: current.touched && current.values !== sent }))
+        const kept = saved === undefined ? sent : saved(sent)
+        setDraft((current) => ({ ...current, values: afterSave(current.values, sent, kept), baseline: kept, newer: null, touched: current.touched && current.values !== sent }))
         return result
       } catch (e) {
         if (e instanceof ApiError && e.status === 422) {
@@ -269,6 +312,6 @@ export interface Form<T extends object> {
   touched: boolean
   /** A form that follows the server's copy: that copy changed under the draft, which stays; `revert` takes the new copy. */
   elsewhere: boolean
-  submit: <R>(request: () => Promise<R>, options?: SubmitOptions) => Promise<R | undefined>
+  submit: <R>(request: () => Promise<R>, options?: SubmitOptions<T>) => Promise<R | undefined>
   handleSubmit: (run: () => unknown) => (event: FormEvent) => void
 }

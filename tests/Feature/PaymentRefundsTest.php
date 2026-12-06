@@ -544,6 +544,26 @@ final class PaymentRefundsTest extends HttpTestCase
         ])], $this->telegram()->sentTo(1001));
     }
 
+    public function testARefundLocksItsOrderBeforeItReadsAnything(): void
+    {
+        // Read afresh, its order not loaded: under MySQL's repeatable read the first plain read fixes what the refund
+        // sees, so the order's lock comes first — what committed while it waited is read after it.
+        $payment = Payment::query()->findOrFail($this->paidByCard($this->topUpOrder($this->ali, '50000.00'), $this->card)->id);
+        $this->db()->enableQueryLog();
+        try {
+            $this->db()->flushQueryLog();
+            self::assertTrue($this->service(PaymentService::class)->refund($payment, 'support', null));
+            $queries = array_column($this->db()->getQueryLog(), 'query');
+        } finally {
+            $this->db()->disableQueryLog();
+            $this->db()->flushQueryLog();
+        }
+
+        $first = array_values(array_filter($queries, static fn(string $query): bool => preg_match('/^select .* from "\w*orders"/', $query) === 1))[0] ?? self::fail('the order was never read');
+        self::assertMatchesRegularExpression('/^select "status" from "\w*orders"/', $first, 'the order\'s lock first, then the order itself');
+        self::assertSame('0.00', $this->ali->balance());
+    }
+
     public function testATopUpRefundOfAWalletInDebtSaysSoAndWhatSupportMayDo(): void
     {
         $payment = $this->paidByCard($this->topUpOrder($this->ali, '50000.00'), $this->card);

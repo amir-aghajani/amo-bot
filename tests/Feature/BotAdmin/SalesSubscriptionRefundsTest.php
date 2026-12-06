@@ -83,6 +83,12 @@ final class SalesSubscriptionRefundsTest extends BotTestCase
         self::assertSame('60000.00', $purchase->refresh()->refunded_amount);
         self::assertStringContainsString('۶۰٬۰۰۰ تومان به کیف پول مشتری برگشت', (string) $this->popup());
         self::assertSame([self::text(BotText::ServiceDeletedBySupport, ['client' => 'ali_r_1', 'note' => self::text(BotText::ServiceDeletedRefund, ['amount' => Money::format('60000')])])], $this->telegram()->sentTo(1001), 'the customer told, the amount in the notice');
+
+        // The same yes again (a second tap, an old window): the service is gone, so nothing goes back twice.
+        $this->send($this->tap(Nav::to('sbv', 'deg', $id, 60000, $fp), chat: self::OWNER));
+        self::assertNotNull($this->popup(), 'refused, in the panel\'s words');
+        self::assertSame('60000.00', $this->ali->balance(), 'given back once');
+        self::assertSame([], $this->telegram()->sentTo(1001), 'the customer not told again');
     }
 
     public function testEachCountedOrderSaysItsOwnShareLeftAndWhatItIsWorth(): void

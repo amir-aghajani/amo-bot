@@ -29,8 +29,9 @@ import { cn } from '@/lib/utils'
 
 /** The most characters a caption shows (the server's limit, as Telegram counts them). */
 const CAPTION_LIMIT = 1024
-/** The longest a link's button text may be (the server's limit). */
+/** The longest a link's button name may be, and the server's words for one past it (GuideMedia::label()). */
 const LABEL_MAX = 64
+const LABEL_TOO_LONG = `نام دکمه حداکثر ${formatNumber(LABEL_MAX)} کاراکتر است.`
 /** How long an upload may take: a 50 MB video over a slow connection takes minutes, not the panel's usual 90 seconds. */
 const UPLOAD_TIMEOUT_MS = 15 * 60_000
 
@@ -337,7 +338,7 @@ function UploadRow({ upload, onCancel }: { upload: Upload; onCancel: () => void 
   return (
     <li className={cn('grid gap-1.5 rounded-lg border px-3 py-2', failed ? 'border-danger-line/70 bg-danger-soft/30' : 'border-border')}>
       <div className="flex items-center gap-2">
-        <bdi dir="ltr" className="min-w-0 flex-1 truncate text-start text-footnote">
+        <bdi dir="ltr" className="min-w-0 flex-1 truncate text-start text-footnote" title={upload.file.name}>
           {upload.file.name}
         </bdi>
         <span className="shrink-0 text-caption text-muted-foreground tabular">
@@ -456,7 +457,8 @@ function MediaTile({ media, index, count, held, removing, tutorials, guide, onMo
       ) : (
         <div className="mt-auto flex items-center gap-1 border-t border-border px-2 py-1.5">
           <OrderControls label={name} index={index} count={count} held={held} onMove={onMove} />
-          <div className="ms-auto flex items-center gap-0.5">
+          {/* On a phone the two are 36px apart and 8px between: a finger's 44px press each, not over the other. */}
+          <div className="ms-auto flex items-center gap-0.5 max-md:gap-2">
             <IconButton aria-label={`ویرایش ${name}`} className="size-7 rounded-md max-md:size-9" data-edit={media.id} onClick={onEdit}>
               <Pencil className="size-3.5" aria-hidden />
             </IconButton>
@@ -563,7 +565,7 @@ function LinkForm({ guide, onCancel, onSaved }: LinkFormProps) {
     event.preventDefault()
     const url = values.url.trim()
     const problem = url === '' ? 'آدرس را بنویسید.' : webAddressProblem(url)
-    const long = [...values.label.trim()].length > LABEL_MAX ? `متن دکمه حداکثر ${formatNumber(LABEL_MAX)} کاراکتر است.` : null
+    const long = [...values.label.trim()].length > LABEL_MAX ? LABEL_TOO_LONG : null
     if (problem !== null || long !== null) {
       setErrors({ ...(problem === null ? {} : { url: [problem] }), ...(long === null ? {} : { label: [long] }) })
       return
@@ -588,7 +590,7 @@ function LinkForm({ guide, onCancel, onSaved }: LinkFormProps) {
         <Field id="media_link_url" label="آدرس" error={error('url')} hint="ویدیویی در یوتیوب یا آپارات، پستی در کانال، یا فایلی جای دیگر.">
           <Input dir="ltr" type="url" inputMode="url" value={values.url} onChange={(e) => set('url', e.target.value)} placeholder="https://" className="text-left" autoFocus />
         </Field>
-        <Field id="media_link_label" label="متن دکمه" optional error={error('label')} hint={`خالی بماند: «${LINK_LABEL}».`}>
+        <Field id="media_link_label" label="نام دکمه" optional error={error('label')} hint={`خالی بماند: «${LINK_LABEL}».`}>
           <Input value={values.label} onChange={(e) => set('label', e.target.value)} placeholder={LINK_LABEL} />
         </Field>
       </div>
@@ -627,8 +629,9 @@ function MediaForm({ media, onCancel, onSaved }: MediaFormProps) {
     event.preventDefault()
     const url = values.url.trim()
     const problem = link ? (url === '' ? 'آدرس را بنویسید.' : webAddressProblem(url)) : null
-    if (problem !== null) {
-      setErrors({ url: [problem] })
+    const long = link && [...values.label.trim()].length > LABEL_MAX ? LABEL_TOO_LONG : null
+    if (problem !== null || long !== null) {
+      setErrors({ ...(problem === null ? {} : { url: [problem] }), ...(long === null ? {} : { label: [long] }) })
       return
     }
     const caption = values.caption.trim() === '' ? null : values.caption
@@ -652,7 +655,7 @@ function MediaForm({ media, onCancel, onSaved }: MediaFormProps) {
           <Field id={`media_${media.id}_url`} label="آدرس" error={error('url')}>
             <Input dir="ltr" type="url" inputMode="url" value={values.url} onChange={(e) => set('url', e.target.value)} className="text-left" />
           </Field>
-          <Field id={`media_${media.id}_label`} label="متن دکمه" optional error={error('label')} hint={`خالی بماند: «${LINK_LABEL}».`}>
+          <Field id={`media_${media.id}_label`} label="نام دکمه" optional error={error('label')} hint={`خالی بماند: «${LINK_LABEL}».`}>
             <Input value={values.label} onChange={(e) => set('label', e.target.value)} placeholder={LINK_LABEL} />
           </Field>
         </div>

@@ -5,15 +5,18 @@ declare(strict_types=1);
 namespace Tests\Unit\Providers;
 
 use App\Modules\Providers\Drivers\ThreeXui\ThreeXuiApiException;
+use App\Modules\Providers\Enums\AuthenticationFailure;
 use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\ConnectionException;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\PanelApiException;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Exceptions\ResponseTooLargeException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
+use App\Modules\Providers\Support\PanelHttp;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -47,6 +50,7 @@ final class ProviderErrorPresenterTest extends TestCase
         yield 'cut off, with its connector\'s hint' => [(new ConnectionException(ConnectionFailure::Other, 'cURL error 52: Empty reply from server'))->withHint('فقط از پشت ریورس‌پراکسی جواب می‌دهد.'), ['اتصال به پنل برقرار نشد', 'فقط از پشت ریورس‌پراکسی جواب می‌دهد.', '(cURL error 52: Empty reply from server)']];
         yield 'panel refusal' => [new ThreeXuiApiException('POST', '/panel/api/clients/add', 400, 'Duplicate email: amir_1'), ['پنل درخواست را رد کرد', 'Duplicate email: amir_1']];
         yield 'panel refusal with the driver\'s remedy' => [new PanelApiException('The panel refused it.', 400, 'Client limit reached. Maximum allowed: 500', 'سقف کاربرهای ادمین را در پنل بالا ببرید.'), ['پنل درخواست را رد کرد. سقف کاربرهای ادمین', '(Client limit reached. Maximum allowed: 500)']];
+        yield 'an answer past the cap' => [new ResponseTooLargeException(PanelHttp::ANSWER_MOST), ['بزرگ‌تر از ۶۴ مگابایت', 'آدرس پنل']];
         yield 'not found' => [new NotFoundException('3x-ui has no client "amir_1".'), ['روی پنل پیدا نشد', '(3x-ui has no client "amir_1".)']];
         yield 'unsupported' => [new UnsupportedOperationException('No host statistics.'), ['چنین امکانی ندارد', '(No host statistics.)']];
         yield 'anything else' => [new ProviderException('custom failure'), ['ارتباط با پنل به مشکل خورد', '(custom failure)']];
@@ -92,6 +96,17 @@ final class ProviderErrorPresenterTest extends TestCase
             self::assertSame(['message' => $line, 'detail' => ''], ProviderErrorPresenter::split($line), $line);
         }
         self::assertSame(['message' => 'پنل درخواست را رد کرد.', 'detail' => 'a (b) c'], ProviderErrorPresenter::split('پنل درخواست را رد کرد. (a (b) c)'), 'parentheses inside the detail are its own');
+    }
+
+    /** A refused token says the status it came with — Hiddify before 14 refuses with a 403, S-UI in a 200 envelope. */
+    public function testARefusedTokenSaysTheStatusItCameWithOrNone(): void
+    {
+        $forbidden = new AuthenticationException('The panel refused the API key (HTTP 403): Unathorized', AuthenticationFailure::Token, 'Unathorized', httpStatus: 403);
+        $enveloped = new AuthenticationException('The panel refused the API token: invalid token', AuthenticationFailure::Token, 'invalid token');
+
+        self::assertSame(['message' => 'پنل توکن API را نپذیرفت (HTTP 403).', 'detail' => 'Unathorized'], ProviderErrorPresenter::explain($forbidden));
+        self::assertSame(['message' => 'پنل توکن API را نپذیرفت.', 'detail' => 'invalid token'], ProviderErrorPresenter::explain($enveloped));
+        self::assertStringNotContainsString('HTTP', ProviderErrorPresenter::describe($enveloped), 'never a 401 the panel did not say');
     }
 
     public function testTheOwnersDiagnosisNamesThePanelWhereTheSummaryNeverDoes(): void

@@ -24,8 +24,8 @@ use App\Support\Persian;
  * button says), a place up or down, and «🗑 حذف دسته», asked first with what becomes of its plans. «➕ افزودن دسته» asks
  * the name and adds it switched on. Each change starts from the category as the panel lists it now.
  *
- * Actions: `new` (asks), `name` (id: asks), `emo` (id: asks), `emx` (id), `tog` (id, 1|0: the switch set), `up` (id),
- * `down` (id), `plans` (id), `del` (id: asks), `gone` (id).
+ * Actions: `new` (asks), `name` (id: asks), `emo` (id: asks), `emx` (id), `tog` (id, 1|0: the switch set), `up` / `down`
+ * (id, its place from 1 as drawn: moved only from there), `plans` (id), `del` (id: asks), `gone` (id).
  */
 final class CategoryScreen extends BaseScreen
 {
@@ -86,7 +86,10 @@ final class CategoryScreen extends BaseScreen
                 break;
             case 'up':
             case 'down':
-                $ids = CatalogFmt::moved($categories, $id, $action === 'up' ? -1 : 1, static fn(array $row): bool => true);
+                // Only from the place its button was drawn at: a second tap (a double tap, an older window) moves nothing
+                // again, the category shown where it now is.
+                $place = CatalogFmt::placeOf($categories, $id, static fn(array $row): bool => true);
+                $ids = self::stillAt($args, 1, $place) ? CatalogFmt::moved($categories, $id, $action === 'up' ? -1 : 1, static fn(array $row): bool => true) : null;
                 if ($ids !== null) {
                     $admin->api->post('/plans/categories/reorder', ['ids' => $ids]);
                     $admin->notice($action === 'up' ? Words::UP . ' یک جا بالاتر رفت' : Words::DOWN . ' یک جا پایین‌تر رفت');
@@ -158,7 +161,7 @@ final class CategoryScreen extends BaseScreen
         $at = array_search($id, array_map(static fn(array $row): int => (int) $row['id'], $categories), true);
         $active = (bool) ($category['is_active'] ?? false);
         $premium = is_string($category['emoji_id'] ?? null);
-        $view = View::make(Icons::CATEGORIES . ' ' . (string) $category['name'], ...CatalogFmt::under(Fmt::bare(CategoriesScreen::TITLE)))
+        $view = View::make(Icons::CATEGORIES . ' ' . CatalogFmt::name((string) $category['name']), ...CatalogFmt::under(Fmt::bare(CategoriesScreen::TITLE)))
             ->card([
                 'وضعیت' => Fmt::active($active),
                 'پلن‌ها' => Fmt::number((int) (($category['counts'] ?? [])['plans'] ?? 0)) . ' پلن',
@@ -175,8 +178,8 @@ final class CategoryScreen extends BaseScreen
             $premium ? Button::to('🚫 برداشتن ایموجی پرمیوم', self::ID, 'emx', $id) : null,
         )
             ->row(
-                $at !== false && $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id) : null,
-                $at !== false && $at < count($categories) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id) : null,
+                $at !== false && $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $at + 1) : null,
+                $at !== false && $at < count($categories) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $at + 1) : null,
             )
             ->row(Button::to(Words::DELETE . ' دسته', self::ID, 'del', $id)->danger());
 

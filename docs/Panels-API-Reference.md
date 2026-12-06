@@ -840,7 +840,7 @@ The shop's customers. Newest first, or sorted by `sort` and `dir`.
 
 ### GET /api/{panel}/users/{id}
 
-One customer, as their page shows them. Their row, referral numbers and, for an agent, their agency. A customer of another shop is a 404.
+One customer, as their page shows them. Their row, referral numbers and, for an agent, their agency, and whether the one asking may credit or debit their wallet (`wallet_adjustable`). A customer of another shop is a 404.
 
 - **On the website:** the website's admins can also use it, as [`GET /users/{id}`](Store-Admin-API-Reference.md#get-usersid).
 
@@ -859,7 +859,7 @@ One customer, as their page shows them. Their row, referral numbers and, for an 
 
 ### PATCH /api/{panel}/users/{id}
 
-Ban or unban a customer. On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403). A Telegram account linked as the owner in the main bot (`/settings/owner-telegram`) is banned by the owner alone: anyone else — one of the main bot's admins working its management with the owner's seat among them — is refused (403 `این حساب تلگرام مالک فروشگاه است و مسدود نمی‌شود.`). An agent's own account in their bot is banned by the agent or the owner alone: that bot's admins are refused (403 `این حساب نماینده صاحب این ربات است و مسدود نمی‌شود.`).
+Ban or unban a customer. On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot can only be changed from a panel (403). A Telegram account linked as the owner in the main bot (`/settings/owner-telegram`) is banned by the owner alone: anyone else — one of the main bot's admins working its management with the owner's seat among them — is refused (403 `این حساب تلگرام مالک فروشگاه است و مسدود نمی‌شود.`). An agent's own account in their bot is banned by the agent or the owner alone: that bot's admins are refused (403 `این حساب نماینده صاحب این ربات است و مسدود نمی‌شود.`).
 
 - **On the website:** the website's admins can also use it, as [`PATCH /users/{id}`](Store-Admin-API-Reference.md#patch-usersid).
 
@@ -955,7 +955,7 @@ A customer's wallet balance and ledger.
 
 ### POST /api/{panel}/users/{id}/wallet
 
-Credit or debit a customer's wallet.
+Credit or debit a customer's wallet. An admin's own wallet is a 403 (`موجودی کیف پول خودتان را نمی‌توانید تغییر دهید؛ این کار با مدیر دیگری است.`); on the website's admin API so is an agent's, and the agent's own account in their bot (`حساب نماینده‌ها فقط از پنل یا «⚙️ مدیریت» ربات تغییر می‌کند.`), and a Telegram account linked as the owner (`حساب مدیران فروشگاه فقط از پنل یا «⚙️ مدیریت» ربات تغییر می‌کند.`) — another admin's is not. `UserDetailResponse.wallet_adjustable` says it in advance.
 
 - **On the website:** the website's admins can also use it, as [`POST /users/{id}/wallet`](Store-Admin-API-Reference.md#post-usersidwallet), when the website grants `wallet` ([grants](Store-Admin-API-Reference.md#grants)) and the sign-in is at most 15 minutes old.
 
@@ -1023,7 +1023,7 @@ An order support makes for a customer by hand: a plan (`plan_id`), or — withou
 
 ### PUT /api/{panel}/users/{id}/groups
 
-Set a customer's groups. Replaces their groups with the ones listed. A group they join that brings referrals in (`with_referrals`) takes in the referrals they already have too, and theirs, down the chain — never one of the shop's admins or agents, nor the account of the admin asking, the chain stopping at them; a group they leave keeps their referrals. On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403): a «همکار» group (`agent_pricing`) would set their prices. There, a «همکار» group the customer is not in yet asks the `catalog` grant and a recent sign-in, as a granted operation does (403 `فروشگاه گذاشتن مشتری در گروه «همکار» را به مدیران وب‌سایت نسپرده است.`, or the recent sign-in's refusal); the plain groups, and a «همکار» group they are in already, ask neither. An admin putting their own account in a «همکار» group it is not in — from the bot's management, where no rule above stops it — is a 403 (`قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`). A 422 on `group_ids` when one is not a group of the shop.
+Set a customer's groups. Replaces their groups with the ones listed. A group they join that brings referrals in (`with_referrals`) takes in the referrals they already have too, and theirs, down the chain — never one of the shop's admins or agents, nor the account of the admin asking, the chain stopping at them; a group they leave keeps their referrals. On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot can only be changed from a panel (403): a «همکار» group (`agent_pricing`) would set their prices. There, a «همکار» group the customer is not in yet asks the `catalog` grant and a recent sign-in, as a granted operation does (403 `فروشگاه گذاشتن مشتری در گروه «همکار» را به مدیران وب‌سایت نسپرده است.`, or the recent sign-in's refusal); the plain groups, and a «همکار» group they are in already, ask neither. An admin putting their own account in a «همکار» group it is not in — from the bot's management, where no rule above stops it — is a 403 (`قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`). A 422 on `group_ids` when one is not a group of the shop.
 
 - **On the website:** the website's admins can also use it, as [`PUT /users/{id}/groups`](Store-Admin-API-Reference.md#put-usersidgroups).
 
@@ -1050,7 +1050,7 @@ The customer's groups: exactly the ones listed. An empty list removes them from 
 
 ### PUT /api/{panel}/users/{id}/phone-exempt
 
-Excuse a customer from the shop's phone rule, or hold them to it again. Excused, they are never asked for their phone number, wherever the shop asks it (`phone_required`). On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403). Logged with who did it.
+Excuse a customer from the shop's phone rule, or hold them to it again. Excused, they are never asked for their phone number, wherever the shop asks it (`phone_required`). On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot can only be changed from a panel (403). Logged with who did it.
 
 - **On the website:** the website's admins can also use it, as [`PUT /users/{id}/phone-exempt`](Store-Admin-API-Reference.md#put-usersidphone-exempt).
 
@@ -1094,7 +1094,7 @@ Excuse a customer from the shop's phone rule, or hold them to it again. Excused,
 
 ### PUT /api/{panel}/users/{id}/payment-methods/{method}
 
-Set this customer's rule on one payment method — `allow` (its allow list: offered it even while it is switched off, whatever their account's age), `block` (its block list: never offered it, a receipt for an open payment of it refused, none of theirs approved by itself) or null (neither: the method's own rules) —, with why (`note`; left out, a rule that stays the same keeps its note and who set it). A block makes their receipts for the method already in review support's to approve by hand, the block lifted later or not. With `expected_rule` (the rule the page showed), nothing changes when they are on another list, or none, now. Logged with who did it. Answers every method as `GET` does. A 403 for the admin's own account (nobody allows or blocks themselves); on the website's admin API, for an admin's or an agent's account (a panel's to change); for a Telegram account linked as the owner, by anyone but the owner. A 404 for a method of another shop, the wallet and «خارج از فروشگاه». A 422 on `rule`, on `note` over 255 characters, or on `expected_rule` (no rule, or no longer theirs: the message says where they are now).
+Set this customer's rule on one payment method — `allow` (its allow list: offered it even while it is switched off, whatever their account's age), `block` (its block list: never offered it, a receipt for an open payment of it refused, none of theirs approved by itself) or null (neither: the method's own rules) —, with why (`note`; left out, a rule that stays the same keeps its note and who set it). A block makes their receipts for the method already in review support's to approve by hand, the block lifted later or not. With `expected_rule` (the rule the page showed), nothing changes when they are on another list, or none, now. Logged with who did it. Answers every method as `GET` does. A 403 for the admin's own account (nobody allows or blocks themselves); on the website's admin API, for an admin's or an agent's account, or the agent's own account in their bot (a panel's to change); for a Telegram account linked as the owner, by anyone but the owner. A 404 for a method of another shop, the wallet and «خارج از فروشگاه». A 422 on `rule`, on `note` over 255 characters, or on `expected_rule` (no rule, or no longer theirs: the message says where they are now).
 
 - **On the website:** the website's admins can also use it, as [`PUT /users/{id}/payment-methods/{method}`](Store-Admin-API-Reference.md#put-usersidpayment-methodsmethod), when the website grants `payments` ([grants](Store-Admin-API-Reference.md#grants)) and the sign-in is at most 15 minutes old.
 
@@ -1124,7 +1124,7 @@ A customer's rule on one payment method.
 
 ### POST /api/{panel}/users/{id}/message
 
-Send a customer a message from support («ارسال پیام»). The shop's bot sends it to their Telegram chat (an agent's customer hears from the agent's bot), under its text «پیام پشتیبانی به مشتری» (📩 پیام از طرف پشتیبانی) unless the bot settings' `support_header` is off; a customer with no Telegram, or who blocked the bot, gets it by email when they have one and the shop's email works. It is kept on their website either way. Plain text, at most 3,500 characters as Telegram counts them, an emoji two (422 on `text`, as for an empty one). On the website's admin API, an admin's account (their own included) or an agent's is written to only from a panel (403). Answers what came of it; logged with who wrote it.
+Send a customer a message from support («ارسال پیام»). The shop's bot sends it to their Telegram chat (an agent's customer hears from the agent's bot), under its text «پیام پشتیبانی به مشتری» (📩 پیام از طرف پشتیبانی) unless the bot settings' `support_header` is off; a customer with no Telegram, or who blocked the bot, gets it by email when they have one and the shop's email works. It is kept on their website either way. Plain text, at most 3,500 characters as Telegram counts them, an emoji two (422 on `text`, as for an empty one). On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot is written to only from a panel (403). Answers what came of it; logged with who wrote it.
 
 - **On the website:** the website's admins can also use it, as [`POST /users/{id}/message`](Store-Admin-API-Reference.md#post-usersidmessage).
 
@@ -1277,7 +1277,7 @@ A customer group to add or update.
 
 ### DELETE /api/{panel}/customer-groups/{id}
 
-Delete a customer group. Its members just leave it. A 422 while a card-to-card card is shown to it alone (it would be shown to everyone): the message names the cards (the first three, the rest counted); give them another group, or none, first.
+Delete a customer group. Its members just leave it. Its cashback rules are deleted with it. A 422 while a card-to-card card is shown to it alone (it would be shown to everyone): the message names the cards (the first three, the rest counted); give them another group, or none, first.
 
 - **On the website:** the website's admins can also use it, as [`DELETE /customer-groups/{id}`](Store-Admin-API-Reference.md#delete-customer-groupsid), when the website grants `catalog` ([grants](Store-Admin-API-Reference.md#grants)) and the sign-in is at most 15 minutes old.
 
@@ -2371,21 +2371,6 @@ One of:
 | `clear_api_key` | boolean | no | True empties the kept key, which is refused: an AbanGateway method cannot go without one (type another instead). |
 | `show_card` | boolean | yes | Show the card, its holder and the exact sum with copy buttons under the page — for a sum up to 10,000,000 Toman, the shop's own limit for showing it; a larger one is paid on AbanGateway's page alone, which splits a sum above a card's daily ceiling (about 15 million Toman) into parts. |
 
-**`PlisioMethodCreateRequest`** — A new Plisio method: its driver and its form (PlisioMethodRequest), with the label, the secret key and the dollar's rate required.
-
-| Field | Type | Required | What it is |
-|---|---|---|---|
-| `driver` | string: `plisio` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
-| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
-| `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
-| `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
-| `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
-| `min_account_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. |
-| `api_key` | string | no | The secret key as Plisio's panel shows it: 16 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). |
-| `clear_api_key` | boolean | no | True empties the kept key, which is refused: a Plisio method cannot go without one (type another instead). |
-| `usd_rate` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Toman a US dollar is, 1,000 to 100,000,000: what each order is converted at to be asked of Plisio in dollars. |
-| `currencies` | string | no | Plisio's ids of the coins offered, comma-separated — any case, spaces or Persian commas taken ("usdt_trx، trx" is "USDT_TRX,TRX") —; blank for every coin switched on in Plisio's panel. At most 300 characters. |
-
 **`AqayePardakhtMethodCreateRequest`** — A new AqayePardakht method: its driver and its form (AqayePardakhtMethodRequest), with the label and the pin required.
 
 | Field | Type | Required | What it is |
@@ -2592,20 +2577,6 @@ One of:
 | `clear_api_key` | boolean | no | True empties the kept key, which is refused: an AbanGateway method cannot go without one (type another instead). |
 | `show_card` | boolean | yes | Show the card, its holder and the exact sum with copy buttons under the page — for a sum up to 10,000,000 Toman, the shop's own limit for showing it; a larger one is paid on AbanGateway's page alone, which splits a sum above a card's daily ceiling (about 15 million Toman) into parts. |
 
-**`PlisioMethodRequest`** — A Plisio method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's secret key from Plisio's panel (API › API settings), how many Toman a dollar is, and the coins offered. It names `api_key` (blank keeps the kept one) or `clear_api_key`, as the panels' form does with every save.
-
-| Field | Type | Required | What it is |
-|---|---|---|---|
-| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
-| `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
-| `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
-| `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
-| `min_account_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. |
-| `api_key` | string | no | The secret key as Plisio's panel shows it: 16 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). |
-| `clear_api_key` | boolean | no | True empties the kept key, which is refused: a Plisio method cannot go without one (type another instead). |
-| `usd_rate` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Toman a US dollar is, 1,000 to 100,000,000: what each order is converted at to be asked of Plisio in dollars. |
-| `currencies` | string | no | Plisio's ids of the coins offered, comma-separated — any case, spaces or Persian commas taken ("usdt_trx، trx" is "USDT_TRX,TRX") —; blank for every coin switched on in Plisio's panel. At most 300 characters. |
-
 **`AqayePardakhtMethodRequest`** — An AqayePardakht method's form: the label customers pick it by, its switch, the amounts it is offered for (AqayePardakht takes 1,000 to 400,000,000 Toman), and the gateway's pin from AqayePardakht's panel. It names `pin` (blank keeps the kept one) or `clear_pin`, as the panels' form does with every save: a body of the label, the switch and the bounds alone is the wallet's form.
 
 | Field | Type | Required | What it is |
@@ -2684,7 +2655,7 @@ One of:
 
 ### PATCH /api/{panel}/payment-methods/{id}
 
-Switch a payment method on or off. A 404 for «خارج از فروشگاه».
+Switch a payment method on or off. A method whose driver is no longer installed is only switched off or deleted: switching it on is a 422 on `enabled` (`درایور این روش نصب نیست؛ فقط می‌شود آن را خاموش یا حذف کرد.`). A 404 for «خارج از فروشگاه».
 
 **Parameters**
 
@@ -3622,7 +3593,7 @@ Alerts on referrers whose referrals look fake. Newest first. An alert stays unti
 
 ### POST /api/{panel}/referrals/alerts/{id}/clear
 
-Clear a referral alert. The referrer earns start gifts and plan rewards again from now on; rewards withheld meanwhile are not paid later. An admin cannot clear an alert on themselves (403). An alert already cleared is a 422 on `status`.
+Clear a referral alert. The referrer earns start gifts and plan rewards again from now on; rewards withheld meanwhile are not paid later. An admin cannot clear an alert on themselves (403). An alert already cleared is a 404; a 422 on `status` when another request cleared it meanwhile.
 
 - **On the website:** the website's admins can also use it, as [`POST /referrals/alerts/{id}/clear`](Store-Admin-API-Reference.md#post-referralsalertsidclear).
 
@@ -7362,7 +7333,7 @@ One of:
 
 ### POST /api/admin/settings/config/mail/test
 
-Send a test email with the saved mail settings. A 422 while no email can go out (no transport or no sender address saved); a 502 with the transport's reason when it refused the email.
+Send a test email with the saved mail settings. The owner's themselves alone, as the save is: one of the main bot's admins, working its management with the owner's seat, is refused it before anything is sent (403 `ارسال ایمیل را فقط خود مالک تنظیم یا تست می‌کند؛ کدهای ورود و بازیابی رمز عبور از همین راه فرستاده می‌شوند.`). A 422 while no email can go out (no transport or no sender address saved); a 502 with the transport's reason when it refused the email.
 
 **Body**, as JSON:
 
@@ -7381,7 +7352,7 @@ Where to send the test email.
 
 ### POST /api/admin/settings/config/sms/test
 
-Send a test code by SMS with the saved SMS settings, through the approved pattern a sign-in code goes by. A 422 while no SMS can go out (no driver, or not its settings, saved) or on `to`; a 502 with the provider's reason when it refused the SMS.
+Send a test code by SMS with the saved SMS settings, through the approved pattern a sign-in code goes by. The owner's themselves alone, as the save is: one of the main bot's admins, working its management with the owner's seat, is refused it before anything is sent (403 `ارسال پیامک را فقط خود مالک تنظیم یا تست می‌کند؛ کدهای ورود از همین راه فرستاده می‌شوند.`). A 422 while no SMS can go out (no driver, or not its settings, saved) or on `to`; a 502 with the provider's reason when it refused the SMS.
 
 **Body**, as JSON:
 
@@ -7411,7 +7382,7 @@ The SMS account's credit by the saved settings, asked of its provider (which als
 
 ### PUT /api/admin/settings/config/{group}
 
-Save one group of the config.php settings. What would hand over the main bot or the owner's seat is the owner's themselves alone — one of the main bot's admins, working its management with the owner's seat, is refused it with a 403, the group's other fields saved by them as before: `database` saved at all (403 `دیتابیس فروشگاه را فقط خود مالک عوض یا تست می‌کند.`); in `app`, the site's address changed — any change, its path too: every bot's webhook is under it (403 `آدرس سایت را فقط خود مالک عوض می‌کند؛ پیام‌های تلگرام همه ربات‌ها به همین آدرس فرستاده می‌شود.`); in `telegram`, a new webhook secret (403 `رمز Webhook ربات اصلی را فقط خود مالک عوض می‌کند.`), the main bot's token changed or cleared, or its @username changed — the owner's one-time link opens in that bot (403 `توکن و نام کاربری ربات اصلی را فقط خود مالک عوض می‌کند.`) —, and the Bot API's address changed, its path on the same server too: every bot's token goes there (403 `آدرس API تلگرام را فقط خود مالک عوض می‌کند؛ توکن همه ربات‌ها به همین آدرس فرستاده می‌شود.`, the password never judged for them); in `advanced`, the panels' session length or secure cookie changed (403 `طول Session و کوکی Session پنل‌ها را فقط خود مالک عوض می‌کند.`), the log level, the timeout and the cron token saved by them as before. A value sent back as the screen showed it changes nothing, and the rest of the group saves. The installer's own saves, before an owner signs in, are not these.
+Save one group of the config.php settings. What would hand over the main bot or the owner's seat is the owner's themselves alone — one of the main bot's admins, working its management with the owner's seat, is refused it with a 403, the group's other fields saved by them as before: `database` saved at all (403 `دیتابیس فروشگاه را فقط خود مالک عوض یا تست می‌کند.`); `mail` saved at all — sign-in and password-reset codes go out by it (403 `ارسال ایمیل را فقط خود مالک تنظیم یا تست می‌کند؛ کدهای ورود و بازیابی رمز عبور از همین راه فرستاده می‌شوند.`); `sms` saved at all — sign-in codes go out by it (403 `ارسال پیامک را فقط خود مالک تنظیم یا تست می‌کند؛ کدهای ورود از همین راه فرستاده می‌شوند.`); in `app`, the site's address changed — any change, its path too: every bot's webhook is under it (403 `آدرس سایت را فقط خود مالک عوض می‌کند؛ پیام‌های تلگرام همه ربات‌ها به همین آدرس فرستاده می‌شود.`); in `telegram`, a new webhook secret (403 `رمز Webhook ربات اصلی را فقط خود مالک عوض می‌کند.`), the main bot's token changed or cleared, or its @username changed — the owner's one-time link opens in that bot (403 `توکن و نام کاربری ربات اصلی را فقط خود مالک عوض می‌کند.`) —, and the Bot API's address changed, its path on the same server too: every bot's token goes there (403 `آدرس API تلگرام را فقط خود مالک عوض می‌کند؛ توکن همه ربات‌ها به همین آدرس فرستاده می‌شود.`, the password never judged for them); in `advanced`, the panels' session length or secure cookie changed (403 `طول Session و کوکی Session پنل‌ها را فقط خود مالک عوض می‌کند.`), the log level, the timeout and the cron token saved by them as before. A value sent back as the screen showed it changes nothing, and the rest of the group saves. The installer's own saves, before an owner signs in, are not these.
 
 **Parameters**
 
@@ -8044,7 +8015,7 @@ An AbanGateway method (abangateway.ir), an online gateway: the customer transfer
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
 | `config` | [AbanGatewayConfig](#abangatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -8301,7 +8272,7 @@ An AqayePardakht method (aqayepardakht.ir), an online gateway: the customer pays
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
 | `config` | [AqayePardakhtGatewayConfig](#aqayepardakhtgatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -8336,7 +8307,7 @@ An AtlasPay method (atlaspay.space), an online gateway: the customer pays by car
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
 | `config` | [AtlasPayGatewayConfig](#atlaspaygatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -8447,7 +8418,7 @@ A Bluepal method (bluepal.ir), an online gateway: the customer pays with any ban
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
 | `config` | [BluepalGatewayConfig](#bluepalgatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -8557,7 +8528,7 @@ How a bot runs. The main bot's mode applies to the whole installation: every bot
 | `qr_enabled` | boolean | yes | Whether a delivered service comes with a QR code of its link. |
 | `carry_traffic` | boolean | yes | «تمدید سرویس»: whether a period's unused traffic is added to the renewed period (otherwise it expires when the period ends) — by the renewal method `extend` («تمدید پلن فعلی»). |
 | `renew_window_days` | integer | yes | «تمدید سرویس»: a customer may renew a running service only within this many days of its deadline (or with at most `renew_window_percent` of its traffic left, or once it ended); 0 — no such rule, and with `renew_window_percent` 0 too, any time. A service with no deadline yet (waiting for its first connection) or none at all is let in by its traffic alone. Automatic renewal goes by its own days. |
-| `renew_window_percent` | integer | yes | A customer may renew a running service once at most this percent of its traffic is left (beside `renew_window_days`); 0 — however much is left. |
+| `renew_window_percent` | integer | yes | A customer may renew a running service once at most this percent of its traffic is left (beside `renew_window_days`); 0 — however much is left. A service with unlimited traffic has no share of it to fall to: while `renew_window_days` is 0, it counts the share of its term left instead — let in once at most this percent of its term is left before its end date. |
 | `renew_extend` | boolean | yes | Renewal method «تمدید پلن فعلی» offered: the term on top of what is left, the traffic as `carry_traffic` says. |
 | `renew_reset_traffic` | boolean | yes | Renewal method «ریست حجم + افزایش روز» offered: the term on top of what is left, the traffic counted afresh (what was left is lost). |
 | `renew_reset_time` | boolean | yes | Renewal method «ریست زمان + انتقال حجم» offered: the term starts afresh (what was left of it is lost), the traffic left carries over. With more than one method on, the customer picks; with none on, `extend` is what renews. |
@@ -8865,7 +8836,7 @@ A CubePay method (cubevps.ir), an online gateway: the customer pays on CubePay's
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
 | `config` | [CubePayGatewayConfig](#cubepaygatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -9505,7 +9476,7 @@ A button as the editor sends it (a KeyboardButtonSpec). Each action and each lab
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `action` | string | yes | A bot action (`KeyboardAction.key`). |
-| `label` | string | yes | The button text; on a reply keyboard, also what a tap sends. |
+| `label` | string | yes | The button text, one line: a line break with the spaces around it, or any other control character, is saved as one space, and the label trimmed. On a reply keyboard, also what a tap sends. |
 | `style` | [ButtonStyle](API-Schemas.md#buttonstyle) or null | yes |  |
 | `icon` | string matching `^[0-9]{1,20}$` or null | yes | A premium emoji's id (see CustomEmojiRow), shown before the label (Telegram's `icon_custom_emoji_id`). It shows only while the bot's owner has Telegram Premium. Null for none. |
 
@@ -9648,7 +9619,7 @@ A card-to-card method, with its cards: each payment is shown one of them at rand
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
 | `config` | [ManualGatewayConfig](#manualgatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -9803,7 +9774,7 @@ A NOWPayments method (nowpayments.io), an online gateway for crypto: the custome
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
 | `config` | [NowPaymentsGatewayConfig](#nowpaymentsgatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -9942,7 +9913,6 @@ One of:
 - [ZarinpalMethodRow](#zarinpalmethodrow)
 - [AtlasPayMethodRow](#atlaspaymethodrow)
 - [AbanMethodRow](#abanmethodrow)
-- [PlisioMethodRow](#plisiomethodrow)
 - [AqayePardakhtMethodRow](#aqayepardakhtmethodrow)
 - [VarizaMethodRow](#varizamethodrow)
 - [BluepalMethodRow](#bluepalmethodrow)
@@ -9997,43 +9967,6 @@ A customer on a payment method's allow list or block list.
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `methods` | list of [PaymentMethodRow](#paymentmethodrow) | yes |  |
-
-### PlisioGatewayConfig
-
-A Plisio method's settings (`PlisioMethodRow.config`): the merchant's secret key, kept encrypted and never shown — only whether one is kept and a hint to recognise it —, how many Toman a US dollar is, and the coins offered.
-
-| Field | Type | Required | What it is |
-|---|---|---|---|
-| `api_key` | [SecretState](#secretstate) | yes |  |
-| `usd_rate` | integer | yes | Toman a US dollar is: an order's Toman are asked of Plisio in dollars at this rate, a cent rounded up. The owner keeps it up with the market; 0 for a method saved without one, which opens no invoice. |
-| `currencies` | string | yes | The coins offered, Plisio's ids comma-separated ("USDT_TRX,TRX,TON"); "" for every coin switched on in Plisio's panel. |
-
-### PlisioMethodRow
-
-A Plisio method (plisio.net), an online gateway for crypto: the customer pays a coin of their choice on Plisio's page and Plisio confirms it on its chain, with no receipt and no review. An order is asked of Plisio in US dollars, at the owner's rate.
-
-| Field | Type | Required | What it is |
-|---|---|---|---|
-| `id` | integer | yes |  |
-| `driver` | string: `plisio` | yes |  |
-| `driver_label` | string | yes |  |
-| `kind` | [GatewayKind](API-Schemas.md#gatewaykind) | yes |  |
-| `builtin` | boolean | yes |  |
-| `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
-| `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
-| `config` | [PlisioGatewayConfig](#plisiogatewayconfig) | yes |  |
-| `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
-| `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
-| `min_account_days` | integer or null | yes | «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. |
-| `enabled` | boolean | yes | Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». |
-| `sort` | integer | yes |  |
-| `counts` | object | yes |  |
-| `counts.payments` | integer | yes | The number of payments made with it. A method with payments cannot be deleted. |
-| `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
-| `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
-| `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
 
 ### PremiumTextItem
 
@@ -10244,7 +10177,7 @@ A Rialit method (rialit.io), an online gateway: the customer pays on Rialit's pa
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
 | `config` | [RialitGatewayConfig](#rialitgatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -10280,7 +10213,7 @@ A Rikhtam crypto method (rikhtam.com), an online gateway for crypto: the custome
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
 | `config` | [RikhtamGatewayConfig](#rikhtamgatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -10933,7 +10866,7 @@ A method whose driver is no longer installed. No checkout offers it, even when s
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
 | `config` | object | yes | Not shown, since without the driver it is unknown which settings are secrets. |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -11008,7 +10941,7 @@ A Variza method (variza.ir), an online gateway: the customer transfers the exact
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
 | `config` | [VarizaGatewayConfig](#varizagatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -11046,7 +10979,7 @@ The wallet, the built-in method.
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
 | `config` | object | yes | Nothing to configure. |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -11228,7 +11161,7 @@ A Zarinpal method (zarinpal.com), an online gateway: the customer pays with any 
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
 | `config` | [ZarinpalGatewayConfig](#zarinpalgatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |

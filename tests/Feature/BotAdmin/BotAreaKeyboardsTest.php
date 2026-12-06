@@ -43,13 +43,18 @@ final class BotAreaKeyboardsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('kbb', 'show', 'start', 'buy'), chat: self::OWNER));
         self::assertStringContainsString('ردیف ۱، دکمه ۱ از ۲', $this->said()[0]);
-        self::assertContains(Nav::to('kbb', 'mv', 'start', 'buy', 'l'), $this->callbacks(0));
-        self::assertNotContains(Nav::to('kbb', 'mv', 'start', 'buy', 'r'), $this->callbacks(0), 'the first of its row: no further right');
-        self::assertNotContains(Nav::to('kbb', 'mv', 'start', 'buy', 'u'), $this->callbacks(0));
+        self::assertContains(Nav::to('kbb', 'mv', 'start', 'buy', 'l', 1, 1), $this->callbacks(0), 'its row and place carried');
+        self::assertNotContains(Nav::to('kbb', 'mv', 'start', 'buy', 'r', 1, 1), $this->callbacks(0), 'the first of its row: no further right');
+        self::assertNotContains(Nav::to('kbb', 'mv', 'start', 'buy', 'u', 1, 1), $this->callbacks(0));
 
-        $this->send($this->tap(Nav::to('kbb', 'mv', 'start', 'buy', 'l'), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('kbb', 'mv', 'start', 'buy', 'l', 1, 1), chat: self::OWNER));
         self::assertSame([['services', 'buy'], ['wallet']], $this->actions());
-        $this->send($this->tap(Nav::to('kbb', 'mv', 'start', 'buy', 'd'), chat: self::OWNER));
+        self::assertContains(Nav::to('kbb', 'mv', 'start', 'buy', 'd', 1, 2), $this->offered(), 'drawn where it now is');
+        $this->send($this->tap(Nav::to('kbb', 'mv', 'start', 'buy', 'd', 1, 2), chat: self::OWNER));
+        self::assertSame([['services'], ['wallet', 'buy']], $this->actions());
+        // The same «🔽 ردیف پایین» again (a double tap, the old window): from a place it is no longer at, nothing moves —
+        // never a row of its own past the last.
+        $this->send($this->tap(Nav::to('kbb', 'mv', 'start', 'buy', 'd', 1, 2), chat: self::OWNER));
         self::assertSame([['services'], ['wallet', 'buy']], $this->actions());
         self::assertStringContainsString('ردیف ۲، دکمه ۲ از ۲', $this->said()[0], 'the button, where it now is');
 
@@ -84,7 +89,12 @@ final class BotAreaKeyboardsTest extends BotTestCase
         $this->send($this->tap(Nav::to('kbl', 'adda', 'start', 1, 'support'), chat: self::OWNER));
         self::assertSame([['buy', 'services'], ['wallet', 'support']], $this->actions());
 
-        $this->send($this->tap(Nav::to('kbl', 'mr', 'start', 0, 'd'), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('kbl', 'rows', 'start'), chat: self::OWNER));
+        self::assertContains(Nav::to('kbl', 'mr', 'start', 0, 'd', 'buy'), $this->callbacks(0), 'each row\'s button carries the row it moves');
+        $this->send($this->tap(Nav::to('kbl', 'mr', 'start', 0, 'd', 'buy'), chat: self::OWNER));
+        self::assertSame([['wallet', 'support'], ['buy', 'services']], $this->actions());
+        // The same 🔽 again (a double tap, the old window): another row is at that place now, and stays.
+        $this->send($this->tap(Nav::to('kbl', 'mr', 'start', 0, 'd', 'buy'), chat: self::OWNER));
         self::assertSame([['wallet', 'support'], ['buy', 'services']], $this->actions());
         $this->send($this->tap(Nav::to('kbl', 'dr', 'start', 0), chat: self::OWNER));
         self::assertContains(Nav::to('kbl', 'drd', 'start', 0, 'wallet'), $this->callbacks(0), 'asked first, about this row');
@@ -109,6 +119,18 @@ final class BotAreaKeyboardsTest extends BotTestCase
         self::assertSame(Admin::INPUT_ANY, $this->service(SessionStore::class)->load(self::OWNER)->state(), 'a new label may be any words, a menu label\'s too');
         $this->send($this->tap(Nav::to('kbb', 'ic', 'start', 'buy'), chat: self::OWNER));
         self::assertSame(Admin::INPUT, $this->service(SessionStore::class)->load(self::OWNER)->state(), 'an icon is no words: a menu button leaves it');
+    }
+
+    public function testAButtonsTextIsOneLine(): void
+    {
+        // A label is one line, as the panel's field holds it: a reply keyboard's tap sends the label back as typed.
+        $this->send($this->tap(Nav::to('kbb', 'lb', 'start', 'buy'), chat: self::OWNER));
+        $this->send($this->message("خرید\nویژه", chat: self::OWNER));
+        self::assertSame('خرید ویژه', $this->layout()['rows'][0][0]['label']);
+
+        $this->send($this->tap(Nav::to('kbb', 'lb', 'start', 'buy'), chat: self::OWNER));
+        $this->send($this->message("🔥 خرید\n\nتازه", ['entities' => [['type' => 'custom_emoji', 'offset' => 0, 'length' => 2, 'custom_emoji_id' => '111']]], chat: self::OWNER));
+        self::assertSame(['خرید تازه', '111'], [$this->layout()['rows'][0][0]['label'], $this->layout()['rows'][0][0]['icon']]);
     }
 
     public function testATextThePanelRefusesIsSaidAndNothingKept(): void

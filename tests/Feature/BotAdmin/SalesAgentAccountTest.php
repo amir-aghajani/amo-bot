@@ -7,11 +7,13 @@ namespace Tests\Feature\BotAdmin;
 use App\Modules\Agency\Enums\AgencyRequestKind;
 use App\Modules\Agency\Models\AgencyRequest;
 use App\Modules\Agency\Services\AgencyActions;
+use App\Modules\Agency\Services\TrafficPool;
 use App\Modules\Bots\Enums\SellingSuspension;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Users\Enums\UserRole;
 use App\Support\Persian;
+use App\Support\Traffic;
 use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
 
@@ -56,6 +58,16 @@ final class SalesAgentAccountTest extends BotTestCase
         self::assertStringContainsString('➕ ۱۰۰ گیگابایت', $ledger, 'the traffic the bot was given');
         self::assertStringContainsString('مانده ۱۰۰ گیگابایت', $ledger);
         self::assertContains(Nav::to('acc'), $this->callbacks(0), 'back to the account');
+    }
+
+    public function testALedgerNoteKeepsItsEscapingWholeAroundAnOrderNumber(): void
+    {
+        $bot = $this->agentBot();
+        $this->service(TrafficPool::class)->adjust($bot, $this->panelActor(), -Traffic::bytesOfGb(10), "جبران 'قطعی' سفارش #33");
+
+        $this->sendTo($bot, $this->tap(Nav::to('acc', 'l', 1), chat: self::AGENT_TELEGRAM_ID));
+
+        self::assertStringContainsString("جبران &#039;قطعی&#039; سفارش \u{2068}#33\u{2069}", $this->said()[0], 'an apostrophe\'s entity never split, the order\'s number set apart');
     }
 
     public function testABotWithoutTrafficSaysWhereToBuyIt(): void

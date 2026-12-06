@@ -25,7 +25,7 @@ export function InboundsCard({ page, inbounds, driver }: { page: ServerPage; inb
       <Card>
         <CardHeader>
           <CardHeading>
-            <CardTitle>اینباندها</CardTitle>
+            <CardTitle className="text-heading">اینباندها</CardTitle>
             <CardDescription>پنل این سرور اینباند ندارد؛ کل سرور فروخته می‌شود و هر سرویس همه پروتکل‌های روشن پنل را می‌گیرد.</CardDescription>
           </CardHeading>
         </CardHeader>
@@ -39,7 +39,7 @@ export function InboundsCard({ page, inbounds, driver }: { page: ServerPage; inb
     <Card>
       <CardHeader>
         <CardHeading>
-          <CardTitle>اینباندها</CardTitle>
+          <CardTitle className="text-heading">اینباندها</CardTitle>
           <CardDescription>{inbounds.length === 0 ? 'هنوز از پنل خوانده نشده است.' : `${formatNumber(selling)} از ${formatNumber(inbounds.length)} اینباند برای فروش انتخاب شده است.`}</CardDescription>
         </CardHeading>
         <CardAction>

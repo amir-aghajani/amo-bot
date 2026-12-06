@@ -85,7 +85,7 @@ final class BotSubscriptionDetailTest extends BotTestCase
         self::assertSame([['text' => self::text(BotText::ServiceRefresh), 'callback_data' => "sub:{$id}:refresh", 'style' => 'primary']], $keyboard[0], 'the wire format of a service button');
         self::assertSame([self::text(BotText::ServiceLink), self::text(BotText::ServiceRenew)], array_column($keyboard[1], 'text'), 'renew on the right, link on the left');
         self::assertSame(['success', 'primary'], [$keyboard[1][1]['style'], $keyboard[1][0]['style']]);
-        self::assertSame([['text' => self::text(BotText::ServiceAutoRenewOff), 'callback_data' => $this->screenButton('autorenew')]], $keyboard[2], 'off, as the shop starts new services');
+        self::assertSame([['text' => self::text(BotText::ServiceAutoRenewOff), 'callback_data' => $this->screenButton('autorenew', 'on')]], $keyboard[2], 'off, as the shop starts new services');
         self::assertSame([self::text(BotText::ServiceRotate), self::text(BotText::ServiceReport)], array_column($keyboard[3], 'text'));
         self::assertSame($this->screenButton('rotate'), $keyboard[3][0]['callback_data']);
         self::assertSame(['text' => self::text(BotText::ServiceBack), 'callback_data' => MenuHandler::subscriptionsCallback(1), 'style' => 'danger'], $keyboard[4][0]);
@@ -183,10 +183,12 @@ final class BotSubscriptionDetailTest extends BotTestCase
             'traffic' => Messages::traffic(30 * Traffic::GIGABYTE),
             'used' => Messages::bytes(31 * Traffic::GIGABYTE),
             'remaining' => Messages::bytes(0) . ' (' . Messages::percent(0, 30 * Traffic::GIGABYTE) . ')',
-            'expires' => Messages::expiry(new \DateTimeImmutable('2026-10-19 12:00:00'), 30 * 24),
+            // Its date still ahead, its traffic used up: no days left to count down.
+            'expires' => Persian::date(new \DateTimeImmutable('2026-10-19 12:00:00')) . ' (حجم تمام شده)',
             'last_online' => self::text(BotText::ServiceNeverConnected),
             'connection' => self::text(BotText::ServiceOffline),
         ]), $this->params(0)['text']);
+        self::assertStringNotContainsString('روز مانده', $this->params(0)['text']);
         self::assertSame(SubscriptionStatus::Expired, $this->subscription->refresh()->status, 'and it leaves the list of active services');
     }
 
@@ -293,7 +295,7 @@ final class BotSubscriptionDetailTest extends BotTestCase
     {
         $sara = $this->customer(['telegram_id' => 9999, 'first_name' => 'Sara']);
 
-        $this->sendWhileTheServiceMovesOn($this->tap($this->screenButton('autorenew')), $sara);
+        $this->sendWhileTheServiceMovesOn($this->tap($this->screenButton('autorenew', 'on')), $sara);
 
         self::assertSame(['answerCallbackQuery', 'editMessageText'], $this->calls());
         self::assertSame([self::text(BotText::AutoRenewUnavailable), 'true'], [$this->popup(), $this->params(0)['show_alert'] ?? null]);

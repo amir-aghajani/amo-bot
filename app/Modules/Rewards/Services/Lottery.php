@@ -31,7 +31,8 @@ use Psr\Log\LoggerInterface;
  * draw's window ends where the next one's begins, so a late run, or the hour moved earlier or later, enters no order
  * twice and skips none. Bot admins, banned customers and (optionally) agents never enter — nor, while they go without
  * the customers' perks (Perks), any who pays agent prices. Winners are drawn by weight, each customer once; one who
- * cannot be given the prize is passed over, and a plan no server can deliver ends the draw.
+ * cannot be given the prize is passed over, and a plan no server can deliver ends the draw. A winner is told once kept:
+ * a message that fails neither passes them over nor stops the draw.
  */
 final class Lottery
 {
@@ -208,7 +209,8 @@ final class Lottery
             }
 
             try {
-                $given = $this->rewards->give($customer, $prize, self::REASON);
+                // A plan's service is sent once the winner is kept (below): a message that fails draws nobody else.
+                $given = $this->rewards->give($customer, $prize, self::REASON, tell: false);
             } catch (RewardUnavailableException $e) {
                 if ($prize->kind === RewardKind::Plan) {
                     // No server delivers the plan today: nobody drawn next can be given it either.
@@ -233,8 +235,14 @@ final class Lottery
                 'subscription_id' => $given->subscription?->id,
             ]);
             $winner->setRelation('user', $customer);
-            $this->notifier->lotteryWon($customer, $prize->words());
             $winners[] = $winner;
+            $this->rewards->sendQuietly($given, "the nightly draw of {$draw->day}");
+            try {
+                $this->notifier->lotteryWon($customer, $prize->words());
+            } catch (\Throwable $e) {
+                // Given and kept: the draw goes on.
+                $this->logger->error('A winner of the nightly draw of {day} was not told: {message}', ['day' => $draw->day, 'user' => $customer->id, 'message' => $e->getMessage(), 'exception' => $e]);
+            }
         }
 
         return $winners;

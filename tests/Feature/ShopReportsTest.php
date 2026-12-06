@@ -25,12 +25,14 @@ use App\Modules\Subscriptions\Enums\RenewalMethod;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Support\Enums\TicketStatus;
 use App\Modules\Support\Services\Tickets;
+use App\Modules\Telegram\Api\Limits;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\DeliveryRetry;
 use App\Modules\Telegram\Reports\ShopReports;
 use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Telegram\Reports\UserManagement;
+use App\Modules\Telegram\Texts\TelegramHtml;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\Customers;
 use App\Modules\Users\Services\WalletService;
@@ -263,6 +265,24 @@ final class ShopReportsTest extends BotTestCase
             ["receipt:{$cancelled->id}", "🚫 پرداخت \u{200E}#{$cancelled->id} لغو شد.\n📝 توضیح پشتیبانی: تکراری"],
             ["receipt:{$automatic->id}", "✅ رسید پرداخت \u{200E}#{$automatic->id} خودکار تایید شد؛ در مهلت بررسی کسی آن را تایید یا رد نکرد."],
         ], ReportMessage::query()->whereNotNull('reply_ref')->oldest('id')->get()->map(static fn(ReportMessage $row): array => [$row->reply_ref, $row->text])->all());
+    }
+
+    /**
+     * A receipt goes as its picture captioned with the report, and Telegram takes 1024 units in a caption: with every name
+     * at its longest, the customer's note is cut to the room left — never the picture lost to a caption too long.
+     */
+    public function testAReceiptsReportFitsACaptionWithEveryNameAtItsLongest(): void
+    {
+        $customer = $this->customer(['telegram_id' => null, 'first_name' => str_repeat('ن', 80), 'email' => str_repeat('a', 200) . '@example.com']);
+        $server = $this->sellingServer(str_repeat('س', 80));
+        $method = $this->cardMethod(str_repeat('ر', 80), 30, ['config' => ['card_holder' => str_repeat('ح', 80)]]);
+        $payment = $this->cardPayment($this->purchaseOrder($customer, $this->plan(['name' => str_repeat('پ', 80)], $server), $server), $method);
+        self::assertTrue($this->service(PaymentService::class)->submitUpload($payment, 'receipt.jpg', str_repeat('ت', 1000), null));
+
+        $receipt = ReportMessage::query()->where('ref', "receipt:{$payment->id}")->sole();
+        self::assertNotNull($receipt->photo_path, 'a picture, captioned');
+        self::assertLessThanOrEqual(Limits::CAPTION, TelegramHtml::visibleLength($receipt->text));
+        self::assertMatchesRegularExpression('/\n📝 توضیح مشتری: ت+…\n⏳ /u', $receipt->text, 'the note cut, what follows it whole');
     }
 
     public function testANewcomerIsReportedWithWhoeverBroughtThemAndOnlyOnce(): void

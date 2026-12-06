@@ -144,11 +144,11 @@ final class ServerMigrationFormScreen extends BaseScreen
 
         $disabled = Json::on($state, 'include_disabled');
         $notify = ($state['notify'] ?? true) === true;
-        $names = array_map(static fn(array $plan): string => (string) ($plan['name'] ?? ''), array_filter($choices, static fn(array $plan): bool => in_array((int) ($plan['id'] ?? 0), $plans, true)));
-        $view = View::make(ServerMigrationsScreen::TITLE, Words::ROOT, Fmt::bare(ServersScreen::TITLE), (string) ($state['name'] ?? ''))
+        $names = array_map(static fn(array $plan): string => Fmt::name((string) ($plan['name'] ?? '')), array_filter($choices, static fn(array $plan): bool => in_array((int) ($plan['id'] ?? 0), $plans, true)));
+        $view = View::make(ServerMigrationsScreen::TITLE, Words::ROOT, Fmt::bare(ServersScreen::TITLE), Fmt::name((string) ($state['name'] ?? '')))
             ->card([
-                'از سرور' => Fmt::e((string) ($state['name'] ?? '')),
-                'سرور مقصد' => $target === null ? 'انتخاب نشده' : Fmt::e((string) ($target['name'] ?? '')),
+                'از سرور' => Fmt::e(Fmt::name((string) ($state['name'] ?? ''))),
+                'سرور مقصد' => $target === null ? 'انتخاب نشده' : Fmt::e(Fmt::name((string) ($target['name'] ?? ''))),
                 'روش' => Fmt::e(ServerMigrationsScreen::MODES[$mode] ?? $mode),
                 'سرویس‌های غیرفعال‌شده هم منتقل شوند' => Fmt::onOff($disabled),
                 'پیام به مشتری‌ها' => Fmt::onOff($notify),
@@ -163,7 +163,7 @@ final class ServerMigrationFormScreen extends BaseScreen
         if ($services === 0) {
             $view->line('روی این سرور سرویسی با این انتخاب برای انتقال نیست.');
         } else {
-            $shops = implode('، ', array_map(static fn(mixed $row): string => is_array($row) ? (string) ($row['shop']['name'] ?? '') . ' ' . Fmt::number((int) ($row['services'] ?? 0)) : '', (array) ($preview['shops'] ?? [])));
+            $shops = implode('، ', array_map(static fn(mixed $row): string => is_array($row) ? Fmt::name((string) ($row['shop']['name'] ?? '')) . ' ' . Fmt::number((int) ($row['services'] ?? 0)) : '', (array) ($preview['shops'] ?? [])));
             $view->line('📦 ' . Fmt::number($services) . ' سرویس منتقل می‌شود (' . Fmt::e($shops) . ')؛ لینک هر کدام عوض می‌شود.');
             if ($problem !== null) {
                 $view->line('⛔️ ' . Fmt::e($problem));
@@ -240,7 +240,7 @@ final class ServerMigrationFormScreen extends BaseScreen
             if (!is_array($server) || (int) ($server['id'] ?? 0) === (int) ($state['server'] ?? 0)) {
                 continue;
             }
-            $name = (string) ($server['name'] ?? '');
+            $name = Fmt::name((string) ($server['name'] ?? ''));
             if (is_string($server['unsellable_reason'] ?? null)) {
                 $view->line('⛔️ ' . Fmt::e($name) . ' — ' . Fmt::e($server['unsellable_reason']));
 
@@ -293,7 +293,7 @@ final class ServerMigrationFormScreen extends BaseScreen
         foreach ((array) ($preview['plans'] ?? []) as $plan) {
             if (is_array($plan)) {
                 $ticked = in_array((int) ($plan['id'] ?? 0), $plans, true);
-                $buttons[] = Button::to(Words::tick($ticked) . (string) ($plan['name'] ?? '') . ' · ' . (string) ($plan['shop'] ?? '') . ' · ' . Fmt::number((int) ($plan['services'] ?? 0)) . ' سرویس', self::ID, 'pl', (int) ($plan['id'] ?? 0), $ticked ? 0 : 1);
+                $buttons[] = Button::to(Words::tick($ticked) . Fmt::name((string) ($plan['name'] ?? '')) . ' · ' . Fmt::name((string) ($plan['shop'] ?? '')) . ' · ' . Fmt::number((int) ($plan['services'] ?? 0)) . ' سرویس', self::ID, 'pl', (int) ($plan['id'] ?? 0), $ticked ? 0 : 1);
             }
         }
 
@@ -336,7 +336,7 @@ final class ServerMigrationFormScreen extends BaseScreen
      */
     private static function under(array $state): array
     {
-        return [Words::ROOT, Fmt::bare(ServersScreen::TITLE), (string) ($state['name'] ?? ''), Fmt::bare(ServerMigrationsScreen::TITLE)];
+        return [Words::ROOT, Fmt::bare(ServersScreen::TITLE), Fmt::name((string) ($state['name'] ?? '')), Fmt::bare(ServerMigrationsScreen::TITLE)];
     }
 
     /**

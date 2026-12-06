@@ -1,5 +1,6 @@
 /*
- * Browser storage, for conveniences only (the theme, the sidebar, its folds, the stale-build reload). Storage may refuse
+ * Browser storage, for conveniences only (the theme, the sidebar, its folds, the stale-build reload, the settings
+ * search's recent list, the mini app preview's fingerprint; the installer's key for the tab alone). Storage may refuse
  * (private mode, blocked site data, a full quota): a read then returns null, a write is lost, and the panel carries on
  * with its defaults.
  */

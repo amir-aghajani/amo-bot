@@ -9,6 +9,7 @@ use App\Core\Database\Schema;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Security\Encrypter;
 use App\Modules\Backups\Exceptions\BackupRefusedException;
+use App\Modules\Bots\Models\Bot;
 
 /**
  * Reads a backup file BackupWriter wrote. read() checks it whole before anything is restored: a backup of AmoBot, signed
@@ -102,7 +103,13 @@ final class BackupReader
         }
         hash_update($signature, (string) $first);
 
-        $scope = ($header['scope'] ?? null) === 'shop' && is_int($header['shop']['id'] ?? null) ? BackupScope::shop($header['shop']['id']) : BackupScope::installation();
+        // A shop's file names an agent's shop: the main shop is backed up only with the whole installation.
+        $id = $header['shop']['id'] ?? null;
+        $scope = match (true) {
+            ($header['scope'] ?? null) !== 'shop' => BackupScope::installation(),
+            is_int($id) && $id > Bot::MAIN => BackupScope::shop($id),
+            default => throw BackupRefusedException::because(BackupRefusedException::NOT_A_BACKUP),
+        };
         $held = BackupTables::of($scope, $this->schema->tables());
         $columns = [];
         $rows = [];

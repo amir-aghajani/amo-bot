@@ -332,11 +332,22 @@ function Facts({ payment }: { payment: PaymentRow }) {
       </Fact>
       <DiscountFact order={payment.order} />
       <CustomerFacts user={payment.user} />
+      {/* A plan's or server's name may be Latin: each set apart, so the dots stay between them. */}
       <Fact label="بابت">
         {ORDER_TYPE[payment.order.type]}
         {brings && ` · ${brings.amount}`}
-        {payment.order.plan && ` · ${payment.order.plan}`}
-        {payment.order.server && ` · ${payment.order.server}`}
+        {payment.order.plan && (
+          <>
+            {' · '}
+            <bdi>{payment.order.plan}</bdi>
+          </>
+        )}
+        {payment.order.server && (
+          <>
+            {' · '}
+            <bdi>{payment.order.server}</bdi>
+          </>
+        )}
       </Fact>
       <Fact label="سفارش">
         <TextLink to={searchLink('/orders', payment.order.id)}>
@@ -358,6 +369,7 @@ function Facts({ payment }: { payment: PaymentRow }) {
         {payment.method}
         {payment.summary && <MethodSummary summary={payment.summary} className="block text-footnote text-muted-foreground" />}
         {online && payment.gateway_label && <span className="block text-footnote text-muted-foreground">درگاه {payment.gateway_label}</span>}
+        {payment.kind === null && <span className="block text-footnote text-warning">درایور این روش نصب نیست</span>}
       </Fact>
       {payment.reference && (
         <Fact label={online ? 'شناسه در درگاه' : 'مرجع'}>
@@ -427,17 +439,20 @@ const OUTSIDE = 'outside'
 /** The receipt picture (ApiPicture), or why the payment has none. */
 function ReceiptView({ payment }: { payment: PaymentRow }) {
   if (!payment.receipt) {
-    // The outside method settles at once as the wallet does — but no wallet paid it.
+    // The outside method settles at once as the wallet does — but no wallet paid it. A driver no longer installed (its
+    // kind unknown) took no receipt: the card's, which might, is built in.
     const why =
       payment.gateway === OUTSIDE
         ? 'پرداخت خارج از فروشگاه که پشتیبانی ثبت کرده؛ رسیدی در کار نیست'
-        : payment.kind === 'instant'
-          ? 'پرداخت از کیف پول؛ رسیدی در کار نیست'
-          : payment.kind === 'online'
-            ? 'پرداخت آنلاین در صفحه درگاه؛ رسیدی در کار نیست و نتیجه‌اش را درگاه می‌گوید'
-            : payment.status === 'pending'
-              ? 'مشتری هنوز رسیدی نفرستاده است'
-              : 'این پرداخت رسیدی ندارد'
+        : payment.kind === null
+          ? 'درایور روش این پرداخت نصب نیست؛ رسیدی در کار نیست'
+          : payment.kind === 'instant'
+            ? 'پرداخت از کیف پول؛ رسیدی در کار نیست'
+            : payment.kind === 'online'
+              ? 'پرداخت آنلاین در صفحه درگاه؛ رسیدی در کار نیست و نتیجه‌اش را درگاه می‌گوید'
+              : payment.status === 'pending'
+                ? 'مشتری هنوز رسیدی نفرستاده است'
+                : 'این پرداخت رسیدی ندارد'
     return <PictureNote place="column">{why}</PictureNote>
   }
 

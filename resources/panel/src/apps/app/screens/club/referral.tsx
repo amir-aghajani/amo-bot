@@ -12,7 +12,7 @@ import { Row, Section } from '@/apps/app/ui/section'
 import { ErrorView, LoadingBlocks } from '@/apps/app/ui/states'
 import { IconTile } from '@/apps/app/ui/visuals'
 import type { StoreReferralResponse } from '@/lib/api-types'
-import { formatMoney, formatNumber, formatPercent } from '@/lib/format'
+import { formatAmount, formatMoney, formatNumber, formatPercent } from '@/lib/format'
 
 /*
  * «دعوت دوستان»: the customer's invite link — copied, or sent to a chat through Telegram's share sheet — and its code;
@@ -61,7 +61,7 @@ export default function ReferralScreen() {
   const link = program.bot_link
 
   return (
-    <Screen back title="دعوت دوستان" bottom={link === null ? 'none' : 'action'}>
+    <Screen back title="دعوت دوستان">
       <section aria-label="برنامه دعوت" className="card animate-rise relative isolate flex flex-col items-center gap-2 overflow-hidden p-5 text-center">
         <span aria-hidden className="absolute -top-20 left-1/2 -z-10 size-56 -translate-x-1/2 rounded-full opacity-25 blur-3xl" style={{ background: 'var(--app-accent)' }} />
         <IconTile icon={UsersRound} size="2xl" className="mb-2" />
@@ -76,7 +76,7 @@ export default function ReferralScreen() {
       <div className="card flex items-stretch">
         <Stat label="دعوت‌شده" value={formatNumber(program.invited)} />
         <StatRule />
-        <Stat label="درآمد (تومان)" value={formatNumber(Math.floor(Number(program.earned)))} />
+        <Stat label="درآمد (تومان)" value={formatAmount(program.earned)} />
         <StatRule />
         <Stat label="جایزه دعوت" value={formatNumber(program.rewards)} />
       </div>

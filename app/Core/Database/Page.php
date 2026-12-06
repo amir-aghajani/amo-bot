@@ -10,6 +10,7 @@ use App\Support\Persian;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Expression;
 
 /**
  * One page of a paged list: its rows (the requested page, clamped to the last), the pager's meta, the Sort it is in
@@ -94,15 +95,18 @@ final class Page
     }
 
     /**
-     * How many rows `$query` holds and the sum of their `$column` (an amount) — a list's takings, in one query.
+     * How many rows `$query` holds and the sum of their `$column` (an amount) — or of an expression of each row's columns,
+     * as an order's kept amount (Order::keptAmount()) — a list's takings, in one query.
      *
      * @template TModel of Model
      * @param Builder<TModel> $query
+     * @param string|Expression<string> $column
      * @return array{int, numeric-string}
      */
-    public static function tally(Builder $query, string $column): array
+    public static function tally(Builder $query, string|Expression $column): array
     {
-        $amount = $query->getQuery()->getGrammar()->wrap($query->qualifyColumn($column));
+        $grammar = $query->getQuery()->getGrammar();
+        $amount = $column instanceof Expression ? (string) $column->getValue($grammar) : $grammar->wrap($query->qualifyColumn($column));
         $row = $query->toBase()->selectRaw("COUNT(*) AS tally_rows, COALESCE(SUM({$amount}), 0) AS tally_amount")->first();
 
         return [(int) ($row->tally_rows ?? 0), Money::normalize(is_numeric($row->tally_amount ?? null) ? (string) $row->tally_amount : '0')];

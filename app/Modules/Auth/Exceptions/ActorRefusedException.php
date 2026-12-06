@@ -52,6 +52,8 @@ final class ActorRefusedException extends DomainRuleException
     public const OWNERS_ADDRESS = 'آدرس سایت را فقط خود مالک عوض می‌کند؛ پیام‌های تلگرام همه ربات‌ها به همین آدرس فرستاده می‌شود.';
     public const OWNERS_BOT = 'توکن و نام کاربری ربات اصلی را فقط خود مالک عوض می‌کند.';
     public const OWNERS_DATABASE = 'دیتابیس فروشگاه را فقط خود مالک عوض یا تست می‌کند.';
+    public const OWNERS_MAIL = 'ارسال ایمیل را فقط خود مالک تنظیم یا تست می‌کند؛ کدهای ورود و بازیابی رمز عبور از همین راه فرستاده می‌شوند.';
+    public const OWNERS_SMS = 'ارسال پیامک را فقط خود مالک تنظیم یا تست می‌کند؛ کدهای ورود از همین راه فرستاده می‌شوند.';
     public const OWNERS_ROLLBACK = 'برگشت به نسخه قبلی برنامه فقط با خود مالک است.';
     public const OWNERS_API = 'آدرس API تلگرام را فقط خود مالک عوض می‌کند؛ توکن همه ربات‌ها به همین آدرس فرستاده می‌شود.';
     public const OWNERS_SESSION = 'طول Session و کوکی Session پنل‌ها را فقط خود مالک عوض می‌کند.';
@@ -247,6 +249,21 @@ final class ActorRefusedException extends DomainRuleException
     public static function ownersDatabase(): self
     {
         return new self(self::OWNERS_DATABASE);
+    }
+
+    /**
+     * The mail settings saved or tried by anyone but the owner themselves: whoever sets how email goes receives every code
+     * the shop emails — the owner's and the other admins' too.
+     */
+    public static function ownersMail(): self
+    {
+        return new self(self::OWNERS_MAIL);
+    }
+
+    /** The SMS settings saved or tried by anyone but the owner themselves: whoever sets them receives every code the shop texts. */
+    public static function ownersSms(): self
+    {
+        return new self(self::OWNERS_SMS);
     }
 
     /**

@@ -1,4 +1,4 @@
-import { useCallback, useState, type MouseEvent } from 'react'
+import { useCallback, useEffect, useState, type MouseEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useShellReads } from '@/components/shell/shell-context'
 import { api } from '@/lib/api'
@@ -53,6 +53,15 @@ const plainPress = (event: MouseEvent) => event.button === 0 && !event.metaKey &
  */
 export function useOpenShop() {
   const [opening, setOpening] = useState<number | null>(null)
+
+  // Back from the shop opened, the browser's page cache shows this page as it was left: nothing is opening any more.
+  useEffect(() => {
+    const back = (event: PageTransitionEvent) => {
+      if (event.persisted) setOpening(null)
+    }
+    window.addEventListener('pageshow', back)
+    return () => window.removeEventListener('pageshow', back)
+  }, [])
 
   const open = useCallback(async (id: number) => {
     if ((await confirmLeave()) === null) return

@@ -375,7 +375,7 @@ final class RikhtamDepositsTest extends BotTestCase
         $this->send($this->tap(Nav::to('pyv', 'show', $own->id), chat: self::STAFF));
         $buttons = $this->callbacks($this->windowCall());
         self::assertNotContains(Nav::to('pyv', 'bg', $own->id), $buttons, '«📎 پیوست واریز ریختم» another admin\'s');
-        self::assertContains(Nav::to('pyv', 'rm', $own->id), $buttons, 'the reminder stays');
+        self::assertContains(Nav::to('pyv', 'rm', $own->id, 0), $buttons, 'the reminder stays');
         self::assertStringContainsString('این پرداخت خود شماست؛ تایید یا بازپرداختش با مدیر دیگری است.', implode("\n", $this->said()));
 
         $this->send($this->tap(Nav::to('pyv', 'show', $own->id), chat: 7200));

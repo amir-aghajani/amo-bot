@@ -180,7 +180,9 @@ function BulkPricesForm({ plans, invalidates, onClose, onSaved }: Omit<BulkPrice
             <li key={plan.id}>
               <label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-1 py-1 hover:bg-fill">
                 <Checkbox checked={ticked.has(plan.id)} onCheckedChange={(on) => tickPlan(plan.id, on === true)} />
-                <span className="min-w-0 flex-1">{plan.name}</span>
+                <span className="min-w-0 flex-1">
+                  <bdi>{plan.name}</bdi>
+                </span>
                 <span className="text-footnote text-muted-foreground tabular">{formatMoney(plan.price)}</span>
               </label>
             </li>
@@ -289,7 +291,9 @@ function PreviewTable({ preview, changed, blocked }: { preview: Preview; changed
             <TableRow key={change.id}>
               <TableCell>
                 <div className="grid">
-                  <span>{change.name}</span>
+                  <span>
+                    <bdi>{change.name}</bdi>
+                  </span>
                   {change.problem && <span className="text-footnote text-danger">{change.problem}</span>}
                 </div>
               </TableCell>

@@ -133,13 +133,16 @@ export function Bar({ value, tone = 'accent', className }: { value: number; tone
   )
 }
 
-/** A small label in a tinted pill, 24px high, its words on its centre line. */
+/**
+ * A small label in a tinted pill, 24px high, its words on its centre line — on one line, unless they are wider than the
+ * line it sits on (a sale's long name on a phone): then they wrap inside it rather than run off the screen.
+ */
 export function Badge({ tone = 'accent', children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
   const color = TONES[tone]
 
   return (
     <span
-      className={cn('inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2.5 text-caption leading-none font-semibold whitespace-nowrap [&_svg]:size-3.5', className)}
+      className={cn('inline-flex min-h-6 max-w-full shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-caption leading-4 font-semibold [&_svg]:size-3.5 [&_svg]:shrink-0', className)}
       style={{ background: `color-mix(in srgb, ${color} 15%, transparent)`, color: `color-mix(in srgb, ${color} 88%, var(--app-text))` }}
     >
       {children}

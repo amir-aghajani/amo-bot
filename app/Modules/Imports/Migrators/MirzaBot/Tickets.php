@@ -108,14 +108,15 @@ final class Tickets
     }
 
     /**
-     * A row's thread: its code and its customer (`code|customer`) — a row without a code a thread of its own. Never a
-     * number, so never an array's integer key.
+     * A row's thread: its code and its customer (`code|customer`) — a row without a code a thread of its own, by its id
+     * (its seq when it has none): what a later import of the bot knows it by, as no seq is (a newer backup is staged
+     * anew). Never a number, so never an array's integer key.
      *
      * @param array<string, ?string> $row
      */
     private static function thread(int $seq, array $row): string
     {
-        return (Cell::text($row['Tracking'] ?? null) ?? "#{$seq}") . '|' . trim((string) ($row['iduser'] ?? ''));
+        return (Cell::text($row['Tracking'] ?? null) ?? '#' . (Cell::text($row['id'] ?? null) ?? $seq)) . '|' . trim((string) ($row['iduser'] ?? ''));
     }
 
     /**

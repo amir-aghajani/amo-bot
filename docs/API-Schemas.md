@@ -32,7 +32,7 @@ The session's sign-in is too old to change how the account signs in, or to hand 
 
 ### Response: StaffRefused
 
-The website's admin API refused the request. The reasons: the customer is not an admin of the shop («این بخش فقط برای پشتیبانی فروشگاه است.»); the website lets no admins in; the session was signed in by the mini app's launch data (`GET /me`'s `session.method` mini_app: the mini app is the customer side alone, and no way proven since changes that — sign in on the website itself; «کار مدیریت با ورود مینی‌اپ ممکن نیست؛ در خود وب‌سایت وارد شوید.»); the session was signed in with a password alone while the website asks for a strong sign-in (`WWW-Authenticate` names the strong ways, and `POST /me/reauthenticate` can prove one); the session's sign-in is older than 12 hours (any operation; SignInAgain's challenge); the website has not granted the operation; a granted operation, or a payment approval, with a sign-in older than 15 minutes (SignInAgain's challenge); a decision about the admin themselves (their own payment approved or refunded, their own wallet, an order made by hand for them, their own service changed: days and traffic, switched off or on, moved, handed on, deleted; their own review moderated; an alert on their own referrals cleared); an admin's account, their own included, or an agent's (banned, put in a customer group, its two-factor sign-in turned off, its sessions ended); «همکار» switched on for a customer group an admin is in; a payment approved without a receipt in review; or a banned customer.
+The website's admin API refused the request. The reasons: the customer is not an admin of the shop («این بخش فقط برای پشتیبانی فروشگاه است.»); the website lets no admins in; the session was signed in by the mini app's launch data (`GET /me`'s `session.method` mini_app: the mini app is the customer side alone, and no way proven since changes that — sign in on the website itself; «کار مدیریت با ورود مینی‌اپ ممکن نیست؛ در خود وب‌سایت وارد شوید.»); the session was signed in with a password alone while the website asks for a strong sign-in (`WWW-Authenticate` names the strong ways, and `POST /me/reauthenticate` can prove one); the session's sign-in is older than 12 hours (any operation; SignInAgain's challenge); the website has not granted the operation; a granted operation, or a payment approval, with a sign-in older than 15 minutes (SignInAgain's challenge); a decision about the admin themselves (their own payment approved or refunded, their own wallet, an order made by hand for them, their own service changed: days and traffic, switched off or on, moved, handed on, deleted; their own review moderated; an alert on their own referrals cleared); an admin's account, their own included, an agent's, a Telegram account linked as the owner or the agent's own account in their bot (banned, put in a customer group, excused from the phone rule, written to, its two-factor sign-in turned off, its sessions ended; an agent's and those seats' wallets too); «همکار» switched on for a customer group an admin is in; a payment approved without a receipt in review; or a banned customer.
 
 - Header `WWW-Authenticate`: `Bearer error="insufficient_user_authentication", acr_values="telegram google password_2fa phone_2fa"` (RFC 9470) for a sign-in that is too weak; `Bearer error="insufficient_user_authentication", max_age=900` for one that is too old; absent otherwise.
 - Body: [ErrorResponse](#errorresponse).
@@ -350,7 +350,7 @@ A customer group («گروه»), in the admin's order. A broadcast can target on
 
 ### CustomerMerge
 
-An account merged into this customer's account (its row no longer exists): how it signed in, its name, and when the customer merged them. Accounts are only merged by the customer, from the website.
+An account merged into this customer's account (its row no longer exists): how it signed in, its mobile, its name, and when the customer merged them. Accounts are only merged by the customer, from the website.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -360,6 +360,7 @@ An account merged into this customer's account (its row no longer exists): how i
 | `merged.username` | string or null | yes | Its Telegram handle, without the @. |
 | `merged.email` | string or null | yes |  |
 | `merged.google` | boolean | yes | It could sign in with a Google account. |
+| `merged.phone` | string or null | yes | Its verified mobile in E.164; null for none, and for a merge recorded before the shop kept it. |
 | `merged.name` | string or null | yes | Its "first last" name; null without one. |
 | `created_at` | string (date-time) or null | yes |  |
 
@@ -678,7 +679,7 @@ String or null.
 | `id` | integer | yes |  |
 | `status` | [PaymentStatus](#paymentstatus) | yes |  |
 | `amount` | string | yes |  |
-| `gateway` | string | yes | Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "plisio", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", or "outside": money support took outside the shop for an order it made). |
+| `gateway` | string | yes | Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", or "outside": money support took outside the shop for an order it made). |
 | `method` | string | yes | The payment method's label. A method with payments is never deleted. |
 | `paid_at` | string (date-time) or null | yes |  |
 | `to_wallet` | boolean | yes | Paid on its online gateway after the order had closed: its money went to the customer's wallet, and it paid nothing of the order (`PaymentRow.to_wallet`). |
@@ -706,7 +707,8 @@ An order, as a row of the orders screen: what the customer asked for, and how fa
 | `id` | integer | yes |  |
 | `type` | [OrderType](#ordertype) | yes |  |
 | `status` | [OrderStatus](#orderstatus) | yes |  |
-| `amount` | string | yes |  |
+| `amount` | string | yes | Its whole price, in Toman. |
+| `refunded_amount` | string | yes | The share of `amount` a service's delete gave back (`refund_amount` of `POST /subscriptions/{id}/delete`), in Toman; 0 for none. `amount` less this is what the order kept, as the list's `sold_amount` counts it. |
 | `pricing` | [OrderPricing](#orderpricing) | yes |  |
 | `discount_amount` | string | yes | The total its discounts took off (the automatic one and the code's), in Toman; 0 for none. |
 | `discounts` | list of [DiscountLine](#discountline) | yes | The discounts applied, the automatic one first. |
@@ -762,8 +764,8 @@ String: `purchase`, `renewal`, `wallet_topup`, `traffic`, `extra_traffic`, `extr
 | `meta.sort` | [OrderSort](#ordersort) | yes |  |
 | `meta.dir` | [SortDirection](#sortdirection) | yes |  |
 | `meta.stuck` | integer | yes | Stuck orders (paid but not delivered), regardless of the filters. |
-| `meta.sold` | integer | yes | How many of the listed orders (tab, type, search and dates) are sales: paid, being delivered or delivered. |
-| `meta.sold_amount` | string | yes | Their total, in Toman. |
+| `meta.sold` | integer | yes | How many of the listed orders (tab, type, search and dates) are sales: paid and not given back — paid, being delivered, delivered, or failed and waiting for a retry —, as the daily report and loyalty count them. |
+| `meta.sold_amount` | string | yes | What they kept, in Toman: each order's amount less the share a service's delete gave back of it (`refund_amount` of `POST /subscriptions/{id}/delete`). An order's own `amount` is its whole price, and that share its `refunded_amount`. |
 
 ### OwnOrderType
 
@@ -819,12 +821,12 @@ A payment, as a row of the payments screen.
 | `id` | integer | yes |  |
 | `status` | [PaymentStatus](#paymentstatus) | yes |  |
 | `amount` | string | yes |  |
-| `gateway` | string | yes | Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "plisio", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", or "outside": money support took outside the shop for an order it made). |
+| `gateway` | string | yes | Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", or "outside": money support took outside the shop for an order it made). |
 | `gateway_label` | string or null | yes | The driver's name («کارت به کارت», «کیف پول», «CubePay»); null when the driver is no longer installed. |
 | `kind` | [GatewayKind](#gatewaykind) or null | yes | How the driver settles; null when the driver is no longer installed. |
 | `method` | string | yes | The payment method's label ("کارت به کارت (ملت)"). A method with payments is never deleted. |
-| `summary` | string or null | yes | What the customer was told to pay to: a card transfer's card, the one of its method's cards it was shown («6037 •••• •••• 1119 · holder · bank») — or «کارت در پیوی پشتیبانی داده شد» for one shown none, taken in support's private chat (`BotSettingsData.card_to_support`); for any other, its method's one line as it reads now (`PaymentMethodRow.summary`: a fee passed on to customers, a test mode, Plisio's dollar rate and coins, Variza's card, Rikhtam's coin, NOWPayments' dollar rate and coin); null when its method has none (the wallet, an online method with none of these). |
-| `reference` | string or null | yes | The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; Plisio: its invoice's id (once paid, the paid invoice's, when the customer switched coins); AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid. Null when it has none (a card transfer, an online payment its gateway would not open). |
+| `summary` | string or null | yes | What the customer was told to pay to: a card transfer's card, the one of its method's cards it was shown («6037 •••• •••• 1119 · holder · bank») — or «کارت در پیوی پشتیبانی داده شد» for one shown none, taken in support's private chat (`BotSettingsData.card_to_support`); for any other, its method's one line as it reads now (`PaymentMethodRow.summary`: a fee passed on to customers, a test mode, Variza's card, Rikhtam's coin, NOWPayments' dollar rate and coin); null when its method has none (the wallet, an online method with none of these). |
+| `reference` | string or null | yes | The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid. Null when it has none (a card transfer, an online payment its gateway would not open). |
 | `description` | string or null | yes | The note on its latest decision: why it failed or was cancelled (the admin's reason or note, the gateway's refusal, an online gateway's page closed unpaid — «مهلت پرداخت در درگاه تمام شد» —, the order paid another way or left unpaid, or its service handed to another customer: «سرویس این سفارش به حساب دیگری منتقل شد»), a refund's note (also in `refund_note`), or on a payment `to_wallet` that its money went to the wallet. |
 | `user` | [UserRef](#userref) | yes |  |
 | `order` | object | yes |  |
@@ -1607,6 +1609,7 @@ One customer, as their page shows them. Their services, orders and payments come
 | `agency` | [AgentRow](#agentrow) or null | yes | The customer as an agent of the main bot, as the agents list shows them (level and credit, their bot and its sales); null for anyone who is not an agent, and always in an agent's shop. |
 | `account` | [CustomerAccount](#customeraccount) | yes |  |
 | `loyalty` | [LoyaltyStanding](#loyaltystanding) | yes |  |
+| `wallet_adjustable` | boolean | yes | Whether the one asking may credit or debit this customer's wallet (`POST /users/{id}/wallet`), whose it is counted: false for an admin's own wallet and, on the website's admin API, for an agent's, a Telegram account linked as the owner, or the agent's own account in their bot (the panels' to change); another admin's is true. On the website the `wallet` grant is asked too (`staff.grants`): offer the control only with both. |
 
 ### UserMessageResponse
 

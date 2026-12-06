@@ -103,6 +103,8 @@ Redis، نصب‌کننده وب و به‌روزرسان، و یک زمان‌�
   (`Payments\Services\OnlinePayments`) —، Webhook یک درگاه فقط وقتی پذیرفته می‌شود که رمز یکی از روش‌های پرداخت آن
   را امضا کرده باشد، و پیامک بانکی که یک اپلیکیشن می‌فرستد فقط همراه کلید فروشگاه؛
 - هر ورودی محدودیت تعداد تلاش دارد، و اگر خود این محدودیت خطا بدهد راه بسته می‌ماند (fail closed)؛
+- کوکی Session پنل‌ها فقط زیر مسیر خود برنامه فرستاده می‌شود (<code dir="ltr">Session::cookiePath()</code>: <code dir="ltr">/shop</code> برای
+  فروشگاهی در آن پوشه)، تا برنامه دیگری در پوشه کنارش هرگز آن را نگیرد؛
 - نصب‌کننده یک آپلود تازه کلیدی از فایل‌های هاست می‌خواهد؛
 - تصویرهای آپلودشده از روی بایت‌هایشان سنجیده و دوباره نوشته می‌شوند؛
 - هر فایلی که برنامه می‌نویسد، جایی که PHP با حساب مالک برنامه اجرا می‌شود، فقط برای همان حساب قابل دسترسی است
@@ -400,11 +402,12 @@ Referrals، Rewards، Subscriptions، Telegram و Users؛ و `ImportsController`
 | قفل نصب و نسخه دیتابیس | `storage/installed.lock` (`installation.lock`) |
 | کلیدهای یک‌بارمصرف نصب‌کننده و بازیابی | `storage/install-key.txt`، `storage/recovery-key.txt` |
 | وضعیت و قفل زمان‌بند؛ قفل پولینگ | `storage/cache/schedule.json` و `schedule.json.lock`، `storage/cache/bot-poll.lock` |
-| شمارش‌های محدودیت تعداد تلاش | <code dir="ltr">storage/cache/throttle/</code> (`throttle.path`) |
+| شمارش‌های محدودیت تعداد تلاش، و عضویت‌هایی در کانال که همین چند دقیقه پیش تایید شده‌اند (`ChannelMembership`) | <code dir="ltr">storage/cache/throttle/</code> (`throttle.path`) |
 | قفل‌هایی که باعث می‌شوند در هر لحظه فقط یک پروسه درباره یک پرداخت آنلاین از درگاه بپرسد: ۳۲ فایل قفل، که فایل هر پرداخت از روی شناسه‌اش انتخاب می‌شود | <code dir="ltr">storage/cache/payment-turns/</code> (`payments.turns`) |
+| قفل‌هایی که باعث می‌شوند آپدیت‌های یک چت به مدیریت فروشگاه («⚙️ مدیریت») به نوبت اجرا شوند: یک فایل قفل برای هر چت | <code dir="ltr">storage/cache/bot-admin-turns/</code> (`bot_admin.turns`) |
 | کپی‌های کوتاه‌مدت از تصویرهایی که تلگرام نگه می‌دارد | <code dir="ltr">storage/cache/files/</code> (`files.cache`) |
 | کلیدهای سرویس‌دهنده‌های OpenID؛ جدول مسیریاب | <code dir="ltr">storage/cache/jwks/</code>، <code dir="ltr">storage/cache/routes/</code> |
-| رسیدهای آپلودشده، تصویرهای تیکت‌ها، پس‌زمینه‌های QR، لوگوی مینی‌اپ‌ها | <code dir="ltr">storage/uploads/{receipts,tickets,qr,logos}</code> (برای لوگوها `miniapp.logos`) |
+| رسیدهای آپلودشده، تصویرهای تیکت‌ها، پس‌زمینه‌های QR، لوگوی مینی‌اپ‌ها، رسانه‌های آموزش‌ها | <code dir="ltr">storage/uploads/{receipts,tickets,qr,logos,tutorials}</code> (`receipts.path`، `tickets.path`، `qr.backgrounds`، `miniapp.logos`، `tutorials.path`) |
 | Sessionها، لاگ‌ها | <code dir="ltr">storage/sessions/</code>، <code dir="ltr">storage/logs/</code> |
 | کار به‌روزرسان و پرچم حالت تعمیر | <code dir="ltr">storage/updates/</code>، `storage/updating.flag` |
 | پشتیبان‌هایی که برای دانلود ساخته، برای بازگردانی بارگذاری، یا پیش از بازگردانی نگه داشته شده‌اند | <code dir="ltr">storage/backups/{made,uploads,kept}</code> |

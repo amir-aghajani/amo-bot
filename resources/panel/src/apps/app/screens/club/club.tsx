@@ -114,7 +114,18 @@ export default function ClubScreen() {
   const tiles: Tile[] = [
     ...(programs.wheel ? [{ to: '/club/wheel', title: 'گردونه شانس', text: 'بچرخانید و جایزه ببرید', icon: FerrisWheel, tint: ACCENT_FILL }] : []),
     ...(programs.lottery ? [{ to: '/club/lottery', title: 'قرعه‌کشی شبانه', text: 'هر شب جایزه برای خریداران', icon: Ticket, tint: 'var(--app-warning)' }] : []),
-    ...(shop.referral.enabled ? [{ to: '/club/referral', title: 'دعوت دوستان', text: `${formatPercent(shop.referral.rate)} از پرداخت دوستانتان`, icon: UsersRound, tint: 'var(--app-success)' }] : []),
+    ...(shop.referral.enabled
+      ? [
+          {
+            to: '/club/referral',
+            title: 'دعوت دوستان',
+            // As the home screen's banner words it: the first payment alone, while the shop shares only that.
+            text: `${formatPercent(shop.referral.rate)} ${shop.referral.first_only ? 'از اولین پرداخت هر دوست' : 'از پرداخت دوستانتان'}`,
+            icon: UsersRound,
+            tint: 'var(--app-success)',
+          },
+        ]
+      : []),
   ]
   const tierCashback = account.loyalty.tier?.cashback_percent ?? 0
 

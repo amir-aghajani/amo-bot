@@ -15,8 +15,8 @@ to them, and the shop's notices reach them by email — when the shop's email go
 «سرویس‌ها» (running), «سفارش‌ها», «آخرین بازدید» or «عضویت» from their headers, where the screen shows them.
 
 - **The search** finds a first or a last name (each on its own — not «first last» together), a handle with or without
-  `@`, a piece of an email, an exact Telegram id, a phone number (4 digits or more) or a customer's number; `#12` is
-  customer 12 alone.
+  `@`, a piece of an email, an exact Telegram id, a phone number (4 digits or more, as kept — «+98912…» — or as
+  dialled — «0912…», «0098912…» —, spaces or dashes between allowed) or a customer's number; `#12` is customer 12 alone.
 - **Filters**: «وضعیت» (active or banned), «نقش» — «مدیران ربات» or «مشتری‌ها» —, once you have groups, «گروه», and,
   once the shop has loyalty tiers, «سطح وفاداری»: «همه», a tier, or «بدون سطح» ([below](#loyalty-tiers-in-the-list)).
 - **A row**: the name — a link to the customer's page —, and under it their @handle («بدون نام کاربری» without one), or
@@ -219,7 +219,9 @@ A broadcast may go to one group ([Broadcasts](Broadcasts.md)), and a card-to-car
 ([Payment methods](Payment-Methods.md#cards-for-some-customer-groups)). Deleting a group takes nothing from its
 customers — they leave it —, but a broadcast aimed at it then reaches nobody, and a card shown to it and other groups is
 afterwards shown to the others' customers alone, as the delete's dialog says («کارتی از روش‌های کارت به کارت که برای این
-گروه و گروه‌های دیگر است، بعد از حذف فقط به مشتری‌های آن گروه‌های دیگر نشان داده می‌شود؛ …»). **A group a card is shown
+گروه و گروه‌های دیگر است، بعد از حذف فقط به مشتری‌های آن گروه‌های دیگر نشان داده می‌شود؛ …»). The cashback rules for
+the group's members alone are deleted with it, the dialog counting them; the cashback orders already earned stays.
+**A group a card is shown
 to alone is not deleted** — the card would then be shown to everyone —: the refusal names the cards («یک کارت فقط به این
 گروه نشان داده می‌شود و اگر گروه حذف شود به همه نشان داده می‌شود؛ …»). Give each another group, or none (for everyone),
 in «روش‌های پرداخت» first.
@@ -278,7 +280,8 @@ role and the ban.
   شماره‌های ایران» is on), and «معاف از ارسال شماره موبایل» ([above](#excused-from-the-phone-number)).
 - **«ورود به وب‌سایت»** — how they sign in to the shop's website: Telegram, Google, an email with or without a password,
   whether two-factor sign-in is on, how many devices are signed in, and the accounts of theirs merged into this one
-  (the customer's own doing, from the website). Two things to do from here:
+  (the customer's own doing, from the website), each with its verified mobile (older merge records have none). Two
+  things to do from here:
   - **«خاموش کردن ورود دو مرحله‌ای»** — for a customer who lost the phone their authenticator was on: from then on their
     email and password are enough. They are told — in Telegram and by email, whichever they have — and the notice stays
     on their website.

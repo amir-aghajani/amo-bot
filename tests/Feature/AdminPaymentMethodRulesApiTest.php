@@ -322,6 +322,33 @@ final class AdminPaymentMethodRulesApiTest extends HttpTestCase
         self::assertSame(MethodRule::Block, PaymentMethodUser::query()->where('user_id', $amir->id)->sole()->rule);
     }
 
+    /** The agent's own account in their bot — the seat their bot's management gives them — is their panel's to rule, as UserActions has it. */
+    public function testAnAgentsOwnAccountInTheirBotIsRuledFromTheirPanelAlone(): void
+    {
+        $bot = $this->agentBot();
+        CurrentBot::run($bot, function (): void {
+            $agents = $this->customer(['telegram_id' => self::AGENT_TELEGRAM_ID]);
+            $card = $this->cardMethod('کارت نماینده');
+            $staff = (new Principal(PrincipalKind::Staff, '@staff', CurrentBot::get(), customer: $this->admin(['telegram_id' => 9393, 'username' => 'staff'])))->actor();
+            $rules = $this->service(PaymentMethodRules::class);
+            $refused = static function (\Closure $change): string {
+                try {
+                    $change();
+
+                    return 'changed';
+                } catch (DomainRuleException $e) {
+                    return $e->getMessage();
+                }
+            };
+
+            self::assertSame(ActorRefusedException::AGENT_ACCOUNT, $refused(fn() => $rules->setForCustomer($agents, $card, $this->groupAdminActor(), ['rule' => 'block'])), 'from the report group');
+            self::assertSame(ActorRefusedException::AGENT_ACCOUNT, $refused(fn() => $rules->setForCustomer($agents, $card, $staff, ['rule' => 'block'])), 'from the website');
+            self::assertSame(0, PaymentMethodUser::query()->count());
+            self::assertSame('changed', $refused(fn() => $rules->setForCustomer($agents, $card, $this->panelActor('@agent', PrincipalKind::Agent), ['rule' => 'block'])), 'the agent\'s panel');
+            self::assertSame(ActorRefusedException::AGENT_ACCOUNT, $refused(fn() => $rules->remove($card, $agents, $this->groupAdminActor())));
+        });
+    }
+
     /** A method the customer cannot pay with whatever the lists — its driver gone, or Telegram's payer for a customer without Telegram — is no way for them. */
     public function testAMethodTheCustomerCannotPayWithAtAllIsShownAsNotOffered(): void
     {

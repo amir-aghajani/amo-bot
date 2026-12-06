@@ -430,7 +430,7 @@ final class Step
             self::CODE => mb_strtoupper(str_replace(' ', '', $answer->latin())),
             self::COUNT, self::PERCENT => $this->whole($answer->integer()),
             self::MONEY => $answer->amount(Unit::Toman) ?? throw $this->refused(Words::NOT_TOMAN),
-            self::DECIMAL => self::positive($answer->decimal()) ?? throw $this->refused('یک عدد بنویسید، مثل ۵ یا ۲.۵.'),
+            self::DECIMAL => self::positive($this->typedDecimal($answer)) ?? throw $this->refused('یک عدد بنویسید، مثل ۵ یا ۲.۵.'),
             self::MOMENT => Moment::parse($answer->text(), $this->hour) ?? throw $this->refused('روز را به تقویم شمسی بنویسید، مثل ' . Moment::example() . ' (ساعت بعد از روز، اگر بخواهید).'),
             default => $answer->text(),
         };
@@ -445,6 +445,15 @@ final class Step
         }
 
         return $value;
+    }
+
+    /**
+     * A decimal typed: gigabytes with their unit after them allowed as the summary says it («۲٫۵ گیگابایت»), in any of
+     * the bot's words for them («۲٫۵ گیگ», Answer::fraction()); another unit's, the number alone. Null for anything else.
+     */
+    private function typedDecimal(Answer $answer): ?string
+    {
+        return $this->unit === 'گیگابایت' ? $answer->fraction(Unit::Gigabyte) : $answer->decimal();
     }
 
     /** A decimal above zero, without trailing zeros ("2.50" → "2.5"); null for none. */

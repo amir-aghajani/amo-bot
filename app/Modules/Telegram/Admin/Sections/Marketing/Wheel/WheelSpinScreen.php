@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Marketing\Wheel;
 
+use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
 use App\Modules\Telegram\Admin\Sections\Marketing\Links;
 use App\Modules\Telegram\Admin\Sections\Marketing\Words as Marketing;
 use App\Modules\Telegram\Admin\Ui\Admin;
@@ -16,7 +17,7 @@ use App\Modules\Telegram\Admin\Ui\View;
 /**
  * One spin (from the list's kept page, WheelSpinsScreen): its summary card — who spun, the slice it landed on, whether
  * the prize was given — and where it went, or why not — and when (the panel's row) —, with links to the customer, the
- * order or the service.
+ * order or the service — whose «⬅️ بازگشت» comes back here.
  */
 final class WheelSpinScreen extends BaseScreen
 {
@@ -32,8 +33,10 @@ final class WheelSpinScreen extends BaseScreen
         $order = is_array($row['order'] ?? null) ? (int) ($row['order']['id'] ?? 0) : 0;
         $service = is_array($row['subscription'] ?? null) ? $row['subscription'] : null;
         $given = (bool) ($row['given'] ?? false);
+        $id = (int) ($row['id'] ?? 0);
+        $serviceId = (int) ($service['id'] ?? 0);
 
-        return View::make(Icons::WHEEL . ' چرخش ' . Fmt::id((int) ($row['id'] ?? 0)), ...[...Marketing::in(Marketing::WHEEL), 'چرخش‌ها'])
+        return View::make(Icons::WHEEL . ' چرخش ' . Fmt::id($id), ...[...Marketing::in(Marketing::WHEEL), 'چرخش‌ها'])
             ->card([
                 'مشتری' => Fmt::e(Marketing::customer($row['customer'] ?? null)),
                 'جایزه' => Fmt::e((string) ($row['label'] ?? '')) . ' · ' . Fmt::e(Marketing::PRIZES[(string) ($row['kind'] ?? '')] ?? (string) ($row['kind'] ?? '')),
@@ -44,8 +47,9 @@ final class WheelSpinScreen extends BaseScreen
             ])
             ->row(
                 $customer > 0 ? Links::to($admin, Icons::CUSTOMERS . ' مشتری', Links::CUSTOMER, 'show', $customer) : null,
-                $order > 0 ? Links::to($admin, Icons::ORDERS . ' سفارش ' . Fmt::id($order), Links::ORDER, 'show', $order) : null,
-                $service !== null ? Links::to($admin, Icons::SERVICES . ' سرویس', Links::SERVICE, 'show', (int) ($service['id'] ?? 0)) : null,
+                // The order's and the service's «⬅️ بازگشت» come back here (CustomerRowsScreen::origin()).
+                $order > 0 ? Links::to($admin, Icons::ORDERS . ' سفارش ' . Fmt::id($order), Links::ORDER, 'show', $order, ...CustomerRowsScreen::origin($admin, self::ID, $id, Links::ORDER, $order)) : null,
+                $service !== null ? Links::to($admin, Icons::SERVICES . ' سرویس', Links::SERVICE, 'show', $serviceId, ...CustomerRowsScreen::origin($admin, self::ID, $id, Links::SERVICE, $serviceId)) : null,
             )
             ->row($customer > 0 ? Links::to($admin, Icons::WHEEL . ' چرخش‌های همین مشتری', WheelSpinsScreen::ID, 'u', $customer) : null)
             ->back(WheelSpinsScreen::ID);

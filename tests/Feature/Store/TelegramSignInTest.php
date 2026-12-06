@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Store;
 
 use App\Modules\Accounts\Models\CustomerSession;
+use App\Modules\Accounts\Oidc\Jwks;
 use App\Modules\Auth\Exceptions\SignInRefusedException;
 use App\Modules\Auth\Services\SignInThrottle;
 use App\Modules\Bots\CurrentBot;
@@ -25,9 +26,9 @@ use Tests\HttpTestCase;
 use Tests\Support\FakeTelegramLogin;
 
 /**
- * Telegram's popup sign-in: the nonce, the id_token checked against Telegram's keys (kept, refreshed for an unknown key at
- * most once a minute), the bot's customer or a newcomer registered as the bot does, banned customers, Telegram off (422)
- * or out of reach (502), and the address throttle.
+ * Telegram's popup sign-in: the nonce, the id_token checked against Telegram's keys (kept, asked again — for an unknown
+ * key, or while out of reach — at most once a minute), the bot's customer or a newcomer registered as the bot does,
+ * banned customers, Telegram off (422) or out of reach (502), and the address throttle.
  */
 final class TelegramSignInTest extends HttpTestCase
 {
@@ -245,7 +246,35 @@ final class TelegramSignInTest extends HttpTestCase
         self::assertTrue($logs->hasWarningThatContains('could not ask Telegram'), 'the owner\'s to look into');
 
         $this->telegramLogin()->down(false);
+        Carbon::setTestNow(now()->addSeconds(Jwks::REFRESH_SECONDS));
         self::assertSame(200, $this->signIn()->getStatusCode(), 'no address waits for Telegram\'s silence');
+    }
+
+    public function testWhileTelegramIsOutOfReachItsKeysAreAskedOnceAMinuteWhateverComes(): void
+    {
+        $jwks = fn(): int => count(array_filter($this->telegramLogin()->calls(), static fn(string $call): bool => str_ends_with($call, '/jwks.json')));
+        $this->telegramLogin()->down();
+
+        self::assertSame(502, $this->signIn()->getStatusCode());
+        self::assertSame(502, $this->signIn()->getStatusCode());
+        self::assertSame(1, $jwks(), 'none kept: asked once, the next sign-in out of reach without asking (each ask holds a request)');
+
+        Carbon::setTestNow(now()->addSeconds(Jwks::REFRESH_SECONDS));
+        $this->telegramLogin()->down(false);
+        self::assertSame(200, $this->signIn()->getStatusCode());
+        self::assertSame(2, $jwks(), 'a minute on: asked again');
+
+        // Kept, then Telegram out of reach: a key they lack, sent again and again, asks once a minute.
+        Carbon::setTestNow(now()->addSeconds(Jwks::REFRESH_SECONDS));
+        $this->telegramLogin()->down();
+        for ($i = 0; $i < 3; $i++) {
+            $nonce = $this->nonce();
+            $token = FakeTelegramLogin::idToken(FakeTelegramLogin::claims(self::WEBSITE_CLIENT_ID, $nonce), ['kid' => "made-up-{$i}"]);
+            self::assertSame(401, $this->postJson($this->storeApi($this->website, '/auth/telegram'), ['id_token' => $token, 'nonce' => $nonce])->getStatusCode());
+        }
+        self::assertSame(3, $jwks(), 'made-up key ids while out of reach: one ask');
+        self::assertSame(200, $this->signIn()->getStatusCode(), 'the kept keys stand in');
+        self::assertSame(3, $jwks());
     }
 
     public function testTelegramsKeysAreKeptAnHourAndReadAgainForOneTheyLack(): void

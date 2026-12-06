@@ -13,6 +13,7 @@ use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Bots\Services\Bots;
 use App\Modules\Settings\Services\Settings;
+use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Telegram\Api\BotApi;
 use App\Modules\Telegram\Api\Refusal;
 use App\Modules\Telegram\Api\TelegramApiException;
@@ -289,8 +290,9 @@ final class Poller
                     $update = new Update($raw);
                     $bot->offset = $update->id() + 1;
                     if ($output->isVerbose()) {
-                        // A command is shown with what follows it ("/start ref_…", a deep link's code); other text is not echoed.
-                        $command = $update->isCommand() ? ' ' . mb_substr((string) $update->text(), 0, 64) : '';
+                        // A command is shown with what follows it ("/start ref_…", a deep link's code) — but the owner's one-time
+                        // link, which makes its account the owner, never: the console's lines may be kept. Other text is not echoed.
+                        $command = $update->isCommand() ? ' ' . self::shown($update) : '';
                         $output->writeln(sprintf('[%s] %s: update %d (%s%s) from %s', self::now(), self::name($bot->bot), $update->id(), $update->type(), $command, $update->fromId() ?? '-'));
                     }
                     $this->dispatcher->dispatch($update);
@@ -357,6 +359,16 @@ final class Poller
         if ($tasks !== [] && $output->isVerbose()) {
             $output->writeln(sprintf('[%s] scheduled: %s', self::now(), implode(', ', array_map(static fn(string $task): string => basename(str_replace('\\', '/', $task)), $tasks))));
         }
+    }
+
+    /** A command as the verbose console shows it: 64 characters at most, an owner's link without its code. */
+    private static function shown(Update $update): string
+    {
+        if ($update->command() === 'start' && str_starts_with((string) $update->commandArgument(), OwnerLinks::PAYLOAD)) {
+            return '/start ' . OwnerLinks::PAYLOAD . '…';
+        }
+
+        return mb_substr((string) $update->text(), 0, 64);
     }
 
     private static function name(Bot $bot): string

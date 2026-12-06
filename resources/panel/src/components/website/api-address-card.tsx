@@ -31,14 +31,14 @@ export function ApiAddressCard({ website }: { website: Website }) {
 
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="pb-4">
         <CardHeading>
           <CardTitle className="text-heading">آدرس API</CardTitle>
           <CardDescription>این آدرس را به برنامه‌نویس وب‌سایت بدهید؛ همه مسیرهای API زیر آن است.</CardDescription>
         </CardHeading>
       </CardHeader>
 
-      <CardContent className="grid gap-4">
+      <CardContent className="grid gap-5 pb-5">
         <div className="flex items-center gap-2 rounded-lg border border-border bg-fill p-2 ps-3">
           <span dir="ltr" className="min-w-0 flex-1 text-footnote break-all select-all">
             {website.base_url}

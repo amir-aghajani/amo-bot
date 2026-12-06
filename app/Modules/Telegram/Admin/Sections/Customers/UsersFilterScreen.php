@@ -96,7 +96,7 @@ final class UsersFilterScreen extends BaseScreen
         foreach ($groups as $group) {
             $id = Customer::int($group, 'id');
             $found = $found || $id === $current;
-            $buttons[] = Button::to(self::picked($id === $current) . (Customer::text($group, 'name') ?? '') . ' · ' . Fmt::plain(Fmt::number(Customer::members($group))) . ' نفر', self::ID, 'g', $id);
+            $buttons[] = Button::to(self::picked($id === $current) . Fmt::name(Customer::text($group, 'name')) . ' · ' . Fmt::plain(Fmt::number(Customer::members($group))) . ' نفر', self::ID, 'g', $id);
         }
         if ($current !== 0 && !$found) {
             $buttons[] = Button::to(Words::PICKED . UsersScreen::GONE_GROUP, self::ID, 'g', $current);
@@ -124,7 +124,7 @@ final class UsersFilterScreen extends BaseScreen
         foreach ($tiers as $tier) {
             $id = Customer::int($tier, 'id');
             $found = $found || $id === $current;
-            $buttons[] = Button::to(self::picked($id === $current) . (Customer::text($tier, 'name') ?? '') . ' · ' . Fmt::plain(Fmt::number(Customer::int($tier, 'customers'))) . ' نفر', self::ID, 'l', $id);
+            $buttons[] = Button::to(self::picked($id === $current) . Fmt::name(Customer::text($tier, 'name')) . ' · ' . Fmt::plain(Fmt::number(Customer::int($tier, 'customers'))) . ' نفر', self::ID, 'l', $id);
         }
         if (is_int($current) && !$found) {
             $buttons[] = Button::to(Words::PICKED . UsersScreen::GONE_TIER, self::ID, 'l', $current);

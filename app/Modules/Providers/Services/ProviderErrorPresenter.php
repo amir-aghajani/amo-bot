@@ -11,8 +11,10 @@ use App\Modules\Providers\Exceptions\ConnectionException;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\PanelApiException;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Exceptions\ResponseTooLargeException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
+use App\Support\Persian;
 
 /**
  * A connector failure in words, for two audiences. The owner, who runs the servers, gets the diagnosis — the same for
@@ -28,8 +30,9 @@ final class ProviderErrorPresenter
     {
         [$message, $detail] = match (true) {
             $e instanceof ConnectionException => [self::withHint(self::connection($e->failure), $e->hint), $e->detail],
-            $e instanceof AuthenticationException => [self::withHint(self::authentication($e->failure), $e->hint), $e->panelMessage],
+            $e instanceof AuthenticationException => [self::withHint(self::authentication($e), $e->hint), $e->panelMessage],
             $e instanceof UnexpectedResponseException => [self::withHint(self::unexpected($e), $e->hint), $e->isRedirect() ? '' : $e->excerpt],
+            $e instanceof ResponseTooLargeException => [sprintf('پاسخ پنل بزرگ‌تر از %s مگابایت بود و خوانده نشد؛ مطمئن شوید آدرس پنل همان آدرس API آن است.', Persian::digits(intdiv($e->most, 1024 * 1024))), ''],
             $e instanceof NotFoundException => ['موردی که خواسته شد روی پنل پیدا نشد.', $e->getMessage()],
             $e instanceof UnsupportedOperationException => ['این پنل چنین امکانی ندارد.', $e->getMessage()],
             $e instanceof PanelApiException => [self::withHint('پنل درخواست را رد کرد.', $e->hint), $e->panelMessage !== '' ? $e->panelMessage : self::http($e->httpStatus)],
@@ -107,11 +110,12 @@ final class ProviderErrorPresenter
         };
     }
 
-    private static function authentication(AuthenticationFailure $failure): string
+    /** A refused token says the status it came with, when it came with one (Hiddify before 14 refuses with a 403). */
+    private static function authentication(AuthenticationException $e): string
     {
-        return match ($failure) {
+        return match ($e->failure) {
             AuthenticationFailure::Missing => 'توکن API یا نام کاربری و رمز عبور وارد نشده است.',
-            AuthenticationFailure::Token => 'پنل توکن API را نپذیرفت (' . self::http(401) . ').',
+            AuthenticationFailure::Token => 'پنل توکن API را نپذیرفت' . ($e->httpStatus > 0 ? ' (' . self::http($e->httpStatus) . ')' : '') . '.',
             AuthenticationFailure::Scope => 'این توکن API دسترسی لازم را ندارد.',
             AuthenticationFailure::Login => 'پنل نام کاربری یا رمز عبور را نپذیرفت.',
             AuthenticationFailure::TwoFactor => 'ورود دومرحله‌ای روی پنل فعال است؛ کلید TOTP را وارد کنید.',

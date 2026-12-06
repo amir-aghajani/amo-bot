@@ -18,13 +18,13 @@ use App\Modules\Telegram\Admin\Ui\Words;
 /**
  * One button of a keyboard (the panel's button dialog), found by the bot's button it stands for — each is on a keyboard
  * once —: what it does, its text, its premium emoji icon, its colour and its place, «ردیف ۲، دکمه ۱ از ۳»; moved right,
- * left, to the row above or below (one past the last makes a new row), its text typed (a premium emoji sent in it
- * becomes its icon, as the panel lifts one pasted there), its colour picked, its icon sent or taken off, another of the
+ * left, to the row above or below (one past the last makes a new row), its text typed (one line; a premium emoji sent in
+ * it becomes its icon, as the panel lifts one pasted there), its colour picked, its icon sent or taken off, another of the
  * bot's buttons in its place, or removed, asked first. Each change is saved at once, the whole layout.
  *
- * Opened with: the keyboard's name and the button's action. Actions (those two first): `mv` (r|l|u|d), `lb` (asks),
- * `lbd` (its default text), `st` (pick), `sts` (style, `_` the default), `ic` (asks), `icx`, `ac` (pick), `acs` (action),
- * `del` (asks), `deld`.
+ * Opened with: the keyboard's name and the button's action. Actions (those two first): `mv` (r|l|u|d, its row and place
+ * from 1 as drawn: moved only from there), `lb` (asks), `lbd` (its default text), `st` (pick), `sts` (style, `_` the
+ * default), `ic` (asks), `icx`, `ac` (pick), `acs` (action), `del` (asks), `deld`.
  */
 final class KeyboardButtonScreen extends BaseScreen
 {
@@ -57,7 +57,9 @@ final class KeyboardButtonScreen extends BaseScreen
         $button = $rows[$r][$i];
         switch ($action) {
             case 'mv':
-                $moved = $this->moved($rows, $r, $i, $args[2] ?? '', $data['limits']);
+                // Only from the place its button was drawn at (row and place from 1): a second tap (a double tap, an older
+                // window) moves nothing again, the button shown where it now is.
+                $moved = self::stillAt($args, 3, $r + 1) && self::stillAt($args, 4, $i + 1) ? $this->moved($rows, $r, $i, $args[2] ?? '', $data['limits']) : null;
                 if ($moved === null) {
                     return $this->view($data, $at);
                 }
@@ -190,11 +192,11 @@ final class KeyboardButtonScreen extends BaseScreen
                 'جای دکمه' => 'ردیف ' . Fmt::number($r + 1) . '، دکمه ' . Fmt::number($i + 1) . ' از ' . Fmt::number(count($rows[$r])),
             ]);
         $view->row(
-            in_array('r', $moves, true) ? Button::to('➡️ به راست', self::ID, 'mv', $name, $key, 'r') : null,
-            in_array('l', $moves, true) ? Button::to('⬅️ به چپ', self::ID, 'mv', $name, $key, 'l') : null,
+            in_array('r', $moves, true) ? Button::to('➡️ به راست', self::ID, 'mv', $name, $key, 'r', $r + 1, $i + 1) : null,
+            in_array('l', $moves, true) ? Button::to('⬅️ به چپ', self::ID, 'mv', $name, $key, 'l', $r + 1, $i + 1) : null,
         )->row(
-            in_array('u', $moves, true) ? Button::to(Words::UP . ' ردیف بالا', self::ID, 'mv', $name, $key, 'u') : null,
-            in_array('d', $moves, true) ? Button::to(Words::DOWN . ' ردیف پایین', self::ID, 'mv', $name, $key, 'd') : null,
+            in_array('u', $moves, true) ? Button::to(Words::UP . ' ردیف بالا', self::ID, 'mv', $name, $key, 'u', $r + 1, $i + 1) : null,
+            in_array('d', $moves, true) ? Button::to(Words::DOWN . ' ردیف پایین', self::ID, 'mv', $name, $key, 'd', $r + 1, $i + 1) : null,
         )
             ->tiles(
                 Button::to(Words::edit('متن دکمه'), self::ID, 'lb', $name, $key),
@@ -369,7 +371,8 @@ final class KeyboardButtonScreen extends BaseScreen
     }
 
     /**
-     * A message's premium emoji (its first, as the icon) and its words without it.
+     * A message's premium emoji (its first, as the icon) and its words without it, on one line as the panel's field
+     * takes them: a line break typed is a space (a button's label is one line, and a reply keyboard's tap sends it back).
      *
      * @param array<string, mixed> $message
      * @return array{0: string|null, 1: string}
@@ -377,15 +380,17 @@ final class KeyboardButtonScreen extends BaseScreen
     private static function lifted(array $message): array
     {
         $text = (string) ($message['text'] ?? $message['caption'] ?? '');
-        foreach ((array) ($message['entities'] ?? []) as $entity) {
+        $line = static fn(string $words, string $gaps): string => trim((string) preg_replace($gaps, ' ', $words));
+        foreach ((array) ($message['entities'] ?? $message['caption_entities'] ?? []) as $entity) {
             if (is_array($entity) && ($entity['type'] ?? null) === 'custom_emoji' && preg_match('/^\d{1,20}$/', (string) ($entity['custom_emoji_id'] ?? '')) === 1) {
                 $utf16 = (string) mb_convert_encoding($text, 'UTF-16LE', 'UTF-8');
                 $words = substr($utf16, 0, (int) ($entity['offset'] ?? 0) * 2) . substr($utf16, ((int) ($entity['offset'] ?? 0) + (int) ($entity['length'] ?? 0)) * 2);
 
-                return [(string) $entity['custom_emoji_id'], trim((string) preg_replace('/\s{2,}/u', ' ', (string) mb_convert_encoding($words, 'UTF-8', 'UTF-16LE')))];
+                // The gap the icon left closed too.
+                return [(string) $entity['custom_emoji_id'], $line((string) mb_convert_encoding($words, 'UTF-8', 'UTF-16LE'), '/\s*\R\s*|\s{2,}/u')];
             }
         }
 
-        return [null, trim($text)];
+        return [null, $line($text, '/\s*\R\s*/u')];
     }
 }

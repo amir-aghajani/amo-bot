@@ -87,7 +87,7 @@
 | `Support\FakeTelegram` | Bot API و long pollهای bot:poll | <code dir="ltr">telegram()</code>: <code dir="ltr">reply()</code>، <code dir="ltr">fail()</code>، <code dir="ltr">on($method, …)</code>، <code dir="ltr">calls()</code>، <code dir="ltr">params()</code>، <code dir="ltr">sentTo()</code> |
 | `Support\FakePanel` | هر HTTP خروجی دیگر: یک پنل VPN، Resend | <code dir="ltr">panelHttp()</code>: <code dir="ltr">ok()</code>، <code dir="ltr">fail()</code>، <code dir="ltr">raw()</code>، <code dir="ltr">refuse()</code>، <code dir="ltr">calls()</code>، <code dir="ltr">request()</code>، <code dir="ltr">params()</code>، <code dir="ltr">options()</code> |
 | `Fakes\FakePanelDriver`، `Fakes\FakeProvider` | کانکتور یک پنل VPN، برای همه چیزهای بالای کانکتور | <code dir="ltr">fakePanel()</code>، بعد یک سرور با `driver: fake` |
-| `Support\FakeCubePay`، `FakeZarinpal`، `FakeAtlasPay`، `FakeAban`، `FakePlisio`، `FakeAqayePardakht`، `FakeVariza`، `FakeBluepal`، `FakeRialit`، `FakeNowPayments` | API هر درگاه آنلاین | <code dir="ltr">cubePay()</code>، <code dir="ltr">zarinpal()</code>، <code dir="ltr">atlasPay()</code>، <code dir="ltr">aban()</code>، <code dir="ltr">plisio()</code>، <code dir="ltr">aqayePardakht()</code>، <code dir="ltr">variza()</code>، <code dir="ltr">bluepal()</code>، <code dir="ltr">rialit()</code>، <code dir="ltr">nowPayments()</code>: هر کدام یک پرداخت را همان‌طور که درگاه خودش می‌کند پرداخت، بسته یا رد می‌کند، و <code dir="ltr">down()</code> آن را از دسترس خارج می‌کند؛ <code dir="ltr">FakeVariza::webhook()</code> یک Webhook می‌نویسد و امضا می‌کند تا تست آن را بفرستد، <code dir="ltr">FakeRialit::webhook()</code> Webhook بدون امضای Rialit را با هدرهایش می‌نویسد، و <code dir="ltr">FakeNowPayments::ipn()</code> اعلان امضاشده NOWPayments برای یک پرداخت را (همان‌طور که مثال PHP یا Node.js مستندات آن امضا می‌کند)، و <code dir="ltr">pick()</code> همان انتخاب رمزارز در صفحه فاکتور است؛ `FakeRialit` کارمزد پرداخت‌کننده را منتقل می‌کند (`feePercent`)، زیر `data` جواب می‌دهد (`wrapped`)، مثل Rialit رد می‌کند (`ipAllowed`، `limited`، `failing`) و تنها آدرس Webhook حساب را نگه می‌دارد (`webhookUrl`؛ هر تغییر در `changes` و `notices` شمرده می‌شود، ۲۰ تا در ساعت)، و `FakeBluepal` مثل یک API تازه‌کار جواب می‌دهد (<code dir="ltr">$loose</code>) |
+| `Support\FakeCubePay`، `FakeZarinpal`، `FakeAtlasPay`، `FakeAban`، `FakeAqayePardakht`، `FakeVariza`، `FakeBluepal`، `FakeRialit`، `FakeNowPayments` | API هر درگاه آنلاین | <code dir="ltr">cubePay()</code>، <code dir="ltr">zarinpal()</code>، <code dir="ltr">atlasPay()</code>، <code dir="ltr">aban()</code>، <code dir="ltr">aqayePardakht()</code>، <code dir="ltr">variza()</code>، <code dir="ltr">bluepal()</code>، <code dir="ltr">rialit()</code>، <code dir="ltr">nowPayments()</code>: هر کدام یک پرداخت را همان‌طور که درگاه خودش می‌کند پرداخت، بسته یا رد می‌کند، و <code dir="ltr">down()</code> آن را از دسترس خارج می‌کند؛ <code dir="ltr">FakeVariza::webhook()</code> یک Webhook می‌نویسد و امضا می‌کند تا تست آن را بفرستد، <code dir="ltr">FakeRialit::webhook()</code> Webhook بدون امضای Rialit را با هدرهایش می‌نویسد، و <code dir="ltr">FakeNowPayments::ipn()</code> اعلان امضاشده NOWPayments برای یک پرداخت را (همان‌طور که مثال PHP یا Node.js مستندات آن امضا می‌کند)، و <code dir="ltr">pick()</code> همان انتخاب رمزارز در صفحه فاکتور است؛ `FakeRialit` کارمزد پرداخت‌کننده را منتقل می‌کند (`feePercent`)، زیر `data` جواب می‌دهد (`wrapped`)، مثل Rialit رد می‌کند (`ipAllowed`، `limited`، `failing`) و تنها آدرس Webhook حساب را نگه می‌دارد (`webhookUrl`؛ هر تغییر در `changes` و `notices` شمرده می‌شود، ۲۰ تا در ساعت)، و `FakeBluepal` مثل یک API تازه‌کار جواب می‌دهد (<code dir="ltr">$loose</code>) |
 | `Support\FakeRikhtam` | تنها آدرس ریختم (`rikhtam.com/api.php`) برای کلید یک درگاه: `hook`، فاکتورهای رمزارزی آن، واریزهایی که هیچ فاکتوری نگرفته (<code dir="ltr">$pending</code>) و پیوست یکی از آن‌ها (<code dir="ltr">$onAttach</code>) | <code dir="ltr">rikhtam()</code>: <code dir="ltr">pay()</code> و <code dir="ltr">expire()</code> یک فاکتور رمزارزی را جلو می‌برند، <code dir="ltr">down()</code> آن را از دسترس خارج می‌کند؛ <code dir="ltr">deposit()</code>، <code dir="ltr">cryptoPaid()</code> و <code dir="ltr">healthTest()</code> آنچه را ریختم برای فروشگاه می‌فرستد می‌نویسند تا تست آن را بفرستد |
 | `Support\FakeTelegramLogin`، `FakeGoogleLogin` | سرویس‌دهنده‌های OpenID (کلیدها امضاشده با `SigningKey`) | <code dir="ltr">telegramLogin()</code>، <code dir="ltr">googleLogin()</code> |
 | `Support\FakeTurnstile`، `AltchaWidget` | siteverify سرویس Cloudflare؛ مرورگر بازدیدکننده‌ای که ALTCHA را حل می‌کند | <code dir="ltr">turnstile()</code>؛ <code dir="ltr">AltchaWidget::solve()</code> |
@@ -131,19 +131,18 @@ exception پرتاب می‌کند، یک task که اجراهایش را می�
 
 ## پنل‌ها
 
-دستور `pnpm test` مجموعه تست Vitest پنل‌ها را اجرا می‌کند (happy-dom). تست‌ها کنار چیزی که تست می‌کنند، با نام
-فایل <code dir="ltr">*.test.ts[x]</code>، قرار دارند و رفتار را همان‌طور تست می‌کنند که یک صفحه از آن استفاده می‌کند. هر
-تست به جای `fetch` یک سرور فیک می‌گیرد (`src/test/server`: <code dir="ltr">server().on(method, path, answer)</code>، <code dir="ltr">hold()</code>، <code dir="ltr">sent()</code>)؛
-درخواستی که هیچ مسیری به آن پاسخ ندهد تست را رد می‌کند، و همین‌طور درخواستی که توصیف API آن را نپذیرد. ماژول `src/test/render` یک صفحه را با providerهای برنامه رندر
-می‌کند (<code dir="ltr">providers()</code>، <code dir="ltr">signedIn()</code>)، `src/test/rows` ردیف‌های کامل API
-می‌سازد، و زمان فیک است: هیچ چیز واقعا صبر نمی‌کند. صفحه [ساختار داخلی: پنل‌ها](Internals-Panels.md) جزئیات بیشتری
-دارد.
+دستور `pnpm test` مجموعه تست Vitest پنل‌ها را اجرا می‌کند (happy-dom). این تست‌ها منطق خالص `src/lib` را پوشش
+می‌دهند — تابع‌ها و hookهای آن: کلاینت API، خطاها، قالب‌بندی و تاریخ شمسی، جستجوی تنظیمات، hookهای فهرست و فرم —، و
+هر تست کنار چیزی که تست می‌کند، با نام فایل <code dir="ltr">*.test.ts[x]</code>، قرار دارد. هیچ تستی برای رندر کامپوننت
+یا صفحه نگه داشته نمی‌شود: یک صفحه — چه از پنل‌ها و چه از مینی‌اپ — با نگاه کردن به خود صفحه بررسی می‌شود
+(`pnpm dev`؛ مینی‌اپ در [«پیش‌نمایش»](Mini-App.md#پیش‌نمایش) پنل).
 
-تست‌های مینی‌اپ (`src/apps/app`) در همین مجموعه اجرا می‌شوند، که صفحه‌اش پنل مالک است: هر فایل با
-<code dir="ltr">vi.mock('@/apps/app/config', () => import('@/apps/app/test/config'))</code> شروع می‌شود، که مینی‌اپ را روی
-کلید فروشگاهش می‌گذارد، و صفحه را با <code dir="ltr">screen()</code> از `src/apps/app/test/app` رندر می‌کند — واردشده، با
-<code dir="ltr">GET /</code> و `GET /me` که جواب گرفته‌اند (<code dir="ltr">shop()</code>، <code dir="ltr">account()</code>) —،
-و <code dir="ltr">telegram()</code> برای یک تلگرام فیک روی window ([ساختار داخلی: مینی‌اپ](Internals-Mini-App.md#تست‌ها)).
+هر تست به جای `fetch` یک سرور فیک می‌گیرد (`src/test/server`: <code dir="ltr">server().on(method, path, answer)</code>، <code dir="ltr">hold()</code>، <code dir="ltr">sent()</code>)؛
+درخواستی که هیچ مسیری به آن پاسخ ندهد تست را رد می‌کند، و همین‌طور درخواستی که توصیف API آن را نپذیرد
+(`src/test/contract`، که تست خودش را دارد). ماژول `src/test/render` تابع <code dir="ltr">providers()</code> را دارد —
+query client و routerی که یک hook روی آن‌ها کار می‌کند — و <code dir="ltr">until()</code> را؛ `src/test/rows` یک ردیف
+کامل API می‌سازد، و زمان فیک است: هیچ چیز واقعا صبر نمی‌کند. صفحه [ساختار داخلی: پنل‌ها](Internals-Panels.md) جزئیات
+بیشتری دارد.
 
 ## مستندات
 

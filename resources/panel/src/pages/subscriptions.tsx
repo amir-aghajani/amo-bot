@@ -257,8 +257,13 @@ function SubscriptionsTable({
               </TableCell>
               <TableCell>
                 <div className="flex justify-end">
+                  {/* Named by its service, one of many. */}
                   <Button size="sm" variant="secondary" onClick={() => onOpen(subscription)}>
                     جزئیات
+                    <span className="sr-only">
+                      {' '}
+                      سرویس <bdi dir="ltr">{subscription.name}</bdi>
+                    </span>
                   </Button>
                 </div>
               </TableCell>

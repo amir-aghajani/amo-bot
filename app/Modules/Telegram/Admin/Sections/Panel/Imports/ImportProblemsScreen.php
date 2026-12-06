@@ -17,7 +17,8 @@ use App\Modules\Telegram\Admin\Ui\Words as Vocabulary;
 /**
  * «آنچه نیامد» of an import's report, a page at a time (GET /imports/{id}/problems), narrowed to a reason — those only
  * counted (the owner's choice, nothing to act on) have no rows —: which thing, its key in the other bot, why, and what
- * finds it.
+ * finds it. The reason and the page are the chat's for one report at a time: another report's start afresh. A report
+ * gone meanwhile opens the imports.
  *
  * Actions: `r` (id, n: reason n, 0 for every one), `pg` (id, page).
  */
@@ -28,6 +29,9 @@ final class ImportProblemsScreen extends BaseScreen
     /** Rows a page here. */
     private const PER_PAGE = 10;
 
+    /** Rows a page of the API's (ImportsController::PROBLEMS_PER_PAGE), as it answers `per_page`. */
+    private const API_PER_PAGE = 50;
+
     public function allows(AdminSeat $seat): bool
     {
         return Access::main($seat);
@@ -37,11 +41,9 @@ final class ImportProblemsScreen extends BaseScreen
     {
         $id = self::id($args);
         $import = Words::import($admin, $id);
-        $problems = Json::part($import, 'problems');
-        $listed = array_values(array_filter(
-            Json::part($problems, 'by_reason'),
-            static fn(mixed $reason): bool => is_array($reason) && !in_array($reason['reason'] ?? '', Words::COUNTED, true),
-        ));
+        if ($import === null) {
+            return $admin->open(ImportsScreen::ID);
+        }
         $state = $admin->state(self::ID);
         if (($state['import'] ?? null) !== $id) {
             $state = ['import' => $id, 'reason' => '', 'page' => 1];
@@ -49,15 +51,14 @@ final class ImportProblemsScreen extends BaseScreen
         }
         $reason = is_string($state['reason'] ?? null) ? $state['reason'] : '';
         $page = max(1, (int) ($state['page'] ?? 1));
-        $start = ($page - 1) * self::PER_PAGE;
-        $answer = $admin->api->get("/imports/{$id}/problems", ['reason' => $reason, 'page' => intdiv($start, 50) + 1]);
-        $perApi = max(1, (int) ($answer['per_page'] ?? 50));
-        if ($perApi !== 50) {
-            $answer = $admin->api->get("/imports/{$id}/problems", ['reason' => $reason, 'page' => intdiv($start, $perApi) + 1]);
-        }
-        $rows = array_slice(array_values(array_filter(Json::part($answer, 'problems'), is_array(...))), $start % $perApi, self::PER_PAGE);
-        $total = (int) ($answer['total'] ?? 0);
+        [$rows, $total] = self::rows($admin, $id, $reason, $page);
         $pages = max(1, (int) ceil($total / self::PER_PAGE));
+        if ($page > $pages) {
+            // A page past the last (a button made by hand): the last.
+            $page = $pages;
+            $admin->remember(self::ID, ['page' => $page]);
+            [$rows, $total] = self::rows($admin, $id, $reason, $page);
+        }
 
         // How many; which page is the pager's middle button's to say.
         $view = View::make('📋 آنچه نیامد', ...ImportsScreen::under())
@@ -76,7 +77,7 @@ final class ImportProblemsScreen extends BaseScreen
         }
 
         $chips = [Button::to(($reason === '' ? Vocabulary::CHIP : '') . 'همه', self::ID, 'r', $id, 0)];
-        foreach ($listed as $n => $each) {
+        foreach (Words::listed($import) as $n => $each) {
             $chips[] = Button::to((($each['reason'] ?? '') === $reason ? Vocabulary::CHIP : '') . (string) ($each['label'] ?? '') . ' (' . Fmt::number((int) ($each['count'] ?? 0)) . ')', self::ID, 'r', $id, $n + 1);
         }
         $view->grid(1, ...$chips);
@@ -89,19 +90,34 @@ final class ImportProblemsScreen extends BaseScreen
     {
         $id = self::id($args);
         if ($action === 'r') {
-            $import = Words::import($admin, $id);
-            $problems = Json::part($import, 'problems');
-            $listed = array_values(array_filter(
-                Json::part($problems, 'by_reason'),
-                static fn(mixed $reason): bool => is_array($reason) && !in_array($reason['reason'] ?? '', Words::COUNTED, true),
-            ));
             $n = self::id($args, 1);
-            $picked = $n === 0 ? '' : (string) (((array) ($listed[$n - 1] ?? []))['reason'] ?? '');
+            $listed = $n === 0 ? [] : Words::listed(Words::import($admin, $id) ?? []);
+            $picked = $n === 0 ? '' : (string) ($listed[$n - 1]['reason'] ?? '');
             $admin->remember(self::ID, ['import' => $id, 'reason' => $picked, 'page' => 1]);
         } elseif ($action === 'pg') {
-            $admin->remember(self::ID, ['import' => $id, 'page' => self::page($args, 1)]);
+            // A page of another report's (an older window's) starts that report's list afresh: no reason of this one's.
+            $fresh = ($admin->state(self::ID)['import'] ?? null) !== $id;
+            $admin->remember(self::ID, ['import' => $id, 'page' => self::page($args, 1), ...($fresh ? ['reason' => ''] : [])]);
         }
 
         return $this->show($admin, [(string) $id]);
+    }
+
+    /**
+     * Page `$page` of the problems of reason `$reason` ('' for every one), PER_PAGE a page out of the API's pages, and how
+     * many there are in all.
+     *
+     * @return array{0: list<array<string, mixed>>, 1: int}
+     */
+    private static function rows(Admin $admin, int $id, string $reason, int $page): array
+    {
+        $start = ($page - 1) * self::PER_PAGE;
+        $answer = $admin->api->get("/imports/{$id}/problems", ['reason' => $reason, 'page' => intdiv($start, self::API_PER_PAGE) + 1]);
+        $perApi = max(1, (int) ($answer['per_page'] ?? self::API_PER_PAGE));
+        if ($perApi !== self::API_PER_PAGE) {
+            $answer = $admin->api->get("/imports/{$id}/problems", ['reason' => $reason, 'page' => intdiv($start, $perApi) + 1]);
+        }
+
+        return [array_slice(Json::rows($answer, 'problems'), $start % $perApi, self::PER_PAGE), (int) ($answer['total'] ?? 0)];
     }
 }

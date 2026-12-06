@@ -122,7 +122,8 @@ export function TelegramSection({ settings, meta, disabled }: { settings: Config
       description={mode ? `توکن BotFather و نام کاربری ربات اصلی فروشگاه. ${AFTER_SAVE[mode]}` : 'توکن BotFather و نام کاربری ربات اصلی فروشگاه.'}
       disabled={disabled}
       actions={
-        <Button variant="secondary" size="sm" icon={BotMessageSquare} busy={test.busy} disabled={busy || (!values.token && !settings.token.set)} onClick={() => void check()}>
+        // Held, not disabled, while a save runs or there is no token to check: the button keeps the focus.
+        <Button variant="secondary" size="sm" icon={BotMessageSquare} busy={test.busy} aria-disabled={busy || (!values.token && !settings.token.set)} onClick={() => void check()}>
           بررسی توکن
         </Button>
       }

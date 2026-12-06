@@ -11,6 +11,7 @@ return static fn(ConfigValues $settings): array => [
     // Where session files go; empty = storage/sessions.
     'save_path' => $settings->string('SESSION_SAVE_PATH'),
     'cookie' => [
+        // The app's own prefix in its place (the container's: Session::cookiePath()).
         'path' => '/',
         'domain' => $settings->string('SESSION_DOMAIN'),
         'secure' => $settings->bool('SESSION_SECURE_COOKIE'),

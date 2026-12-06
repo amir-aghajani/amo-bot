@@ -16,7 +16,9 @@ use App\Modules\Telegram\Update\Update;
  * A bot admin's reply in the report group to any of a ticket's reports is support's answer to that ticket
  * (Tickets::answer(), as from a panel). The ticket is found by the message replied to, as the bot recorded it — never by
  * that message's words. The admin is told under their reply whether it went, or why not. A reply in the tickets topic
- * to a bot message that names no ticket is told where answers go, so an answer is never lost without a word.
+ * to a bot message that names no ticket is told where answers go, so an answer is never lost without a word — but one
+ * answering a question the bot recorded (a card's, opened under a ticket's report), which ReportGroupUpdates hands to
+ * the card first.
  */
 final class TicketReplies
 {

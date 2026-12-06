@@ -83,8 +83,21 @@ final class PaymentService
     /** The note on one held for support at once: its gateway closed it after saying money had come in on it (OnlinePayments). */
     public const NOTE_CLOSED_WITH_MONEY = 'درگاه این پرداخت را بست، با اینکه پیش‌تر گفته بود پولی برای آن رسیده است؛ پشتیبانی باید آن را در درگاه بررسی کند';
 
+    /**
+     * The note on one held for support when asked about after its gateway's driver was taken out of the shop: nothing can
+     * ask that gateway now (OnlinePayments).
+     */
+    public const NOTE_GATEWAY_GONE = 'درایور درگاه این پرداخت دیگر در فروشگاه نصب نیست و از درگاه پرسیده نمی‌شود؛ پشتیبانی باید آن را در خود درگاه بررسی کند';
+
+    /**
+     * The note on one held for support when what its gateway's signed webhooks named on it cannot be followed up: more of
+     * the gateway's own payments than the shop follows, or ones the gateway could not say what came of by the time the
+     * shop gives up (OnlinePayments).
+     */
+    public const NOTE_UNFOLLOWED = 'درگاه برای این پرداخت از پرداخت‌هایی خبر داد که فروشگاه نتوانست نتیجه‌شان را از آن بگیرد؛ پشتیبانی باید آن را در درگاه بررسی کند';
+
     /** The notes a hold for support writes — support's words, never the customer's to read; an earlier version's too. */
-    public const HELD_NOTES = [self::NOTE_HELD, self::NOTE_UNSETTLED, self::NOTE_UNSETTLED_TWO_DAYS, self::NOTE_CLOSED_WITH_MONEY];
+    public const HELD_NOTES = [self::NOTE_HELD, self::NOTE_UNSETTLED, self::NOTE_UNSETTLED_TWO_DAYS, self::NOTE_CLOSED_WITH_MONEY, self::NOTE_GATEWAY_GONE, self::NOTE_UNFOLLOWED];
 
     /**
      * Minutes an online payment's page must still take money for a checkout to show it again; one closing sooner is left
@@ -124,10 +137,12 @@ final class PaymentService
     /**
      * Starts paying an open order, at an amount within the method's bounds. The wallet settles at once: the payment is
      * made, charged and the order paid in one transaction, then delivered — losing the order to another payment at that
-     * moment leaves nothing behind. A card transfer waits for its receipt: the order's open payment with that method is
-     * reused — with the card it was shown —, else a new one is made with a card picked for it (PaymentCards::pick()), or
-     * none while the shop takes card payments in support's private chat (openPayment()). An online gateway's payment is
-     * opened on the gateway and waits for its word (payOnline()); one it would not open fails, the order left open.
+     * moment leaves nothing behind; the order's row is locked first, as a cancel takes it (dropping()), before the new
+     * payment's foreign key would share it. A card transfer waits for its receipt: the order's open payment with that
+     * method is reused — with the card it was shown —, else a new one is made with a card picked for it
+     * (PaymentCards::pick()), or none while the shop takes card payments in support's private chat (openPayment()). An
+     * online gateway's payment is opened on the gateway and waits for its word (payOnline()); one it would not open
+     * fails, the order left open.
      *
      * Only with a method the order's customer may use (MethodAccess: switched on and their account old enough, or on its
      * allow list — never on its block list) — but for a free order the wallet row settles, switched on or not.
@@ -173,6 +188,7 @@ final class PaymentService
 
         try {
             [$payment, $result] = $this->db->transaction(function () use ($order, $method, $gateway): array {
+                Order::query()->whereKey($order->id)->lockForUpdate()->value('id');
                 $payment = $this->newPayment($order, $method);
 
                 return [$payment, $this->settle($payment, $gateway, null, PaymentStatus::open())];
@@ -209,8 +225,11 @@ final class PaymentService
         try {
             $outcome = $this->db->transaction(function () use ($payment, $gateway, $from): OnlineSettlement {
                 $orderStatus = Order::query()->whereKey($payment->order_id)->lockForUpdate()->value('status');
-                // Held for support in the meantime: what any gateway says of it from then on is support's to weigh.
-                if (Payment::query()->whereKey($payment->id)->whereNotNull('invoice->held')->exists()) {
+                // Held for support in the meantime: what any gateway says of it from then on is support's to weigh. Read
+                // under the payment's lock — a hold written at this moment (OnlinePayments' marks) waits for this
+                // settlement and finds it paid, or this waits for the hold and finds it held —, and its invoice as it is now.
+                $row = Payment::query()->whereKey($payment->id)->lockForUpdate()->first(['id', 'invoice']);
+                if ($row === null || OnlinePayments::isHeld($row)) {
                     throw new PaymentSettledException($payment);
                 }
                 if ($orderStatus === OrderStatus::Pending) {
@@ -219,7 +238,7 @@ final class PaymentService
                     return OnlineSettlement::Settled;
                 }
                 // Marked in its invoice — not by its note's words — as having paid nothing of the order (Payment::wentToWallet()).
-                $marked = ['to_wallet' => true] + ($payment->invoice ?? []);
+                $marked = ['to_wallet' => true] + ($row->invoice ?? []);
                 if (!Transitions::move($payment, 'status', $from, PaymentStatus::Paid, ['reference' => $payment->reference, 'note' => self::NOTE_TO_WALLET, 'invoice' => $marked, 'paid_at' => now()])) {
                     throw new PaymentSettledException($payment);
                 }
@@ -251,9 +270,9 @@ final class PaymentService
      * name: from the customer's wallet (the caller asks whether it is switched on), by the outside row (money support took
      * outside the shop), or for a free one by the wallet row taking nothing — whatever the method's least and most amount
      * (PaymentMethods::within()), which hold a customer's own checkout, not support's deliberate order. Settled as the
-     * wallet's checkout is (createForOrder()): the payment, its charge and the order's claim in one transaction, then the
-     * referrer's commission and the delivery. A wallet spent meanwhile fails the payment with the gateway's words, the
-     * order left pending.
+     * wallet's checkout is (createForOrder()): the payment, its charge and the order's claim in one transaction — the
+     * order's row locked first —, then the referrer's commission and the delivery. A wallet spent meanwhile fails the
+     * payment with the gateway's words, the order left pending.
      *
      * @throws OrderNotPayableException the order is not open any more; nothing was written
      */
@@ -261,6 +280,8 @@ final class PaymentService
     {
         $gateway = $this->gateways->forMethod($method);
         [$payment, $result] = $this->db->transaction(function () use ($order, $method, $gateway, $reviewer): array {
+            // The order's row first, as a cancel takes it (dropping()): the payment's foreign key would only share it.
+            Order::query()->whereKey($order->id)->lockForUpdate()->value('id');
             $payment = $this->newPayment($order, $method);
 
             return [$payment, $this->settle($payment, $gateway, $reviewer, PaymentStatus::open())];
@@ -278,8 +299,8 @@ final class PaymentService
      * same moment is not approved after all. The review window's approval asks again, under a lock on the payment inside
      * this transaction, that nothing made it support's meanwhile (ReceiptsInReview::stillSelfApproving(), the one guard:
      * one blocked since is marked «by hand only» there) — support's own, a bank SMS's and Rikhtam's never do: a person or
-     * the bank saw the money. True when this call settled it; false when it was decided otherwise first, or left for
-     * support.
+     * the bank saw the money. Its order's row is locked before the payment's, as a cancel takes them (dropping()). True
+     * when this call settled it; false when it was decided otherwise first, or left for support.
      *
      * @throws OrderNotPayableException the order was paid another way or cancelled in the same moment; nothing was written
      */
@@ -291,9 +312,14 @@ final class PaymentService
         }
 
         try {
-            $result = $this->db->transaction(fn(): ?PaymentResult => $reviewer === null && !$this->inReview->stillSelfApproving($payment)
-                ? null
-                : $this->settle($payment, $this->gateways->forPayment($payment), $reviewer, $from), Ledger::ATTEMPTS);
+            $result = $this->db->transaction(function () use ($payment, $reviewer, $from): ?PaymentResult {
+                // The order's row first, then the payment's, as a cancel or an expiry of the same order takes them.
+                Order::query()->whereKey($payment->order_id)->lockForUpdate()->value('id');
+
+                return $reviewer === null && !$this->inReview->stillSelfApproving($payment)
+                    ? null
+                    : $this->settle($payment, $this->gateways->forPayment($payment), $reviewer, $from);
+            }, Ledger::ATTEMPTS);
             if ($result === null) {
                 $this->logger->info('Payment {id} left for support: its customer was blocked on its method, or it was made support\'s, as the review window approved it', ['id' => $payment->id]);
 
@@ -484,9 +510,11 @@ final class PaymentService
     private function refundWithin(Payment $payment, string $reviewer, ?string $note, ?OrderStatus $seen): bool
     {
         return $this->db->transaction(function () use ($payment, $reviewer, $note, $seen): bool {
+            // The order first, under a lock, before anything else is read: a delivery claiming it now waits for this
+            // transaction, then finds it refunded — and the plain reads below (the order, its cashback, the pool) see what
+            // committed before the lock was had, not a snapshot an earlier read would have fixed (MySQL's repeatable read).
+            $state = Order::query()->whereKey($payment->order_id)->lockForUpdate()->value('status');
             $order = $payment->order;
-            // The order first, under a lock: a delivery claiming it now waits for this transaction, then finds it refunded.
-            $state = Order::query()->whereKey($order->id)->lockForUpdate()->value('status');
             if (!Transitions::move($payment, 'status', [PaymentStatus::Paid], PaymentStatus::Refunded, ['reviewer' => $reviewer, 'note' => $note])) {
                 return false;
             }
@@ -707,11 +735,14 @@ final class PaymentService
 
     /**
      * Drops the payment and, unless `$sparingReceipts` finds another payment of the order whose money may be with support
-     * (Payment::isWithSupport()), its order and other open payments.
+     * (Payment::isWithSupport()), its order and other open payments. The order's row is locked first, then its payments —
+     * as expire(), settleOnline(), approve(), refundWithin() and the wallet's payments (createForOrder(), payBySupport())
+     * take them —, so a settlement or an expiry of the same order at the same moment waits rather than deadlocks.
      */
     private function dropping(Payment $payment, string $reviewer, ?string $note, bool $sparingReceipts): CancelOutcome
     {
         return $this->db->transaction(function () use ($payment, $reviewer, $note, $sparingReceipts): CancelOutcome {
+            Order::query()->whereKey($payment->order_id)->lockForUpdate()->value('id');
             if (!$this->drop($payment, $reviewer, $note)) {
                 return CancelOutcome::Lost;
             }

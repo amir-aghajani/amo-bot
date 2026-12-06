@@ -44,7 +44,7 @@ const ROW_INSET = { '--row-inset': '3.75rem' } as CSSProperties
 /** At most one haptic tick in this many milliseconds, however fast the slices pass. */
 const TICK_GAP = 70
 
-const reducedMotion = (): boolean => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+const reducedMotion = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 /** What a spin's answer changes beyond the wheel: its next turn and slices, the balance, the services a prize went to. */
 function keepSpin(answer: StoreWheelSpinResponse): void {
@@ -284,7 +284,7 @@ export default function WheelScreen() {
   const short = info !== undefined && !free && account !== undefined && Number(account.customer.balance) < Number(info.cost)
 
   return (
-    <Screen back title="گردونه شانس" subtitle={info === undefined ? undefined : `هر ${formatNumber(info.cooldown_hours)} ساعت یک بار`} bottom="action">
+    <Screen back title="گردونه شانس" subtitle={info === undefined ? undefined : `هر ${formatNumber(info.cooldown_hours)} ساعت یک بار`}>
       <div className="relative mx-auto w-full max-w-88 pt-3 pb-6" style={{ perspective: '1100px' }}>
         <div className="relative" style={{ transform: 'rotateX(14deg)', transformStyle: 'preserve-3d' }}>
           {info === undefined ? (

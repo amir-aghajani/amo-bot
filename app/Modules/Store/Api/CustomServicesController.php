@@ -65,8 +65,9 @@ final class CustomServicesController extends ApiController
     {
         $key = IdempotencyKey::of($request);
         $customer = Customer::of($request)->user;
-        $this->gates->holdBackOrder(StoreMiddleware::door($request), $customer, OrderType::Purchase, $this->input($request));
+        $door = StoreMiddleware::door($request);
+        $this->gates->holdBackOrder($door, $customer, OrderType::Purchase);
 
-        return $this->json($response, ['checkout' => $this->checkout->answer($customer, $this->checkout->buildService($customer, $this->input($request), $key))]);
+        return $this->json($response, ['checkout' => $this->checkout->answer($customer, $this->checkout->buildService($door, $customer, $this->input($request), $key))]);
     }
 }

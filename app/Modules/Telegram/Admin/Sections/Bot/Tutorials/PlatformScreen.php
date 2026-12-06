@@ -36,7 +36,7 @@ use App\Support\Validation;
  *
  * Actions: `new`, `nb` (the name again), `nk` (kind), `nkb` (the kinds again), `nsk` (no note: made) — the new one's
  * walk; then each with the id: `name`, `emo`, `note`, `noteh`, `gnew` (ask), `emx`, `ntx`, `tog` (1|0), `kind`, `kd`
- * (kind), `up`, `down`, `del` (asks), `gone`. The answers: `new`, `nn` (the new one's note), `name`, `emo`, `note`,
+ * (kind), `up` / `down` (its place from 1 as drawn: moved only from there), `del` (asks), `gone`. The answers: `new`, `nn` (the new one's note), `name`, `emo`, `note`,
  * `noteh`, `gnew`.
  */
 final class PlatformScreen extends BaseScreen
@@ -149,7 +149,9 @@ final class PlatformScreen extends BaseScreen
                 break;
             case 'up':
             case 'down':
-                $ids = CatalogFmt::moved($platforms, $id, $action === 'up' ? -1 : 1, static fn(array $row): bool => true);
+                // Only from the place its button was drawn at: a second tap (a double tap, an older window) moves nothing
+                // again, the row shown where it now is.
+                $ids = self::stillAt($args, 1, CatalogFmt::placeOf($platforms, $id, static fn(array $row): bool => true)) ? CatalogFmt::moved($platforms, $id, $action === 'up' ? -1 : 1, static fn(array $row): bool => true) : null;
                 if ($ids !== null) {
                     $admin->api->post('/tutorials/platforms/reorder', ['ids' => $ids]);
                     $admin->notice($action === 'up' ? Words::UP . ' یک جا بالاتر رفت' : Words::DOWN . ' یک جا پایین‌تر رفت');
@@ -390,8 +392,8 @@ final class PlatformScreen extends BaseScreen
             ->row(Button::to(Words::edit('نوع دستگاه'), self::ID, 'kind', $id), Button::to(Words::edit('یادداشت'), self::ID, 'note', $id))
             ->row(Button::to(Words::edit('ایموجی پرمیوم'), self::ID, 'emo', $id), $premium ? Button::to('🚫 برداشتن ایموجی پرمیوم', self::ID, 'emx', $id) : null)
             ->row(
-                $at !== false && $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id) : null,
-                $at !== false && $at < count($platforms) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id) : null,
+                $at !== false && $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $at + 1) : null,
+                $at !== false && $at < count($platforms) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $at + 1) : null,
             )
             ->row(Button::to(Words::DELETE . ' دستگاه', self::ID, 'del', $id)->danger());
 

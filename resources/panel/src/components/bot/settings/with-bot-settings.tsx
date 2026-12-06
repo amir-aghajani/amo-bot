@@ -20,7 +20,11 @@ export function WithBotSettings({ what, children }: WithBotSettingsProps) {
   const read = useQuery(botSettingsQuery)
   const failure = useReadFailure(read)
   if (!read.data) {
-    return failure.error ? <ErrorState what={what} error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} /> : <Skeleton className="h-40 w-full rounded-xl" />
+    return failure.error ? (
+      <ErrorState what={what} error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
+    ) : (
+      <Skeleton className="h-40 w-full rounded-xl" aria-busy="true" aria-label={`در حال بارگذاری ${what}`} />
+    )
   }
   const { data } = read
 

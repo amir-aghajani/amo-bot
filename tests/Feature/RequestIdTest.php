@@ -73,4 +73,35 @@ final class RequestIdTest extends HttpTestCase
 
         self::assertArrayNotHasKey('request_id', $logs->getRecords()[0]->extra, 'the command line, a task: no request');
     }
+
+    /**
+     * bot:poll serves the bot's management by asking the panels' API in-process: once that request is answered, the
+     * poller's own lines are no request's and name nobody — never the last admin's.
+     */
+    public function testARequestOnTheCommandLineLeavesNoIdOrActorBehind(): void
+    {
+        $this->loginAsAdmin();
+        $logs = $this->logs();
+
+        $answer = $this->get('/api/admin/auth/me');
+        self::assertSame(200, $answer->getStatusCode());
+        $this->service(LoggerInterface::class)->info('A customer pressed a button.');
+
+        self::assertNull(RequestId::current());
+        $line = $logs->getRecords()[array_key_last($logs->getRecords())];
+        self::assertArrayNotHasKey('request_id', $line->extra);
+        self::assertArrayNotHasKey('actor', $line->extra);
+    }
+
+    /** A request served inside another (the bot's management, from a Telegram webhook) gives the outer one its id back. */
+    public function testARequestServedInsideAnotherGivesItsIdBack(): void
+    {
+        RequestId::begin('0123456789abcdef');
+
+        $answer = $this->get('/health');
+
+        self::assertMatchesRegularExpression(self::ID, $answer->getHeaderLine(RequestId::HEADER));
+        self::assertNotSame('0123456789abcdef', $answer->getHeaderLine(RequestId::HEADER), 'the inner request its own');
+        self::assertSame('0123456789abcdef', RequestId::current(), 'the outer request\'s lines carry its own id again');
+    }
 }

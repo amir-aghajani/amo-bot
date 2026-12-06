@@ -67,8 +67,8 @@ The shop's mini app is at `/app/{its key}/` — the address «مینی‌اپ ت
 hot reload (`http://127.0.0.1:5173/app/{key}/`), `composer serve` the last `pnpm build` (`http://127.0.0.1:8080/app/…`).
 
 - **In a browser** there is no launch data, so the app signs nobody in: it says to open it from the bot. Its screens are
-  tried in their tests, each with a fake Telegram and the shop's and the account's answers
-  ([Internals: mini app](Internals-Mini-App.md#tests)).
+  looked at in the panel's «پیش‌نمایش» instead, the real app as one of the shop's customers sees it, read-only
+  ([Mini app](Mini-App.md#preview)); no test renders them ([Testing](Testing.md#the-panels)).
 - **In Telegram**: Telegram opens a mini app only from an https address, and signs its launch data with the bot's
   token. Use a development bot of your own, never a shop's live bot — switching the app on sets that bot's menu
   button. Expose `composer serve` through an https tunnel (any tunnelling service), make the tunnel's address
@@ -130,9 +130,9 @@ app/
     Installer      the web installer's API (/api/install)
     Notifications  what the shop tells a customer: kept for their website, sent to Telegram or by email
     Orders         the order's lifecycle
-    Payments       gateways (wallet, card-to-card, CubePay, Zarinpal, AtlasPay, AbanGateway, Plisio, AqayePardakht,
-                   Variza, Bluepal, Rialit, Rikhtam's crypto, NOWPayments, and "outside": money support took for an
-                   order it made),
+    Payments       gateways (wallet, card-to-card, CubePay, Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza,
+                   Bluepal, Rialit, Rikhtam's crypto, NOWPayments, and "outside": money support took for an order it
+                   made),
                    the bank deposits that approve card payments (ForApp, Rikhtam), the checkout, the settlement
     Providers      the VPN panels: the contract, 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel,
                    Hiddify Manager and S-UI, servers and inbounds

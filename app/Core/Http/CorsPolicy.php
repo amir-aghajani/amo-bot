@@ -17,4 +17,10 @@ interface CorsPolicy
      * policy that cannot tell answers false, never throws.
      */
     public function allows(ServerRequestInterface $request, string $origin): bool;
+
+    /**
+     * Whether some origin may ever read the answers at this address (the answer then depends on the request's Origin:
+     * `Vary: Origin`, whoever asks). Asked of every request; never throws.
+     */
+    public function opens(ServerRequestInterface $request): bool;
 }

@@ -42,6 +42,9 @@ final class PaymentMethods
     /** The most days of account age a method may ask («حداقل عمر حساب (روز)»): ten years. */
     public const ACCOUNT_DAYS_MAX = 3650;
 
+    /** A method whose driver this installation no longer has: its form is not saved again, nor is it switched on. */
+    public const NOT_INSTALLED = 'درایور این روش نصب نیست؛ فقط می‌شود آن را خاموش یا حذف کرد.';
+
     public function __construct(
         private readonly GatewayRegistry $gateways,
         private readonly PaymentCards $cards,
@@ -327,7 +330,7 @@ final class PaymentMethods
      */
     public function update(PaymentMethod $method, array $input): PaymentMethod
     {
-        $driver = $this->gateways->find($method->driver) ?? throw ValidationException::on('driver', 'درایور این روش نصب نیست؛ فقط می‌شود آن را خاموش یا حذف کرد.');
+        $driver = $this->gateways->find($method->driver) ?? throw ValidationException::on('driver', self::NOT_INSTALLED);
         $this->db->transaction(function () use ($method, $driver, $input): void {
             $method->cards()->lockForUpdate()->get();
             [$attributes, $cards] = $this->form($driver, $input, $method);
@@ -340,8 +343,17 @@ final class PaymentMethods
         return $method;
     }
 
+    /**
+     * The method's switch. One whose driver is no longer installed is only switched off: switched on it would still be
+     * offered to nobody (offers()).
+     *
+     * @throws ValidationException 422 on `enabled`: switching on a method whose driver is no longer installed
+     */
     public function setEnabled(PaymentMethod $method, bool $enabled): PaymentMethod
     {
+        if ($enabled && $this->gateways->find($method->driver) === null) {
+            throw ValidationException::on('enabled', self::NOT_INSTALLED);
+        }
         $method->forceFill(['enabled' => $enabled])->save();
 
         return $method;

@@ -7,6 +7,7 @@ namespace App\Modules\Telegram\Admin\Sections\Bot\Channels;
 use App\Modules\Settings\Services\BotSettingsScreen;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Bot\BotScreens;
+use App\Modules\Telegram\Admin\Sections\Bot\SwitchesScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
@@ -60,15 +61,10 @@ final class ChannelsScreen extends BaseScreen
                     $admin->notice('عضویت اجباری همین حالا ' . ($on ? 'روشن' : 'خاموش') . ' است');
                     break;
                 }
-                if ($on && ($args[1] ?? '') !== 'y') {
-                    // On holds back every customer who is no member: asked first; off is one tap.
-                    return $admin->confirm(
-                        'عضویت اجباری روشن شود؟',
-                        Button::to(Words::yes('روشن شود'), self::ID, 'join', 1, 'y'),
-                        Button::to(Words::CANCEL, self::ID, self::VIEW),
-                        'از این به بعد مشتری‌ای که عضو همه کانال‌های لیست نیست، به جای منو لینک کانال‌ها و دکمه «عضو شدم» را می‌بیند (بعد از تایید شماره). مدیریت فروشگاه معاف است.'
-                            . (self::channels($admin) === [] ? ' لیست هنوز خالی است؛ تا کانالی اضافه نشود، از کسی چیزی خواسته نمی‌شود.' : ''),
-                    );
+                $ask = $on && ($args[1] ?? '') !== 'y' ? SwitchesScreen::asks($admin, 'join_required', true) : null;
+                if ($ask !== null) {
+                    // On holds back every customer who is no member: asked first, in the switches' words; off is one tap.
+                    return $admin->confirm($ask['question'], Button::to($ask['yes'], self::ID, 'join', 1, 'y'), Button::to(Words::CANCEL, self::ID, self::VIEW), $ask['detail']);
                 }
                 $values = $this->source()->save($admin, $values, 'join_required', $on);
                 $admin->notice(Json::on($values, 'join_required') ? '✅ عضویت اجباری روشن شد' : '⏸ عضویت اجباری خاموش شد');

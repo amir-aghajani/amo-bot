@@ -66,7 +66,7 @@ function GroupsForm({ user, invalidates, onCancel, onSaved }: { user: UserRow; i
       {failure.error && !data ? (
         <ErrorState what="گروه‌ها" error={failure.error} onRetry={() => void groups.refetch()} retrying={failure.retrying} />
       ) : !data ? (
-        <Skeleton className="h-24 w-full" />
+        <Skeleton className="h-24 w-full" aria-busy="true" aria-label="در حال بارگذاری گروه‌ها" />
       ) : (
         // The new group's control first, in one place whatever the list holds: made, it is ticked at once.
         <div className="grid gap-2">

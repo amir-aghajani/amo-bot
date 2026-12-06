@@ -20,7 +20,7 @@ use App\Modules\Users\Models\User;
 final class ImportedReferrers
 {
     /** A Telegram id as a `/start` payload carries it: digits alone. */
-    private const TELEGRAM_ID = '/^[1-9]\d{4,14}$/';
+    private const TELEGRAM_ID = '/^[1-9]\d{4,14}$/D';
 
     public function __construct(private readonly ReferralService $referrals) {}
 

@@ -15,10 +15,13 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      # The whole history: the last release's tag names the key the shops trust now.
+      # The whole history: the last release's tag names the key the shops trust now. The job's token (it may write the
+      # repository) is not left in the checkout for the packages the checks and the build run: only the release step
+      # below uses it, through its own input.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: shivammathur/setup-php@v2
         with:
@@ -59,6 +62,9 @@ jobs:
       - run: composer check
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+      # The panels built in a step of their own, which the signing key is no part of: vite and every package it loads run
+      # here, and the release step below takes what they built (--no-build).
+      - run: pnpm build
 
       # The key the shops trust now: the last release's, which a release bringing a new key is still signed with.
       - name: Build and sign the release
@@ -70,7 +76,7 @@ jobs:
           if [ -n "${previous}" ] && git show "${previous}:resources/release-key.pub" > build/trusted-key.pub 2>/dev/null && [ -s build/trusted-key.pub ]; then
             trusted=(--trusted-key=build/trusted-key.pub)
           fi
-          php scripts/release.php "${trusted[@]}"
+          php scripts/release.php --no-build "${trusted[@]}"
           test -s build/release.json.sig || { echo "The release was not signed"; exit 1; }
 
       - uses: softprops/action-gh-release@v3

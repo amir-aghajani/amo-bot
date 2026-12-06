@@ -12,7 +12,7 @@ import type { StoreCheckout } from '@/lib/api-types'
 const PREFIX = 'amobot-app:checkout:'
 
 /** Keep the checkout for its order. */
-export function rememberCheckout(checkout: StoreCheckout): void {
+function rememberCheckout(checkout: StoreCheckout): void {
   try {
     sessionStorage.setItem(PREFIX + checkout.order.id, JSON.stringify(checkout))
   } catch {

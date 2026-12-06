@@ -1,5 +1,6 @@
 import { Toaster as Sonner, toast } from 'sonner'
 import { result } from '@/apps/app/telegram/haptics'
+import { copied, NOT_COPIED } from '@/lib/clipboard'
 
 /* The app's toasts: short news at the top, clear of Telegram's header, in the app's colours, with the phone's touch. */
 
@@ -34,44 +35,16 @@ export function told(message: string): void {
   toast.success(message)
 }
 
-/** Copy by the page's own selection: a box out of sight, its text selected and copied, then gone (focus back where it was). */
-function copyBySelection(text: string): boolean {
-  const box = document.createElement('textarea')
-  box.value = text
-  box.readOnly = true
-  box.setAttribute('aria-hidden', 'true')
-  box.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none;font-size:16px'
-  const focused = document.activeElement
-  document.body.append(box)
-  try {
-    box.select()
-    box.setSelectionRange(0, text.length)
-    return document.execCommand('copy')
-  } catch {
-    return false
-  } finally {
-    box.remove()
-    if (focused instanceof HTMLElement && focused !== document.body) focused.focus({ preventScroll: true })
-  }
-}
-
 /**
- * Copy text and say how it went. The clipboard's API first; where it is refused — web.telegram.org's frame has no
- * clipboard permission, an older client has no API — the page's own selection; the customer is asked to copy by hand
- * only when both fail.
+ * Copy text and say how it went, with the phone's touch: the panels' way (lib/clipboard) — the clipboard's API first;
+ * where it is refused (web.telegram.org's frame has no clipboard permission, an older client has no API) the page's own
+ * selection —; the customer is asked to copy by hand only when both fail.
  */
 export async function copyText(text: string, done: string): Promise<void> {
-  let copied: boolean
-  try {
-    await navigator.clipboard.writeText(text)
-    copied = true
-  } catch {
-    copied = copyBySelection(text)
-  }
-  if (copied) {
+  if (await copied(text)) {
     told(done)
     return
   }
   result('error')
-  toast.error('کپی انجام نشد؛ آن را دستی انتخاب کنید.')
+  toast.error(NOT_COPIED)
 }

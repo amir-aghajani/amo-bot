@@ -24,20 +24,20 @@ const PROGRAM =
 
 /**
  * «کدهای تخفیف» (both panels), in two sections: the codes, and the settings — how long an unpaid order holds a code's use,
- * and whether those who pay agent prices go without the customers' perks (two bot-settings groups).
+ * and whether those who pay agent prices go without the customers' perks (two bot-settings groups), in a settings column.
  */
 export function DiscountCodesPage() {
   return (
-    <SectionedPage sections={DISCOUNT_SECTIONS} header={(current) => ({ ...HEADERS[current.value], info: PROGRAM })}>
+    <SectionedPage sections={DISCOUNT_SECTIONS} widths={{ settings: 'narrow' }} header={(current) => ({ ...HEADERS[current.value], info: PROGRAM })}>
       {{
         codes: <CodesList />,
         settings: (
           <WithBotSettings what="تنظیمات تخفیف‌ها">
             {(settings) => (
-              <div className="grid gap-6">
+              <>
                 <DiscountSettingsCard settings={settings} />
                 <AgentPerksCard settings={settings} />
-              </div>
+              </>
             )}
           </WithBotSettings>
         ),

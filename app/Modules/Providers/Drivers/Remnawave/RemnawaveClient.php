@@ -193,7 +193,8 @@ final class RemnawaveClient
     /**
      * The answer's `response`, or the typed failure it stands for. `$method` and `$shown` name the call in the log (no
      * customer's secret in it); `$secret`, the short id a lookup carried, is masked in whatever of the answer a failure
-     * quotes — a redirect's address or a page's start may repeat the path asked for (TinyAuth's login redirect does).
+     * quotes — a redirect's address, a page's start or the panel's own words may repeat the path asked for (TinyAuth's
+     * login redirect does).
      * A 5xx in Remnawave's words to a write may come after the write went through — its create reads the new user back,
      * and fails so when that read does —: the caller asks the panel how it stands.
      *
@@ -243,11 +244,11 @@ final class RemnawaveClient
             throw new UnexpectedResponseException($status, $hide(PanelHttp::notTheApi($response, '', '')->excerpt), hint: self::HINT_GATE);
         }
 
-        $said = self::said($body);
+        $said = $hide(self::said($body));
         $code = Raw::string($body, 'errorCode');
 
         $failure = match (true) {
-            $status === 401 => new AuthenticationException("The panel refused the API token (HTTP 401): {$said}", AuthenticationFailure::Token, $said, self::HINT_TOKEN),
+            $status === 401 => new AuthenticationException("The panel refused the API token (HTTP 401): {$said}", AuthenticationFailure::Token, $said, self::HINT_TOKEN, httpStatus: 401),
             // A valid token all the same — an admin's sign-in — that may call no API route: a scope it lacks, in effect.
             $status === 403 => AuthenticationException::insufficientScope($said, $said === self::ADMIN_TOKEN ? self::HINT_ADMIN_TOKEN : self::HINT_SCOPE),
             $status === 404 && in_array($code, self::USER_NOT_FOUND, true) => new NotFoundException("Remnawave {$method} {$shown}: {$said}"),

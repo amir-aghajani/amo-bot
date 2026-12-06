@@ -31,6 +31,16 @@ final class Session
      */
     public function __construct(private readonly array $config) {}
 
+    /**
+     * The cookie's path for the prefix requests arrive under (`http.base_path`: "/shop", "" at the root): that prefix, so
+     * another app on the same host — in a folder beside it — is never sent the shop's session. "/" at the root, and for
+     * a prefix a browser might not spell the same (anything but plain ASCII, or a character a cookie cannot carry).
+     */
+    public static function cookiePath(string $basePath): string
+    {
+        return preg_match('~^/[\x21-\x2b\x2d-\x3a\x3c-\x7e]+$~D', $basePath) === 1 ? $basePath : '/';
+    }
+
     /** @param bool $https The request came over HTTPS: the cookie is then always secure */
     public function start(bool $https): void
     {

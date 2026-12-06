@@ -18,6 +18,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { api } from '@/lib/api'
 import type { DiscountCodeRow, DiscountCodesResponse } from '@/lib/api-types'
 import { copyText } from '@/lib/clipboard'
+import { isolate } from '@/lib/direction'
 import { formatMoney, formatNumber } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { DISCOUNT_STATE } from '@/lib/statuses'
@@ -96,7 +97,9 @@ export function CodesList() {
     <>
       <SectionActions>{add('default')}</SectionActions>
 
-      <SearchBox value={list.typed} onChange={list.setTyped} placeholder="کد یا یادداشت آن" aria-label="جستجوی کد تخفیف" />
+      <div className="flex flex-wrap items-center gap-2">
+        <SearchBox value={list.typed} onChange={list.setTyped} placeholder="کد یا یادداشت آن" aria-label="جستجوی کد تخفیف" />
+      </div>
 
       <ListView
         list={list}
@@ -154,10 +157,10 @@ export function CodesList() {
                   <StatusBadge status={DISCOUNT_STATE[code.state]} />
                 </TableCell>
                 <TableCell>
-                  <Switch checked={code.enabled} held={toggle.isPending} onCheckedChange={(enabled) => toggle.mutate({ code, enabled })} aria-label={`فعال بودن ${code.code}`} />
+                  <Switch checked={code.enabled} held={toggle.isPending} onCheckedChange={(enabled) => toggle.mutate({ code, enabled })} aria-label={`فعال بودن ${isolate(code.code)}`} />
                 </TableCell>
                 <TableCell>
-                  <EditMenu label={`کد ${code.code}`} onEdit={() => editor.edit(code)} onRemove={() => setRemoving(code)}>
+                  <EditMenu label={`کد ${isolate(code.code)}`} onEdit={() => editor.edit(code)} onRemove={() => setRemoving(code)}>
                     <DropdownMenuItem onSelect={() => void copyText(code.code, 'کد کپی شد')}>
                       <Copy aria-hidden />
                       کپی کد
@@ -170,7 +173,7 @@ export function CodesList() {
         </Table>
       </ListView>
 
-      <EditorModal editor={editor} size="md" title={(code) => (code ? `ویرایش کد ${code.code}` : 'ساخت کد تخفیف')}>
+      <EditorModal editor={editor} size="md" title={(code) => (code ? `ویرایش کد ${isolate(code.code)}` : 'ساخت کد تخفیف')}>
         {(code) => <CodeForm code={code} invalidates={[queryKeys.discountCodes]} onCancel={editor.close} onSaved={editor.close} />}
       </EditorModal>
 
@@ -178,7 +181,7 @@ export function CodesList() {
         row={removing}
         remove={remove}
         title="حذف کد تخفیف"
-        description={(code) => `کد ${code.code} حذف می‌شود و دیگر پذیرفته نمی‌شود.`}
+        description={(code) => `کد ${isolate(code.code)} حذف می‌شود و دیگر پذیرفته نمی‌شود.`}
         details={() => 'برای کنار گذاشتن موقت، کافی است آن را غیرفعال کنید.'}
         kept={keptFor}
         removed="کد تخفیف حذف شد"

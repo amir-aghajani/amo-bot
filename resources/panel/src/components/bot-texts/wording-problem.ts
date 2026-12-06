@@ -118,8 +118,16 @@ const TIME_FORMAT = /^(?:r|w?[dD]?[tT]?)$/
 /** The latest Unix time Telegram's dates hold (a signed 32-bit number). */
 const TIME_MOST = 2_147_483_647
 
-/** The named entities Telegram reads, by the character each stands for; any other it shows as typed. */
-const NAMED: Partial<Record<string, number>> = { lt: 0x3c, gt: 0x3e, amp: 0x26, quot: 0x22 }
+/**
+ * The named entities Telegram reads, by the character each stands for; any other it shows as typed. A Map, not an
+ * object: a name typed as `&constructor;` must find nothing, not what every object inherits.
+ */
+const NAMED = new Map([
+  ['lt', 0x3c],
+  ['gt', 0x3e],
+  ['amp', 0x26],
+  ['quot', 0x22],
+])
 
 /** An entity as Telegram reads one from its «&»: a number (a lowercase x before hex digits) or letters, «;» optional. */
 const ENTITY = '&(?:#x[0-9a-fA-F]*|#[0-9]*|[A-Za-z]*);?'
@@ -173,7 +181,7 @@ const isSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xdfff
  * digits, zero, past the last character, or too long to be one.
  */
 function codePoint(entity: string): number | null {
-  if (!entity.startsWith('&#')) return NAMED[entity.replace(/^&+|;+$/g, '')] ?? null
+  if (!entity.startsWith('&#')) return NAMED.get(entity.replace(/^&+|;+$/g, '')) ?? null
   const number = entity.replace(/;+$/, '')
   const hex = number[2] === 'x'
   const digits = number.slice(hex ? 3 : 2)
@@ -186,7 +194,7 @@ function codePoint(entity: string): number | null {
  * The text with the entities Telegram reads decoded — its four names and numbers (TelegramHtml::decode()); any other «&»
  * stays as typed, as Telegram shows it (`&nbsp;`, `&#X41;`), and so does half a character.
  */
-export function telegramDecode(text: string): string {
+function telegramDecode(text: string): string {
   return text.replace(new RegExp(ENTITY, 'g'), (entity) => {
     const code = codePoint(entity)
     return code === null || isSurrogate(code) ? entity : String.fromCodePoint(code)

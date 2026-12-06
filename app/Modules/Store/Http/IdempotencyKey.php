@@ -11,9 +11,9 @@ use Psr\Http\Message\ServerRequestInterface;
  * The `Idempotency-Key` header every request that moves money carries — a checkout, a wallet transfer, an order support
  * makes by hand: a key the caller makes per attempt (a UUID), so the same request again is answered by what the key did,
  * never done twice (`request_keys` for orders, Payments\Services\Checkout; `wallet_transfers.request_key`). Support's
- * other changes by hand — a wallet's credit or debit, an agent's traffic set right, a ticket's answer — take one when
- * it is sent (optional(); the `request_key` of the line or the message it wrote). 1 to 64 Latin letters, digits, `-`
- * and `_`.
+ * other changes by hand — a wallet's credit or debit, an agent's traffic set right, a ticket's answer —, and a customer's
+ * message in their ticket, take one when it is sent (optional(); the `request_key` of the line or the message it wrote).
+ * 1 to 64 Latin letters, digits, `-` and `_`.
  */
 final class IdempotencyKey
 {

@@ -141,6 +141,9 @@ final class BotAreaBroadcastsTest extends BotTestCase
         self::assertContains(Nav::to('mgn', 'go'), $this->buttons());
 
         $this->send($this->tap(Nav::to('mgn', 'gb'), chat: self::OWNER));
+        $this->send($this->message('۱٫۵ گیگ', chat: self::OWNER));
+        self::assertStringContainsString('حجم: <b>۱٫۵ گیگابایت</b>', $this->said()[0], 'a fraction with its unit');
+        $this->send($this->tap(Nav::to('mgn', 'gb'), chat: self::OWNER));
         $this->send($this->message('۰٫۵', chat: self::OWNER));
         self::assertStringContainsString('حجم: <b>۰٫۵ گیگابایت</b>', $this->said()[0], 'a fraction in Persian, its separator too');
         self::assertContains(Nav::to('mgn', 'msg', 0), $this->buttons(), 'a switch carries what it sets');
@@ -162,6 +165,25 @@ final class BotAreaBroadcastsTest extends BotTestCase
         $this->send($this->tap(Nav::to('mgv', 'stopped', $grant->id), chat: self::OWNER));
         self::assertStringContainsString('لغو', (string) $this->popup());
         self::assertSame('cancelled', $this->service(Grants::class)->present($grant->refresh()->load(['parts.server', 'customerGroup']))['status']);
+    }
+
+    public function testASecondStartOfAMassGiftStartsNothing(): void
+    {
+        $this->owner(UserRole::Admin);
+        $this->subscription($this->customer(['telegram_id' => 1001]), $this->plan(), $this->fakeServer(), 'ali_1');
+        $this->send($this->tap(Nav::to('mgn', 'new'), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('mgn', 'a', 'all'), chat: self::OWNER));
+        $this->send($this->message('۷ روز', chat: self::OWNER));
+        $this->send($this->tap(Nav::to('mgn', 'skip', 'gb'), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('mgn', 'skip', 'why'), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('mgn', 'go'), chat: self::OWNER));
+        self::assertSame(1, Grant::query()->count());
+
+        // The same «✔️ شروع هدیه» again (a double tap, the old window): the draft ended with the gift it started.
+        $this->send($this->tap(Nav::to('mgn', 'go'), chat: self::OWNER));
+        self::assertSame(1, Grant::query()->count());
+        self::assertSame('⚠️ ' . Words::OLD_BUTTON, $this->popup(), 'said as an old button, not a refusal of an empty draft');
+        self::assertContains(Nav::to('mgv', 'show', Grant::query()->sole()->id), $this->buttons(), 'the gifts, the one it started among them');
     }
 
     public function testTheMassGiftsWalkGoesBackAStepAndACancelledQuestionLandsOnTheReviewForGood(): void

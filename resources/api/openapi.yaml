@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: AmoBot API
-  version: 0.11.4
+  version: 0.11.5
   description: |
     AmoBot's HTTP API. Every answer is JSON; the panels are static files that render their own pages.
 
@@ -1095,7 +1095,7 @@ paths:
     parameters: [{ $ref: '#/components/parameters/Panel' }, { $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Shop' }]
     get:
       x-staff: true
-      summary: "One customer, as their page shows them. Their row, referral numbers and, for an agent, their agency. A customer of another shop is a 404."
+      summary: "One customer, as their page shows them. Their row, referral numbers and, for an agent, their agency, and whether the one asking may credit or debit their wallet (`wallet_adjustable`). A customer of another shop is a 404."
       responses:
         '200':
           description: OK
@@ -1105,7 +1105,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
     patch:
       x-staff: true
-      summary: "Ban or unban a customer. On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403). A Telegram account linked as the owner in the main bot (`/settings/owner-telegram`) is banned by the owner alone: anyone else — one of the main bot's admins working its management with the owner's seat among them — is refused (403 `این حساب تلگرام مالک فروشگاه است و مسدود نمی‌شود.`). An agent's own account in their bot is banned by the agent or the owner alone: that bot's admins are refused (403 `این حساب نماینده صاحب این ربات است و مسدود نمی‌شود.`)."
+      summary: "Ban or unban a customer. On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot can only be changed from a panel (403). A Telegram account linked as the owner in the main bot (`/settings/owner-telegram`) is banned by the owner alone: anyone else — one of the main bot's admins working its management with the owner's seat among them — is refused (403 `این حساب تلگرام مالک فروشگاه است و مسدود نمی‌شود.`). An agent's own account in their bot is banned by the agent or the owner alone: that bot's admins are refused (403 `این حساب نماینده صاحب این ربات است و مسدود نمی‌شود.`)."
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UserStatusRequest' } } } }
       responses:
         '200':
@@ -1152,7 +1152,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
     post:
       x-staff: wallet
-      summary: Credit or debit a customer's wallet.
+      summary: "Credit or debit a customer's wallet. An admin's own wallet is a 403 (`موجودی کیف پول خودتان را نمی‌توانید تغییر دهید؛ این کار با مدیر دیگری است.`); on the website's admin API so is an agent's, and the agent's own account in their bot (`حساب نماینده‌ها فقط از پنل یا «⚙️ مدیریت» ربات تغییر می‌کند.`), and a Telegram account linked as the owner (`حساب مدیران فروشگاه فقط از پنل یا «⚙️ مدیریت» ربات تغییر می‌کند.`) — another admin's is not. `UserDetailResponse.wallet_adjustable` says it in advance."
       parameters: [{ $ref: '#/components/parameters/WalletAdjustmentKey' }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/WalletAdjustmentRequest' } } } }
       responses:
@@ -1214,7 +1214,7 @@ paths:
     parameters: [{ $ref: '#/components/parameters/Panel' }, { $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Shop' }]
     put:
       x-staff: true
-      summary: "Set a customer's groups. Replaces their groups with the ones listed. A group they join that brings referrals in (`with_referrals`) takes in the referrals they already have too, and theirs, down the chain — never one of the shop's admins or agents, nor the account of the admin asking, the chain stopping at them; a group they leave keeps their referrals. On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403): a «همکار» group (`agent_pricing`) would set their prices. There, a «همکار» group the customer is not in yet asks the `catalog` grant and a recent sign-in, as a granted operation does (403 `فروشگاه گذاشتن مشتری در گروه «همکار» را به مدیران وب‌سایت نسپرده است.`, or the recent sign-in's refusal); the plain groups, and a «همکار» group they are in already, ask neither. An admin putting their own account in a «همکار» group it is not in — from the bot's management, where no rule above stops it — is a 403 (`قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`). A 422 on `group_ids` when one is not a group of the shop."
+      summary: "Set a customer's groups. Replaces their groups with the ones listed. A group they join that brings referrals in (`with_referrals`) takes in the referrals they already have too, and theirs, down the chain — never one of the shop's admins or agents, nor the account of the admin asking, the chain stopping at them; a group they leave keeps their referrals. On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot can only be changed from a panel (403): a «همکار» group (`agent_pricing`) would set their prices. There, a «همکار» group the customer is not in yet asks the `catalog` grant and a recent sign-in, as a granted operation does (403 `فروشگاه گذاشتن مشتری در گروه «همکار» را به مدیران وب‌سایت نسپرده است.`, or the recent sign-in's refusal); the plain groups, and a «همکار» group they are in already, ask neither. An admin putting their own account in a «همکار» group it is not in — from the bot's management, where no rule above stops it — is a 403 (`قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`). A 422 on `group_ids` when one is not a group of the shop."
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UserGroupsRequest' } } } }
       responses:
         '200':
@@ -1227,7 +1227,7 @@ paths:
     parameters: [{ $ref: '#/components/parameters/Panel' }, { $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Shop' }]
     put:
       x-staff: true
-      summary: "Excuse a customer from the shop's phone rule, or hold them to it again. Excused, they are never asked for their phone number, wherever the shop asks it (`phone_required`). On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403). Logged with who did it."
+      summary: "Excuse a customer from the shop's phone rule, or hold them to it again. Excused, they are never asked for their phone number, wherever the shop asks it (`phone_required`). On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot can only be changed from a panel (403). Logged with who did it."
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UserPhoneExemptRequest' } } } }
       responses:
         '200':
@@ -1252,7 +1252,7 @@ paths:
     parameters: [{ $ref: '#/components/parameters/Panel' }, { $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/RuleMethod' }, { $ref: '#/components/parameters/Shop' }]
     put:
       x-staff: payments
-      summary: "Set this customer's rule on one payment method — `allow` (its allow list: offered it even while it is switched off, whatever their account's age), `block` (its block list: never offered it, a receipt for an open payment of it refused, none of theirs approved by itself) or null (neither: the method's own rules) —, with why (`note`; left out, a rule that stays the same keeps its note and who set it). A block makes their receipts for the method already in review support's to approve by hand, the block lifted later or not. With `expected_rule` (the rule the page showed), nothing changes when they are on another list, or none, now. Logged with who did it. Answers every method as `GET` does. A 403 for the admin's own account (nobody allows or blocks themselves); on the website's admin API, for an admin's or an agent's account (a panel's to change); for a Telegram account linked as the owner, by anyone but the owner. A 404 for a method of another shop, the wallet and «خارج از فروشگاه». A 422 on `rule`, on `note` over 255 characters, or on `expected_rule` (no rule, or no longer theirs: the message says where they are now)."
+      summary: "Set this customer's rule on one payment method — `allow` (its allow list: offered it even while it is switched off, whatever their account's age), `block` (its block list: never offered it, a receipt for an open payment of it refused, none of theirs approved by itself) or null (neither: the method's own rules) —, with why (`note`; left out, a rule that stays the same keeps its note and who set it). A block makes their receipts for the method already in review support's to approve by hand, the block lifted later or not. With `expected_rule` (the rule the page showed), nothing changes when they are on another list, or none, now. Logged with who did it. Answers every method as `GET` does. A 403 for the admin's own account (nobody allows or blocks themselves); on the website's admin API, for an admin's or an agent's account, or the agent's own account in their bot (a panel's to change); for a Telegram account linked as the owner, by anyone but the owner. A 404 for a method of another shop, the wallet and «خارج از فروشگاه». A 422 on `rule`, on `note` over 255 characters, or on `expected_rule` (no rule, or no longer theirs: the message says where they are now)."
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UserPaymentMethodRequest' } } } }
       responses:
         '200':
@@ -1265,7 +1265,7 @@ paths:
     parameters: [{ $ref: '#/components/parameters/Panel' }, { $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Shop' }]
     post:
       x-staff: true
-      summary: "Send a customer a message from support («ارسال پیام»). The shop's bot sends it to their Telegram chat (an agent's customer hears from the agent's bot), under its text «پیام پشتیبانی به مشتری» (📩 پیام از طرف پشتیبانی) unless the bot settings' `support_header` is off; a customer with no Telegram, or who blocked the bot, gets it by email when they have one and the shop's email works. It is kept on their website either way. Plain text, at most 3,500 characters as Telegram counts them, an emoji two (422 on `text`, as for an empty one). On the website's admin API, an admin's account (their own included) or an agent's is written to only from a panel (403). Answers what came of it; logged with who wrote it."
+      summary: "Send a customer a message from support («ارسال پیام»). The shop's bot sends it to their Telegram chat (an agent's customer hears from the agent's bot), under its text «پیام پشتیبانی به مشتری» (📩 پیام از طرف پشتیبانی) unless the bot settings' `support_header` is off; a customer with no Telegram, or who blocked the bot, gets it by email when they have one and the shop's email works. It is kept on their website either way. Plain text, at most 3,500 characters as Telegram counts them, an emoji two (422 on `text`, as for an empty one). On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot is written to only from a panel (403). Answers what came of it; logged with who wrote it."
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UserMessageRequest' } } } }
       responses:
         '200':
@@ -1348,7 +1348,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
     delete:
       x-staff: catalog
-      summary: "Delete a customer group. Its members just leave it. A 422 while a card-to-card card is shown to it alone (it would be shown to everyone): the message names the cards (the first three, the rest counted); give them another group, or none, first."
+      summary: "Delete a customer group. Its members just leave it. Its cashback rules are deleted with it. A 422 while a card-to-card card is shown to it alone (it would be shown to everyone): the message names the cards (the first three, the rest counted); give them another group, or none, first."
       responses:
         '204': { $ref: '#/components/responses/NoContent' }
         default: { $ref: '#/components/responses/Error' }
@@ -2040,7 +2040,7 @@ paths:
               schema: { $ref: '#/components/schemas/PaymentMethodSavedResponse' }
         default: { $ref: '#/components/responses/Error' }
     patch:
-      summary: Switch a payment method on or off. A 404 for «خارج از فروشگاه».
+      summary: "Switch a payment method on or off. A method whose driver is no longer installed is only switched off or deleted: switching it on is a 422 on `enabled` (`درایور این روش نصب نیست؛ فقط می‌شود آن را خاموش یا حذف کرد.`). A 404 for «خارج از فروشگاه»."
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PaymentMethodSwitchRequest' } } } }
       responses:
         '200':
@@ -2487,7 +2487,7 @@ paths:
     parameters: [{ $ref: '#/components/parameters/Panel' }, { $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Shop' }]
     post:
       x-staff: true
-      summary: "Clear a referral alert. The referrer earns start gifts and plan rewards again from now on; rewards withheld meanwhile are not paid later. An admin cannot clear an alert on themselves (403). An alert already cleared is a 422 on `status`."
+      summary: "Clear a referral alert. The referrer earns start gifts and plan rewards again from now on; rewards withheld meanwhile are not paid later. An admin cannot clear an alert on themselves (403). An alert already cleared is a 404; a 422 on `status` when another request cleared it meanwhile."
       x-no-body: true
       responses:
         '204': { $ref: '#/components/responses/NoContent' }
@@ -3565,7 +3565,7 @@ paths:
   /api/admin/settings/config/mail/test:
     parameters: [{ $ref: '#/components/parameters/Shop' }]
     post:
-      summary: "Send a test email with the saved mail settings. A 422 while no email can go out (no transport or no sender address saved); a 502 with the transport's reason when it refused the email."
+      summary: "Send a test email with the saved mail settings. The owner's themselves alone, as the save is: one of the main bot's admins, working its management with the owner's seat, is refused it before anything is sent (403 `ارسال ایمیل را فقط خود مالک تنظیم یا تست می‌کند؛ کدهای ورود و بازیابی رمز عبور از همین راه فرستاده می‌شوند.`). A 422 while no email can go out (no transport or no sender address saved); a 502 with the transport's reason when it refused the email."
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/MailTestRequest' } } } }
       responses:
         '200':
@@ -3577,7 +3577,7 @@ paths:
   /api/admin/settings/config/sms/test:
     parameters: [{ $ref: '#/components/parameters/Shop' }]
     post:
-      summary: "Send a test code by SMS with the saved SMS settings, through the approved pattern a sign-in code goes by. A 422 while no SMS can go out (no driver, or not its settings, saved) or on `to`; a 502 with the provider's reason when it refused the SMS."
+      summary: "Send a test code by SMS with the saved SMS settings, through the approved pattern a sign-in code goes by. The owner's themselves alone, as the save is: one of the main bot's admins, working its management with the owner's seat, is refused it before anything is sent (403 `ارسال پیامک را فقط خود مالک تنظیم یا تست می‌کند؛ کدهای ورود از همین راه فرستاده می‌شوند.`). A 422 while no SMS can go out (no driver, or not its settings, saved) or on `to`; a 502 with the provider's reason when it refused the SMS."
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SmsTestRequest' } } } }
       responses:
         '200':
@@ -3600,7 +3600,7 @@ paths:
   /api/admin/settings/config/{group}:
     parameters: [{ name: group, in: path, required: true, description: 'The group to save, as `ConfigSettingsResponse.groups` has it', schema: { $ref: '#/components/schemas/ConfigGroup' } }, { $ref: '#/components/parameters/Shop' }]
     put:
-      summary: "Save one group of the config.php settings. What would hand over the main bot or the owner's seat is the owner's themselves alone — one of the main bot's admins, working its management with the owner's seat, is refused it with a 403, the group's other fields saved by them as before: `database` saved at all (403 `دیتابیس فروشگاه را فقط خود مالک عوض یا تست می‌کند.`); in `app`, the site's address changed — any change, its path too: every bot's webhook is under it (403 `آدرس سایت را فقط خود مالک عوض می‌کند؛ پیام‌های تلگرام همه ربات‌ها به همین آدرس فرستاده می‌شود.`); in `telegram`, a new webhook secret (403 `رمز Webhook ربات اصلی را فقط خود مالک عوض می‌کند.`), the main bot's token changed or cleared, or its @username changed — the owner's one-time link opens in that bot (403 `توکن و نام کاربری ربات اصلی را فقط خود مالک عوض می‌کند.`) —, and the Bot API's address changed, its path on the same server too: every bot's token goes there (403 `آدرس API تلگرام را فقط خود مالک عوض می‌کند؛ توکن همه ربات‌ها به همین آدرس فرستاده می‌شود.`, the password never judged for them); in `advanced`, the panels' session length or secure cookie changed (403 `طول Session و کوکی Session پنل‌ها را فقط خود مالک عوض می‌کند.`), the log level, the timeout and the cron token saved by them as before. A value sent back as the screen showed it changes nothing, and the rest of the group saves. The installer's own saves, before an owner signs in, are not these."
+      summary: "Save one group of the config.php settings. What would hand over the main bot or the owner's seat is the owner's themselves alone — one of the main bot's admins, working its management with the owner's seat, is refused it with a 403, the group's other fields saved by them as before: `database` saved at all (403 `دیتابیس فروشگاه را فقط خود مالک عوض یا تست می‌کند.`); `mail` saved at all — sign-in and password-reset codes go out by it (403 `ارسال ایمیل را فقط خود مالک تنظیم یا تست می‌کند؛ کدهای ورود و بازیابی رمز عبور از همین راه فرستاده می‌شوند.`); `sms` saved at all — sign-in codes go out by it (403 `ارسال پیامک را فقط خود مالک تنظیم یا تست می‌کند؛ کدهای ورود از همین راه فرستاده می‌شوند.`); in `app`, the site's address changed — any change, its path too: every bot's webhook is under it (403 `آدرس سایت را فقط خود مالک عوض می‌کند؛ پیام‌های تلگرام همه ربات‌ها به همین آدرس فرستاده می‌شود.`); in `telegram`, a new webhook secret (403 `رمز Webhook ربات اصلی را فقط خود مالک عوض می‌کند.`), the main bot's token changed or cleared, or its @username changed — the owner's one-time link opens in that bot (403 `توکن و نام کاربری ربات اصلی را فقط خود مالک عوض می‌کند.`) —, and the Bot API's address changed, its path on the same server too: every bot's token goes there (403 `آدرس API تلگرام را فقط خود مالک عوض می‌کند؛ توکن همه ربات‌ها به همین آدرس فرستاده می‌شود.`, the password never judged for them); in `advanced`, the panels' session length or secure cookie changed (403 `طول Session و کوکی Session پنل‌ها را فقط خود مالک عوض می‌کند.`), the log level, the timeout and the cron token saved by them as before. A value sent back as the screen showed it changes nothing, and the rest of the group saves. The installer's own saves, before an owner signs in, are not these."
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ConfigSettingsRequest' } } } }
       responses:
         '200':
@@ -3875,7 +3875,7 @@ paths:
     parameters: [{ $ref: '#/components/parameters/Store' }]
     post:
       x-door: website
-      summary: "Start a password reset. Emails a six-digit code when the address has an account; an address without one gets an email saying so, at most once a day (a second request that day sends nothing). The answer is the same either way. A 422 on the address or the captcha. A 429 when a code went to the address in the last minute, the address got its 10 emails today (counted across all shops), this address network sent its 20 an hour or asked too often, or the address is locked after failed codes (10 wrong an hour, 20 a day). A 502 when the email could not be sent. A 503 when the shop sends no email, the shop's or the installation's email budget is spent, or the captcha could not be checked."
+      summary: "Start a password reset. Emails a six-digit code when the address has an account; an address without one gets an email saying so, at most once a day (a second request that day sends nothing). The answer is the same either way. A 422 on the address or the captcha. A 429 when a code went to the address in the last minute, the address got its 10 emails today (counted across all shops), this address network sent its 20 an hour or asked too often, or the address is locked after failed codes (10 wrong an hour, 20 a day). A 502 when the email could not be sent — only where it goes before the answer: on PHP-FPM and LiteSpeed it goes after it, and one that fails there is not counted against any email budget. A 503 when the shop sends no email, the shop's or the installation's email budget is spent, or the captcha could not be checked."
       x-captcha: password_reset
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/StoreForgotRequest' } } } }
       responses:
@@ -4497,7 +4497,7 @@ paths:
         '401': { $ref: '#/components/responses/SignedOut' }
         default: { $ref: '#/components/responses/Error' }
     patch:
-      summary: "Switch the service's auto-renewal («تمدید خودکار») on or off, give it the customer's own name («نام دلخواه», `label`), or both — both judged before either changes. When on, the service is renewed from the wallet before it ends. The name is trimmed and cleared when blank or null; the bot shows it beside the service's name. A 422 when neither is sent; on `auto_renew` while auto-renewal is not offered (`auto_renew.offered`), or for anything but a boolean; on `label` for a name over 32 characters, anything but text, or one holding a line break or another control character."
+      summary: "Switch the service's auto-renewal («تمدید خودکار») on or off, give it the customer's own name («نام دلخواه», `label`), or both — both judged before either changes. When on, the service is renewed from the wallet before it ends; it may always be switched off, offered or not. The name is trimmed and cleared when blank or null; the bot shows it beside the service's name. A 422 when neither is sent; on `auto_renew` for switching it on while auto-renewal is not offered (`auto_renew.offered`) — switching it off is always taken —, or for anything but a boolean; on `label` for a name over 32 characters, anything but text, or one holding a line break or another control character."
       security: [{ customer: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/StoreSubscriptionRequest' } } } }
       responses:
@@ -4880,7 +4880,7 @@ paths:
   /api/store/v1/{store}/test-account:
     parameters: [{ $ref: '#/components/parameters/Store' }]
     get:
-      summary: "The free test accounts («اکانت تست») the customer can take now: each server giving one, with its traffic and term — or, when they can take none, why (`refusal`): what the bot asks first — a Telegram account linked, their own number while the shop asks it (`shop.phone_required`, or `shop.phone_moments` has `test`), the shop's channels joined — not met, or their quota spent. A 404 while the shop gives none."
+      summary: "The free test accounts («اکانت تست») the customer can take now: each server giving one, with its traffic and term — or, when they can take none, why (`refusal`): what the bot asks first — a Telegram account linked, their own number while the shop asks it (`shop.phone_required`, or `shop.phone_moments` has `test`), the shop's channels joined — not met, or their quota spent. A 404 while the shop gives none. A 429 once the customer's requests asked Telegram about the shop's channels 20 times in a minute (a membership confirmed in the last 5 minutes asks nothing, nor does an account that manages the shop), with `Retry-After`."
       security: [{ customer: [] }]
       responses:
         '200':
@@ -4891,7 +4891,7 @@ paths:
         '401': { $ref: '#/components/responses/SignedOut' }
         default: { $ref: '#/components/responses/Error' }
     post:
-      summary: "Take a free test account on one of the servers `GET /test-account` offers: the service, made at once, counts against the customer's quota as the bot's does. A 404 while the shop gives none; a 422 on `server_id` for a server not giving one now, or on `status` when what the bot asks first — a Telegram account linked, their own number while the shop asks it (`shop.phone_required`, or `shop.phone_moments` has `test`), the shop's channels joined — is not met or the quota refuses (its words say why); a 502 when the server's panel failed (nothing counted)."
+      summary: "Take a free test account on one of the servers `GET /test-account` offers: the service, made at once, counts against the customer's quota as the bot's does. A 404 while the shop gives none; a 422 on `server_id` for a server not giving one now, or on `status` when what the bot asks first — a Telegram account linked, their own number while the shop asks it (`shop.phone_required`, or `shop.phone_moments` has `test`), the shop's channels joined — is not met or the quota refuses (its words say why); a 502 when the server's panel failed (nothing counted). A 429 once the customer's requests asked Telegram about the shop's channels 20 times in a minute (a membership confirmed in the last 5 minutes asks nothing, nor does an account that manages the shop), with `Retry-After`."
       security: [{ customer: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/StoreTestAccountRequest' } } } }
       responses:
@@ -4918,7 +4918,7 @@ paths:
   /api/store/v1/{store}/wheel/spin:
     parameters: [{ $ref: '#/components/parameters/Store' }]
     post:
-      summary: "Spin the lucky wheel: the cost comes off the wallet, a slice is drawn among those that can reach the customer now, and its prize is given at once — as the bot's «بچرخان» does. Where it landed (`landed`, an index into `slices`) is for the wheel's animation. A prize that could not be given gives the cost back and starts no cooldown (`failure`). A 422 on `status` when what the bot asks first — a Telegram account linked, their own number while the shop asks it (`shop.phone_required`), the shop's channels joined — is not met, while off, for buyers only, too soon (the words say until when) or with no slice that can reach them, nothing spent; a 422 on `status` when the wallet is short."
+      summary: "Spin the lucky wheel: the cost comes off the wallet, a slice is drawn among those that can reach the customer now, and its prize is given at once — as the bot's «بچرخان» does. Where it landed (`landed`, an index into `slices`) is for the wheel's animation. A prize that could not be given gives the cost back and starts no cooldown (`failure`). A 422 on `status` when what the bot asks first — a Telegram account linked, their own number while the shop asks it (`shop.phone_required`), the shop's channels joined — is not met, while off, for buyers only, too soon (the words say until when) or with no slice that can reach them, nothing spent; a 422 on `status` when the wallet is short. A 429 once the customer's requests asked Telegram about the shop's channels 20 times in a minute (a membership confirmed in the last 5 minutes asks nothing, nor does an account that manages the shop) — nothing spent —, with `Retry-After`."
       security: [{ customer: [] }]
       x-no-body: true
       responses:
@@ -5034,8 +5034,9 @@ paths:
   /api/store/v1/{store}/tickets/{id}/messages:
     parameters: [{ $ref: '#/components/parameters/Store' }, { $ref: '#/components/parameters/Id' }]
     post:
-      summary: "Write a message in a ticket. Send the text, and optionally a picture (as a form). The ticket waits for support again (a closed ticket reopens and its rating is cleared), and the report group gets the message. A 422 on `body` or `file`; on `file` also once the ticket has 20 pictures the customer uploaded; on `status` once it has 200 messages (open a new ticket instead). A 429 with `Retry-After` past 30 messages in 10 minutes, or 10 pictures in an hour (receipts and ticket pictures together). A 503 while the host has less than 200 MB of free disk, or once the shop's uploads for the day reach 1024 MB. A form larger than PHP accepts is a 413; a form field that is not UTF-8 is a 422 on that field."
+      summary: "Write a message in a ticket. Send the text, and optionally a picture (as a form). The ticket waits for support again (a closed ticket reopens and its rating is cleared), and the report group gets the message. A 422 on `body` or `file`; on `file` also once the ticket has 20 pictures the customer uploaded; on `status` once it has 200 messages (open a new ticket instead). A 429 with `Retry-After` past 30 messages in 10 minutes, or 10 pictures in an hour (receipts and ticket pictures together). A 503 while the host has less than 200 MB of free disk, or once the shop's uploads for the day reach 1024 MB. A form larger than PHP accepts is a 413; a form field that is not UTF-8 is a 422 on that field. Repeated with the same `Idempotency-Key`, it answers the ticket with the message that key wrote: never a second message."
       security: [{ customer: [] }]
+      parameters: [{ $ref: '#/components/parameters/TicketMessageKey' }]
       requestBody:
         required: true
         content:
@@ -5127,6 +5128,7 @@ components:
     WalletAdjustmentKey: { name: Idempotency-Key, in: header, required: false, description: "A key the caller makes for each credit or debit (a UUID; the panels send one with every change, and a new one once it went through or the form was edited): 1 to 64 Latin letters, digits, `-` and `_`. Without one, every request is a change of its own. Repeating the request with the same key (a network retry, its answer lost) answers with the line the key wrote (a 200) and the wallet as it is now: never a second credit or debit, even when two arrive at the same moment, and never refused for what changed since (a debit that would now leave too deep a debt). The same key with another `type`, `amount` or `description` is a 422 on `idempotency_key`; so is a malformed key. A key is the customer's for good: the next change takes a new key.", schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' } }
     TrafficAdjustmentKey: { name: Idempotency-Key, in: header, required: false, description: "A key the caller makes for each adjustment (a UUID; the panel sends one with every adjustment, and a new one once it went through or the form was edited): 1 to 64 Latin letters, digits, `-` and `_`. Without one, every request is an adjustment of its own. Repeating the request with the same key (a network retry, its answer lost) answers with the agent as they are now, the key's line written once: never a second adjustment, even when two arrive at the same moment, and never refused for traffic the agent's bot has sold since. The same key with another `gb` or `note` is a 422 on `idempotency_key`; so is a malformed key. A key is the agent's for good: the next adjustment takes a new key.", schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' } }
     TicketAnswerKey: { name: Idempotency-Key, in: header, required: false, description: "A key the caller makes for each answer (a UUID; the panels send one with every answer, and a new one once it went or the form was edited): 1 to 64 Latin letters, digits, `-` and `_`. Without one, every request is an answer of its own. Repeating the request with the same key (a network retry, its answer lost) answers with the ticket as it is now, the key's answer in it once: never a second message, nor the customer told twice, even when two arrive at the same moment, and never refused for the messages the ticket took since. The same key with another `body`, or another picture (told by its file name; none is another too), is a 422 on `idempotency_key`; so is a malformed key. A key is the ticket's for good: the next answer takes a new key.", schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' } }
+    TicketMessageKey: { name: Idempotency-Key, in: header, required: false, description: "A key the website makes for each message the customer writes (a UUID; the mini app sends one with every message, the same while that message goes again): 1 to 64 Latin letters, digits, `-` and `_`. Without one, every request is a message of its own. Repeating the request with the same key (a network retry, its answer lost) answers with the ticket as it is now, the key's message in it once: never a second message, nor the report group told twice, even when two arrive at the same moment, and neither counted in the customer's 30 messages in 10 minutes nor refused for the room, the pictures or the window that message took itself. The same key with another `body`, or another picture (told by its file name; none is another too), is a 422 on `idempotency_key`; so is a malformed key. A key is the ticket's for good: the next message takes a new key.", schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' } }
     IdempotencyKey: { name: Idempotency-Key, in: header, required: true, description: "A key the website makes for each checkout attempt (a UUID), and a new one when the customer picks another payment method: 1 to 64 Latin letters, digits, `-` and `_`. Repeating the request with the same key and `method_id` (a network retry) returns the order the key led to, either the one it created or the open order for the same thing it found and paid, as it is now. Never a second order or charge, whatever changed since: even after a price change it is the order made at the old price. Two identical requests at the same moment get one order and one answer. If the order was cancelled since (by support, or left unpaid past its deadline, maybe days ago), the answer is a 409 with its own message («این سفارش لغو شده است…»), unlike the 409 for an order closed elsewhere a moment ago: buying again is a new attempt with a new key. A key already used for a different order (another type, plan, server or service, or a top-up of another amount), or first sent with another `method_id`, is a 422 on `idempotency_key`; so is a missing or malformed key. A key is remembered for a week; after that, a request with it counts as new.", schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' } }
 
   responses:
@@ -5149,7 +5151,7 @@ components:
           schema: { type: string }
       content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
     StaffRefused:
-      description: "The website's admin API refused the request. The reasons: the customer is not an admin of the shop («این بخش فقط برای پشتیبانی فروشگاه است.»); the website lets no admins in; the session was signed in by the mini app's launch data (`GET /me`'s `session.method` mini_app: the mini app is the customer side alone, and no way proven since changes that — sign in on the website itself; «کار مدیریت با ورود مینی‌اپ ممکن نیست؛ در خود وب‌سایت وارد شوید.»); the session was signed in with a password alone while the website asks for a strong sign-in (`WWW-Authenticate` names the strong ways, and `POST /me/reauthenticate` can prove one); the session's sign-in is older than 12 hours (any operation; SignInAgain's challenge); the website has not granted the operation; a granted operation, or a payment approval, with a sign-in older than 15 minutes (SignInAgain's challenge); a decision about the admin themselves (their own payment approved or refunded, their own wallet, an order made by hand for them, their own service changed: days and traffic, switched off or on, moved, handed on, deleted; their own review moderated; an alert on their own referrals cleared); an admin's account, their own included, or an agent's (banned, put in a customer group, its two-factor sign-in turned off, its sessions ended); «همکار» switched on for a customer group an admin is in; a payment approved without a receipt in review; or a banned customer."
+      description: "The website's admin API refused the request. The reasons: the customer is not an admin of the shop («این بخش فقط برای پشتیبانی فروشگاه است.»); the website lets no admins in; the session was signed in by the mini app's launch data (`GET /me`'s `session.method` mini_app: the mini app is the customer side alone, and no way proven since changes that — sign in on the website itself; «کار مدیریت با ورود مینی‌اپ ممکن نیست؛ در خود وب‌سایت وارد شوید.»); the session was signed in with a password alone while the website asks for a strong sign-in (`WWW-Authenticate` names the strong ways, and `POST /me/reauthenticate` can prove one); the session's sign-in is older than 12 hours (any operation; SignInAgain's challenge); the website has not granted the operation; a granted operation, or a payment approval, with a sign-in older than 15 minutes (SignInAgain's challenge); a decision about the admin themselves (their own payment approved or refunded, their own wallet, an order made by hand for them, their own service changed: days and traffic, switched off or on, moved, handed on, deleted; their own review moderated; an alert on their own referrals cleared); an admin's account, their own included, an agent's, a Telegram account linked as the owner or the agent's own account in their bot (banned, put in a customer group, excused from the phone rule, written to, its two-factor sign-in turned off, its sessions ended; an agent's and those seats' wallets too); «همکار» switched on for a customer group an admin is in; a payment approved without a receipt in review; or a banned customer."
       headers:
         WWW-Authenticate:
           description: '`Bearer error="insufficient_user_authentication", acr_values="telegram google password_2fa phone_2fa"` (RFC 9470) for a sign-in that is too weak; `Bearer error="insufficient_user_authentication", max_age=900` for one that is too old; absent otherwise.'
@@ -5774,13 +5776,14 @@ components:
       description: "One customer, as their page shows them. Their services, orders and payments come from those lists, filtered with `user=`."
       type: object
       additionalProperties: false
-      required: [user, referral, agency, account, loyalty]
+      required: [user, referral, agency, account, loyalty, wallet_adjustable]
       properties:
         user: { $ref: '#/components/schemas/UserRow' }
         referral: { $ref: '#/components/schemas/CustomerReferral' }
         agency: { allOf: [{ $ref: '#/components/schemas/AgentRow' }], nullable: true, description: "The customer as an agent of the main bot, as the agents list shows them (level and credit, their bot and its sales); null for anyone who is not an agent, and always in an agent's shop." }
         account: { $ref: '#/components/schemas/CustomerAccount' }
         loyalty: { $ref: '#/components/schemas/LoyaltyStanding' }
+        wallet_adjustable: { type: boolean, description: "Whether the one asking may credit or debit this customer's wallet (`POST /users/{id}/wallet`), whose it is counted: false for an admin's own wallet and, on the website's admin API, for an agent's, a Telegram account linked as the owner, or the agent's own account in their bot (the panels' to change); another admin's is true. On the website the `wallet` grant is asked too (`staff.grants`): offer the control only with both." }
 
     CustomerAccount:
       description: "The customer's website account, as support sees it: how they sign in, whether password sign-in has a second step, the signed-in devices, and the accounts merged into it."
@@ -5796,7 +5799,7 @@ components:
         merges: { type: array, items: { $ref: '#/components/schemas/CustomerMerge' }, description: 'The accounts merged into this one, newest first.' }
 
     CustomerMerge:
-      description: "An account merged into this customer's account (its row no longer exists): how it signed in, its name, and when the customer merged them. Accounts are only merged by the customer, from the website."
+      description: "An account merged into this customer's account (its row no longer exists): how it signed in, its mobile, its name, and when the customer merged them. Accounts are only merged by the customer, from the website."
       type: object
       additionalProperties: false
       required: [merged_user_id, merged, created_at]
@@ -5805,12 +5808,13 @@ components:
         merged:
           type: object
           additionalProperties: false
-          required: [telegram_id, username, email, google, name]
+          required: [telegram_id, username, email, google, phone, name]
           properties:
             telegram_id: { type: integer, nullable: true, description: 'Its Telegram user id; null for none.' }
             username: { type: string, nullable: true, description: 'Its Telegram handle, without the @.' }
             email: { type: string, nullable: true }
             google: { type: boolean, description: 'It could sign in with a Google account.' }
+            phone: { type: string, nullable: true, description: 'Its verified mobile in E.164; null for none, and for a merge recorded before the shop kept it.' }
             name: { type: string, nullable: true, description: 'Its "first last" name; null without one.' }
         created_at: { type: string, format: date-time, nullable: true }
 
@@ -6242,12 +6246,12 @@ components:
         id: { type: integer }
         status: { $ref: '#/components/schemas/PaymentStatus' }
         amount: { type: string }
-        gateway: { type: string, description: &paymentGateway 'Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "plisio", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", or "outside": money support took outside the shop for an order it made).' }
+        gateway: { type: string, description: &paymentGateway 'Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", or "outside": money support took outside the shop for an order it made).' }
         gateway_label: { type: string, nullable: true, description: "The driver's name («کارت به کارت», «کیف پول», «CubePay»); null when the driver is no longer installed." }
         kind: { allOf: [{ $ref: '#/components/schemas/GatewayKind' }], nullable: true, description: How the driver settles; null when the driver is no longer installed. }
         method: { type: string, description: "The payment method's label (\"کارت به کارت (ملت)\"). A method with payments is never deleted." }
-        summary: { type: string, nullable: true, description: 'What the customer was told to pay to: a card transfer''s card, the one of its method''s cards it was shown («6037 •••• •••• 1119 · holder · bank») — or «کارت در پیوی پشتیبانی داده شد» for one shown none, taken in support''s private chat (`BotSettingsData.card_to_support`); for any other, its method''s one line as it reads now (`PaymentMethodRow.summary`: a fee passed on to customers, a test mode, Plisio''s dollar rate and coins, Variza''s card, Rikhtam''s coin, NOWPayments'' dollar rate and coin); null when its method has none (the wallet, an online method with none of these).' }
-        reference: { type: string, nullable: true, description: "The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; Plisio: its invoice's id (once paid, the paid invoice's, when the customer switched coins); AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid. Null when it has none (a card transfer, an online payment its gateway would not open)." }
+        summary: { type: string, nullable: true, description: 'What the customer was told to pay to: a card transfer''s card, the one of its method''s cards it was shown («6037 •••• •••• 1119 · holder · bank») — or «کارت در پیوی پشتیبانی داده شد» for one shown none, taken in support''s private chat (`BotSettingsData.card_to_support`); for any other, its method''s one line as it reads now (`PaymentMethodRow.summary`: a fee passed on to customers, a test mode, Variza''s card, Rikhtam''s coin, NOWPayments'' dollar rate and coin); null when its method has none (the wallet, an online method with none of these).' }
+        reference: { type: string, nullable: true, description: "The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid. Null when it has none (a card transfer, an online payment its gateway would not open)." }
         description: { type: string, nullable: true, description: "The note on its latest decision: why it failed or was cancelled (the admin's reason or note, the gateway's refusal, an online gateway's page closed unpaid — «مهلت پرداخت در درگاه تمام شد» —, the order paid another way or left unpaid, or its service handed to another customer: «سرویس این سفارش به حساب دیگری منتقل شد»), a refund's note (also in `refund_note`), or on a payment `to_wallet` that its money went to the wallet." }
         user: { $ref: '#/components/schemas/UserRef' }
         order:
@@ -6386,12 +6390,13 @@ components:
       description: 'An order, as a row of the orders screen: what the customer asked for, and how far it got.'
       type: object
       additionalProperties: false
-      required: [id, type, status, amount, pricing, discount_amount, discounts, discount_code, user, plan, package_name, renewal_method, server, subscription, traffic_bytes, days, devices, notes, manual, payments, paid_at, fulfilled_at, created_at, actions]
+      required: [id, type, status, amount, refunded_amount, pricing, discount_amount, discounts, discount_code, user, plan, package_name, renewal_method, server, subscription, traffic_bytes, days, devices, notes, manual, payments, paid_at, fulfilled_at, created_at, actions]
       properties:
         id: { type: integer }
         type: { $ref: '#/components/schemas/OrderType' }
         status: { $ref: '#/components/schemas/OrderStatus' }
-        amount: { type: string }
+        amount: { type: string, description: 'Its whole price, in Toman.' }
+        refunded_amount: { type: string, description: "The share of `amount` a service's delete gave back (`refund_amount` of `POST /subscriptions/{id}/delete`), in Toman; 0 for none. `amount` less this is what the order kept, as the list's `sold_amount` counts it." }
         pricing: { $ref: '#/components/schemas/OrderPricing' }
         discount_amount: { type: string, description: *orderDiscountAmount }
         discounts: { type: array, items: { $ref: '#/components/schemas/DiscountLine' }, description: *orderDiscounts }
@@ -6472,8 +6477,8 @@ components:
             sort: { $ref: '#/components/schemas/OrderSort' }
             dir: { $ref: '#/components/schemas/SortDirection' }
             stuck: { type: integer, description: 'Stuck orders (paid but not delivered), regardless of the filters.' }
-            sold: { type: integer, description: 'How many of the listed orders (tab, type, search and dates) are sales: paid, being delivered or delivered.' }
-            sold_amount: { type: string, description: 'Their total, in Toman.' }
+            sold: { type: integer, description: 'How many of the listed orders (tab, type, search and dates) are sales: paid and not given back — paid, being delivered, delivered, or failed and waiting for a retry —, as the daily report and loyalty count them.' }
+            sold_amount: { type: string, description: "What they kept, in Toman: each order's amount less the share a service's delete gave back of it (`refund_amount` of `POST /subscriptions/{id}/delete`). An order's own `amount` is its whole price, and that share its `refunded_amount`." }
 
     OrderResponse:
       type: object
@@ -8396,7 +8401,6 @@ components:
         - $ref: '#/components/schemas/ZarinpalMethodRow'
         - $ref: '#/components/schemas/AtlasPayMethodRow'
         - $ref: '#/components/schemas/AbanMethodRow'
-        - $ref: '#/components/schemas/PlisioMethodRow'
         - $ref: '#/components/schemas/AqayePardakhtMethodRow'
         - $ref: '#/components/schemas/VarizaMethodRow'
         - $ref: '#/components/schemas/BluepalMethodRow'
@@ -8418,7 +8422,7 @@ components:
         builtin: { type: boolean }
         registers_webhook: { type: boolean, description: "Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed." }
         label: { type: string, description: 'The button text customers see, such as "کارت به کارت (ملت)".' }
-        summary: { type: string, nullable: true, description: "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always." }
+        summary: { type: string, nullable: true, description: "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always." }
         config: { type: object, additionalProperties: false, description: Nothing to configure. }
         min_amount: { type: string, nullable: true, description: 'The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it.' }
         max_amount: { type: string, nullable: true, description: 'The most amount to pay it is offered for, in Toman; null for no most.' }
@@ -8487,16 +8491,6 @@ components:
         <<: *paymentMethodProperties
         driver: { type: string, enum: [abangateway] }
         config: { $ref: '#/components/schemas/AbanGatewayConfig' }
-
-    PlisioMethodRow:
-      description: "A Plisio method (plisio.net), an online gateway for crypto: the customer pays a coin of their choice on Plisio's page and Plisio confirms it on its chain, with no receipt and no review. An order is asked of Plisio in US dollars, at the owner's rate."
-      type: object
-      additionalProperties: false
-      required: *paymentMethodRequired
-      properties:
-        <<: *paymentMethodProperties
-        driver: { type: string, enum: [plisio] }
-        config: { $ref: '#/components/schemas/PlisioGatewayConfig' }
 
     AqayePardakhtMethodRow:
       description: "An AqayePardakht method (aqayepardakht.ir), an online gateway: the customer pays with any bank card on the bank's page through Shaparak — reached from a page on the shop's own address — and is sent back to the shop; AqayePardakht confirms it, with no receipt and no review."
@@ -8648,16 +8642,6 @@ components:
       required: [pin]
       properties:
         pin: { $ref: '#/components/schemas/SecretState' }
-
-    PlisioGatewayConfig:
-      description: "A Plisio method's settings (`PlisioMethodRow.config`): the merchant's secret key, kept encrypted and never shown — only whether one is kept and a hint to recognise it —, how many Toman a US dollar is, and the coins offered."
-      type: object
-      additionalProperties: false
-      required: [api_key, usd_rate, currencies]
-      properties:
-        api_key: { $ref: '#/components/schemas/SecretState' }
-        usd_rate: { type: integer, description: "Toman a US dollar is: an order's Toman are asked of Plisio in dollars at this rate, a cent rounded up. The owner keeps it up with the market; 0 for a method saved without one, which opens no invoice." }
-        currencies: { type: string, description: "The coins offered, Plisio's ids comma-separated (\"USDT_TRX,TRX,TON\"); \"\" for every coin switched on in Plisio's panel." }
 
     NowPaymentsGatewayConfig:
       description: "A NOWPayments method's settings (`NowPaymentsMethodRow.config`): the merchant's API key and IPN secret, kept encrypted and never shown — only whether each is kept and a hint to recognise it —, how many Toman a US dollar is, and the one coin its page asks for."
@@ -8893,22 +8877,6 @@ components:
         pin: { type: string, description: "The gateway's pin as AqayePardakht's panel shows it: 4 to 128 Latin letters, digits, `_` and `-`; `sandbox` for its test service, where no money moves — a payment there still delivers its order. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `pin`)." }
         clear_pin: { type: boolean, description: 'True empties the kept pin, which is refused: an AqayePardakht method cannot go without one (type another instead).' }
 
-    PlisioMethodRequest:
-      description: "A Plisio method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's secret key from Plisio's panel (API › API settings), how many Toman a dollar is, and the coins offered. It names `api_key` (blank keeps the kept one) or `clear_api_key`, as the panels' form does with every save."
-      type: object
-      additionalProperties: false
-      required: [usd_rate]
-      properties: &plisioMethodProperties
-        label: { type: string, description: *methodLabel }
-        enabled: { type: boolean, description: *methodEnabled }
-        min_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMinAmount }
-        max_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMaxAmount }
-        min_account_days: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], nullable: true, description: *methodMinAccountDays }
-        api_key: { type: string, description: "The secret key as Plisio's panel shows it: 16 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`)." }
-        clear_api_key: { type: boolean, description: 'True empties the kept key, which is refused: a Plisio method cannot go without one (type another instead).' }
-        usd_rate: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'Toman a US dollar is, 1,000 to 100,000,000: what each order is converted at to be asked of Plisio in dollars.' }
-        currencies: { type: string, description: "Plisio's ids of the coins offered, comma-separated — any case, spaces or Persian commas taken (\"usdt_trx، trx\" is \"USDT_TRX,TRX\") —; blank for every coin switched on in Plisio's panel. At most 300 characters." }
-
     NowPaymentsMethodRequest:
       description: "A NOWPayments method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's API key and IPN secret from NOWPayments' dashboard (Settings › Payments), how many Toman a dollar is, and the one coin its page asks for. It names each secret (blank keeps the kept one) or its `clear_*`, as the panels' form does with every save."
       type: object
@@ -9020,15 +8988,6 @@ components:
         driver: { type: string, enum: [aqayepardakht], description: 'A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`.' }
         <<: *aqayePardakhtMethodProperties
 
-    PlisioMethodCreateRequest:
-      description: "A new Plisio method: its driver and its form (PlisioMethodRequest), with the label, the secret key and the dollar's rate required."
-      type: object
-      additionalProperties: false
-      required: [driver, label, usd_rate]
-      properties:
-        driver: { type: string, enum: [plisio], description: 'A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`.' }
-        <<: *plisioMethodProperties
-
     NowPaymentsMethodCreateRequest:
       description: "A new NOWPayments method: its driver and its form (NowPaymentsMethodRequest), with the label, both secrets and the dollar's rate required."
       type: object
@@ -9064,7 +9023,6 @@ components:
         - $ref: '#/components/schemas/ZarinpalMethodCreateRequest'
         - $ref: '#/components/schemas/AtlasPayMethodCreateRequest'
         - $ref: '#/components/schemas/AbanMethodCreateRequest'
-        - $ref: '#/components/schemas/PlisioMethodCreateRequest'
         - $ref: '#/components/schemas/AqayePardakhtMethodCreateRequest'
         - $ref: '#/components/schemas/VarizaMethodCreateRequest'
         - $ref: '#/components/schemas/RikhtamMethodCreateRequest'
@@ -9081,7 +9039,6 @@ components:
         - $ref: '#/components/schemas/ZarinpalMethodRequest'
         - $ref: '#/components/schemas/AtlasPayMethodRequest'
         - $ref: '#/components/schemas/AbanMethodRequest'
-        - $ref: '#/components/schemas/PlisioMethodRequest'
         - $ref: '#/components/schemas/AqayePardakhtMethodRequest'
         - $ref: '#/components/schemas/VarizaMethodRequest'
         - $ref: '#/components/schemas/RikhtamMethodRequest'
@@ -9202,7 +9159,7 @@ components:
       required: [action, label, style, icon]
       properties:
         action: { type: string, description: A bot action (`KeyboardAction.key`). }
-        label: { type: string, description: 'The button text; on a reply keyboard, also what a tap sends.' }
+        label: { type: string, description: 'The button text, one line: a line break with the spaces around it, or any other control character, is saved as one space, and the label trimmed. On a reply keyboard, also what a tap sends.' }
         style: { allOf: [{ $ref: '#/components/schemas/ButtonStyle' }], nullable: true }
         icon:
           type: string
@@ -10391,7 +10348,7 @@ components:
         qr_enabled: { type: boolean, description: Whether a delivered service comes with a QR code of its link. }
         carry_traffic: { type: boolean, description: '«تمدید سرویس»: whether a period''s unused traffic is added to the renewed period (otherwise it expires when the period ends) — by the renewal method `extend` («تمدید پلن فعلی»).' }
         renew_window_days: { type: integer, description: "«تمدید سرویس»: a customer may renew a running service only within this many days of its deadline (or with at most `renew_window_percent` of its traffic left, or once it ended); 0 — no such rule, and with `renew_window_percent` 0 too, any time. A service with no deadline yet (waiting for its first connection) or none at all is let in by its traffic alone. Automatic renewal goes by its own days." }
-        renew_window_percent: { type: integer, description: 'A customer may renew a running service once at most this percent of its traffic is left (beside `renew_window_days`); 0 — however much is left.' }
+        renew_window_percent: { type: integer, description: 'A customer may renew a running service once at most this percent of its traffic is left (beside `renew_window_days`); 0 — however much is left. A service with unlimited traffic has no share of it to fall to: while `renew_window_days` is 0, it counts the share of its term left instead — let in once at most this percent of its term is left before its end date.' }
         renew_extend: { type: boolean, description: 'Renewal method «تمدید پلن فعلی» offered: the term on top of what is left, the traffic as `carry_traffic` says.' }
         renew_reset_traffic: { type: boolean, description: 'Renewal method «ریست حجم + افزایش روز» offered: the term on top of what is left, the traffic counted afresh (what was left is lost).' }
         renew_reset_time: { type: boolean, description: 'Renewal method «ریست زمان + انتقال حجم» offered: the term starts afresh (what was left of it is lost), the traffic left carries over. With more than one method on, the customer picks; with none on, `extend` is what renews.' }
@@ -13399,7 +13356,7 @@ components:
           required: ['on', offered, days_before]
           properties:
             'on': { type: boolean, description: "The customer's switch." }
-            offered: { type: boolean, description: "The switch can be set (`PATCH`): the service is active, has an end date and still has its plan, and the wallet payment method is on and takes the customer's renewal price (within its least and most amount; a service whose renewal it does not take is renewed by hand)." }
+            offered: { type: boolean, description: "The switch can be turned on (`PATCH`): the service is active, has an end date and still has its plan, and the wallet payment method is on and takes the customer's renewal price (within its least and most amount; a service whose renewal it does not take is renewed by hand). It gates turning it on only: a switch that is on can always be turned off, offered or not." }
             days_before: { type: integer, description: "How many days before its end it is renewed when the switch is on — or, where the shop renews automatically by «ریست زمان» (which throws away the term left), how many days before its end a wallet short of the price is told, the renewal itself made shortly before the end. A shop-wide setting, 1 to 30." }
         renewable: { type: boolean, description: 'The customer can renew it now on its own plan: it is active or ended, its plan still exists and the renewal adds something (in an agent''s shop, covered by the agent''s traffic). False for a service without a plan, which `picks_plan` covers. Whether the shop lets it be renewed yet is `renewal_window`.' }
         picks_plan: { type: boolean, description: 'The customer can renew it now on what they pick: it has no plan and is no test account (added by its link, `claimed_at`, or built), it is active or ended, and a plan on sale is sold on its server or the shop''s builder is offered. List the choices with `GET …/renewal-plans` and send the plan picked as `plan_id` to `…/renewal` — that renewal makes it the service''s plan, after which `renewable` is what holds —, or a package built as `gb` and `days`, after which it still picks.' }
@@ -13410,8 +13367,8 @@ components:
           required: ['open', opens_at, days_before, traffic_percent]
           properties:
             'open': { type: boolean, description: 'It may be renewed now (as far as the window goes).' }
-            opens_at: { type: string, format: date-time, nullable: true, description: 'While closed: the moment its end date comes within the window (that end date less the window''s days); null otherwise.' }
-            days_before: { type: integer, nullable: true, description: 'While closed and its clock waits for its first connection (no end date yet): it opens this many days before the end date it will have; null otherwise.' }
+            opens_at: { type: string, format: date-time, nullable: true, description: 'While closed: the moment its end date comes within the window — that end date less the window''s days; with unlimited traffic and no days set, less the shop''s percent of its term (the share of the term left at which it opens) —; null otherwise.' }
+            days_before: { type: integer, nullable: true, description: 'While closed and its clock waits for its first connection (no end date yet): it opens this many days before the end date it will have — with unlimited traffic and no days set, the shop''s percent of its term in whole days, rounded down; null otherwise (a share under a day too).' }
             traffic_percent: { type: integer, nullable: true, description: 'While closed: it opens once at most this percent of its traffic is left; null otherwise (unlimited traffic, or the shop holds nothing back by traffic). With no field set, only its end opens it.' }
         devices: { type: integer, description: 'How many devices may use it at once (its IP limit, raised by extra devices); 0 for no limit.' }
         extras:
@@ -13561,7 +13518,7 @@ components:
         payment_id: { type: integer, description: 'The payment it pays: the one to ask about (`POST /payments/{id}/check`).' }
         url: { type: string, description: "The gateway's page: open it (a link or a redirect) for the customer to pay there. For AqayePardakht, a page on the shop's own address that leads on to the bank's (the bank opens its page only for a visitor coming from the gateway's verified address)." }
         expires_at: { type: string, format: date-time, nullable: true, description: "Until when the page takes money: the gateway's own end, or the time the shop keeps its page when the gateway gives none. A request made again with its `Idempotency-Key` answers the same page while it has more than 3 minutes left, else a new one." }
-        amount: { type: string, description: "The sum to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell transfers apart (CubePay, AbanGateway) or the customer pays the gateway's fee (`fee`). Show this one as what to pay. A page may still ask it otherwise: Variza's asks a few Toman more of its own, and Plisio's and NOWPayments' the same in a coin the customer picks there (at the shop's dollar rate), Rikhtam's in the coin set or picked there (at Rikhtam's rate)." }
+        amount: { type: string, description: "The sum to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell transfers apart (CubePay, AbanGateway) or the customer pays the gateway's fee (`fee`). Show this one as what to pay. A page may still ask it otherwise: Variza's asks a few Toman more of its own, and NOWPayments' the same in a coin the customer picks there (at the shop's dollar rate), Rikhtam's in the coin set or picked there (at Rikhtam's rate)." }
         amount_rial: { type: string, description: "`amount` in Rial — ten to the Toman, as Iran's banks count —: whole, in Latin digits, no separators. What a banking app takes: the digits to copy for a transfer to `card`." }
         fee: { type: string, nullable: true, description: "Of `amount`, the gateway's fee the customer pays: the one the shop passes on (CubePay), Zarinpal's or Rialit's when its merchant set the payer to pay it, or what AtlasPay puts on the order's amount; null for none. The order is still paid, delivered and credited at its own amount." }
         card:

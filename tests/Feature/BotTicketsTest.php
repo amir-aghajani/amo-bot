@@ -366,6 +366,20 @@ final class BotTicketsTest extends BotTestCase
         ], $this->inlineKeyboard(0), '«🖼️ تصویر ۱» over them, «پاسخ» on the right, «بستن تیکت» beside it; back to the page it came from');
     }
 
+    public function testAServiceHandedOnSinceIsNamedByItsClientAloneNeverByItsNewCustomersOwnName(): void
+    {
+        $service = $this->subscription($this->ali, $this->plan(), $this->fakeServer(), 'ali_1', ['label' => 'گوشی من']);
+        $ticket = $this->ticket($this->ali, 'قطعی اتصال', 'سرویس وصل نمی‌شود.', ['subscription_id' => $service->id]);
+
+        $this->send($this->tap(TicketHandler::screenCallback($ticket->id, 1)));
+        self::assertStringContainsString(self::text(BotText::TicketService, ['client' => $service->shownAs()]), $this->said()[0], 'theirs: as they named it');
+
+        $service->forceFill(['user_id' => $this->customer(['telegram_id' => 7272])->id, 'label' => 'گوشی سارا'])->save();
+        $this->send($this->tap(TicketHandler::screenCallback($ticket->id, 1)));
+        self::assertStringContainsString(self::text(BotText::TicketService, ['client' => 'ali_1']), $this->said()[0], 'handed on: its client');
+        self::assertStringNotContainsString('گوشی سارا', $this->said()[0], 'the new customer\'s own name for it stays theirs');
+    }
+
     public function testAScreenWhoseWordingLeavesNoRoomCutsTheLatestMessageToFitOneTelegramMessage(): void
     {
         // The admin's words take most of a message, and the one message there is shorter than a screen shows of one.

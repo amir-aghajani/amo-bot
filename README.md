@@ -2,6 +2,7 @@
 
 [![Telegram group](https://img.shields.io/badge/Telegram-group-26A5E4?logo=telegram&logoColor=white)](https://t.me/AmoBot_Community)
 [![Telegram channel](https://img.shields.io/badge/Telegram-channel-26A5E4?logo=telegram&logoColor=white)](https://t.me/AmoBot_Official)
+[![Demo bot](https://img.shields.io/badge/Telegram-demo%20bot-26A5E4?logo=telegram&logoColor=white)](https://t.me/AmoBotDemoBot?start=)
 [![CI](https://github.com/amir-aghajani/amo-bot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/amir-aghajani/amo-bot/actions/workflows/ci.yml)
 
 AmoBot is an open-source shop for selling VPN subscriptions. Customers buy, pay for and manage their services in a
@@ -82,7 +83,6 @@ address: every shop has its own, each agent's too, and the panel shows it as a c
   | Zarinpal | Any Iranian bank card |
   | AtlasPay | Card-to-card in AtlasPay's mini app inside Telegram, confirmed from your bank's text message |
   | AbanGateway | Card-to-card to your own cards, confirmed from your bank's text message |
-  | Plisio (0.7.0 and later) | A coin of the customer's choice, the order priced in US dollars at your rate |
   | AqayePardakht (0.7.0 and later) | Any Iranian bank card, through Shaparak |
   | Variza (0.7.0 and later) | Card-to-card, confirmed from your bank's text message and reported by a signed webhook |
   | Bluepal (0.10.0 and later) | Any Iranian bank card, on the bank's page |

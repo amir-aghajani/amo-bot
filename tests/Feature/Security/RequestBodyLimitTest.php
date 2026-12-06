@@ -26,7 +26,7 @@ final class RequestBodyLimitTest extends HttpTestCase
         self::assertSame(413, $response->getStatusCode());
         $answer = $this->decode($response);
         self::assertSame(JsonBodyMiddleware::TOO_LARGE, $answer['message']);
-        self::assertSame(RequestId::current(), $answer['request_id'], 'the error shape, with the request\'s id');
+        self::assertSame($response->getHeaderLine(RequestId::HEADER), $answer['request_id'], 'the error shape, with the request\'s id');
         self::assertSame("default-src 'none'; frame-ancestors 'none'; sandbox", $response->getHeaderLine('Content-Security-Policy'));
         self::assertSame(200, $this->postJson('/api/admin/auth/login', ['username' => self::ADMIN_USERNAME, 'password' => self::ADMIN_PASSWORD])->getStatusCode(), 'no failed sign-in was counted');
     }

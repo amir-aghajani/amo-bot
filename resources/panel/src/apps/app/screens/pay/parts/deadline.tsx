@@ -18,7 +18,7 @@ function shopDay(moment: number): number {
  * the clocks go forward), as the bot words it. Null for none, or one more than a day away or already past (the shop's
  * housekeeping drops it a few minutes later at most).
  */
-export function deadlineWords(until: string | null | undefined, now: number = Date.now()): string | null {
+function deadlineWords(until: string | null | undefined, now: number = Date.now()): string | null {
   if (until === null || until === undefined) return null
   const at = new Date(until).getTime()
   if (Number.isNaN(at) || at <= now || at - now >= DAY_MS) return null

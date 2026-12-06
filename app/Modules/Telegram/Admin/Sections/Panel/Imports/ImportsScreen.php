@@ -24,7 +24,9 @@ use App\Modules\Telegram\Admin\Ui\Words as Vocabulary;
  * as the panel asks for one after another while it is open —, reviewed on its own screens (its panels, what to bring,
  * its warnings and what never comes: ImportNotesScreen) and started on a yes; cancelled, asked first.
  *
- * Actions: `step`, `start` (asks), `go` (the choices saved as they stand, then started), `cancel` (asks), `cancelled`.
+ * Actions: `step`, `start` (asks), `go` (id: the choices saved as they stand, then started), `cancel` (asks),
+ * `cancelled` (id). A yes names the import it was asked of: once another is under way — this one cancelled or ended
+ * meanwhile, a new one begun in the panel — or it is past its review, it does nothing.
  */
 final class ImportsScreen extends BaseScreen
 {
@@ -67,7 +69,17 @@ final class ImportsScreen extends BaseScreen
         $current = $admin->api->get('/imports')['current'] ?? null;
         $current = is_array($current) ? $current : null;
         $id = (int) ($current['id'] ?? 0);
-        if ($current === null) {
+        $stale = match ($action) {
+            'start' => $current !== null && ($current['phase'] ?? '') !== 'review',
+            'go' => self::id($args) !== $id || ($current['phase'] ?? '') !== 'review',
+            'cancelled' => self::id($args) !== $id,
+            default => false,
+        };
+        if ($current === null || $stale) {
+            if ($stale) {
+                $admin->notice('⚠️ ' . Vocabulary::OLD_BUTTON);
+            }
+
             return $this->show($admin, []);
         }
         switch ($action) {
@@ -76,20 +88,26 @@ final class ImportsScreen extends BaseScreen
             case 'start':
                 return $admin->confirm(
                     'انتقال شروع شود؟',
-                    Button::to(Vocabulary::yes('شروع شود'), self::ID, 'go'),
+                    Button::to(Vocabulary::yes('شروع شود'), self::ID, 'go', $id),
                     Button::to(Vocabulary::CANCEL, self::ID),
                     'داده‌های انتخاب‌شده در این فروشگاه نوشته می‌شود. روی پنل‌های VPN و ربات قبلی چیزی تغییر نمی‌کند و به مشتری‌ها پیامی فرستاده نمی‌شود. انتقال ممکن است چند دقیقه طول بکشد؛ تا تمام شود، «▶️ ادامه» را بزنید. اگر این فروشگاه از قبل مشتری یا سرویس دارد، اول از «💾 پشتیبان‌گیری» یک پشتیبان بگیرید تا در صورت نیاز به همین حالت برگردید.',
                 );
             case 'go':
-                $admin->api->put("/imports/{$id}/choices", ['choices' => Words::shown(Words::choices($current))]);
-                $admin->api->post("/imports/{$id}/start");
+                try {
+                    $admin->api->put("/imports/{$id}/choices", ['choices' => Words::shown(Words::choices($current))]);
+                    $admin->api->post("/imports/{$id}/start");
+                } catch (ApiRefusal $refusal) {
+                    // Refused — a choice no longer holds, or it was read before this version (READ_BEFORE): said over
+                    // the review, where the choices and «⏹ لغو انتقال» are, as the panel says it under its review.
+                    return $this->refused($admin, $refusal);
+                }
                 $admin->notice('✅ انتقال شروع شد.');
 
                 return $this->step($admin, $id);
             case 'cancel':
                 return $admin->confirm(
                     'انتقال لغو شود؟',
-                    Button::to(Vocabulary::yes('لغو شود'), self::ID, 'cancelled'),
+                    Button::to(Vocabulary::yes('لغو شود'), self::ID, 'cancelled', $id),
                     Button::to('▶️ ادامه انتقال', self::ID),
                     (($current['phase'] ?? '') === 'importing' ? 'آنچه تا این لحظه منتقل شده در فروشگاه می‌ماند و بقیه منتقل نمی‌شود. ' : 'هنوز چیزی در فروشگاه نوشته نشده است. ')
                     . (($current['source'] ?? '') === 'database' ? 'داده‌هایی که از دیتابیس ربات قبلی خوانده شده پاک می‌شود' : 'فایل پشتیبان و داده‌هایی که از آن خوانده شده پاک می‌شود')
@@ -114,9 +132,7 @@ final class ImportsScreen extends BaseScreen
         try {
             $answer = $admin->api->post("/imports/{$id}/continue");
         } catch (ApiRefusal $refusal) {
-            $admin->alert($refusal->lines());
-
-            return $this->show($admin, []);
+            return $this->refused($admin, $refusal);
         }
         $import = Json::part($answer, 'import');
         if (($answer['stepped'] ?? true) === false) {
@@ -127,6 +143,15 @@ final class ImportsScreen extends BaseScreen
         }
 
         return $this->show($admin, []);
+    }
+
+    /**
+     * The import where it stands, `$refusal` over it: on the screen, whole — a popup holds 200 characters, and an
+     * import's refusal may run longer (READ_BEFORE does).
+     */
+    private function refused(Admin $admin, ApiRefusal $refusal): View
+    {
+        return $this->show($admin, [])->notices(['⚠️ ' . $refusal->lines()]);
     }
 
     /**

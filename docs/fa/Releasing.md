@@ -70,7 +70,8 @@ php scripts/release.php --composer="php /path/to/composer.phar"
 می‌دهد که همه دسترسی‌ها را می‌بندد (برای هاستی که پروژه در ریشه وب آن است)، و `build/amobot-<version>.zip` را می‌نویسد و
 مقدار sha256 آن را چاپ می‌کند. بعد `build/release.json` را: شماره نسخه، نام، اندازه و sha256 فایل zip، قدیمی‌ترین نسخه
 PHP و افزونه‌هایی که `composer.json` لازم دارد، و مسیرهای سطح بالای برنامه که این نسخه جایگزین می‌کند. اگر
-مقدار `RELEASE_SIGNING_KEY` در محیط اجرایش باشد، آن را امضا می‌کند و امضا را در `build/release.json.sig` می‌نویسد، البته
+مقدار `RELEASE_SIGNING_KEY` در محیط اجرایش باشد — کلید پیش از اجرای هر فرمانی خوانده و از محیط برداشته می‌شود، تا نه
+`pnpm build` و نه composer آن را به ارث ببرد —، آن را امضا می‌کند و امضا را در `build/release.json.sig` می‌نویسد، البته
 فقط وقتی امضا با کلیدی که فروشگاه‌ها به آن اعتماد دارند (`resources/release-key.pub`،
 یا <code dir="ltr">--trusted-key=&lt;file&gt;</code>) تایید شود؛ بدون کلید، نسخه بدون امضاست و هیچ فروشگاهی خودش را به
 آن به‌روز نمی‌کند.
@@ -93,8 +94,8 @@ PHP و افزونه‌هایی که `composer.json` لازم دارد، و مس�
 
 فایل <code dir="ltr">.github/workflows/release.yml</code> بررسی می‌کند که تگ همان `Application::VERSION` را نام ببرد،
 فایل `docs/Releases.md` بخش آن نسخه را داشته باشد و Secret امضا تنظیم شده باشد (هیچ نسخه بدون امضایی هرگز منتشر
-نمی‌شود)، دوباره `composer check` (روی PHP 8.3) و `pnpm check` را اجرا می‌کند، نسخه را با `scripts/release.php` بیلد و
-امضا می‌کند (کلیدی که فروشگاه‌ها الان به آن اعتماد دارند از تگ آخرین نسخه گرفته می‌شود)، و نسخه را در GitHub منتشر
+نمی‌شود)، دوباره `composer check` (روی PHP 8.3) و `pnpm check` را اجرا می‌کند، پنل‌ها را در مرحله‌ای جدا که کلید امضا در آن نیست می‌سازد (`pnpm build`)،
+بعد نسخه را با <code dir="ltr">scripts/release.php --no-build</code> بیلد و امضا می‌کند (کلیدی که فروشگاه‌ها الان به آن اعتماد دارند از تگ آخرین نسخه گرفته می‌شود)، و نسخه را در GitHub منتشر
 می‌کند: فایل zip، `release.json` و `release.json.sig`، با همان بخش [نسخه‌ها](Releases.md) به عنوان یادداشت‌هایش. لینک‌های
 نسبی آن بخش به لینک صفحه‌ها در همان تگ تبدیل می‌شوند
 (<code dir="ltr">https://github.com/&lt;owner&gt;/&lt;repo&gt;/blob/v1.2.3/docs/…</code>)، چون لینک نسبی در صفحه

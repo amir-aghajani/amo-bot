@@ -23,7 +23,8 @@ use App\Modules\Telegram\Messages;
  * (CustomEmojiHandler): the message with them sent here — in the bot of the shop on screen alone, as each bot keeps its
  * own —; and the way to the plain emoji the texts draw premium with them (PremiumTextsScreen).
  *
- * Actions: `del` (emoji id, page: asks), `deld` (emoji id, page), `add` (waits for the message), `page` (n).
+ * Actions: `del` (emoji id, page: asks), `deld` (emoji id, page; one off the list already said so), `add` (waits for
+ * the message), `page` (n).
  */
 final class PremiumEmojisScreen extends BaseScreen
 {
@@ -76,11 +77,23 @@ final class PremiumEmojisScreen extends BaseScreen
         $page = (string) self::page($args, 1);
         switch ($action) {
             case 'del':
+            case 'deld':
                 $emoji = null;
                 foreach (self::emojis($admin->api->get('/bot/custom-emojis')) as $row) {
                     $emoji = (string) $row['id'] === $id ? $row : $emoji;
                 }
                 if ($emoji === null) {
+                    // An older window's, or a second «yes»: off the list already.
+                    if ($action === 'deld') {
+                        $admin->notice('این ایموجی دیگر در فهرست نیست');
+                    }
+
+                    return $this->show($admin, [$page]);
+                }
+                if ($action === 'deld') {
+                    $admin->api->delete('/bot/custom-emojis/' . $id);
+                    $admin->notice('🗑 از فهرست حذف شد');
+
                     return $this->show($admin, [$page]);
                 }
 
@@ -90,13 +103,6 @@ final class PremiumEmojisScreen extends BaseScreen
                     Button::to(Words::CANCEL, self::ID, 'page', $page),
                     '<tg-emoji emoji-id="' . $id . '">' . Fmt::e((string) ($emoji['emoji'] ?? '')) . '</tg-emoji> از فهرست ایموجی‌های پنل برداشته می‌شود. متن‌هایی که از آن استفاده کرده‌اند آن را نگه می‌دارند؛ برای برگرداندنش، پیامی با همین ایموجی را دوباره بفرستید.',
                 );
-            case 'deld':
-                if ($id !== '') {
-                    $admin->api->delete('/bot/custom-emojis/' . $id);
-                    $admin->notice('🗑 از فهرست حذف شد');
-                }
-
-                return $this->show($admin, [$page]);
             case 'add':
                 if (!self::here($admin)) {
                     return $this->show($admin, []);

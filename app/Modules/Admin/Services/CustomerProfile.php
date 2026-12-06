@@ -46,7 +46,7 @@ final class CustomerProfile
      * The customer's website account as support reads it: its ways in, two-factor sign-in, the devices signed in, and the
      * accounts merged into it, newest first.
      *
-     * @return array{email: string|null, google: bool, has_password: bool, two_factor: bool, sessions: int, merges: list<array{merged_user_id: int, merged: array{telegram_id: int|null, username: string|null, email: string|null, google: bool, name: string|null}, created_at: string|null}>}
+     * @return array{email: string|null, google: bool, has_password: bool, two_factor: bool, sessions: int, merges: list<array{merged_user_id: int, merged: array{telegram_id: int|null, username: string|null, email: string|null, google: bool, phone: string|null, name: string|null}, created_at: string|null}>}
      */
     public function account(User $user): array
     {
@@ -57,6 +57,8 @@ final class CustomerProfile
                 'username' => $merge->merged['username'] ?? null,
                 'email' => $merge->merged['email'] ?? null,
                 'google' => (bool) ($merge->merged['google'] ?? false),
+                // A record made before the shop kept the mobile has none.
+                'phone' => $merge->merged['phone'] ?? null,
                 'name' => trim(($merge->merged['first_name'] ?? '') . ' ' . ($merge->merged['last_name'] ?? '')) ?: null,
             ],
             'created_at' => $merge->created_at?->toIso8601String(),

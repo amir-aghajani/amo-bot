@@ -18,7 +18,7 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * ویرایش» (AgencyLevelFormScreen), moved up or down the bot's order, and «🗑 حذف» — asked first, and only while no agent
  * is on it (the panel's words say what to do otherwise).
  *
- * Actions: `up` (id), `down` (id), `del` (id: asks), `gone` (id: deletes).
+ * Actions: `up` / `down` (id, its place from 1 as drawn: moved only from there), `del` (id: asks), `gone` (id: deletes).
  */
 final class AgencyLevelScreen extends BaseScreen
 {
@@ -39,9 +39,9 @@ final class AgencyLevelScreen extends BaseScreen
         $id = (int) ($level['id'] ?? 0);
         $price = (int) round((float) ($level['price_per_gb'] ?? 0));
 
-        return View::make('🏷 ' . (string) ($level['name'] ?? ''), ...[...AgencyScreen::path(), 'سطح‌ها'])
+        return View::make('🏷 ' . Fmt::name((string) ($level['name'] ?? '')), ...[...AgencyScreen::path(), 'سطح‌ها'])
             ->card([
-                'نام سطح' => Fmt::e((string) ($level['name'] ?? '')),
+                'نام سطح' => Fmt::e(Fmt::name((string) ($level['name'] ?? ''))),
                 'قیمت هر گیگابایت' => Fmt::money((string) $price),
                 '۱۰۰ گیگابایت' => Fmt::money((string) ($price * 100)),
                 'نماینده‌ها' => Fmt::number((int) ($level['counts']['agents'] ?? 0)),
@@ -49,8 +49,8 @@ final class AgencyLevelScreen extends BaseScreen
             ])
             ->row(Button::to(Words::EDIT, AgencyLevelFormScreen::ID, 'edit', $id)->primary())
             ->row(
-                $index > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id) : null,
-                $index < count($levels) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id) : null,
+                $index > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $index + 1) : null,
+                $index < count($levels) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $index + 1) : null,
             )
             ->row(Button::to(Words::DELETE . ' سطح', self::ID, 'del', $id)->danger())
             ->back(AgencyLevelsScreen::ID);
@@ -68,7 +68,9 @@ final class AgencyLevelScreen extends BaseScreen
             case 'up':
             case 'down':
                 $other = $index + ($action === 'up' ? -1 : 1);
-                if (isset($levels[$other])) {
+                // Only from the place its button was drawn at: a second tap (a double tap, an older window) moves nothing
+                // again, the level shown where it now is.
+                if (self::stillAt($args, 1, $index + 1) && isset($levels[$other])) {
                     [$levels[$index], $levels[$other]] = [$levels[$other], $levels[$index]];
                     $admin->api->post('/agency/levels/reorder', ['ids' => array_map(static fn(array $row): int => (int) ($row['id'] ?? 0), $levels)]);
                     $admin->notice('✅ جابه‌جا شد');
@@ -77,12 +79,12 @@ final class AgencyLevelScreen extends BaseScreen
             case 'del':
                 $agents = (int) ($level['counts']['agents'] ?? 0);
                 if ($agents > 0) {
-                    $admin->alert(($agents === 1 ? 'یک نماینده روی «' . (string) ($level['name'] ?? '') . '» است؛ اول او را' : Fmt::number($agents) . ' نماینده روی «' . (string) ($level['name'] ?? '') . '» هستند؛ اول آن‌ها را') . ' به سطح دیگری ببرید، بعد سطح را حذف کنید.');
+                    $admin->alert(($agents === 1 ? 'یک نماینده روی «' . Fmt::name((string) ($level['name'] ?? '')) . '» است؛ اول او را' : Fmt::number($agents) . ' نماینده روی «' . Fmt::name((string) ($level['name'] ?? '')) . '» هستند؛ اول آن‌ها را') . ' به سطح دیگری ببرید، بعد سطح را حذف کنید.');
                     break;
                 }
 
                 return $admin->confirm(
-                    '«' . (string) ($level['name'] ?? '') . '» حذف شود؟',
+                    '«' . Fmt::name((string) ($level['name'] ?? '')) . '» حذف شود؟',
                     Button::to(Words::yes('حذف شود', '🗑'), self::ID, 'gone', $id),
                     Button::to(Words::CANCEL, self::ID, 'show', $id),
                     'هیچ نماینده‌ای روی این سطح نیست.',

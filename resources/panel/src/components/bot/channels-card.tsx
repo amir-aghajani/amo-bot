@@ -49,9 +49,9 @@ export function ChannelsCard({ required }: { required: boolean }) {
 
   return (
     <Card>
-      <CardHeader className="border-b border-border pb-4">
+      <CardHeader className="pb-4">
         <CardHeading>
-          <CardTitle>کانال‌های اجباری</CardTitle>
+          <CardTitle className="text-heading">کانال‌های اجباری</CardTitle>
           <CardDescription>
             لینک کانال یا گروه را وارد کنید. ربات باید قبلا مدیر آن‌جا شده باشد تا بتواند عضویت مشتری‌ها را ببیند.
             {required ? (channels.length === 0 ? ' تا وقتی این لیست خالی است، چیزی از مشتری خواسته نمی‌شود.' : '') : ' فعلا کلید «عضویت اجباری در کانال» خاموش است و این لیست اعمال نمی‌شود.'}
@@ -59,7 +59,7 @@ export function ChannelsCard({ required }: { required: boolean }) {
         </CardHeading>
       </CardHeader>
 
-      <CardContent className="grid gap-5 pt-5">
+      <CardContent className="grid gap-5 pb-5">
         {lostAdmin.length > 0 && (
           <Callout tone="warning" icon={TriangleAlert}>
             ربات در {lostAdmin.map((c) => `«${c.title}»`).join('، ')} مدیر نیست؛ تا وقتی درست نشود، آن کانال بررسی نمی‌شود و جلوی کسی را نمی‌گیرد.
@@ -180,7 +180,8 @@ function AddChannelForm({ onAdded }: { onAdded: (channel: BotChannelRow) => void
         {(control) => (
           <div className="flex gap-2">
             <Input {...control} dir="ltr" autoComplete="off" spellCheck={false} placeholder="https://t.me/mychannel" value={values.link} onChange={(e) => set('link', e.target.value)} />
-            <Button type="submit" variant="secondary" icon={Plus} busy={busy} disabled={values.link.trim() === ''} className="shrink-0">
+            {/* Held, not disabled, while the field is empty: the focus stays on it once an added link empties the field. */}
+            <Button type="submit" variant="secondary" icon={Plus} busy={busy} aria-disabled={values.link.trim() === ''} className="shrink-0">
               افزودن
             </Button>
           </div>

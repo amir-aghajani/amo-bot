@@ -284,7 +284,7 @@ function PanelsCard({ panels, choices, errors, onChoose }: PanelsCardProps) {
             ))}
           </ul>
         ) : (
-          !failure.error && <Skeleton className="h-40 w-full rounded-xl" />
+          !failure.error && <Skeleton className="h-40 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری سرورها" />
         )}
       </CardContent>
     </Card>

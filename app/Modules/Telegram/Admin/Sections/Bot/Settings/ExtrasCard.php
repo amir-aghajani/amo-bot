@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Bot\Settings;
 
+use App\Modules\Catalog\DTO\Package;
+use App\Modules\Subscriptions\Services\ExtrasSettings;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
@@ -28,11 +30,11 @@ final class ExtrasCard extends BotCard
 
     public const TITLE = Icons::EXTRAS . ' حجم، زمان و کاربر اضافه';
 
-    /** Each extra's words: [title, unit price, amounts offered, least, most, unit, its most, its part's emoji]. */
+    /** Each extra's words: [title, unit price, amounts offered, least, most, unit, its most (the panel's), its part's emoji]. */
     private const KINDS = [
-        'traffic' => ['حجم اضافه', 'قیمت هر گیگابایت', 'حجم‌های پیشنهادی', 'کمترین حجم دلخواه', 'بیشترین حجم دلخواه', 'گیگابایت', 10000, '📶'],
-        'time' => ['زمان اضافه', 'قیمت هر روز', 'زمان‌های پیشنهادی', 'کمترین زمان دلخواه', 'بیشترین زمان دلخواه', 'روز', 365, '⏳'],
-        'devices' => ['کاربر اضافه', 'قیمت هر کاربر برای ۳۰ روز', 'تعدادهای پیشنهادی', 'کمترین تعداد دلخواه', 'بیشترین تعداد دلخواه', 'کاربر', 20, '👤'],
+        'traffic' => ['حجم اضافه', 'قیمت هر گیگابایت', 'حجم‌های پیشنهادی', 'کمترین حجم دلخواه', 'بیشترین حجم دلخواه', 'گیگابایت', Package::MAX_GB, '📶'],
+        'time' => ['زمان اضافه', 'قیمت هر روز', 'زمان‌های پیشنهادی', 'کمترین زمان دلخواه', 'بیشترین زمان دلخواه', 'روز', Package::MAX_DAYS, '⏳'],
+        'devices' => ['کاربر اضافه', 'قیمت هر کاربر برای ۳۰ روز', 'تعدادهای پیشنهادی', 'کمترین تعداد دلخواه', 'بیشترین تعداد دلخواه', 'کاربر', ExtrasSettings::MAX_DEVICES, '👤'],
     ];
 
     protected function group(): string

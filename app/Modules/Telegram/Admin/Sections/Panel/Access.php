@@ -20,8 +20,8 @@ final class Access
     }
 
     /**
-     * config.php's database: the owner themselves, working the main shop — never one of its admins with the owner's seat
-     * (ConfigSettings refuses them its save and its test).
+     * config.php's database, email and SMS: the owner themselves, working the main shop — never one of its admins with the
+     * owner's seat (ConfigSettings refuses them their saves and their tests).
      */
     public static function theOwner(AdminSeat $seat): bool
     {

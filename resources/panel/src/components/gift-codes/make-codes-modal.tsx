@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Check, Copy, Gift, Wallet } from 'lucide-react'
 import { toast } from 'sonner'
-import { Field } from '@/components/field'
+import { Field, FieldGroup } from '@/components/field'
 import { FormActions } from '@/components/form-footer'
 import { Modal } from '@/components/modal'
 import { MoneyField } from '@/components/money-field'
@@ -120,7 +120,9 @@ function MakeCodesForm({ onMade, onCancel }: { onMade: (made: GiftCodeBatchRespo
 
   return (
     <form onSubmit={save} noValidate className="grid gap-5">
-      <PageTabs as="choice" value={values.kind} onChange={(kind) => set('kind', kind)} tabs={KINDS} aria-label="ارزش هر کد" size="sm" className="w-fit" />
+      <FieldGroup label="ارزش هر کد" error={error('kind')}>
+        <PageTabs as="choice" value={values.kind} onChange={(kind) => set('kind', kind)} tabs={KINDS} aria-label="ارزش هر کد" size="sm" className="w-fit" />
+      </FieldGroup>
 
       {values.kind === 'wallet' ? (
         <MoneyField

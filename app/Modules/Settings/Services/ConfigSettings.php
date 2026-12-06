@@ -49,7 +49,8 @@ use Psr\Log\LoggerInterface;
  * DatabaseSettings' (written only once a database answers), `mail` MailSettings', `sms` SmsSettings'. Moving the Bot API's address to
  * another origin would send every bot's token there — agents' too — so that save asks the owner's current password.
  * What hands over the main bot or the owner's seat is the owner's themselves alone (refuseOwnersOnly()): one of the main
- * shop's admins, working the bot's management with the owner's seat, saves the rest of these groups but not that. The
+ * shop's admins, working the bot's management with the owner's seat, saves the rest of these groups but not that — nor
+ * the database, nor how email and SMS go out (saved or tried), which carry every sign-in code the shop sends. The
  * installer's own saves (saveSite(), saveBotToken(), saveDatabase()) come before any owner signs in and ask no one.
  */
 final class ConfigSettings
@@ -135,14 +136,16 @@ final class ConfigSettings
             return $this->present(true);
         }
         if ($group === 'mail') {
+            self::theOwner($request, ActorRefusedException::ownersMail(...));
             $this->write($this->mail->validate($input));
 
-            return $this->present(Principal::of($request)->isTheOwner());
+            return $this->present(true);
         }
         if ($group === 'sms') {
+            self::theOwner($request, ActorRefusedException::ownersSms(...));
             $this->write($this->sms->validate($input));
 
-            return $this->present(Principal::of($request)->isTheOwner());
+            return $this->present(true);
         }
 
         $errors = [];
@@ -245,14 +248,17 @@ final class ConfigSettings
     }
 
     /**
-     * Send a test email to `$to` with the saved mail settings; a failure says why (the transport's own words).
+     * Send a test email to `$to` with the saved mail settings; a failure says why (the transport's own words). The owner's
+     * alone, as the save is.
      *
+     * @throws ActorRefusedException 403: one of the main shop's admins
      * @throws ValidationException 422 on `to`: no address
      * @throws MailNotReadyException 422: no transport, or no address to send from, saved
      * @throws MailFailedException 502: the transport did not take it — its reason said
      */
-    public function testMail(string $to): void
+    public function testMail(string $to, ServerRequestInterface $request): void
     {
+        self::theOwner($request, ActorRefusedException::ownersMail(...));
         $problem = Email::problem($to, 'ایمیل گیرنده');
         if ($problem !== null) {
             throw ValidationException::on('to', $problem);
@@ -274,15 +280,17 @@ final class ConfigSettings
 
     /**
      * Send a test code to the phone `$to` with the saved SMS settings — through the approved pattern, as a sign-in code
-     * goes —; a failure says why (the provider's own words).
+     * goes —; a failure says why (the provider's own words). The owner's alone, as the save is.
      *
      * @return array{code: string} The code sent, for the owner to match against the SMS
+     * @throws ActorRefusedException 403: one of the main shop's admins
      * @throws ValidationException 422 on `to`: no number a phone has
      * @throws SmsNotReadyException 422: no driver, or not its settings, saved
      * @throws SmsFailedException 502: the provider did not take it — its reason said
      */
-    public function testSms(string $to): array
+    public function testSms(string $to, ServerRequestInterface $request): array
     {
+        self::theOwner($request, ActorRefusedException::ownersSms(...));
         $phone = self::phone($to);
         if ($phone === null) {
             throw ValidationException::on('to', trim($to) === '' ? 'شماره موبایل گیرنده را وارد کنید.' : 'شماره موبایل گیرنده درست نیست؛ آن را مثل 09121234567 یا +989121234567 بنویسید.');

@@ -1,6 +1,6 @@
 import { useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { useForm, type Form } from '@/lib/use-form'
+import { secretsBlank, useForm, type Form } from '@/lib/use-form'
 
 interface UseSettingsGroupOptions<T extends object, Cached, Result> {
   /** The group's save, written by the screen (`api.put(...)`): a secret is sent only when typed. */
@@ -28,14 +28,15 @@ export interface SettingsGroup<T extends object> extends Form<T> {
 /**
  * One settings card: a form whose `save()` PUTs the group and puts the answer into the screen's cache, so every card on
  * the page sees the saved state without a read. The draft follows its own group's values only, so another card's save
- * leaves it alone.
+ * leaves it alone. Saved, a secret typed — or its «پاک کردن» — is the server's: its field is blank again (secretsBlank),
+ * never kept to be revealed or sent with the next save.
  */
 export function useSettingsGroup<T extends object, Cached, Result>({ save: send, queryKey, apply, initial, saved, invalidates, reads }: UseSettingsGroupOptions<T, Cached, Result>): SettingsGroup<T> {
   const queryClient = useQueryClient()
   const form = useForm(initial, { follow: true, reads })
 
   const save = async (): Promise<boolean> => {
-    const result = await form.submit(() => send(form.values), { invalidates })
+    const result = await form.submit(() => send(form.values), { invalidates, saved: secretsBlank })
     if (result === undefined) return false
     queryClient.setQueryData<Cached>(queryKey, (current) => apply(current, result))
     toast.success(saved)

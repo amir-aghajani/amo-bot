@@ -117,7 +117,8 @@ final class ExtendScreen extends BaseScreen
                 $admin->remember(self::ID, ['days' => $days]);
                 break;
             case 'gt':
-                $gb = $answer->decimal() ?? (($whole = $answer->amount(Unit::Gigabyte)) === null ? null : (string) $whole);
+                // «۲۰», «۲۰ گیگ», «۱٫۵», a fraction with its unit as the card says it («۱٫۵ گیگابایت»).
+                $gb = $answer->fraction(Unit::Gigabyte);
                 if ($gb === null) {
                     throw new ApiRefusal(422, 'حجم را به گیگابایت بنویسید، مثل ۲۰ یا ۱٫۵.');
                 }

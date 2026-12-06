@@ -17,6 +17,7 @@ use App\Core\Forms\Fields\Text;
 use App\Core\Forms\Fields\Toggle;
 use App\Core\Forms\Fields\Url;
 use App\Core\Forms\FieldSpec;
+use App\Core\Forms\FieldType;
 use App\Core\Forms\Form;
 use App\Support\Validation;
 use PHPUnit\Framework\TestCase;
@@ -104,6 +105,29 @@ final class FormTest extends TestCase
         self::assertSame('amo_bot', $username->read(['username' => '@amo_bot'], null));
         self::assertSame('نام کاربری درست نیست.', self::refusal($username, ['username' => 'a b']));
         self::assertSame('نام برنامه را وارد کنید.', self::refusal($name, ['name' => '  ']));
+    }
+
+    /**
+     * A line or a path holds no line break and no other control character — a pattern that refuses them says so in its
+     * own words first, one that lets them by does not —; a few lines keep their breaks and tabs, and nothing else of the kind.
+     */
+    public function testALineHoldsNoControlCharacterAndAFewLinesOnlyTheirBreaks(): void
+    {
+        $name = new Text('name', 'APP_NAME', default: '', label: 'نام برنامه', max: 64);
+        $server = new Text('name', 'name', '', label: 'نام سرور', max: 64, pattern: '/^(?!.*<tg-emoji)/is', mismatch: 'ایموجی پرمیوم نه.');
+        $proxy = new Text('proxy_username', 'proxy_username', '', label: 'نام کاربری پراکسی', max: 64, pattern: '/^[^\x00-\x1f\x7f]*$/', mismatch: 'نام کاربری پراکسی نباید کاراکتر کنترلی داشته باشد.');
+        $notes = new Text('notes', 'notes', '', label: 'یادداشت', max: 200, type: FieldType::Textarea);
+        $path = new Text('save_path', 'SESSION_SAVE_PATH', '', label: 'پوشه', max: 200, type: FieldType::Path);
+
+        foreach (["Amo\nBot", "Amo\rBot", "Amo\tBot", "Amo\x00Bot", "Amo\x1bBot", "Amo\x7fBot"] as $typed) {
+            self::assertSame(Validation::oneLine('نام برنامه'), self::refusal($name, ['name' => $typed]), json_encode($typed, JSON_THROW_ON_ERROR));
+        }
+        self::assertSame(Validation::oneLine('نام سرور'), self::refusal($server, ['name' => "Germany\n1"]), 'a pattern that lets a break by');
+        self::assertSame('نام کاربری پراکسی نباید کاراکتر کنترلی داشته باشد.', self::refusal($proxy, ['proxy_username' => "a\nb"]), 'one that refuses it says so itself');
+        self::assertSame(Validation::oneLine('پوشه'), self::refusal($path, ['save_path' => "/home/a\n/b"]));
+        self::assertSame("خط اول\r\nخط دوم\tو", $notes->read(['notes' => "خط اول\r\nخط دوم\tو"], null), 'a few lines keep their breaks and tabs');
+        self::assertSame(Validation::noControl('یادداشت'), self::refusal($notes, ['notes' => "خط\x1b[2J"]));
+        self::assertSame('Amo Bot ‌ok', $name->read(['name' => 'Amo Bot ‌ok'], null), 'a space or a zero-width non-joiner is no control character');
     }
 
     public function testAChoiceAndAUrlTakeOnlyWhatTheyMayBe(): void

@@ -27,6 +27,9 @@ use App\Modules\Users\Models\User;
 use App\Modules\Users\Models\WalletTransaction;
 use App\Modules\Users\Services\WalletService;
 use App\Support\Money;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Database\Query\Grammars\SQLiteGrammar;
 use Tests\DatabaseTestCase;
 use Tests\Fakes\FakeProvider;
 
@@ -205,6 +208,38 @@ final class CashbackTest extends DatabaseTestCase
         self::assertSame('108000.00', WalletTransaction::query()->where('user_id', $this->ali->id)->latest('id')->value('amount'));
         $told = Notification::query()->where('user_id', $this->ali->id)->where('type', NoticeType::PaymentRefunded->value)->sole()->text;
         self::assertStringContainsString(self::text(BotText::CashbackTakenBack, ['cashback_amount' => Money::format('12000')]), $told);
+    }
+
+    public function testTheRefundReadsTheCashbackByALockingRead(): void
+    {
+        // Under MySQL's repeatable read a plain read may see a snapshot the refund took before its lock on the order,
+        // without the cashback earned while it waited for that lock: the customer would keep it and get everything back.
+        // SQLite has no row locks: the lock each read asks for is written into its SQL as a comment.
+        $this->cashbackOn();
+        $this->cashbackRule(10);
+        $order = $this->buy($this->ali, $this->plan, $this->server);
+        $db = $this->db();
+        $grammar = $db->getQueryGrammar();
+        $db->setQueryGrammar(new class ($db) extends SQLiteGrammar {
+            protected function compileLock(QueryBuilder $query, $value): string
+            {
+                return $value === false ? '/* shared lock */' : '/* update lock */';
+            }
+        });
+        $reads = [];
+        try {
+            $taken = $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use (&$reads): void {
+                if (str_starts_with($query->sql, 'select') && str_contains($query->sql, self::sqlTable('cashbacks'))) {
+                    $reads[] = $query->sql;
+                }
+            }, fn(): string => $this->service(Cashback::class)->takeBack($order));
+        } finally {
+            $db->setQueryGrammar($grammar);
+        }
+
+        self::assertSame('12000.00', $taken);
+        self::assertCount(1, $reads);
+        self::assertStringContainsString('/* update lock */', $reads[0]);
     }
 
     public function testARefundOfAnOrderWithoutCashbackGivesItAllBack(): void

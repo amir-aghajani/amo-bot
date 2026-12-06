@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Modules\Catalog\Models\Plan;
+use App\Modules\Discounts\Services\DiscountCodes;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Orders\Services\OrderService;
+use App\Modules\Orders\Services\Pricing;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
@@ -14,6 +17,7 @@ use App\Modules\Payments\Services\PaymentMethods;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Exceptions\TermTooLongException;
+use App\Modules\Telegram\Handlers\DiscountCodeHandler;
 use App\Modules\Telegram\Handlers\MenuHandler;
 use App\Modules\Telegram\Handlers\PurchaseHandler;
 use App\Modules\Telegram\Handlers\TopUpHandler;
@@ -427,6 +431,36 @@ final class BotPurchaseFlowTest extends BotTestCase
 
         $this->send($this->tap(PurchaseHandler::reopenCallback($order->id)));
         self::assertSame([self::text(BotText::OrderNotPending)], $this->said(), 'a paid order is not offered again');
+    }
+
+    public function testThePayAgainOfAnOrderMadeWithACodeKeepsItWhileItHolds(): void
+    {
+        $this->discountCode('NOWRUZ', 20);
+        $quote = $this->service(Pricing::class)->purchase($this->ali, $this->plan, $this->berlin, 'NOWRUZ');
+        $order = $this->service(OrderService::class)->openPurchase($this->ali, $this->plan, $this->berlin, quote: $quote);
+
+        $this->send($this->tap(PurchaseHandler::reopenCallback($order->id)));
+        self::assertStringStartsWith(self::text(BotText::Checkout, ['plan' => 'یک‌ماهه', 'server' => 'آلمان', 'amount' => Money::format('96000')]), $this->said()[0], 'at the price it was ordered at');
+        self::assertContains(DiscountCodeHandler::removeCallback($this->checkoutOf($this->plan, $this->berlin)), $this->callbacks(0), 'its code applied');
+
+        $this->send($this->tap($this->payButton($this->plan, $this->berlin, $this->wallet)));
+        self::assertSame([OrderStatus::Fulfilled, 1], [$order->refresh()->status, Order::query()->count()], 'paying it found that very order, not a new one at the full price');
+        self::assertSame('104000.00', $this->ali->balance());
+    }
+
+    public function testThePayAgainOfAnOrderWhoseCodeNoLongerHoldsSaysSoAtTheFullPrice(): void
+    {
+        $code = $this->discountCode('NOWRUZ', 20);
+        $quote = $this->service(Pricing::class)->purchase($this->ali, $this->plan, $this->berlin, 'NOWRUZ');
+        $order = $this->service(OrderService::class)->openPurchase($this->ali, $this->plan, $this->berlin, quote: $quote);
+        $code->forceFill(['enabled' => false])->save();
+
+        $this->send($this->tap(PurchaseHandler::reopenCallback($order->id)));
+
+        self::assertSame([BotTexts::paragraphs(
+            self::text(BotText::Checkout, ['plan' => 'یک‌ماهه', 'server' => 'آلمان', 'amount' => Money::format('120000')]),
+            self::text(BotText::DiscountCodeDropped, ['reason' => DiscountCodes::OFF]),
+        )], $this->said(), 'without it, and why');
     }
 
     public function testPayAgainIsRefusedForAnOrderWithItsReceiptWithSupportCancelledOrSomeoneElses(): void

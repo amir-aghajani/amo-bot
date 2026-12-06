@@ -22,6 +22,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { UserIdentity, UserLabel } from '@/components/user-identity'
 import { api } from '@/lib/api'
 import type { PaymentResponse, PaymentRow, PaymentSort, PaymentsResponse, PaymentStatus } from '@/lib/api-types'
+import { idLabel } from '@/lib/direction'
 import { formatMoney, timeAgo } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { PAYMENT_HELD, PAYMENT_STATUS, type Status } from '@/lib/statuses'
@@ -271,8 +272,10 @@ function PaymentsTable({
               </TableCell>
               <TableCell>
                 <div className="flex justify-end">
+                  {/* Named by its payment, one of many. */}
                   <Button size="sm" variant={payment.status === 'awaiting_review' ? 'default' : 'secondary'} onClick={() => onOpen(payment)}>
                     {payment.status === 'awaiting_review' ? 'بررسی' : 'جزئیات'}
+                    <span className="sr-only"> پرداخت {idLabel(payment.id)}</span>
                   </Button>
                 </div>
               </TableCell>

@@ -66,6 +66,8 @@ export function AgentsPage() {
   return (
     <SectionedPage
       sections={AGENCY_SECTIONS}
+      // The rules are one settings group: their header and card in the narrow column, the lists in the wide one.
+      widths={{ settings: 'narrow' }}
       header={(current) => ({ ...HEADERS[current.value], info: PROGRAM })}
       labels={{
         requests: (
@@ -116,11 +118,7 @@ export function AgentsPage() {
         requests: <RequestsList />,
         agents: <AgentsList />,
         levels: <LevelsList />,
-        settings: (
-          <div className="max-w-[48rem]">
-            <AgencySettingsCard />
-          </div>
-        ),
+        settings: <AgencySettingsCard />,
       }}
     </SectionedPage>
   )

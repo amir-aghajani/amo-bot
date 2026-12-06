@@ -225,6 +225,24 @@ final class PasarGuardProviderTest extends TestCase
         self::assertSame([null, null], [$client->expiry->deadline(), $client->expiry->pendingSeconds()], 'no end at all, the leftover no term');
     }
 
+    /** The PUT that puts it active follows one the panel took: refused, the update may still be on the panel. */
+    public function testARefusalOfThePutThatPutsItActiveIsOneAfterTheWrite(): void
+    {
+        $leftover = ['expire' => null, 'on_hold_expire_duration' => self::MONTH];
+        $provider = $this->provider([
+            self::json(200, self::user($leftover + ['status' => 'on_hold'])),
+            self::json(403, ['detail' => 'Admin is limited — write actions blocked']),
+        ]);
+
+        try {
+            $provider->updateClient(new ClientSpec('amir_1', 0, Expiry::never()));
+            self::fail('refused');
+        } catch (PasarGuardApiException $e) {
+            self::assertTrue($e->mayHaveBeenDone(), 'the limits and term are on the panel: whoever asked looks before giving them again');
+        }
+        self::assertSame(['PUT /api/user/by-username/amir_1', 'PUT /api/user/by-username/amir_1'], $this->panel->calls());
+    }
+
     public function testAFixedTermSwitchedBackOnKeepsItsDeadlineThoughTheLeftoverMadeThePanelHoldIt(): void
     {
         $deadline = ['expire' => '2030-01-01T00:00:00Z', 'on_hold_expire_duration' => self::MONTH];

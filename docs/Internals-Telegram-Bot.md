@@ -72,7 +72,7 @@ throws is logged and the customer told — on the button while the tap is unansw
 
 `Session\ChatSession` holds the step a chat is at (`state`, e.g. `topup.amount`, `receipt:12`) and that step's scratch.
 `enter()` moves to a step, `clear()` leaves the flow. Keys starting with `_` are the chat's own facts (whether a reply
-keyboard is shown, a recent channel check, a kept discount code, a `/start` link a gate held back) and survive every
+keyboard is shown, a kept discount code, a `/start` link a gate held back) and survive every
 flow. A last step that must run once
 — a broadcast sent, a link changed, a wallet payment — ends with `claim(state)`, one conditional update, so of two taps
 at the same moment only one acts. The dispatcher saves the session once, after the update.
@@ -124,7 +124,8 @@ handler: the bot only renders.
   way to pay still offered, the price with the kept code, the order paid. A purchase's checkout says its service's name,
   with a button per way the shop lets buyers name it (`ClientNameHandler`, which judges the name on the server the
   checkout names); the name drawn or typed is kept the same way (`keepName()`) and handed to the order
-  (`requestedName()`) — «پرداخت دوباره» keeps its order's (`keepOrderName()`), so paying finds it. An online gateway's
+  (`requestedName()`) — «پرداخت دوباره» keeps its order's (`keepOrderName()`), and its discount code
+  (`keepOrderCode()`, judged again), so paying finds it. An online gateway's
   outcome (`CheckoutOutcome::Link`) is its page (`link()`): the exact sum it asks, until when, «💳 پرداخت» to it and «🔄
   بررسی پرداخت» — `OnlinePaymentHandler` (`online:{payment}`), which asks the gateway through
   `Payments\Services\OnlinePayments::check()` (the customer's own payment, once in `ASK_SECONDS` by the `RateLimiter`)
@@ -389,7 +390,9 @@ most), with when it was kept — and taken by the update that gets through withi
 `/start` or `/menu` (`StartHandler`, which `ContactHandler` hands the card to), or «عضو شدم» (`JoinHandler`) —, so a
 newcomer the gates stopped still lands
 where the link leads (`ChatSession::takeStartLink()`; an older one goes unopened). `ChannelMembership` trusts a
-confirmed membership for a few minutes (`RECHECK_AFTER`). A channel Telegram cannot answer for counts as joined, because
+confirmed membership for a few minutes (`RECHECK_AFTER`), in the chat and through the Store API alike: one record per
+shop, customer and list of channels in the throttle folder, so a check in either spares the other. Whoever manages the
+shop passes the phone asked at a moment and the Store API's gates too. A channel Telegram cannot answer for counts as joined, because
 a broken channel must not lock the shop; it is flagged for the admin only when the channel itself is the reason — not
 a moment's outage, nor a refusal about this one customer (an id Telegram does not know there:
 `Api\Refusal::aboutTheUser()`).
@@ -463,7 +466,8 @@ updates), its topics `ReportTopics` (each made under a lease, so two processes n
   report with a picture (a receipt, copied from the customer's chat or uploaded) goes as the photo with the report as
   caption; a picture Telegram refuses for its own sake lets the report go as text, so one customer never holds the
   group back — «🖼 تصویر کپی نشد…» for a copy that failed (the customer deleted their message, or blocked the bot),
-  «🖼 تصویر فرستاده نشد…» for an upload it would not take as a photo. Only Telegram out of reach or asking to wait, or
+  «🖼 تصویر فرستاده نشد…» for an upload it would not take as a photo. A receipt's customer note is cut to the room its
+  caption leaves (1024). Only Telegram out of reach or asking to wait, or
   the topic gone or closed, goes up. Markup Telegram cannot parse
   goes as plain words (`TelegramHtml::decode()`).
 - **When** — after each update (the webhook, the poller), every minute (`SendReportsTask`), and after a web request
@@ -472,8 +476,10 @@ updates), its topics `ReportTopics` (each made under a lease, so two processes n
   (`fastcgi_finish_request()`, `litespeed_finish_request()`), so no answer ever waits on Telegram; elsewhere the
   scheduler sends it.
 - **Acting** — the buttons (`ReceiptReview`, `DeliveryRetry`, `AgencyReview`, `TicketClose`) and replies
-  (`TicketReplies`, a receipt's reason) work for bot admins only, judged by the account that pressed — never by being in
-  the group or by the button's data (`GroupButtons::admin()`, `presser()`, `writer()`). They act through the same
+  (`TicketReplies`, a receipt's reason) work only for whoever manages the shop from its bot, judged by the account that
+  pressed — never by being in the group or by the button's data (`GroupButtons::admin()`, `presser()`, `writer()`): a
+  bot admin, the owner's linked account in the main bot, the agent in their own bot (`AdminSeats::exempt()`, as the
+  private chat seats them), never one banned. They act through the same
   services as the panel, with the admin as `Actor::groupAdmin()`. A reply is matched to what it answers by the message
   id the bot recorded, never by that message's words, which may be a customer's. An agency request's approval refused
   as it stands — the admin's own request, or an agency the program's term would end past the last day the shop keeps —
@@ -517,14 +523,16 @@ not know (BUTTON_USER_INVALID), both its plain bad request (`Refusal::BadRequest
 again once without such buttons (`GroupButtons::withoutUserLinks()`, null for any other refusal or rows without one).
 
 - **What every section shares** is `Customers\CustomerCards`: `press()` checks a press once for all — in the shop's
-  connected report group, by one of its bot admins (`GroupButtons::admin()`, never the button's data), about a customer
-  of the shop — and hands the section a `CardPress`; `header()`, `back()`, `show()` and `refused()` are the card's look;
-  `mayChange()` and `lockOf()` the report group's own rule: never the admin's own account nor an agent's (the panel's),
-  which the card only reads.
+  connected report group, by one who manages the shop from its bot (`GroupButtons::admin()`, never the button's data),
+  about a customer of the shop — and hands the section a `CardPress`; `header()`, `back()`, `show()` and `refused()` are
+  the card's look;
+  `mayChange()` and `lockOf()` the report group's own rule: never the admin's own account nor an agent's, nor a seat of
+  the management — the owner's linked account, the agent's own in their bot (`UserActions::seatRefusal()`) — (the
+  panel's), which the card only reads.
 - **Typed input** — an amount, a percent, a price — is a question: `ask()` posts it under the card as a ForceReply and
   records it as a `report_messages` row whose `ref` names the section, the kind, the admin, the card and its arguments.
-  `ReportGroupUpdates` routes a reply to it back through `reply()` — by the message id it answers, written by one of the
-  bot's admins — as a `CardReply` to that section (`AnswersPrompts::answer()`), which ends it with `done()` (the card
+  `ReportGroupUpdates` routes a reply to it back through `reply()` — by the message id it answers, written by one who
+  manages the shop from its bot — as a `CardReply` to that section (`AnswersPrompts::answer()`), which ends it with `done()` (the card
   rewritten, the question deleted) or `retry()` (a word under the reply, the question kept).
 - **Every change** goes through the service the panel uses, under the admin's name (`Actor::groupAdmin()`), by its
   rules — `UserActions` (a wallet, the role, the ban, the phone excuse, the groups, the sign-in, a message),
@@ -563,7 +571,8 @@ them the owner's login as «پشتیبانی», and what is the owner's own — 
 `/settings/owner-telegram` routes, `ActorRefusedException::ownerOnly()`), a linked account's ban and role
 (`ownerBanned()`, `ownerRole()`), what hands over the main bot or the owner's seat (`ConfigSettings::refuseOwnersOnly()`:
 the site's address, the webhook secret, the main bot's token and username, the Bot API's address, the panels' session
-settings; the database's save and test; `GET /settings/config` without the database's values) and the update's
+settings; the database's save and test; email's and SMS's save and test, `ownersMail()`, `ownersSms()`, their screens
+`Access::theOwner()`'s alone; `GET /settings/config` without the database's values) and the update's
 rollback (`ownersRollback()`) — asks `Principal::isTheOwner()` (`Actor::isTheOwner()`); a backup made before 0.11.0
 (`Backups::MASKED_SINCE`) is refused to any seat with a `customer`, an agent's bot's admins too
 (`BackupsController::oldFiles()`, `ownersBackup()`); an agent's own account
@@ -575,7 +584,8 @@ admin's account in the shop picked, so `Actor::is()` holds there too. Every such
 route groups: the owner's `$operations`, `$configuration`, `$system`, `$everywhere` (with `shop.everywhere`), `$main`
 (with `shop.main`) and `/shops`; the agent's `$agentAccount`, `$operations` and `$configuration`. It has no session,
 cookie or CSRF header: a request gets in only with an `AdminSeat` in its `SEAT` attribute, which only the process can
-set — from outside, every path is a 404. Then the seat's kind must be the door's (an agent's seat never takes the
+set — from outside, every path is a 404, and so is any method or path the door does not serve (a catch-all route,
+never a 405 naming the methods a route takes). Then the seat's kind must be the door's (an agent's seat never takes the
 owner's); no grant is asked. The request runs in the seat's shop as its principal, and every change (not a GET) is
 logged with the seat, the path and the status.
 
@@ -583,7 +593,10 @@ logged with the seat, the path and the status.
 for a multipart file, `file` for an answer that is a file) and hands it to the app's own HTTP kernel in-process: the
 panels' validation, refusals, change feed and log lines, the same JSON. A 2xx answers its body; anything else is a
 `Door\ApiRefusal` with the status, the Persian message and the field errors. Paths are the panels', without
-`/api/admin`.
+`/api/admin`. Its requests come from 192.0.2.1 (`PanelBridge::ADDRESS`), never a loopback address, so a server
+failure's APP_DEBUG details never reach a chat. `file()` refuses an answer past what Telegram takes from a bot
+(`Limits::FILE_BYTES`, 50 MB) by its size before reading it — a `413` `ApiRefusal` (`PanelBridge::TOO_BIG`: download it
+from the panel).
 
 **The handler** — `Ui\AdminHandler` takes `/admin`, `/panel`, the «⚙️ مدیریت» label (`MainMenu` adds it for a seat), the
 `Nav::PREFIX` taps (navigation) and the `Admin::INPUT` and `Admin::INPUT_ANY` states; without a seat it hands the update
@@ -592,7 +605,10 @@ together run one after the other, the second reading what the first saved. One m
 (a screen turning into a picture or back takes a new one), a command, the label or a typed answer sends it anew and
 deletes the last; a typed answer is deleted once read, whatever came of it. An `ApiRefusal` is a popup for a tap, and
 for a typed answer the question asked again as it was asked — its hint and quick choices — with the refusal over it,
-still waiting. A file Telegram refuses (its size limits) is said in a popup.
+still waiting; words past a popup's 200 characters (`Admin::fits()`) are drawn bold over the window as it stands
+(`over()`), or atop the question asked again. A file Telegram refuses (its size limits) is said in a popup. A shop the
+owner picked and deleted since sends the seat back to its own (`shopGone()`: `Admin::forgetShop()` drops the pick and
+every screen's state), the update done nowhere and the home saying so (`Words::SHOP_GONE`).
 
 **Screens** — `Ui\Screen` (`allows()`, `show()`, `act()`, `input()`, each answering a `Ui\View`), registered by a short
 id in `Ui\Screens`: the core's (`h` the home, `sr` the search, `ba`, `ol`, `shop`, `pgi` the pages' middle button) and
@@ -602,7 +618,10 @@ is its «🔔 در انتظار» buttons instead, `HomeScreen::QUEUES`); an ent
 missing or that the seat may not open is left out. **Each section has one entry**: a feature's settings card is reached
 from the feature's own screen, never from «🤖 تنظیمات ربات» too; a window of 0.10.0 that opened one from there still
 carries `from.<menu>` (`Settings\Origin`), and its «⬅️ بازگشت» goes back there. The bases: `BaseScreen`; `ListScreen`;
-`Settings\SettingsScreen`; `HubScreen`. A button is `Button::to(label, screen, action, ...args)` — its label cut at 48
+`Settings\SettingsScreen`; `HubScreen`. `BaseScreen::stillAt()`: a 🔼/🔽 carries its row's place (from 1) and moves the
+row only while it is still there. `Customers\CustomerRowsScreen::origin()`: a link to another row's page carries
+`from.<screen>.<id>`, left off when that row is the one this page goes back to; a `from.` naming a screen the seat may
+not open goes back to the list. A button is `Button::to(label, screen, action, ...args)` — its label cut at 48
 characters, its callback `Nav::to()`'s `a:<screen>:<action>:<args>`, 64 bytes at most, each part `[A-Za-z0-9_.-]` (Nav
 throws otherwise): never text in it.
 
@@ -654,7 +673,8 @@ to, a hint, `current(value, copyable)` («مقدار فعلی», shown to copy; 
 and a wizard step's `ways()` («⬅️ گام قبل», «⏭ رد شدن») in a row of their own; `file` for a picture or a file, `anyText`
 for an answer that may be a menu button's label (`Admin::INPUT_ANY`). `Admin::ask()` draws it and waits in
 `adm.input`; the answer reaches the asking screen's `input()` as an `Answer` (`text()`, `latin()`, `integer()`,
-`amount(Unit)`, `decimal()`, `numbers()`, `picture()`, `document()`); refused, it is asked again as kept
+`amount(Unit)`, `decimal()`, `fraction(Unit)` — «۱٫۵ گیگ», an Arabic keyboard's «ي» and «ك» too, the one reader of an
+amount that may have a fraction —, `numbers()`, `picture()`, `document()`); refused, it is asked again as kept
 (`Prompt::kept()`), «⚠️» and the reason over it. `Admin::confirm(question, yes, no, detail, danger)` asks before a
 change that is not undone: the yes is green, or red where it destroys — `danger: true`, or left null a yes whose label
 starts with 🗑 🚫 ⛔ 🛑 ✂️; build it with `Words::yes('حذف شود', '🗑')` so the icon says it —, a yes given its own colour
@@ -714,7 +734,7 @@ adds fails it until the bot has a place for it ([Extending](Extending.md#a-setti
 
 **State** — `Admin` is one update as a screen sees it: `seat`, `api` (the bridge for the seat), `state()`,
 `remember()` and `forget()` per screen (the chat fact `_adm`, so a customer's flow in between loses none of it — the
-owner's shop pick too: `pickShop()` empties every screen's state), `open()` another screen, `ask()`, `confirm()`,
+owner's shop pick too: `pickShop()` empties every screen's state, `forgetShop()` drops a pick whose shop is gone), `open()` another screen, `ask()`, `confirm()`,
 `notice()` (a toast for a tap, a line atop the next screen after a typed answer), `alert()` and `send(ApiFile)`.
 `here()` keeps where the window is, for the path a question or a confirmation shows. `Ui\Fmt` formats what a screen
 shows (`e()` for whatever came from a person or the panel, `ltr()` and `code()` for Latin in a Persian line, money,
@@ -723,7 +743,9 @@ quotas, dates in the Jalali calendar, `onOff()` and `active()` for the chips, `b
 **Permissions mirror the door**: a screen allows every seat (`BaseScreen::allows()`) — the routes it reads are both
 panels'; over the servers, the agency, the mass gifts and the shop switcher, `$seat->isOwner()`; over what the main shop
 alone has (the custom services, the link claims), `$seat->shop()->isMain()`; over the panel's settings, `Access::main()`
-(the owner in the main shop) or `Access::system()`; over the agent's account, `$seat->isAgent()`; over the owner's linked
+(the owner in the main shop) or `Access::system()` — over the database's, email's and SMS's cards, and the buttons to
+them, `Access::theOwner()` (the owner themselves in the main shop, never an admin with the owner's seat); over the
+agent's account, `$seat->isAgent()`; over the owner's linked
 accounts, `$seat->principal->isTheOwner()`. An admin's own account (`Customers\Customer::own()`) shows no wallet credit
 or debit, order or own-discount button. Hiding is the screens' courtesy: the door and the services refuse anything else.
 

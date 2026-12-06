@@ -52,7 +52,9 @@ export function PaymentsCard({ customer }: { customer: UserRow }) {
                     <RowTitleButton onClick={() => opened.open(payment)}>
                       <span dir="ltr">#{payment.id}</span>
                     </RowTitleButton>
-                    <span className="max-w-40 truncate text-footnote text-muted-foreground">{payment.method}</span>
+                    <span className="max-w-40 truncate text-footnote text-muted-foreground" title={payment.method}>
+                      {payment.method}
+                    </span>
                   </div>
                   <PhoneFacts>
                     <PaymentStatusCell payment={payment} />

@@ -14,6 +14,7 @@ use App\Modules\Support\Models\Ticket;
 use App\Modules\Support\Models\TicketMessage;
 use App\Modules\Support\Services\Tickets;
 use App\Modules\Telegram\Models\ReportMessage;
+use App\Modules\Telegram\Reports\TicketClose;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Models\User;
 use GuzzleHttp\Psr7\Response;
@@ -280,6 +281,41 @@ final class AdminTicketsApiTest extends HttpTestCase
         $this->postJson("/api/admin/tickets/{$ticket->id}/close");
         $answered = $this->decode($this->postJson("/api/admin/tickets/{$ticket->id}/messages", ['body' => 'یک نکته دیگر']))['ticket'];
         self::assertSame('answered', $answered['status']);
+    }
+
+    public function testASubjectIsOneLine(): void
+    {
+        $ticket = $this->service(Tickets::class)->open($this->ali, ['subject' => "  قطعی\nاتصال \t سرور ", 'body' => 'سلام'], null, TicketChannel::Web);
+
+        self::assertSame('قطعی اتصال سرور', $ticket->refresh()->subject, 'as the bot makes it: no line break into the lists, the notices or the group');
+    }
+
+    public function testAnAnswerThatOpensAClosedTicketAgainTellsTheGroupSo(): void
+    {
+        $this->reportGroup();
+        $ticket = $this->ticket($this->ali, 'قطعی اتصال');
+        $closeButton = TicketClose::buttons($ticket->id)[0][0];
+        $this->postJson("/api/admin/tickets/{$ticket->id}/close");
+
+        $this->postJson("/api/admin/tickets/{$ticket->id}/messages", ['body' => 'یک نکته دیگر']);
+        $report = ReportMessage::query()->latest('id')->firstOrFail();
+        self::assertStringContainsString('🔓 تیکت دوباره باز شد.', $report->text, 'a panel\'s answer says it opened the ticket again');
+        self::assertContains($closeButton, array_merge(...$report->keyboard ?? []), '«🔒 بستن تیکت» back under it');
+
+        // A bot admin's reply in the group is the answer itself: the group hears the ticket open again on a line of its own.
+        $this->postJson("/api/admin/tickets/{$ticket->id}/close");
+        $closed = ReportMessage::query()->max('id');
+        $this->service(Tickets::class)->answer($ticket->refresh(), $this->groupAdminActor(), ['body' => 'از گروه پاسخ داده شد'], null);
+        $report = ReportMessage::query()->where('id', '>', $closed)->sole();
+        self::assertSame("🔓 تیکت \u{200E}#{$ticket->id} دوباره باز شد.", $report->text);
+        self::assertContains($closeButton, array_merge(...$report->keyboard ?? []), 'its close button back');
+
+        // An answer to an open ticket opens nothing again.
+        $this->service(Tickets::class)->answer($ticket->refresh(), $this->groupAdminActor(), ['body' => 'یک بار دیگر'], null);
+        $this->postJson("/api/admin/tickets/{$ticket->id}/messages", ['body' => 'و از پنل']);
+        $since = implode("\n", ReportMessage::query()->where('id', '>', $closed)->pluck('text')->all());
+        self::assertStringContainsString('و از پنل', $since);
+        self::assertSame(1, substr_count($since, 'دوباره باز شد'), 'said once, by the reply that opened it');
     }
 
     public function testAnAgentsShopIsItsOwn(): void

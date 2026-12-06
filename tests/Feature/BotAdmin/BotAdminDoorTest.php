@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Feature\BotAdmin;
 
+use App\Core\Http\ErrorHandler;
+use App\Core\Http\HttpKernel;
+use App\Core\Http\RequestOrigin;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Auth\Services\Reviewers;
 use App\Modules\Bots\CurrentBot;
@@ -16,6 +19,7 @@ use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Telegram\Admin\SeatKind;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Models\User;
+use Psr\Http\Message\ResponseInterface;
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Tests\DatabaseTestCase;
 
@@ -141,6 +145,46 @@ final class BotAdminDoorTest extends DatabaseTestCase
         }
     }
 
+    /**
+     * A method a route here does not take is a 404 too, from outside or with a seat — never the router's 405, whose
+     * `Allow` would say the route is there. Elsewhere a wrong method stays a 405 naming what the address takes.
+     */
+    public function testAWrongMethodHereIsA404ThatNamesNoMethod(): void
+    {
+        $seat = $this->seat($this->admin(['telegram_id' => 5151]));
+
+        foreach (['POST' => 'owner/shops', 'DELETE' => 'owner/plans', 'PATCH' => 'agent/plans', 'TRACE' => 'owner/servers', 'OPTIONS' => 'owner/plans', 'GET' => 'owner/nowhere'] as $method => $path) {
+            foreach (['from outside' => null, 'with a seat' => $seat] as $who => $with) {
+                $answer = $this->answer($method, $path, $with);
+                self::assertSame(404, $answer->getStatusCode(), "{$method} {$path} {$who}");
+                self::assertFalse($answer->hasHeader('Allow'), "{$method} {$path} {$who}");
+                self::assertSame(ErrorHandler::MESSAGES[404], json_decode((string) $answer->getBody(), true)['message'] ?? null, "{$method} {$path} {$who}");
+            }
+        }
+        self::assertSame(200, $this->ask('owner/plans', $seat), 'the routes themselves still answer their seat');
+
+        $elsewhere = $this->app()->http()->handle((new ServerRequestFactory())->createServerRequest('POST', 'http://bot.internal/api/admin/auth/me'));
+        self::assertSame([405, 'GET'], [$elsewhere->getStatusCode(), $elsewhere->getHeaderLine('Allow')], 'the panels\' API as before');
+    }
+
+    public function testAServerFailureAskedFromTheBotNeverCarriesTheServersDetails(): void
+    {
+        $this->config(['app.debug' => true]);
+        $seat = $this->seat($this->linkedOwner());
+        // The server fails: a table the change feed reads is gone.
+        $this->db()->getSchemaBuilder()->drop('change_versions');
+
+        $request = (new ServerRequestFactory())->createServerRequest('GET', 'http://bot.internal' . BotAdminDoor::PATH . '/owner/changes', ['REMOTE_ADDR' => PanelBridge::ADDRESS])
+            ->withHeader('Accept', 'application/json')
+            ->withAttribute(BotAdminDoor::SEAT, $seat);
+        $response = HttpKernel::create($this->app())->handle($request);
+
+        self::assertSame(500, $response->getStatusCode());
+        self::assertArrayNotHasKey('debug', (array) json_decode((string) $response->getBody(), true), 'APP_DEBUG\'s details are for the server\'s own keyboard, never a chat');
+        self::assertFalse((new RequestOrigin())->fromThisMachine($request), 'the bridge\'s address is no loopback one');
+        self::assertSame(500, self::refusal(fn() => $this->service(PanelBridge::class)->for($seat)->get('/changes'))->status, 'the bridge says the panel\'s plain words');
+    }
+
     /** The owner's linked Telegram account in the main bot (OwnerLinks), as opening the panel's one-time link makes it. */
     private function linkedOwner(): User
     {
@@ -170,9 +214,15 @@ final class BotAdminDoorTest extends DatabaseTestCase
     /** The door's status for a GET of `$path` under it, with `$seat` put on the request in-process — or none, from outside. */
     private function ask(string $path, ?AdminSeat $seat = null): int
     {
-        $request = (new ServerRequestFactory())->createServerRequest('GET', 'http://bot.internal' . BotAdminDoor::PATH . '/' . $path);
+        return $this->answer('GET', $path, $seat)->getStatusCode();
+    }
 
-        return $this->app()->http()->handle($seat === null ? $request : $request->withAttribute(BotAdminDoor::SEAT, $seat))->getStatusCode();
+    /** The door's answer to `$method` `$path` under it, with `$seat` put on the request in-process — or none, from outside. */
+    private function answer(string $method, string $path, ?AdminSeat $seat = null): ResponseInterface
+    {
+        $request = (new ServerRequestFactory())->createServerRequest($method, 'http://bot.internal' . BotAdminDoor::PATH . '/' . $path);
+
+        return $this->app()->http()->handle($seat === null ? $request : $request->withAttribute(BotAdminDoor::SEAT, $seat));
     }
 
     private static function refusal(\Closure $call): ApiRefusal

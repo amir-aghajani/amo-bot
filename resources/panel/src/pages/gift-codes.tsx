@@ -10,7 +10,7 @@ import { FilterSelect } from '@/components/filter-select'
 import { GiftCodesSettingsCard } from '@/components/gift-codes/gift-codes-settings-card'
 import { MakeCodesModal } from '@/components/gift-codes/make-codes-modal'
 import { Dash, ListView, PhoneFacts, RowMenu } from '@/components/list-view'
-import { Page } from '@/components/page'
+import { Page, PageSection } from '@/components/page'
 import { PageHeader } from '@/components/page-header'
 import { PageTabs, tabPanel } from '@/components/page-tabs'
 import { SearchBox } from '@/components/search-box'
@@ -43,8 +43,8 @@ const PROGRAM =
   'هر کد هدیه یک بار استفاده می‌شود: مبلغی به کیف پول مشتری اضافه می‌کند یا یک سرویس رایگان از یک پلن به او می‌دهد. مشتری کد را در ربات از دکمه «کد هدیه» یا در وب‌سایت فروشگاه می‌فرستد؛ بزرگ و کوچکی حروف و خط تیره و فاصله مهم نیست. کسی که پشت سر هم کد اشتباه بفرستد مدتی باید صبر کند، پس کدها حدس زده نمی‌شوند.'
 
 /**
- * «کدهای هدیه» (both panels): the redeem switch (a bot-settings group) and every code, newest first, filtered by status
- * and batch. Codes are made in batches; a batch's unused codes can be copied or deleted, and so can one unused code.
+ * «کدهای هدیه» (both panels): the redeem switch (a bot-settings group), then in a section of its own every code, newest
+ * first, filtered by status and batch. Codes are made in batches; a batch's unused codes can be copied or deleted, and so can one unused code.
  */
 export function GiftCodesPage() {
   const tabs = useId()
@@ -87,7 +87,7 @@ export function GiftCodesPage() {
   })
 
   return (
-    <Page>
+    <Page width="default">
       <PageHeader
         title="کدهای هدیه"
         description="کدهایی که هر کدام یک بار، مبلغی به کیف پول مشتری اضافه می‌کند یا یک سرویس رایگان به او می‌دهد."
@@ -99,121 +99,124 @@ export function GiftCodesPage() {
         }
       />
 
-      <WithBotSettings what="تنظیمات کد هدیه">{(settings) => <GiftCodesSettingsCard settings={settings} />}</WithBotSettings>
       {enabled && <MenuButtonNotice action="gift" label="کد هدیه" screen="فرستادن کد هدیه در ربات" />}
 
-      <PageTabs id={tabs} value={list.filter} tabs={statusTabs(GIFT_CODE_STATUS, STATES)} onChange={list.setFilter} aria-label="وضعیت کد" />
+      <WithBotSettings what="تنظیمات کد هدیه">{(settings) => <GiftCodesSettingsCard settings={settings} />}</WithBotSettings>
 
-      <div {...tabPanel(tabs, list.filter)} className="grid gap-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <SearchBox value={list.typed} onChange={list.setTyped} placeholder="کد یا مشتری‌ای که استفاده کرد" aria-label="جستجوی کد هدیه" />
-          {/* A batch the address names (a link, the back button) is said and can be undone, even once it is gone. */}
-          {(named.length > 0 || (list.params.batch ?? '') !== '') && (
-            <FilterSelect
-              label="سری"
-              value={list.params.batch ?? ''}
-              options={[{ value: '', label: 'همه' }, ...named.map((row) => ({ value: row.batch, label: row.batch }))]}
-              onChange={(value) => list.setParam('batch', value)}
-            />
-          )}
-        </div>
+      <PageSection title="کدها">
+        <PageTabs id={tabs} value={list.filter} tabs={statusTabs(GIFT_CODE_STATUS, STATES)} onChange={list.setFilter} aria-label="وضعیت کد" />
 
-        {batch && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-fill px-4 py-3">
-            <p className="text-body text-muted-foreground">
-              سری «{batch.batch}»: {formatNumber(batch.total)} کد — {formatNumber(batch.unused)} استفاده‌نشده، {formatNumber(batch.redeemed)} استفاده‌شده، {formatNumber(batch.expired)} منقضی‌شده
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" size="sm" icon={Copy} busy={copyUnused.isPending} onClick={() => copyUnused.mutate(batch.batch)}>
-                کپی کدهای استفاده‌نشده
-              </Button>
-              {batch.unused + batch.expired > 0 && (
-                <Button variant="danger" size="sm" icon={Trash2} onClick={() => setDiscarding(batch)}>
-                  حذف کدهای استفاده‌نشده
-                </Button>
-              )}
-            </div>
+        <div {...tabPanel(tabs, list.filter)} className="grid gap-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <SearchBox value={list.typed} onChange={list.setTyped} placeholder="کد یا مشتری‌ای که استفاده کرد" aria-label="جستجوی کد هدیه" />
+            {/* A batch the address names (a link, the back button) is said and can be undone, even once it is gone. */}
+            {(named.length > 0 || (list.params.batch ?? '') !== '') && (
+              <FilterSelect
+                label="سری"
+                value={list.params.batch ?? ''}
+                options={[{ value: '', label: 'همه' }, ...named.map((row) => ({ value: row.batch, label: row.batch }))]}
+                onChange={(value) => list.setParam('batch', value)}
+              />
+            )}
           </div>
-        )}
 
-        <ListView
-          list={list}
-          noun="کدهای هدیه"
-          unit="کد"
-          skeletonRows={6}
-          empty={
-            <EmptyState
-              framed
-              icon={Gift}
-              title="هنوز کد هدیه‌ای نساخته‌اید"
-              description="یک سری کد بسازید — مثلا برای جشنواره یا هدیه به مشتری‌های وفادار — و کدها را کپی کنید."
-              action={
-                <Button variant="secondary" icon={Plus} onClick={() => setMaking(true)}>
-                  ساخت کدها
+          {batch && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-fill px-4 py-3">
+              <p className="text-body text-muted-foreground">
+                سری «{batch.batch}»: {formatNumber(batch.total)} کد — {formatNumber(batch.unused)} استفاده‌نشده، {formatNumber(batch.redeemed)} استفاده‌شده، {formatNumber(batch.expired)} منقضی‌شده
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" size="sm" icon={Copy} busy={copyUnused.isPending} onClick={() => copyUnused.mutate(batch.batch)}>
+                  کپی کدهای استفاده‌نشده
                 </Button>
-              }
-            />
-          }
-          noMatch={<EmptyState framed icon={Search} title="کدی پیدا نشد" description={list.narrowed ? 'با این جستجو یا فیلتر کدی نیست.' : 'کدی در این وضعیت نیست.'} />}
-        >
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>کد</TableHead>
-                <TableHead>ارزش</TableHead>
-                <TableHead className="hidden md:table-cell">سری</TableHead>
-                <TableHead className="hidden md:table-cell">وضعیت</TableHead>
-                <TableHead className="hidden md:table-cell">استفاده</TableHead>
-                <TableHead className="w-10">
-                  <span className="sr-only">عملیات</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {list.rows.map((code) => (
-                <TableRow key={code.id}>
-                  <TableCell>
-                    <code dir="ltr" className="font-medium tracking-wide">
-                      {code.code}
-                    </code>
-                    <PhoneFacts>
-                      <CodeState code={code} />
-                      {code.redeemed_at !== null && <Taken code={code} />}
-                    </PhoneFacts>
-                  </TableCell>
-                  <TableCell>
-                    <Worth code={code} />
-                  </TableCell>
-                  <TableCell className="hidden md:table-cell">{code.batch ? <bdi>{code.batch}</bdi> : <Dash />}</TableCell>
-                  <TableCell className="hidden md:table-cell">
-                    <CodeState code={code} />
-                  </TableCell>
-                  <TableCell className="hidden md:table-cell">
-                    <Taken code={code} />
-                  </TableCell>
-                  <TableCell>
-                    <RowMenu label={`کد ${code.code}`}>
-                      <DropdownMenuItem onSelect={() => void copyText(code.code, 'کد کپی شد')}>
-                        <Copy aria-hidden />
-                        کپی کد
-                      </DropdownMenuItem>
-                      {code.status !== 'redeemed' && (
-                        <>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem variant="destructive" onSelect={() => setDeleting(code)}>
-                            <Trash2 aria-hidden />
-                            حذف
-                          </DropdownMenuItem>
-                        </>
-                      )}
-                    </RowMenu>
-                  </TableCell>
+                {batch.unused + batch.expired > 0 && (
+                  <Button variant="danger" size="sm" icon={Trash2} onClick={() => setDiscarding(batch)}>
+                    حذف کدهای استفاده‌نشده
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <ListView
+            list={list}
+            noun="کدهای هدیه"
+            unit="کد"
+            skeletonRows={6}
+            empty={
+              <EmptyState
+                framed
+                icon={Gift}
+                title="هنوز کد هدیه‌ای نساخته‌اید"
+                description="یک سری کد بسازید — مثلا برای جشنواره یا هدیه به مشتری‌های وفادار — و کدها را کپی کنید."
+                action={
+                  <Button variant="secondary" icon={Plus} onClick={() => setMaking(true)}>
+                    ساخت کدها
+                  </Button>
+                }
+              />
+            }
+            noMatch={<EmptyState framed icon={Search} title="کدی پیدا نشد" description={list.narrowed ? 'با این جستجو یا فیلتر کدی نیست.' : 'کدی در این وضعیت نیست.'} />}
+          >
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>کد</TableHead>
+                  <TableHead>ارزش</TableHead>
+                  <TableHead className="hidden md:table-cell">سری</TableHead>
+                  <TableHead className="hidden md:table-cell">وضعیت</TableHead>
+                  <TableHead className="hidden md:table-cell">استفاده</TableHead>
+                  <TableHead className="w-10">
+                    <span className="sr-only">عملیات</span>
+                  </TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </ListView>
-      </div>
+              </TableHeader>
+              <TableBody>
+                {list.rows.map((code) => (
+                  <TableRow key={code.id}>
+                    <TableCell>
+                      <code dir="ltr" className="font-medium tracking-wide">
+                        {code.code}
+                      </code>
+                      <PhoneFacts>
+                        <CodeState code={code} />
+                        {code.redeemed_at !== null && <Taken code={code} />}
+                      </PhoneFacts>
+                    </TableCell>
+                    <TableCell>
+                      <Worth code={code} />
+                    </TableCell>
+                    <TableCell className="hidden md:table-cell">{code.batch ? <bdi>{code.batch}</bdi> : <Dash />}</TableCell>
+                    <TableCell className="hidden md:table-cell">
+                      <CodeState code={code} />
+                    </TableCell>
+                    <TableCell className="hidden md:table-cell">
+                      <Taken code={code} />
+                    </TableCell>
+                    <TableCell>
+                      <RowMenu label={`کد ${code.code}`}>
+                        <DropdownMenuItem onSelect={() => void copyText(code.code, 'کد کپی شد')}>
+                          <Copy aria-hidden />
+                          کپی کد
+                        </DropdownMenuItem>
+                        {code.status !== 'redeemed' && (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem variant="destructive" onSelect={() => setDeleting(code)}>
+                              <Trash2 aria-hidden />
+                              حذف
+                            </DropdownMenuItem>
+                          </>
+                        )}
+                      </RowMenu>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ListView>
+        </div>
+      </PageSection>
 
       <MakeCodesModal open={making} onClose={() => setMaking(false)} />
 

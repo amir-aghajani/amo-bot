@@ -196,6 +196,16 @@ final class IpPanelTest extends TestCase
         self::assertSame('به IPPanel وصل نشد: cURL error 6: Could not resolve host: edge.ippanel.com', self::failure(static fn() => self::sender($ippanel)->sendCode('+989121234567', '123456'))->reason);
     }
 
+    /** An answer past a megabyte (AnswerCap) is no answer of IPPanel's: never read, said as that. */
+    public function testAnAnswerPastAMegabyteIsNeverRead(): void
+    {
+        $ippanel = new FakePanel();
+        $ippanel->raw(new Response(200, ['Content-Length' => (string) (1024 * 1024 + 1)], '{}'));
+
+        self::assertSame('پاسخ IPPanel بزرگ‌تر از ۱ مگابایت بود و خوانده نشد؛ آدرس API پیامک را بررسی کنید.', self::failure(static fn() => self::sender($ippanel)->sendCode('+989121234567', '123456'))->reason);
+        self::assertTrue(($ippanel->options(0)['progress'] ?? null)?->__invoke(1024 * 1024 + 1, 0, 0, 0), 'cURL stopped at once');
+    }
+
     public function testTheCreditIsTheAccountsInRial(): void
     {
         $ippanel = new FakePanel();

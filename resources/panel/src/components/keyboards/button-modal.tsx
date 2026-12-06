@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { ButtonStyle, KeyboardAction, KeyboardButtonSpec } from '@/lib/api-types'
+import { formatNumber } from '@/lib/format'
 import { useForm } from '@/lib/use-form'
 import { cn } from '@/lib/utils'
 
@@ -52,6 +53,24 @@ const PREMIUM_TAGS = /<tg-emoji\b[^>]*>[\s\S]*?(?:<\/tg-emoji\s*>|<\/[^>]*$|$)|<
 /** A tag's emoji id, when it survived whole — and the plain emoji it holds, when that did too. */
 const PREMIUM_ID = /emoji-id="(\d{1,20})"(?:[^>]*>([^<]+)<)?/
 
+/**
+ * A line break in a label, with the spaces around it: a button's text is one line. The server's (KeyboardLayouts::
+ * LINE_BREAK), whose spaces are PHP's — U+0085 among them, which JavaScript's \s lacks.
+ */
+const LINE_BREAK = /(?:[^\S\r\n]|\u0085)*[\r\n]+(?:[^\S\r\n]|\u0085)*/g
+
+/** Any other control character — a tab, \v, \f, the rest of C0, DEL, C1. */
+const CONTROL = /\p{Cc}/gu
+
+/**
+ * A label as typed, as the server reads it (KeyboardLayouts::oneLine()) but for the trim: each line break — pasted, or
+ * kept from before — with the spaces around it one space, then any other control character a space. U+2028 stays.
+ */
+const flat = (label: string): string => label.replace(LINE_BREAK, ' ').replace(CONTROL, ' ')
+
+/** A label as it is saved: on one line (flat()), trimmed — JavaScript's whitespace, U+FEFF too, as the server trims. */
+const oneLine = (label: string): string => flat(label).trim()
+
 /** Moves a premium emoji pasted into the label to the icon: the tags leave the label, the id becomes the icon (when whole). */
 function liftPremium(label: string): Partial<KeyboardButtonSpec> {
   const [, id, plain] = label.match(PREMIUM_ID) ?? []
@@ -84,7 +103,8 @@ export function ButtonModal({ open, onClose, button, ...props }: ButtonModalProp
 
 function ButtonForm({ actions, styles, taken, button, labelMax, moves, onSave, onCancel, onRemove }: Omit<ButtonModalProps, 'open' | 'onClose'> & { onCancel: () => void }) {
   const form = useForm<KeyboardButtonSpec>(() => {
-    if (button) return button
+    // A label kept from before with a line break opens on one line, as the field shows it.
+    if (button) return { ...button, label: flat(button.label) }
     const free = actions.find((action) => !taken.includes(action.key))
     return { action: free?.key ?? '', label: free?.label ?? '', style: null, icon: null }
   })
@@ -99,10 +119,13 @@ function ButtonForm({ actions, styles, taken, button, labelMax, moves, onSave, o
     patch(values.label === own ? { action: key, label: actions.find((action) => action.key === key)?.label ?? '' } : { action: key })
   }
 
+  // One line, whatever was pasted or kept from before; at most `labelMax` characters as the server counts them — an emoji
+  // one (mb_strlen()), where a field's own maxLength would count most emoji two and stop a label the server takes.
   const submit = form.handleSubmit(() => {
-    const label = values.label.trim()
+    const label = oneLine(values.label)
     if (values.action === '') return form.setErrors({ action: ['یک دکمه انتخاب کنید.'] })
     if (label === '') return form.setErrors({ label: ['متن دکمه خالی است.'] })
+    if ([...label].length > labelMax) return form.setErrors({ label: [`متن دکمه حداکثر ${formatNumber(labelMax)} کاراکتر است.`] })
     onSave({ ...values, label })
   })
 
@@ -134,8 +157,9 @@ function ButtonForm({ actions, styles, taken, button, labelMax, moves, onSave, o
         )}
       </Field>
 
-      <Field id="kb_label" label="متن دکمه" error={form.error('label')} hint="همان چیزی که مشتری روی دکمه می‌بیند؛ ایموجی هم می‌شود.">
-        <Input value={values.label} maxLength={labelMax} onChange={(event) => set('label', event.target.value)} />
+      <Field id="kb_label" label="متن دکمه" error={form.error('label')} hint={`همان چیزی که مشتری روی دکمه می‌بیند، در یک خط و حداکثر ${formatNumber(labelMax)} کاراکتر؛ ایموجی هم می‌شود.`}>
+        {/* One line: a line break pasted, or kept from before, is a space (flat()). */}
+        <Input value={values.label} onChange={(event) => set('label', flat(event.target.value))} />
       </Field>
 
       {tagged && (

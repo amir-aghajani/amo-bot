@@ -65,13 +65,23 @@ final class SupportReferralsTest extends BotTestCase
         self::assertStringContainsString('فقط زیرمجموعه‌های معرف', $this->lastSaid());
         self::assertContains(Nav::to('rfiv', 'show', $this->sara->id), $this->buttons());
         $this->send($this->tap(Nav::to('rfiv', 'show', $this->sara->id), chat: self::STAFF));
-        self::assertStringContainsString('معرف: Reza', $this->lastSaid());
+        self::assertStringContainsString("معرف: \u{2068}Reza\u{2069}", $this->lastSaid(), 'a Latin name set apart in a Persian line');
 
         $this->send($this->tap(Nav::to('rfc'), chat: self::STAFF));
         self::assertContains(Nav::to('rfcv', 'show', $commission->id), $this->buttons());
         $this->send($this->tap(Nav::to('rfcv', 'show', $commission->id), chat: self::STAFF));
         self::assertStringContainsString('۱۰٪', $this->lastSaid());
         self::assertStringContainsString('پرداخت: <b>#' . Persian::digits($payment->id), $this->lastSaid());
+        $from = 'from.rfcv.' . $commission->id;
+        self::assertContains(Nav::to('pyv', 'show', $payment->id, $from), $this->buttons(), 'its payment, back here');
+        self::assertContains(Nav::to('orv', 'show', (int) $payment->order_id, $from), $this->buttons(), 'its order, back here');
+        // The payment opened from the payments before, then from here: back here, not to the payments.
+        $this->send($this->tap(Nav::to('pyv', 'show', $payment->id, 'from.py'), chat: self::STAFF));
+        $this->send($this->tap(Nav::to('pyv', 'show', $payment->id, $from), chat: self::STAFF));
+        self::assertContains(Nav::to('rfcv', 'show', $commission->id), $this->buttons(), 'back to the commission');
+        self::assertNotContains(Nav::to('py'), $this->buttons());
+        $this->send($this->tap(Nav::to('rfcv', 'show', $commission->id), chat: self::STAFF));
+        self::assertStringContainsString('۱۰٪', $this->lastSaid(), 'the commission again, from its list\'s kept page');
 
         $this->send($this->tap(Nav::to('rfc', 'f', 'sort', 'commission'), chat: self::STAFF));
         self::assertStringContainsString('۱ پورسانت · مبلغ پورسانت', $this->lastSaid(), 'the panel\'s sortable header as a chip, said over the list');

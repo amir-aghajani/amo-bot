@@ -13,6 +13,8 @@ interface ListTotalProps {
   dated: boolean
   /** The figures are the last view's while the next one loads: dimmed like the table. */
   stale?: boolean
+  /** How the sum is counted, after it — «(بعد از بازپرداخت)», an order's: what it kept. */
+  counted?: string
 }
 
 /**
@@ -20,7 +22,7 @@ interface ListTotalProps {
  * (its tab, search, filters and days) that brought money, and the money. Nothing when none did, unless the list is
  * narrowed to days.
  */
-export function ListTotal({ count, amount, noun, none, dated, stale = false }: ListTotalProps) {
+export function ListTotal({ count, amount, noun, none, dated, stale = false, counted }: ListTotalProps) {
   if (count === undefined || amount === undefined || (count === 0 && !dated)) return null
 
   return (
@@ -30,6 +32,7 @@ export function ListTotal({ count, amount, noun, none, dated, stale = false }: L
       ) : (
         <>
           {formatNumber(count)} {noun} · جمع <span className="tabular">{formatMoney(amount)}</span>
+          {counted && ` ${counted}`}
         </>
       )}
     </p>

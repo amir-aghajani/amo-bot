@@ -107,12 +107,14 @@ final class Cashback
 
     /**
      * Marks the order's cashback as taken back (once) and returns its amount, for the refund to give that much less;
-     * "0.00" when it earned none. Runs inside the refund's transaction, under its lock on the order.
+     * "0.00" when it earned none. Runs inside the refund's transaction, under its lock on the order — read by a locking
+     * read, as ReferralService::takeBack() reads a commission: under MySQL's repeatable read a plain one could read a
+     * snapshot the refund took before that lock, without the cashback earn() committed while the refund waited for it.
      */
     public function takeBack(Order $order): string
     {
         return CurrentBot::run($order->shop(), static function () use ($order): string {
-            $row = CashbackRow::query()->where('order_id', $order->id)->whereNull('reversed_at')->first();
+            $row = CashbackRow::query()->where('order_id', $order->id)->whereNull('reversed_at')->lockForUpdate()->first();
 
             return $row !== null && Transitions::claim($row, 'reversed_at') ? Money::normalize($row->amount) : '0.00';
         });

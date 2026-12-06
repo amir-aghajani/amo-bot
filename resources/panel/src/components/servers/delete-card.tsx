@@ -29,7 +29,8 @@ export function DeleteCard({ page, server }: { page: ServerPage; server: ServerR
         </CardHeading>
       </CardHeader>
       <CardContent>
-        <Button variant="destructive" icon={Trash2} onClick={() => setAsking(true)}>
+        {/* A quiet delete on the page; the dialog's confirming button is the solid red one. */}
+        <Button variant="danger-outline" icon={Trash2} onClick={() => setAsking(true)}>
           حذف سرور
         </Button>
       </CardContent>

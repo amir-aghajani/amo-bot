@@ -181,13 +181,16 @@ final class DiscountCodesScreen extends ListScreen
     /**
      * A code as the panel has it now, kept for the list's page too; null once it is gone. The panel has no route for one
      * code: it is looked up by its kept text in the list's search, and failing that (renamed since, or never kept) down
-     * the whole list, newest first, until past its id.
+     * the whole list, newest first, until past its id. A button that names none (id 0) finds none, the list unread.
      *
      * @return array<string, mixed>|null
      * @throws ApiRefusal
      */
     public static function fresh(Admin $admin, int $id): ?array
     {
+        if ($id <= 0) {
+            return null;
+        }
         $text = self::keptRow($admin, self::ID, $id)['code'] ?? null;
         $row = is_string($text) && $text !== '' ? self::find($admin, $id, ['search' => $text]) : null;
         $row ??= self::find($admin, $id, []);

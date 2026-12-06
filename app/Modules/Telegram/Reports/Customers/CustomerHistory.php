@@ -25,6 +25,7 @@ use App\Support\Money;
 use App\Support\Persian;
 use App\Support\Text;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Expression;
 
 /**
  * «🧾 سوابق» on a customer's card in the report group: what they did in the shop, in four tabs — «🧾 سفارش‌ها» (the
@@ -107,8 +108,8 @@ final class CustomerHistory implements GroupHandler
 
     /**
      * «🧾 سفارش‌ها»: a row an order — its number, what it was for, its amount, where it stands, when —, then what they
-     * bought: the orders paid and not given back (Order::KEPT), wallet top-ups aside (what they bought with that money
-     * is among the others).
+     * bought: the orders paid and not given back (Order::KEPT), each at what it kept (Order::keptAmount(): less what a
+     * service's delete gave back of it), wallet top-ups aside (what they bought with that money is among the others).
      *
      * @return list<string>
      */
@@ -128,7 +129,8 @@ final class CustomerHistory implements GroupHandler
             self::orderStatus($order->status),
             Persian::date($order->created_at),
         ))->all();
-        [$count, $sum] = Page::tally((clone $theirs)->whereIn('status', Order::KEPT)->where('type', '!=', OrderType::WalletTopUp->value), 'amount');
+        $bought = (clone $theirs)->whereIn('status', Order::KEPT)->where('type', '!=', OrderType::WalletTopUp->value);
+        [$count, $sum] = Page::tally($bought, new Expression(Order::keptAmount($bought->getQuery()->getGrammar(), 'orders')));
 
         return [
             ...$lines,

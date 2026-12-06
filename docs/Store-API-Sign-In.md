@@ -481,7 +481,8 @@ An old password hash is made again with PHP's current default as the customer si
    an account; to one without, an email saying it has none — once a day (asked again that day, nothing goes). The
    answer is the same either way, and so are the budgets the request is counted against, so neither tells which
    addresses have accounts ([limits and lifetimes](#limits-and-lifetimes)); `503` while the shop's email does not go
-   out.
+   out. On PHP-FPM and LiteSpeed the email goes after the answer, so its time tells nothing either, and one that then
+   fails is not counted. Elsewhere it goes first, a failure a `502`.
 2. `POST /auth/password/reset` `{ email, code, password }` → `200` the token: the password set, every session the
    account had ended, the customer told (`password_changed`). With two-factor sign-in on (a reset leaves it on), `202`
    `{ two_factor }` instead and nothing changes yet: `POST /auth/login/2fa` as above sets the password, ends the

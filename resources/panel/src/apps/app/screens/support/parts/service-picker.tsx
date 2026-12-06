@@ -1,5 +1,4 @@
-import { useState } from 'react'
-import type { CSSProperties } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { Check, ChevronLeft, CircleSlash, Wifi } from 'lucide-react'
 import { keys } from '@/apps/app/lib/query'
@@ -90,7 +89,15 @@ export function ServicePicker({ value, onChange, pending = false, error }: Servi
                 key={service.id}
                 icon={Wifi}
                 title={serviceTitle(service)}
-                subtitle={`${service.label ? `${service.name} · ` : ''}${SUBSCRIPTION_STATUS[service.status].label}`}
+                subtitle={
+                  service.label ? (
+                    <>
+                      <span className="ltr">{service.name}</span> · {SUBSCRIPTION_STATUS[service.status].label}
+                    </>
+                  ) : (
+                    SUBSCRIPTION_STATUS[service.status].label
+                  )
+                }
                 picked={value?.id === service.id}
                 onPick={() => choose({ id: service.id, name: serviceTitle(service) })}
               />
@@ -103,7 +110,7 @@ export function ServicePicker({ value, onChange, pending = false, error }: Servi
           </div>
         )}
         {services.hasNextPage && (
-          <Button variant="plain" block className="mt-2" busy={services.isFetchingNextPage} onClick={() => void services.fetchNextPage()}>
+          <Button variant="secondary" block className="mt-2" busy={services.isFetchingNextPage} onClick={() => void services.fetchNextPage()}>
             سرویس‌های بیشتر
           </Button>
         )}
@@ -116,7 +123,7 @@ export function ServicePicker({ value, onChange, pending = false, error }: Servi
 const CHOICE_INSET = { '--row-inset': '3.75rem' } as CSSProperties
 
 /** A choice in the sheet, drawn as a section's row is: its icon in its square, its words, and a tick on the one picked. */
-function Choice({ icon, tint, title, subtitle, picked, onPick }: { icon: typeof Wifi; tint?: string; title: string; subtitle: string; picked: boolean; onPick: () => void }) {
+function Choice({ icon, tint, title, subtitle, picked, onPick }: { icon: typeof Wifi; tint?: string; title: string; subtitle: ReactNode; picked: boolean; onPick: () => void }) {
   return (
     <button type="button" role="radio" aria-checked={picked} onClick={onPick} className="list-row flex min-h-12 w-full items-center gap-3 px-4 text-start active:bg-fill" style={CHOICE_INSET}>
       <IconTile icon={icon} color={tint} />

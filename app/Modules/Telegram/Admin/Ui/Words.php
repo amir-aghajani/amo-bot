@@ -105,6 +105,9 @@ final class Words
     /** Said over the home when a button's screen is gone or its data unreadable (a window of an older version). */
     public const OLD_BUTTON = 'این دکمه قدیمی است؛ از همین‌جا ادامه دهید.';
 
+    /** Said over the home when the shop the owner picked is gone (AdminHandler::shopGone()). */
+    public const SHOP_GONE = 'فروشگاهی که انتخاب کرده بودید دیگر نیست؛ فروشگاه اصلی باز شد و کاری انجام نشد.';
+
     /** «✏️ حداقل مبلغ شارژ»: a button that asks a field's new value. */
     public static function edit(string $label): string
     {

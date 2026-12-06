@@ -47,4 +47,25 @@ final class ProviderExceptionTest extends TestCase
     {
         self::assertSame($mayHave, $e->mayHaveBeenDone());
     }
+
+    /** A read a connector makes before its write (the client to change) that times out sent no write: nothing to ask about. */
+    public function testAFailedReadBeforeTheWriteSaysNoWriteWasSent(): void
+    {
+        foreach ([
+            'a timeout' => new ConnectionException(ConnectionFailure::Timeout, 'Operation timed out'),
+            "a proxy's gateway timeout" => new UnexpectedResponseException(504, 'Gateway Time-out'),
+        ] as $case => $failure) {
+            $thrown = null;
+            try {
+                ProviderException::readBefore(static fn(): array => throw $failure);
+            } catch (ProviderException $e) {
+                $thrown = $e;
+            }
+            self::assertSame($failure, $thrown, "{$case}: as it came");
+            self::assertFalse($failure->mayHaveBeenDone(), $case);
+            self::assertTrue($failure->unavailable(), "{$case}: the panel out of reach, to be tried again");
+        }
+
+        self::assertSame(['id' => 1], ProviderException::readBefore(static fn(): array => ['id' => 1]));
+    }
 }

@@ -2,22 +2,39 @@ import type { TutorialMediaKind, TutorialsResponse } from '@/lib/api-types'
 import { formatBytes } from '@/lib/format'
 
 /*
- * What a file picked for a guide's media would be refused for, said before a byte goes: its size against its kind's most,
- * against what PHP takes on this host (with room for the form around it), and against what is left of an agent's shop's
- * quota. The kind is guessed from the file's type (or its name's end) as the server tells it from the bytes; the server
- * stays the judge — of the type above all, which nothing here refuses.
+ * What a file picked for a guide's media would be refused for, said before a byte goes: a script's or a page's name, its
+ * size against its kind's most, against what PHP takes on this host (with room for the form around it), and against what
+ * is left of an agent's shop's quota. The kind is guessed from the file's type (or its name's end) as the server tells it
+ * from the bytes; the server stays the judge — of a page behind another name above all, which only its bytes tell.
  */
 
 type FileKind = Exclude<TutorialMediaKind, 'link'>
 
+/** A document's names that are a script or a page, refused whatever the bytes (Tutorials\Support\FileKinds::REFUSED_EXTENSIONS). */
+const REFUSED_EXTENSIONS = new Set(
+  'php phtml phar php3 php4 php5 php7 php8 phps pht phpt html htm xhtml xht shtml shtm xml xsl xslt hta svg svgz js mjs cgi pl py sh bat cmd asp aspx jsp jspx htaccess'.split(' '),
+)
+
+/** A name's end after its last dot, lower-case, as PHP's pathinfo() reads it: empty for none (`.htaccess` is all end). */
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf('.')
+  return dot === -1 ? '' : name.slice(dot + 1).toLowerCase()
+}
+
 /** The kind the server will most likely file a picked file under. */
 function kindOf(file: File): FileKind {
   const type = file.type.toLowerCase()
-  const extension = file.name.toLowerCase().split('.').pop() ?? ''
+  const extension = extensionOf(file.name)
   if (['image/jpeg', 'image/png', 'image/webp'].includes(type) || ['jpg', 'jpeg', 'png', 'webp'].includes(extension)) return 'photo'
   if (type === 'image/gif' || extension === 'gif') return 'animation'
   if (type === 'video/mp4' || ['mp4', 'm4v'].includes(extension)) return 'video'
   return 'document'
+}
+
+/** Whether a document's name is a script's or a page's, as the server refuses it (FileKinds::refusedName()). */
+function refusedName(name: string): boolean {
+  const extension = extensionOf(name)
+  return REFUSED_EXTENSIONS.has(extension) || /^ph(p\d*|t\w*|ar)$/.test(extension)
 }
 
 /** What each kind is called in a sentence about its limit. */
@@ -42,6 +59,9 @@ export function uploadProblem(file: File, tree: Pick<TutorialsResponse, 'limits'
   const name = `«${file.name}»`
   if (file.size === 0) return `${name} خالی است.`
   const kind = kindOf(file)
+  if (kind === 'document' && refusedName(file.name)) {
+    return `${name} پذیرفته نمی‌شود: اسکریپت و صفحه وب (مثل php، html، svg یا js) گذاشته نمی‌شود؛ عکس، ویدیو، GIF، برنامه، فایل فشرده یا PDF بفرستید.`
+  }
   const most = kindLimit(kind, tree.limits)
   if (file.size > most) return `حجم ${name} ${formatBytes(file.size)} است؛ ${KIND_WORDS[kind]} حداکثر ${formatBytes(most)} می‌تواند باشد.`
   const host = tree.limits.upload_bytes

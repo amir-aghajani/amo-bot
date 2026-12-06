@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Owner\Payments;
 
 use App\Core\Security\Encrypter;
+use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Catalog\CatalogFmt;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
@@ -14,21 +15,27 @@ use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use Illuminate\Database\Connection;
 
 /**
  * One card of a card method (a row of the panel's CardsEditor): its number, holder, bank, switch, who it is shown to
  * («نمایش به»: everyone, or its customer groups), daily cap and today's take, and the payments shown it; «✏️ ویرایش»
  * (PaymentCardFormScreen), switched on or off, its groups (PaymentCardGroupsScreen), moved up or down, and «🗑 حذف» —
  * asked first, and only for a card no payment was shown (one that was keeps its number, made inactive instead). Each
- * change saves the method whole with its cards (Methods::saveCards()), each card keeping its groups.
+ * change saves the method whole with its cards (Methods::saveCards()), each card keeping its groups, its cards read and
+ * saved under the method's lock (Methods::locked()).
  *
- * Actions: `on` (card id, 0/1), `up` (card id), `down` (card id), `del` (card id: asks), `gone` (card id: removes).
+ * Actions: `on` (card id, 0/1), `up` / `down` (card id, its place from 1 as drawn: moved only from there), `del` (card
+ * id: asks), `gone` (card id: removes).
  */
 final class PaymentCardScreen extends BaseScreen
 {
     public const ID = 'pmcv';
 
-    public function __construct(private readonly Encrypter $crypt) {}
+    public function __construct(
+        private readonly Encrypter $crypt,
+        private readonly Connection $db,
+    ) {}
 
     public function show(Admin $admin, array $args): View
     {
@@ -40,9 +47,63 @@ final class PaymentCardScreen extends BaseScreen
     public function act(Admin $admin, string $action, array $args): View
     {
         $id = self::id($args);
-        [$method, $index] = $this->find($admin, $id);
-        if ($method === null || $index === null) {
+        if (!in_array($action, ['on', 'up', 'down', 'gone'], true)) {
+            [$method, $index] = $this->find($admin, $id);
+            if ($method === null || $index === null) {
+                return $admin->open(PaymentCardsScreen::ID);
+            }
+            if ($action !== 'del') {
+                return $this->view($method, $index);
+            }
+            // A card shown to a payment keeps its number (a window from before it was, a button forged): said, not asked.
+            if ((int) ($method['cards'][$index]['payments'] ?? 0) > 0) {
+                $admin->alert('با این کارت پرداخت شده و برای حفظ تاریخچه حذف نمی‌شود؛ اگر نمی‌خواهید به مشتری نشان داده شود، غیرفعالش کنید.');
+
+                return $this->view($method, $index);
+            }
+
+            return $admin->confirm(
+                'این کارت حذف شود؟',
+                Button::to(Words::yes('حذف شود', CatalogFmt::emoji(Words::DELETE)), self::ID, 'gone', $id),
+                Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id),
+                PaymentWords::summary((string) ($method['cards'][$index]['summary'] ?? '')) . "\n" . 'هنوز پرداختی به این کارت نشان داده نشده است.',
+                danger: true,
+            );
+        }
+
+        // The cards as they are now, read and saved under the method's lock: another admin's change at the same moment stays.
+        $done = Methods::locked($this->db, $admin, fn(): ?array => $this->changed($admin, $action, $args));
+        if ($done === null) {
             return $admin->open(PaymentCardsScreen::ID);
+        }
+        if ($done['said'] !== '') {
+            $admin->notice($done['said']);
+        }
+        if ($done['regroup']) {
+            return $admin->open(PaymentCardGroupsScreen::ID, Nav::SHOW, [$id]);
+        }
+        if ($action === 'gone') {
+            return $admin->open(PaymentCardsScreen::ID);
+        }
+        [$method, $index] = $this->find($admin, $id, $done['method']);
+
+        return $method === null || $index === null ? $admin->open(PaymentCardsScreen::ID) : $this->view($method, $index);
+    }
+
+    /**
+     * Card `$args[0]` switched (`on`), moved (`up`, `down`) or removed (`gone`) on the method's cards as they are now: what
+     * to say and the method as it stands — or, «▶️ فعال کردن کارت» under groups another admin has since unticked, `regroup`
+     * and nothing saved —; null when the card is gone.
+     *
+     * @param list<string> $args
+     * @return array{method: array<string, mixed>, said: string, regroup: bool}|null
+     * @throws ApiRefusal
+     */
+    private function changed(Admin $admin, string $action, array $args): ?array
+    {
+        [$method, $index] = $this->find($admin, self::id($args));
+        if ($method === null || $index === null) {
+            return null;
         }
         $cards = Methods::cards($method);
         switch ($action) {
@@ -50,48 +111,27 @@ final class PaymentCardScreen extends BaseScreen
                 $on = self::id($args, 1) === 1;
                 // «▶️ فعال کردن کارت» under groups picked: another admin's untick since leaves it for everyone — shown again.
                 if ($on && self::id($args, 2) === 1 && PaymentWords::groups((array) ($method['cards'][$index] ?? [])) === []) {
-                    $admin->notice('⚠️ گروه‌های این کارت عوض شده و حالا برای همه است؛ دوباره نگاه کنید.');
-
-                    return $admin->open(PaymentCardGroupsScreen::ID, Nav::SHOW, [$id]);
+                    return ['method' => $method, 'said' => '⚠️ گروه‌های این کارت عوض شده و حالا برای همه است؛ دوباره نگاه کنید.', 'regroup' => true];
                 }
                 $cards[$index]['enabled'] = $on;
-                $method = Methods::saveCards($admin, $this->crypt, $method, $cards);
-                $admin->notice($on ? '✅ کارت فعال شد' : CatalogFmt::emoji(Words::INACTIVE) . ' کارت غیرفعال شد');
-                break;
+
+                return ['method' => Methods::saveCards($admin, $this->crypt, $method, $cards), 'said' => $on ? '✅ کارت فعال شد' : CatalogFmt::emoji(Words::INACTIVE) . ' کارت غیرفعال شد', 'regroup' => false];
             case 'up':
             case 'down':
                 $other = $index + ($action === 'up' ? -1 : 1);
-                if (isset($cards[$other])) {
-                    [$cards[$index], $cards[$other]] = [$cards[$other], $cards[$index]];
-                    $method = Methods::saveCards($admin, $this->crypt, $method, $cards);
-                    $admin->notice($action === 'up' ? Words::UP . ' یک جا بالاتر رفت' : Words::DOWN . ' یک جا پایین‌تر رفت');
+                // Only from the place its button was drawn at, the cards read under the lock: a second tap (a double tap,
+                // an older window) moves nothing again, the card shown where it now is.
+                if (!self::stillAt($args, 1, $index + 1) || !isset($cards[$other])) {
+                    return ['method' => $method, 'said' => '', 'regroup' => false];
                 }
-                break;
-            case 'del':
-                // A card shown to a payment keeps its number (a window from before it was, a button forged): said, not asked.
-                if ((int) ($method['cards'][$index]['payments'] ?? 0) > 0) {
-                    $admin->alert('با این کارت پرداخت شده و برای حفظ تاریخچه حذف نمی‌شود؛ اگر نمی‌خواهید به مشتری نشان داده شود، غیرفعالش کنید.');
-                    break;
-                }
+                [$cards[$index], $cards[$other]] = [$cards[$other], $cards[$index]];
 
-                return $admin->confirm(
-                    'این کارت حذف شود؟',
-                    Button::to(Words::yes('حذف شود', CatalogFmt::emoji(Words::DELETE)), self::ID, 'gone', $id),
-                    Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id),
-                    PaymentWords::summary((string) ($method['cards'][$index]['summary'] ?? '')) . "\n" . 'هنوز پرداختی به این کارت نشان داده نشده است.',
-                    danger: true,
-                );
-            case 'gone':
+                return ['method' => Methods::saveCards($admin, $this->crypt, $method, $cards), 'said' => $action === 'up' ? Words::UP . ' یک جا بالاتر رفت' : Words::DOWN . ' یک جا پایین‌تر رفت', 'regroup' => false];
+            default:
                 array_splice($cards, $index, 1);
-                Methods::saveCards($admin, $this->crypt, $method, array_values($cards));
-                $admin->notice('🗑 کارت حذف شد');
 
-                return $admin->open(PaymentCardsScreen::ID);
+                return ['method' => Methods::saveCards($admin, $this->crypt, $method, array_values($cards)), 'said' => '🗑 کارت حذف شد', 'regroup' => false];
         }
-
-        [$method, $index] = $this->find($admin, $id, $method);
-
-        return $method === null || $index === null ? $admin->open(PaymentCardsScreen::ID) : $this->view($method, $index);
     }
 
     /**
@@ -127,8 +167,8 @@ final class PaymentCardScreen extends BaseScreen
         $view->row(Button::to(Words::EDIT, PaymentCardFormScreen::ID, 'edit', $id)->primary(), $on ? Button::to(Words::DEACTIVATE, self::ID, 'on', $id, 0)->danger() : Button::to(Words::ACTIVATE, self::ID, 'on', $id, 1)->success())
             ->row(Button::to(PaymentCardGroupsScreen::TITLE, PaymentCardGroupsScreen::ID, Nav::SHOW, $id), Button::copy(Words::copy('شماره کارت'), $number))
             ->row(
-                $index > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id) : null,
-                $index < count($cards) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id) : null,
+                $index > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $index + 1) : null,
+                $index < count($cards) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $index + 1) : null,
             );
         if (!$paid) {
             $view->row(Button::to(Words::DELETE . ' کارت', self::ID, 'del', $id)->danger());

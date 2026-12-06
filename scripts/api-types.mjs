@@ -72,7 +72,9 @@ function typeOf(schema, indent, where) {
   if (schema.$ref) {
     type = schema.$ref.replace('#/components/schemas/', '')
   } else if (schema.allOf) {
-    type = schema.allOf.map((part) => typeOf(part, indent, where)).join(' & ')
+    // A part that is a union keeps its parentheses: `A | B & C` would be read A | (B & C).
+    const parts = schema.allOf.map((part) => typeOf(part, indent, where))
+    type = parts.length === 1 ? parts[0] : parts.map((part) => (part.includes(' | ') ? `(${part})` : part)).join(' & ')
   } else if (schema.oneOf || schema.anyOf) {
     type = (schema.oneOf ?? schema.anyOf).map((part) => typeOf(part, indent, where)).join(' | ')
   } else if (schema.enum) {

@@ -101,14 +101,14 @@ function NotSecure({ on, appSettings }: { on: boolean; appSettings?: string }) {
 function AddressCard({ miniApp }: { miniApp: MiniAppSettings }) {
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="pb-4">
         <CardHeading>
           <CardTitle className="text-heading">آدرس مینی‌اپ</CardTitle>
           <CardDescription>مینی‌اپ روی همین آدرس است و ربات با دکمه‌هایش آن را باز می‌کند؛ بیرون از تلگرام فقط می‌گوید آن را از ربات باز کنید.</CardDescription>
         </CardHeading>
       </CardHeader>
 
-      <CardContent className="grid gap-4">
+      <CardContent className="grid gap-5 pb-5">
         <div className="flex items-center gap-2 rounded-lg border border-border bg-fill p-2 ps-3">
           <span dir="ltr" className="min-w-0 flex-1 text-footnote break-all select-all">
             {miniApp.url}

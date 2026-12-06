@@ -45,15 +45,12 @@ const LABEL_FONT = '12px Vazirmatn, ui-sans-serif, system-ui, sans-serif'
 /** How tall a label stands — the type at its natural line height: the top figure is moved down to show whole. */
 const LABEL_HEIGHT = 22
 
-// The chart's arithmetic — the axes' steps and labels, the curve — is exported for its own test (area-chart.test): what it
-// must come to is exact numbers, which no drawing of it can be read for.
-
 /**
  * The figure axis: zero, then four equal steps rounded to a readable whole (5, 10, 15 · 0.15, 0.2, 0.25 of a power of
  * ten) up to past the highest figure — a step one rounding unit longer while four do not reach it. Nothing above zero:
  * zero alone, no scale to read.
  */
-export function valueTicks(max: number): number[] {
+function valueTicks(max: number): number[] {
   if (!(max > 0)) return [0]
   const rough = max / STEPS
   const digits = Math.floor(Math.log10(rough)) + 1
@@ -71,7 +68,7 @@ export function valueTicks(max: number): number[] {
  * the widest label `MIN_TICK_GAP` from the next, so the labels stand evenly apart —, each that fits whole (the last one
  * moved in to show whole, which may leave the one before it no room).
  */
-export function dayTicks(xs: number[], widths: number[], width: number): { index: number; x: number }[] {
+function dayTicks(xs: number[], widths: number[], width: number): { index: number; x: number }[] {
   const shown: { index: number; x: number }[] = []
   const last = xs.length - 1
   const spacing = last > 0 ? (xs[last]! - xs[0]!) / last : width
@@ -96,7 +93,7 @@ const sign = (value: number) => (value < 0 ? -1 : 1)
  * The curve through the points as an SVG path: monotone in x (d3's curveMonotoneX — Steffen's tangents), so it never
  * swings above a day's figure or below zero between two days.
  */
-export function monotonePath(points: [number, number][]): string {
+function monotonePath(points: [number, number][]): string {
   const [first, second] = points
   if (!first) return ''
   if (!second) return `M${first[0]},${first[1]}`

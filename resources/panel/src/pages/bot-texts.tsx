@@ -11,7 +11,7 @@ import { ConfirmModal } from '@/components/confirm-modal'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { RowMenu, RowTitleButton } from '@/components/list-view'
-import { Page, useReadFailure } from '@/components/page'
+import { Page, PageSection, useReadFailure } from '@/components/page'
 import { PageHeader } from '@/components/page-header'
 import { PageTabs, tabPanel, type PageTab } from '@/components/page-tabs'
 import { SearchBox } from '@/components/search-box'
@@ -43,8 +43,9 @@ function normalize(text: string): string {
 }
 
 /**
- * «متن‌های ربات»: every text the bot sends, grouped by where it shows, each reworded in a dialog with a Telegram preview.
- * The list is long, so its rows stay drawn and the search and tabs only hide them (deferred a beat, so typing stays fast).
+ * «متن‌های ربات»: the texts' premium emoji, then in a section of its own every text the bot sends, grouped by where it
+ * shows, each reworded in a dialog with a Telegram preview. The list is long, so its rows stay drawn and the search and
+ * tabs only hide them (deferred a beat, so typing stays fast).
  */
 export function BotTextsPage() {
   const queryClient = useQueryClient()
@@ -130,52 +131,54 @@ export function BotTextsPage() {
 
       <PremiumTextsCard />
 
-      <PageTabs id={tabsId} value={filter} tabs={tabs} onChange={setFilter} aria-label="متن‌های نمایش‌داده‌شده" />
+      <PageSection title="متن‌ها">
+        <PageTabs id={tabsId} value={filter} tabs={tabs} onChange={setFilter} aria-label="متن‌های نمایش‌داده‌شده" />
 
-      <div {...tabPanel(tabsId, filter)} className="grid gap-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <SearchBox value={search} onChange={setSearch} placeholder="عنوان یا بخشی از متن" aria-label="جستجوی متن" />
-        </div>
+        <div {...tabPanel(tabsId, filter)} className="grid gap-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <SearchBox value={search} onChange={setSearch} placeholder="عنوان یا بخشی از متن" aria-label="جستجوی متن" />
+          </div>
 
-        {!data ? (
-          failure.error ? (
-            <ErrorState what="متن‌های ربات" error={failure.error} onRetry={() => void refetch()} retrying={failure.retrying} />
+          {!data ? (
+            failure.error ? (
+              <ErrorState what="متن‌های ربات" error={failure.error} onRetry={() => void refetch()} retrying={failure.retrying} />
+            ) : (
+              [0, 1].map((i) => <Skeleton key={i} className="h-64 w-full rounded-xl" />)
+            )
           ) : (
-            [0, 1].map((i) => <Skeleton key={i} className="h-64 w-full rounded-xl" />)
-          )
-        ) : (
-          <>
-            {!shownAny &&
-              (listed === 'customized' && term === '' ? (
-                <EmptyState framed icon={MessageSquareText} title="هنوز متنی تغییر نکرده است" description="ربات همه متن‌ها را با متن پیش‌فرض فروشگاه می‌فرستد." />
-              ) : (
-                <EmptyState framed icon={Search} title="متنی پیدا نشد" description="با این جستجو یا فیلتر متنی نیست." />
-              ))}
-            {groups.map((group) => {
-              const shown = group.texts.filter(shows)
-              const changed = shown.filter((text) => text.customized).length
-              return (
-                <Card key={group.key} hidden={shown.length === 0}>
-                  <CardHeader className="border-b border-border">
-                    <CardHeading>
-                      <CardTitle className="text-heading">{group.title}</CardTitle>
-                      <CardDescription>
-                        {formatNumber(shown.length)} متن{changed > 0 && ` · ${formatNumber(changed)} تغییر یافته`}
-                      </CardDescription>
-                    </CardHeading>
-                  </CardHeader>
-                  {/* A rule between two rows on screen, a hidden one in between or not. */}
-                  <ul className="[&>li:not([hidden])~li:not([hidden])]:border-t">
-                    {group.texts.map((text) => (
-                      <TextItem key={text.key} text={text} hidden={!shows(text)} onEdit={setEditing} onReset={setResetting} />
-                    ))}
-                  </ul>
-                </Card>
-              )
-            })}
-          </>
-        )}
-      </div>
+            <>
+              {!shownAny &&
+                (listed === 'customized' && term === '' ? (
+                  <EmptyState framed icon={MessageSquareText} title="هنوز متنی تغییر نکرده است" description="ربات همه متن‌ها را با متن پیش‌فرض فروشگاه می‌فرستد." />
+                ) : (
+                  <EmptyState framed icon={Search} title="متنی پیدا نشد" description="با این جستجو یا فیلتر متنی نیست." />
+                ))}
+              {groups.map((group) => {
+                const shown = group.texts.filter(shows)
+                const changed = shown.filter((text) => text.customized).length
+                return (
+                  <Card key={group.key} hidden={shown.length === 0}>
+                    <CardHeader className="border-b border-border">
+                      <CardHeading>
+                        <CardTitle className="text-heading">{group.title}</CardTitle>
+                        <CardDescription>
+                          {formatNumber(shown.length)} متن{changed > 0 && ` · ${formatNumber(changed)} تغییر یافته`}
+                        </CardDescription>
+                      </CardHeading>
+                    </CardHeader>
+                    {/* A rule between two rows on screen, a hidden one in between or not. */}
+                    <ul className="[&>li:not([hidden])~li:not([hidden])]:border-t">
+                      {group.texts.map((text) => (
+                        <TextItem key={text.key} text={text} hidden={!shows(text)} onEdit={setEditing} onReset={setResetting} />
+                      ))}
+                    </ul>
+                  </Card>
+                )
+              })}
+            </>
+          )}
+        </div>
+      </PageSection>
 
       <TextModal
         text={editing}
@@ -195,6 +198,7 @@ export function BotTextsPage() {
         title="بازگشت به متن پیش‌فرض"
         description={resetting && `«${resetting.title}» دوباره با متن پیش‌فرض فروشگاه فرستاده می‌شود.`}
         confirmLabel="بازگشت به پیش‌فرض"
+        destructive
         pending={reset.isPending}
         error={reset.error ? messageOf(reset.error) : null}
         onConfirm={() => resetting && reset.mutate(resetting)}

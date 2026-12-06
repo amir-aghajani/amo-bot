@@ -54,9 +54,10 @@ final class ServiceCard
      * What every text about one service is filled with — the service by its client name, the username the panel knows it
      * by and support asks for (the customer's own name for it is for the screens they open, Subscription::shownAs(), never
      * a card's line to copy); a free test, which has no plan, is named as one, a service its
-     * customer built as one, and one added by its link and not renewed on a plan as having none. The link is the one
-     * subscription link the row keeps, never the per-inbound config links (a panel with thirty inbounds would make a
-     * wall of them; the link carries them all).
+     * customer built as one, and one added by its link and not renewed on a plan as having none. Its end says its traffic
+     * ran out, in place of the days left, once it did (Messages::expiry()). The link is the one subscription link the row
+     * keeps, never the per-inbound config links (a panel with thirty inbounds would make a wall of them; the link carries
+     * them all).
      *
      * @return array{client: string, plan: string|Html|PremiumText, server: PremiumText, duration: string, expires: string, traffic: string, remaining: string, subscription: string}
      */
@@ -76,7 +77,7 @@ final class ServiceCard
             },
             'server' => PremiumText::server($subscription->server),
             'duration' => Messages::duration($subscription->duration_hours),
-            'expires' => Messages::expiry($subscription->expires_at, $subscription->duration_hours),
+            'expires' => Messages::expiry($subscription->expires_at, $subscription->duration_hours, $subscription->isExpiredByTraffic()),
             'traffic' => Messages::traffic($subscription->traffic_limit_bytes),
             'remaining' => $remaining === null ? Messages::UNLIMITED : Messages::bytes($remaining),
             'subscription' => $subscription->subscription_url,

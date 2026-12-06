@@ -92,8 +92,9 @@ final class OrderPresenter
             // A hold's note is support's: the customer reads that it is with support, not to be paid again. Support's own
             // word (a cancellation's note) replaces it once they settle it.
             'note' => in_array($payment->note, PaymentService::HELD_NOTES, true) ? sprintf(PaymentHeldException::MESSAGE, $payment->order_id) : $payment->note,
-            // The gateway's own: the shop's references of other payments (a wallet line's) are no tracking code to quote.
-            'reference' => $this->gateways->kind($payment->method->driver) === GatewayKind::Online ? $payment->reference : null,
+            // The gateway's own — a removed gateway's too (GatewayRegistry::isOnline()): the shop's references of other payments
+            // (a wallet line's) are no tracking code to quote.
+            'reference' => $this->gateways->isOnline($payment) ? $payment->reference : null,
             'held' => OnlinePayments::awaitsDecision($payment),
             'link' => $this->openLink($payment),
         ];

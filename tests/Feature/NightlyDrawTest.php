@@ -295,6 +295,20 @@ final class NightlyDrawTest extends DatabaseTestCase
         self::assertSame(1, Order::query()->where('pricing', OrderPricing::Gift->value)->count(), 'one winner, one service — nobody drawn in their place');
     }
 
+    public function testAWinnerWhoseMessagesFailIsKeptAndNobodyIsDrawnInTheirPlace(): void
+    {
+        $this->entry($this->ali, '2026-10-10 10:00:00');
+        $this->entry($this->sara, '2026-10-10 11:00:00');
+        $this->lotteryOn(['lottery_prize' => 'plan', 'lottery_plan_id' => $this->plan->id, 'lottery_winners' => 1]);
+
+        // Every notice to a customer cannot be kept (the database refused it): the service delivered, the winner not told.
+        $draw = $this->whileListening('eloquent.creating: ' . Notification::class, static fn() => throw new \RuntimeException('The notice broke.'), fn() => $this->draw()) ?? self::fail('the draw was due');
+
+        $winner = $draw->winners()->sole();
+        self::assertSame(OrderStatus::Fulfilled, $winner->order?->status, 'won and kept');
+        self::assertSame(1, Order::query()->where('pricing', OrderPricing::Gift->value)->count(), 'one winner, one service — nobody drawn in their place');
+    }
+
     public function testADrawWithoutEntriesTellsNobody(): void
     {
         $this->reportGroup();

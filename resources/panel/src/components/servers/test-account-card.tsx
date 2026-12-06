@@ -51,7 +51,7 @@ export function TestAccountCard({ serverId }: { serverId: number }) {
       ) : failure.error ? (
         <ErrorState what="اکانت تست سرور" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
       ) : (
-        <Skeleton className="h-64 w-full rounded-xl" />
+        <Skeleton className="h-64 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری اکانت تست سرور" />
       )}
     </div>
   )

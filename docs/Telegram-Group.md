@@ -21,7 +21,8 @@ The link works once, for an hour; «لینک تازه» replaces it. **When the 
 (its token sent in the main bot, «نمایندگی» › «ربات من»).
 
 A group that will not do is refused, in the group and on the screen, with why: topics off, the bot not an admin, or
-without the right to manage topics.
+without the right to manage topics. The refusal spends the link — everyone in that group could read it —: once the
+group is put right, make a new one.
 
 **Connected**, the screen shows the group, any problem it has now (the bot removed or demoted — fix it, then «بررسی
 دوباره»), the reports waiting to be sent, each topic, and:
@@ -94,9 +95,10 @@ services, asked a gateway about a payment that was then held («🎧 استعل�
 
 ## Acting from the group
 
-The buttons and replies work for **the bot's admins** alone — customers given the role on «کاربران», recognised by the
-Telegram account that pressed; being in the group is not enough ([Customers](Customers.md#the-bots-admins)). Anyone else
-is told so in a popup. They do what the panel does — the same rules, the customer told the same way, whoever decided
+The buttons and replies work for **whoever manages the shop from its bot** alone — the bot's admins (customers given the
+role on «کاربران»), your Telegram account linked as the owner in the main bot's group, and the agent in their own bot's —,
+recognised by the Telegram account that pressed; being in the group is not enough
+([Customers](Customers.md#the-bots-admins)). Anyone else, or anyone banned, is told so in a popup. They do what the panel does — the same rules, the customer told the same way, whoever decided
 first standing; a decision made elsewhere takes the buttons off. The group keeps its own rules for them, below; in the
 bot's private chat the same admins manage much more, with the owner's access in the main bot
 ([Managing the shop from the bot](Bot-Management.md#the-shops-admins)).
@@ -135,7 +137,8 @@ groups and who brought them. Its buttons open the card's sections — each rewri
 back to the front:
 
 - **«🛍 سرویس‌ها»** — their services, newest first, eight a page: its state (🟢 running, 🔴 ended, ⏸ switched off,
-  ⚫️ gone from its panel), the client's name, the plan, the server and its end. A service opens with its usage, end,
+  ⚫️ gone from its panel), the client's name, the plan, the server and its end («(حجم تمام شده)» in place of the days
+  left once its traffic ran out before its date). A service opens with its usage, end,
   devices and link, and what its state allows ([A service's dialog](Services.md#a-services-dialog)): «🔄 همگام‌سازی»;
   «➕ زمان و حجم» — 7 or 30 days, 10 or 50 GB, or «✍️ مقدار دلخواه» (reply «30 10» for 30 days and 10 GB) —, asked
   first, the customer told, and given once: its «✔️ بله» pressed twice, or by two admins, says it was done already (in
@@ -161,8 +164,9 @@ back to the front:
   — asked first: «✍️ با توضیح» asks why in a reply, «🚫 بدون توضیح» blocks at once — and «↩️ پیش‌فرض», off both lists.
   Taking a customer off the block list («✅ مجاز» or «↩️ پیش‌فرض» on a blocked method) asks first too, with why they
   were blocked — «✔️ بله» —, as the panel does. Buttons drawn before another admin changed the rule never undo it
-  unseen: the method is shown as it stands now. Your own account, an agent's and a Telegram account linked as the owner
-  are shown read only ([who may use a method](Payment-Methods.md#who-may-use-a-method)).
+  unseen: the method is shown as it stands now. Your own account, an agent's, the agent's own account in their bot
+  and a Telegram account linked as the owner are shown read only
+  ([who may use a method](Payment-Methods.md#who-may-use-a-method)).
 - **«➕ سرویس دستی»** — a service made for them, as the panel's «افزودن سفارش» makes one: a plan (those that can be
   delivered now), a server, how it is paid — «🎁 رایگان», «👛 از کیف پول» or «💵 پرداخت بیرون از فروشگاه» at the plan's
   price, or «✍️ مبلغ دیگر» —, then the summary and «✔️ بله، ساخته شود». It is delivered at once and the customer told; a
@@ -175,7 +179,8 @@ back to the front:
   at once, leaves it so ([Groups](Customers.md#groups)). The front lists the first groups that fit, then how many more.
 - **«🧾 سوابق»** — their latest ten orders, payments and tickets, and their referrals — who brought them, whom they
   brought and who of those bought, the commission it earned them —, each with its total. The purchases' total leaves
-  wallet top-ups out, and the payments' the wallet's own payments: money is counted once.
+  wallet top-ups out and counts each order at what it kept — less what a service's delete gave back —, as loyalty and
+  the daily report do; the payments' total leaves the wallet's own payments out: money is counted once.
 - **«🔐 ورود به سایت»** — how they sign in to the website: Telegram, email, a password, Google, two-factor, the devices
   signed in. «🔓 خاموش کردن ورود دو مرحله‌ای» (they are told) and «🚪 خروج از همه دستگاه‌ها» (nobody is told), each asked
   first.
@@ -205,13 +210,14 @@ once: a second reply to a question already answered — before it is gone, or by
 so; press the card's button again for another change.
 
 Every press rewrites the card as the account now stands, so whoever reads the group sees the same; the panel shows the
-change as well, and the log keeps who made it. From the group an admin never changes **their own account** nor **an
-agent's** — the card shows them with «🔒» and why, and only what reads: services, wallet, payment methods, history, website sign-in —,
+change as well, and the log keeps who made it. From the group an admin never changes **their own account**, **an
+agent's**, nor an account linked as the owner or the agent's own account in their bot — the card shows them with «🔒» and why, and only what reads: services, wallet, payment methods, history, website sign-in —,
 never bans an admin (take the role first), puts one in a «همکار» group, changes an admin's own discount or website
 sign-in, or makes an admin of someone with their own discount or in a «همکار» group (take those off first, or make
 them an admin from the panel or the bot's management): those are the panel's, and the bot's management's
 ([Managing the shop from the bot](Bot-Management.md#the-shops-admins)). `/manage` works in the connected report group
-alone — written in another group it does nothing — and, like the buttons, for the bot's admins alone. An agent's group manages that shop's customers only.
+alone — written in another group it does nothing — and, like the buttons, for whoever manages the shop from its bot
+alone. An agent's group manages that shop's customers only.
 
 **Write as yourself**: a message sent anonymously, as the group ("Remain anonymous"), is refused — the bot cannot tell
 who wrote it.

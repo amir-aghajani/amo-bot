@@ -78,8 +78,12 @@ On the shop's website the same is `POST /subscriptions/claim`
 **The first customer to send it.** A client the shop keeps already — any customer's service, in any shop, a free test
 too — is never taken from them. So send a link only to the customer it is for, and ask them to add it soon. One
 exception: a customer's own service the shop lists as gone from its panel («حذف‌شده»), whose client is on the panel
-again, comes back to them as a service added now, with its plan and «تمدید خودکار»; anyone else's such record refuses the
-link, for you to look into.
+again, comes back to them as a service added now, with its plan and «تمدید خودکار» — unless an order of it is still
+open (a renewal whose delivery failed, waiting for your retry or refund): then the record stays, and the link says the
+service is theirs already. Anyone else's such record refuses the link, for you to look into. Nor is the old client a
+move left on a panel, to be removed once that panel answers ([Services](Services.md#moving-services)), ever added: its
+service is on its new server, and the link is refused as that service's — the customer's own already, or another's —,
+or, that service deleted since, as found on no server.
 
 Every service added this way is reported in the report group's «خریدها» topic: who, which client, which server
 ([Report group](Telegram-Group.md#the-topics)). A service in the wrong account is put right from its dialog in the

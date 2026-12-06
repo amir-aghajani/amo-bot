@@ -16,7 +16,6 @@ use App\Modules\Payments\Drivers\AtlasPay\AtlasPayGateway;
 use App\Modules\Payments\Drivers\CubePay\CubePayGateway;
 use App\Modules\Payments\Drivers\Manual\ManualGateway;
 use App\Modules\Payments\Drivers\NowPayments\NowPaymentsGateway;
-use App\Modules\Payments\Drivers\Plisio\PlisioGateway;
 use App\Modules\Payments\Drivers\Rialit\RialitGateway;
 use App\Modules\Payments\Drivers\Variza\VarizaGateway;
 use App\Modules\Payments\Drivers\Zarinpal\ZarinpalGateway;
@@ -136,7 +135,7 @@ final class Payments
         $config = Config::of($staged);
 
         return new self($staged, $config, [
-            new Gateway('plisio', "\u{2068}Plisio\u{2069}", 'nowpaymentstatus', 'onnowpayment', PlisioGateway::key(), ['api_key' => ['apinowpayment']], ['usd_rate'], 'plisio', 'chashbackplisio'),
+            new Gateway('plisio', "\u{2068}Plisio\u{2069}", 'nowpaymentstatus', 'onnowpayment', null, ['key' => ['apinowpayment']]),
             new Gateway('nowpayment', "\u{2068}NOWPayments\u{2069}", 'statusnowpayment', '1', NowPaymentsGateway::key(), ['api_key' => ['marchent_tronseller']], ['ipn_secret', 'usd_rate'], 'nowpayment', 'cashbacknowpayment'),
             new Gateway('iranpay2', "\u{2068}CubePay\u{2069}", 'statustarnado', 'onternado', CubePayGateway::key(), ['token' => ['apiternado']], [], 'iranpay2', 'chashbackiranpay2', static fn(): array|string => $staged->count('config') === 0
                 ? "تا نسخه \u{2068}0.9.3\u{2069} جای این درگاه مال \u{2068}Tronado\u{2069} هم بود و از این داده‌ها معلوم نیست کلیدش مال \u{2068}CubePay\u{2069} باشد؛ اگر هست، خودتان در «روش‌های پرداخت» بسازیدش"
@@ -162,7 +161,7 @@ final class Payments
         $config = Config::of($staged);
 
         return new self($staged, $config, [
-            new Gateway('plisio', "\u{2068}Plisio\u{2069}", 'nowpaymentstatus', 'onnowpayment', PlisioGateway::key(), ['api_key' => ['api_plisio', 'apinowpayment']], ['usd_rate'], 'plisio', 'chashbackplisio'),
+            new Gateway('plisio', "\u{2068}Plisio\u{2069}", 'nowpaymentstatus', 'onnowpayment', null, ['key' => ['api_plisio', 'apinowpayment']]),
             new Gateway('nowpayment', "\u{2068}NOWPayments\u{2069}", 'statusnowpayment', '1', NowPaymentsGateway::key(), ['api_key' => ['api_nowpayment', 'marchent_tronseller'], 'ipn_secret' => ['nowpayment_ipn_secret']], ['ipn_secret', 'usd_rate'], 'nowpayment', 'cashbacknowpayment'),
             new Gateway('cubepay', "\u{2068}CubePay\u{2069}", 'statuscubepay', 'oncubepay', CubePayGateway::key(), ['token' => ['apicubepay']], [], 'cubepay', 'chashbackcubepay', static fn(): array => self::fee($config->get(Config::PAY, 'feecubepay'))),
             new Gateway('abangateway', 'آبان گیت وی', 'statusabangateway', 'onabangateway', AbanGateway::key(), ['api_key' => ['apiabangateway']], [], 'abangateway', 'chashbackabangateway', static fn(): array|string => self::aban($config->get(Config::PAY, 'urlabangateway')) ?? []),

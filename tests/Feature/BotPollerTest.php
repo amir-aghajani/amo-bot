@@ -64,6 +64,17 @@ final class BotPollerTest extends BotTestCase
         self::assertNotNull(CurrentBot::run($agentBot, fn() => $this->service(BotState::class)->heartbeatAt()), 'the dashboard sees the agent\'s bot polled');
     }
 
+    public function testTheVerboseConsoleShowsACommandsLinkButNeverTheOwnersCode(): void
+    {
+        $this->answer(main: [$this->message('/start ref_k7m2p9qa')->raw, $this->message('/start owner-AbCdEf1234567890AbCdEf1234567890', [], 7002)->raw], agent: []);
+
+        [, $output] = $this->poll();
+
+        self::assertStringContainsString('(message /start ref_k7m2p9qa)', $output, 'a deep link is shown');
+        self::assertStringContainsString('(message /start owner-…)', $output, "the owner's link is named");
+        self::assertStringNotContainsString('AbCdEf1234567890', $output, 'its code never');
+    }
+
     public function testABotTakenUpHasItsWebhookTakenDownAndItsIdentityAsked(): void
     {
         $agentBot = $this->agentBot();

@@ -421,15 +421,16 @@ interface ResultRowProps {
 
 /**
  * One row: the option itself (its page's icon, the title with what matched marked, where it sits under it, what kind of
- * place it opens), then its buttons — a favorite's moves, and the star — beside it, out of the option. On a desktop the
- * buttons show on the active or hovered row (a star that is on, always); on a phone always, a finger's 44px. A listbox
- * holds options alone: the buttons are for the pointer, out of the reading and the Tab order — the keys do the same
- * (Ctrl/⌘+D, Alt+↑/↓) —, and a starred row's option says it is one.
+ * place it opens), then its buttons — a favorite's moves, and the star — beside it, out of the option. With a mouse the
+ * buttons show on the active or hovered row (a star that is on, always); on a touch screen always — a phone's a finger's
+ * 44px. A listbox holds options alone: the buttons are for the pointer, out of the reading and the Tab order — the keys
+ * do the same (Ctrl/⌘+D, Alt+↑/↓) —, and a starred row's option says it is one.
  */
 function ResultRow({ id, row, icon: Icon, compact, active, starred, starredId, onActivate, onChoose, onStar, moves }: ResultRowProps) {
   const { entry, marks } = row
   const kind = compact ? undefined : KIND_WORDS[entry.kind]
-  const revealed = 'md:opacity-0 md:group-hover/row:opacity-100 md:group-data-active/row:opacity-100 focus-visible:opacity-100'
+  // Hidden till hovered only where there is a pointer to hover with: a touch screen of any width shows them.
+  const revealed = 'pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 pointer-fine:group-data-active/row:opacity-100 focus-visible:opacity-100'
 
   return (
     <div role="none" data-active={active ? '' : undefined} className={cn('group/row flex items-center gap-0.5 rounded-lg pe-1 transition-colors duration-75', active && 'bg-fill-hover')}>
@@ -562,7 +563,7 @@ function Hint({ keys, children }: { keys: string[]; children: ReactNode }) {
 function FavoritesState({ read, count, narrowed, isMobile }: { read: ReturnType<typeof useFavorites>['read']; count: number; narrowed: boolean; isMobile: boolean }) {
   if (read.status === 'pending') {
     return (
-      <div className="grid gap-1 px-2" aria-busy>
+      <div className="grid gap-1 px-2" aria-busy="true" aria-label="در حال بارگذاری علاقه‌مندی‌ها">
         {[0, 1, 2].map((key) => (
           <div key={key} className="flex min-h-12 items-center gap-3">
             <Skeleton className="size-8 shrink-0" />

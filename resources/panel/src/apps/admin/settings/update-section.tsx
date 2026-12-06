@@ -108,7 +108,7 @@ export function UpdateSection() {
     return failure.error ? (
       <ErrorState what="وضعیت به‌روزرسانی" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
     ) : (
-      <Skeleton className="h-48 w-full rounded-xl" />
+      <Skeleton className="h-48 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری وضعیت به‌روزرسانی" />
     )
   }
   const { latest, run } = update

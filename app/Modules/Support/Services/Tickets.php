@@ -44,8 +44,9 @@ use Psr\Log\LoggerInterface;
  * lock (lock()), so a close arriving at the same moment lands before or after it, never between. Reopening drops the
  * rating: it was the customer's word on a conversation that was over.
  *
- * The report group hears every change except what was written in it (ShopReports), inside the change's transaction, so
- * a report the database refuses takes the change back with it; a rating only when first given or changed.
+ * The report group hears every change except a message written in it (ShopReports) — a closed ticket that message opened
+ * again it does hear —, inside the change's transaction, so a report the database refuses takes the change back with it;
+ * a rating only when first given or changed.
  *
  * Limits: a customer opens OPENS tickets per OPEN_WINDOW and writes MESSAGES messages (ratings included) per
  * MESSAGE_WINDOW; their uploads count in the shop's one picture budget (CustomerPictures::budget(), with receipts) —
@@ -138,18 +139,26 @@ final class Tickets
 
     /**
      * The customer writes in their ticket: a closed one opens again, an answered one waits on support again. The report
-     * group hears it under the ticket.
+     * group hears it under the ticket. Under the request's Idempotency-Key `$key` (the website's or the mini app's, when
+     * it sends one), the same message again — the same words, the same picture by its name — finds the one the key
+     * wrote: nothing written, nothing counted, nobody told again, and never refused for the room, the pictures or the
+     * window that message took itself.
      *
      * @param array<string, mixed> $input `body`
      * @throws ValidationException 422 on `body` or `file` — an upload past PICTURES_MAX too —, or on `status`: the ticket holds MESSAGES_MAX
+     * @throws KeyReusedException 422 on `idempotency_key`: the key wrote another message
      * @throws TooManyAttemptsException 429: they wrote MESSAGES in the window, or uploaded their pictures
      * @throws StorageFullException 503: an upload the host's disk has no room for
      */
-    public function write(Ticket $ticket, array $input, UploadedFileInterface|Attachment|null $picture, TicketChannel $channel): Ticket
+    public function write(Ticket $ticket, array $input, UploadedFileInterface|Attachment|null $picture, TicketChannel $channel, ?string $key = null): Ticket
     {
         $errors = [];
         $body = self::body($input, $errors);
         $attachment = $this->attachment($picture, $errors);
+        // Asked before the ticket's room and the customer's window: the message the key wrote filled them itself.
+        if ($errors === [] && $key !== null && self::writtenBy($ticket, $key, $body, $attachment)) {
+            return $ticket;
+        }
         $upload = $attachment?->bytes !== null;
         if ($upload && self::picturesFull($ticket)) {
             $errors['file'][] = self::picturesRefusal();
@@ -159,13 +168,17 @@ final class Tickets
         self::assertNotFull($ticket);
         $this->throttle($ticket->user_id, opening: false, uploader: $upload ? $ticket->user : null);
 
-        return $this->writing(function (?string &$kept) use ($ticket, $body, $attachment, $upload, $channel): Ticket {
+        return $this->writing(function (?string &$kept) use ($ticket, $body, $attachment, $upload, $channel, $key): Ticket {
             $this->lock($ticket);
+            // Two at once with one key: the second finds the first's message under the lock.
+            if ($key !== null && self::writtenBy($ticket, $key, $body, $attachment)) {
+                return $ticket;
+            }
             self::assertNotFull($ticket);
             if ($upload && self::picturesFull($ticket)) {
                 throw ValidationException::on('file', self::picturesRefusal());
             }
-            $message = $this->message($ticket, TicketAuthor::Customer, null, $body, $attachment, $channel, $kept);
+            $message = $this->message($ticket, TicketAuthor::Customer, null, $body, $attachment, $channel, $kept, $key);
             $reopened = $ticket->status === TicketStatus::Closed;
             $written = ['last_message_at' => now()];
             match ($ticket->status) {
@@ -184,7 +197,8 @@ final class Tickets
      * Support answers — from a panel, the website's admin API or the report group; the message's channel follows the
      * actor (TicketChannel::of()). The ticket becomes answered, unread by the customer (a closed one opens again so) and
      * read by support (`support_read_at`).
-     * The customer is notified on every channel; the report group hears an answer written elsewhere. Under the request's
+     * The customer is notified on every channel; the report group hears an answer written elsewhere, and that it opened a
+     * closed ticket again — an answer written in the group too, on a line of its own. Under the request's
      * Idempotency-Key `$key` (a panel's or the website's admin API's, when it sends one), the same answer again — the
      * same words, the same picture by its name — finds the one the key wrote: nothing written, nobody told again.
      *
@@ -204,7 +218,7 @@ final class Tickets
         $message = null;
         $this->writing(function (?string &$kept) use ($ticket, $body, $attachment, $actor, $channel, $key, &$message): Ticket {
             $this->lock($ticket);
-            if ($key !== null && self::answeredBy($ticket, $key, $body, $attachment)) {
+            if ($key !== null && self::writtenBy($ticket, $key, $body, $attachment)) {
                 return $ticket;
             }
             self::assertNotFull($ticket);
@@ -212,13 +226,17 @@ final class Tickets
             // Answering it is reading it: the customer's messages so far read as read.
             $now = now();
             $answered = ['last_message_at' => $now, 'customer_unread' => true, 'support_read_at' => $now];
+            $reopened = $ticket->status === TicketStatus::Closed;
             if ($ticket->status === TicketStatus::Answered) {
                 $ticket->forceFill($answered)->save();
             } else {
                 Transitions::move($ticket, 'status', [$ticket->status], TicketStatus::Answered, $answered + self::REOPENED);
             }
             if ($channel !== TicketChannel::Group) {
-                $this->reports->ticketMessage($ticket, $message, false);
+                $this->reports->ticketMessage($ticket, $message, $reopened);
+            } elseif ($reopened) {
+                // The group's own reply is the answer: it hears the ticket open again, «🔒 بستن تیکت» back under that line.
+                $this->reports->ticketReopened($ticket);
             }
 
             return $ticket;
@@ -380,12 +398,12 @@ final class Tickets
     }
 
     /**
-     * Whether the ticket holds the answer the request's key wrote (read under the ticket's lock): the same words and the
-     * same picture (by its name, or none) — the request again.
+     * Whether the ticket holds the message the request's key wrote — support's answer, or the customer's message — (read
+     * again under the ticket's lock): the same words and the same picture (by its name, or none) — the request again.
      *
-     * @throws KeyReusedException 422 on `idempotency_key`: the key wrote another answer
+     * @throws KeyReusedException 422 on `idempotency_key`: the key wrote another message
      */
-    private static function answeredBy(Ticket $ticket, string $key, string $body, ?Attachment $attachment): bool
+    private static function writtenBy(Ticket $ticket, string $key, string $body, ?Attachment $attachment): bool
     {
         $earlier = TicketMessage::query()->where('ticket_id', $ticket->id)->where('request_key', $key)->lockForUpdate()->first();
         if ($earlier === null) {
@@ -475,14 +493,15 @@ final class Tickets
     }
 
     /**
-     * A ticket's subject: SUBJECT_MIN to SUBJECT_MAX characters.
+     * A ticket's subject: one line — every run of whitespace one space, as the bot makes it —, SUBJECT_MIN to SUBJECT_MAX
+     * characters.
      *
      * @param array<string, mixed> $input
      * @param array<string, list<string>> $errors
      */
     private static function subject(array $input, array &$errors): string
     {
-        $subject = Input::text($input, 'subject');
+        $subject = (string) preg_replace('/\s+/u', ' ', Input::text($input, 'subject'));
         $length = mb_strlen($subject);
         $problem = match (true) {
             $length === 0 => self::SUBJECT_MISSING,

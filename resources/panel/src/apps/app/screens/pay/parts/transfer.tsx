@@ -61,7 +61,7 @@ export function BankCard({ number, holder, bank }: { number: string; holder: str
         tap()
         void copyText(number, 'شماره کارت کپی شد')
       }}
-      className="press text-on-accent @container relative isolate flex w-full flex-col gap-4 overflow-hidden rounded-2xl p-5 text-start shadow-[0_8px_24px_-12px_rgb(0_0_0/0.4)]"
+      className="press text-on-accent rounded-control @container relative isolate flex w-full flex-col gap-4 overflow-hidden p-5 text-start shadow-[0_8px_24px_-12px_rgb(0_0_0/0.4)]"
       style={{ background: 'linear-gradient(135deg, color-mix(in srgb, var(--app-accent) 92%, #000), color-mix(in srgb, var(--app-accent) 60%, #000))' }}
     >
       <span aria-hidden className="absolute -end-10 -top-16 -z-10 size-44 rounded-full bg-white/10" />
@@ -126,9 +126,10 @@ export function CardTransfer({ order, payment, transfer }: CardTransferProps) {
     )
   }
   if (payment.status !== 'pending') {
+    // Refused once a receipt came; else ended without one (its note says why).
     return (
       <>
-        <Outcome tone="danger" icon={ReceiptText} title="رسید پذیرفته نشد" text="این پرداخت تایید نشد. اگر هنوز می‌خواهید، دوباره پرداخت کنید." />
+        <Outcome tone="danger" icon={ReceiptText} title={payment.receipt !== null ? 'رسید پذیرفته نشد' : 'این پرداخت انجام نشد'} text="این پرداخت تایید نشد. اگر هنوز می‌خواهید، دوباره پرداخت کنید." />
         {payment.note !== null && <Notice tone="warning">{payment.note}</Notice>}
         <PayAgain order={order} />
       </>
@@ -183,7 +184,7 @@ export function CardTransfer({ order, payment, transfer }: CardTransferProps) {
           <BankCard number={transfer.card} holder={transfer.holder} bank={transfer.bank} />
         ) : (
           // The card is answered with the checkout alone: another tab has it, or a new attempt shows it again.
-          <div className="flex flex-col items-start gap-3 rounded-2xl bg-fill p-4">
+          <div className="rounded-control flex flex-col items-start gap-3 bg-fill p-4">
             <span className="flex items-start gap-3">
               <CreditCard aria-hidden className="text-hint size-5 shrink-0" />
               <span className="text-footnote">کارت این پرداخت در این صفحه نیست. برای دیدن دوباره آن، سفارش را دوباره باز کنید؛ همین سفارش و همین کارت نشان داده می‌شود.</span>
@@ -227,7 +228,7 @@ function LaterReceipt({ paymentId }: { paymentId: number }) {
   if (asked) return <ReceiptForm paymentId={paymentId} number="۲" title="ارسال رسید" />
 
   return (
-    <div className="flex flex-col items-start gap-3 rounded-2xl bg-fill p-4">
+    <div className="rounded-card flex flex-col items-start gap-3 bg-fill p-4">
       <span className="flex items-start gap-3">
         <ReceiptText aria-hidden className="text-hint size-5 shrink-0" />
         <span className="text-footnote">{RECEIPT_LATER}</span>

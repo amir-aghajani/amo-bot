@@ -2,7 +2,7 @@
     "openapi": "3.0.3",
     "info": {
         "title": "AmoBot API",
-        "version": "0.11.4",
+        "version": "0.11.5",
         "description": "AmoBot's HTTP API. Every answer is JSON; the panels are static files that render their own pages.\n\n**The panels.** `/api/admin/*` is the owner's panel and `/api/agent/*` an agent's; each has its own session. The\nowner signs in with the login kept in config.php and may work in any shop: each request names its shop in the\n`X-Shop` header (none means the main shop), and the session itself remembers no shop. An agent signs in with a\none-time link from the main bot and works only in their own bot's shop. Screens both panels have are described once,\nunder `/api/{panel}/…`; a screen only one panel has is under that panel's prefix. Panel requests send the session\ncookie, and a request that changes something also sends `X-Requested-With: XMLHttpRequest` (the CSRF guard).\n`/api/app` is public. `/api/install/*` answers only until the shop is installed, and only with the install key in\n`X-Install-Key` (the text of storage/install-key.txt, which the first request creates); without it the answer is a\n403 on `key`. Every answer carries its request id in `X-Request-Id`; an error answer also has it in its body\n(`request_id`), and every log line the request wrote carries the same id.\n\n**The Store API.** `/api/store/v1/{store}/*` is the API of a shop's own website (the main bot's or an agent's). The\nstore key in the path names the shop. A customer signs in (Telegram, Google, a code by SMS, or an email and a password,\nplus a second step when two-factor sign-in is on) and gets a bearer token: the `customer` scheme, with no cookie, session or\nCSRF header. Pages on the website's origins may call it from a browser: preflight requests are answered, and every\nanswer, errors included, carries the CORS headers.\n- Public: the plans the bot sells now, the status of the servers they are sold on and, while the website shows\n  reviews, the approved reviews with their count and average rating. Anyone may then write a review: a guest\n  through the website's captcha (only signed-in customers while the website asks for no captcha). A review waits for\n  support's approval; sent with a bearer token, it belongs to that customer.\n- A signed-in customer manages their account: names, password, two-factor sign-in, the ways they sign in (adding one\n  that another account of the shop already has offers a merge, 202) and their signed-in devices. Changing how the\n  account signs in (the password, two-factor sign-in, a way in, a merge) also needs a sign-in from the last 15\n  minutes, else a 403 whose `WWW-Authenticate` says so; `POST /me/reauthenticate` proves a way in again. A bearer\n  token alone cannot change any of it, nor hand a service to another customer (`POST /subscriptions/{id}/transfer`\n  asks the same).\n- They read their own services (refreshed from the panel, auto-renewal switched, link changed, handed to another\n  customer), add a service by its link, and read their orders and payments, wallet and ledger (and send money to\n  another customer), referral numbers and notifications. They order through the bot's checkout (a plan, a service\n  they build, a renewal, a wallet top-up, extra traffic, time or devices), each ordering request with an\n  `Idempotency-Key`, upload a card transfer's receipt, ask an online gateway what came of their payment, and redeem\n  gift codes. They open support tickets, about a service or not, write with or without a picture, close them, reopen\n  them by writing, and rate them.\n- A form on the site itself (a contact form) may use the website's captcha too: the site's backend asks the shop to\n  check the widget's token (`POST /captcha/verify`), so the site never holds the captcha's secret.\n- Request bodies are JSON (`Content-Type: application/json`). A form is accepted only where a picture may be\n  uploaded (a receipt, a ticket message); any other body type is a 415.\n- The shop's Telegram mini app opens the same API under a store key of its own: its customers sign in by the launch\n  data Telegram hands it (`POST /auth/mini-app`), and no other origin, captcha or admin API is there. As the bot\n  answers nothing before its gates, an order (a plan, a service built, a renewal, extras, a wallet top-up), a gift\n  code and a service added by its link are refused through the mini app's key (422 on `status`) while the shop asks\n  every customer for their number and this one has none (`shop.phone_required`) — where it asks it only at the\n  moments it chose (`shop.phone_moments`), just an order that is one of them: a purchase (a service built too), a\n  renewal (extras too), a card-to-card payment —, or has not joined the shop's required channels — as a free test\n  and a spin of the wheel are through either key (a free test also while `shop.phone_moments` has `test`). A\n  customer support excused from the number (`GET /me`'s `phone_exempt`) is never asked it. What only one\n  of the two has is marked `x-door` — `website` (the website's ways in and its captcha) or `mini_app` (its sign-in,\n  its logo and the fingerprint secret) —: under the other's key it is a 404. Proving a way in again by the mini\n  app's launch data or by the fingerprint secret works through the mini app's key alone.\n- A panel may look at the mini app as one of the customers (`POST /api/{panel}/mini-app/preview`): a session of\n  theirs whose `GET /me` says `session.method` `preview`, for 30 minutes from its opening. It reads through the mini\n  app's key alone — even while the mini app is switched off, where every request it makes carries its token —, opens\n  nothing under a website's key, and any request but GET or HEAD it makes is a 403 — all but a built service's price\n  (`POST /custom-services/quote` without a `discount_code`), which only works it out:\n  «این پیش‌نمایش است؛ در آن چیزی ذخیره یا فرستاده نمی‌شود.»\n\n**The website's admin API.** `/api/store/v1/{store}/admin/*` gives the shop's admins (customers whose role is admin)\nthe shop's daily work on its website, with their bearer token. It has the panel operations marked `x-staff`: the\nmarker's value is the grant the operation needs, or `true` for none.\n- It answers only while the website lets admins in (`staff_enabled`).\n- A session the mini app signed in (by its launch data) is refused, whatever was proven on it since: the mini app is\n  the customer side alone, and an admin signs in on the website itself.\n- While the website asks for a strong sign-in (`staff_strong_sign_in`), a session signed in with a password or a code\n  by SMS alone is refused: it needs Telegram, Google, or a password or a code by SMS with its second step\n  (`POST /me/reauthenticate` can prove one).\n- Every operation needs a way in proven on the session within the last 12 hours: an admin's token lasts a working\n  day, not the months a customer's does.\n- An operation that names a grant works only while the website grants it (`staff_grants`), and it needs a sign-in\n  from the last 15 minutes. Approving a payment, which delivers a service, needs one too (`x-staff-recent`).\n- Each refusal is a 403 (`StaffRefused`). The shop's configuration (payment methods, the bot's settings, texts and\n  keyboards, the report group, the website, who the admins are) is not there at all (404).\n- An admin cannot act on themselves: approve or refund their own payment, adjust their own wallet, make themselves an\n  order by hand, change their own service (days and traffic, switch, move, transfer, delete), moderate their own\n  review or clear an alert on their own referrals. These guards protect only an admin's own account: two admins can\n  do for each other what each is refused for themselves, so give the role only to people you trust.\n- They cannot touch any admin's account (their own included: ban it, put it in a group, turn off its two-factor\n  sign-in, end its sessions) or an agent's, switch «همکار» on for a group an admin is in, approve a payment without\n  a receipt in review, or leave a client on a panel that answers.\nThe admin paths are the panel paths, described once: tests/Support/ApiDescription expands each marked operation to\nits `/admin` path (the store key instead of the panel, the `customer` bearer scheme, the 401 and the 403).\n\n**Versioning.** The Store API's version is in its address: this is v1. Within v1 an answer only gains fields; no\nfield is removed, renamed or given another type, and a request keeps accepting what it accepted, so a website keeps\nworking across the shop's upgrades. A breaking change comes as v2, beside v1. Every refusal and failure uses the one\nerror shape; its `message` is written for the reader (the customer on the Store API, the admin on the panels).\n\n**The contract.** Both sides are checked against this file. Every request the PHP tests send and every answer they\nget must match it (tests/HttpTestCase); every route must be described here, and nothing else; every POST, PUT and\nPATCH describes its body or says it takes none (`x-no-body: true`) (tests/Unit/Http/ApiDescriptionTest); and the\npanels' TypeScript types are generated from it (`pnpm api:types` writes resources/panel/src/lib/api-types.ts).\nObjects are closed: a field the server sends, or a request carries, that is not described here fails the tests.\n"
     },
     "paths": {
@@ -2553,7 +2553,7 @@
             ],
             "get": {
                 "x-staff": true,
-                "summary": "One customer, as their page shows them. Their row, referral numbers and, for an agent, their agency. A customer of another shop is a 404.",
+                "summary": "One customer, as their page shows them. Their row, referral numbers and, for an agent, their agency, and whether the one asking may credit or debit their wallet (`wallet_adjustable`). A customer of another shop is a 404.",
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -2572,7 +2572,7 @@
             },
             "patch": {
                 "x-staff": true,
-                "summary": "Ban or unban a customer. On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403). A Telegram account linked as the owner in the main bot (`/settings/owner-telegram`) is banned by the owner alone: anyone else — one of the main bot's admins working its management with the owner's seat among them — is refused (403 `این حساب تلگرام مالک فروشگاه است و مسدود نمی‌شود.`). An agent's own account in their bot is banned by the agent or the owner alone: that bot's admins are refused (403 `این حساب نماینده صاحب این ربات است و مسدود نمی‌شود.`).",
+                "summary": "Ban or unban a customer. On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot can only be changed from a panel (403). A Telegram account linked as the owner in the main bot (`/settings/owner-telegram`) is banned by the owner alone: anyone else — one of the main bot's admins working its management with the owner's seat among them — is refused (403 `این حساب تلگرام مالک فروشگاه است و مسدود نمی‌شود.`). An agent's own account in their bot is banned by the agent or the owner alone: that bot's admins are refused (403 `این حساب نماینده صاحب این ربات است و مسدود نمی‌شود.`).",
                 "requestBody": {
                     "required": true,
                     "content": {
@@ -2715,7 +2715,7 @@
             },
             "post": {
                 "x-staff": "wallet",
-                "summary": "Credit or debit a customer's wallet.",
+                "summary": "Credit or debit a customer's wallet. An admin's own wallet is a 403 (`موجودی کیف پول خودتان را نمی‌توانید تغییر دهید؛ این کار با مدیر دیگری است.`); on the website's admin API so is an agent's, and the agent's own account in their bot (`حساب نماینده‌ها فقط از پنل یا «⚙️ مدیریت» ربات تغییر می‌کند.`), and a Telegram account linked as the owner (`حساب مدیران فروشگاه فقط از پنل یا «⚙️ مدیریت» ربات تغییر می‌کند.`) — another admin's is not. `UserDetailResponse.wallet_adjustable` says it in advance.",
                 "parameters": [
                     {
                         "$ref": "#/components/parameters/WalletAdjustmentKey"
@@ -2830,7 +2830,7 @@
             ],
             "put": {
                 "x-staff": true,
-                "summary": "Set a customer's groups. Replaces their groups with the ones listed. A group they join that brings referrals in (`with_referrals`) takes in the referrals they already have too, and theirs, down the chain — never one of the shop's admins or agents, nor the account of the admin asking, the chain stopping at them; a group they leave keeps their referrals. On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403): a «همکار» group (`agent_pricing`) would set their prices. There, a «همکار» group the customer is not in yet asks the `catalog` grant and a recent sign-in, as a granted operation does (403 `فروشگاه گذاشتن مشتری در گروه «همکار» را به مدیران وب‌سایت نسپرده است.`, or the recent sign-in's refusal); the plain groups, and a «همکار» group they are in already, ask neither. An admin putting their own account in a «همکار» group it is not in — from the bot's management, where no rule above stops it — is a 403 (`قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`). A 422 on `group_ids` when one is not a group of the shop.",
+                "summary": "Set a customer's groups. Replaces their groups with the ones listed. A group they join that brings referrals in (`with_referrals`) takes in the referrals they already have too, and theirs, down the chain — never one of the shop's admins or agents, nor the account of the admin asking, the chain stopping at them; a group they leave keeps their referrals. On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot can only be changed from a panel (403): a «همکار» group (`agent_pricing`) would set their prices. There, a «همکار» group the customer is not in yet asks the `catalog` grant and a recent sign-in, as a granted operation does (403 `فروشگاه گذاشتن مشتری در گروه «همکار» را به مدیران وب‌سایت نسپرده است.`, or the recent sign-in's refusal); the plain groups, and a «همکار» group they are in already, ask neither. An admin putting their own account in a «همکار» group it is not in — from the bot's management, where no rule above stops it — is a 403 (`قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`). A 422 on `group_ids` when one is not a group of the shop.",
                 "requestBody": {
                     "required": true,
                     "content": {
@@ -2872,7 +2872,7 @@
             ],
             "put": {
                 "x-staff": true,
-                "summary": "Excuse a customer from the shop's phone rule, or hold them to it again. Excused, they are never asked for their phone number, wherever the shop asks it (`phone_required`). On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403). Logged with who did it.",
+                "summary": "Excuse a customer from the shop's phone rule, or hold them to it again. Excused, they are never asked for their phone number, wherever the shop asks it (`phone_required`). On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot can only be changed from a panel (403). Logged with who did it.",
                 "requestBody": {
                     "required": true,
                     "content": {
@@ -2949,7 +2949,7 @@
             ],
             "put": {
                 "x-staff": "payments",
-                "summary": "Set this customer's rule on one payment method — `allow` (its allow list: offered it even while it is switched off, whatever their account's age), `block` (its block list: never offered it, a receipt for an open payment of it refused, none of theirs approved by itself) or null (neither: the method's own rules) —, with why (`note`; left out, a rule that stays the same keeps its note and who set it). A block makes their receipts for the method already in review support's to approve by hand, the block lifted later or not. With `expected_rule` (the rule the page showed), nothing changes when they are on another list, or none, now. Logged with who did it. Answers every method as `GET` does. A 403 for the admin's own account (nobody allows or blocks themselves); on the website's admin API, for an admin's or an agent's account (a panel's to change); for a Telegram account linked as the owner, by anyone but the owner. A 404 for a method of another shop, the wallet and «خارج از فروشگاه». A 422 on `rule`, on `note` over 255 characters, or on `expected_rule` (no rule, or no longer theirs: the message says where they are now).",
+                "summary": "Set this customer's rule on one payment method — `allow` (its allow list: offered it even while it is switched off, whatever their account's age), `block` (its block list: never offered it, a receipt for an open payment of it refused, none of theirs approved by itself) or null (neither: the method's own rules) —, with why (`note`; left out, a rule that stays the same keeps its note and who set it). A block makes their receipts for the method already in review support's to approve by hand, the block lifted later or not. With `expected_rule` (the rule the page showed), nothing changes when they are on another list, or none, now. Logged with who did it. Answers every method as `GET` does. A 403 for the admin's own account (nobody allows or blocks themselves); on the website's admin API, for an admin's or an agent's account, or the agent's own account in their bot (a panel's to change); for a Telegram account linked as the owner, by anyone but the owner. A 404 for a method of another shop, the wallet and «خارج از فروشگاه». A 422 on `rule`, on `note` over 255 characters, or on `expected_rule` (no rule, or no longer theirs: the message says where they are now).",
                 "requestBody": {
                     "required": true,
                     "content": {
@@ -2991,7 +2991,7 @@
             ],
             "post": {
                 "x-staff": true,
-                "summary": "Send a customer a message from support («ارسال پیام»). The shop's bot sends it to their Telegram chat (an agent's customer hears from the agent's bot), under its text «پیام پشتیبانی به مشتری» (📩 پیام از طرف پشتیبانی) unless the bot settings' `support_header` is off; a customer with no Telegram, or who blocked the bot, gets it by email when they have one and the shop's email works. It is kept on their website either way. Plain text, at most 3,500 characters as Telegram counts them, an emoji two (422 on `text`, as for an empty one). On the website's admin API, an admin's account (their own included) or an agent's is written to only from a panel (403). Answers what came of it; logged with who wrote it.",
+                "summary": "Send a customer a message from support («ارسال پیام»). The shop's bot sends it to their Telegram chat (an agent's customer hears from the agent's bot), under its text «پیام پشتیبانی به مشتری» (📩 پیام از طرف پشتیبانی) unless the bot settings' `support_header` is off; a customer with no Telegram, or who blocked the bot, gets it by email when they have one and the shop's email works. It is kept on their website either way. Plain text, at most 3,500 characters as Telegram counts them, an emoji two (422 on `text`, as for an empty one). On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot is written to only from a panel (403). Answers what came of it; logged with who wrote it.",
                 "requestBody": {
                     "required": true,
                     "content": {
@@ -3218,7 +3218,7 @@
             },
             "delete": {
                 "x-staff": "catalog",
-                "summary": "Delete a customer group. Its members just leave it. A 422 while a card-to-card card is shown to it alone (it would be shown to everyone): the message names the cards (the first three, the rest counted); give them another group, or none, first.",
+                "summary": "Delete a customer group. Its members just leave it. Its cashback rules are deleted with it. A 422 while a card-to-card card is shown to it alone (it would be shown to everyone): the message names the cards (the first three, the rest counted); give them another group, or none, first.",
                 "responses": {
                     "204": {
                         "$ref": "#/components/responses/NoContent"
@@ -5080,7 +5080,7 @@
                 }
             },
             "patch": {
-                "summary": "Switch a payment method on or off. A 404 for «خارج از فروشگاه».",
+                "summary": "Switch a payment method on or off. A method whose driver is no longer installed is only switched off or deleted: switching it on is a 422 on `enabled` (`درایور این روش نصب نیست؛ فقط می‌شود آن را خاموش یا حذف کرد.`). A 404 for «خارج از فروشگاه».",
                 "requestBody": {
                     "required": true,
                     "content": {
@@ -6352,7 +6352,7 @@
             ],
             "post": {
                 "x-staff": true,
-                "summary": "Clear a referral alert. The referrer earns start gifts and plan rewards again from now on; rewards withheld meanwhile are not paid later. An admin cannot clear an alert on themselves (403). An alert already cleared is a 422 on `status`.",
+                "summary": "Clear a referral alert. The referrer earns start gifts and plan rewards again from now on; rewards withheld meanwhile are not paid later. An admin cannot clear an alert on themselves (403). An alert already cleared is a 404; a 422 on `status` when another request cleared it meanwhile.",
                 "x-no-body": true,
                 "responses": {
                     "204": {
@@ -9415,7 +9415,7 @@
                 }
             ],
             "post": {
-                "summary": "Send a test email with the saved mail settings. A 422 while no email can go out (no transport or no sender address saved); a 502 with the transport's reason when it refused the email.",
+                "summary": "Send a test email with the saved mail settings. The owner's themselves alone, as the save is: one of the main bot's admins, working its management with the owner's seat, is refused it before anything is sent (403 `ارسال ایمیل را فقط خود مالک تنظیم یا تست می‌کند؛ کدهای ورود و بازیابی رمز عبور از همین راه فرستاده می‌شوند.`). A 422 while no email can go out (no transport or no sender address saved); a 502 with the transport's reason when it refused the email.",
                 "requestBody": {
                     "required": true,
                     "content": {
@@ -9450,7 +9450,7 @@
                 }
             ],
             "post": {
-                "summary": "Send a test code by SMS with the saved SMS settings, through the approved pattern a sign-in code goes by. A 422 while no SMS can go out (no driver, or not its settings, saved) or on `to`; a 502 with the provider's reason when it refused the SMS.",
+                "summary": "Send a test code by SMS with the saved SMS settings, through the approved pattern a sign-in code goes by. The owner's themselves alone, as the save is: one of the main bot's admins, working its management with the owner's seat, is refused it before anything is sent (403 `ارسال پیامک را فقط خود مالک تنظیم یا تست می‌کند؛ کدهای ورود از همین راه فرستاده می‌شوند.`). A 422 while no SMS can go out (no driver, or not its settings, saved) or on `to`; a 502 with the provider's reason when it refused the SMS.",
                 "requestBody": {
                     "required": true,
                     "content": {
@@ -9519,7 +9519,7 @@
                 }
             ],
             "put": {
-                "summary": "Save one group of the config.php settings. What would hand over the main bot or the owner's seat is the owner's themselves alone — one of the main bot's admins, working its management with the owner's seat, is refused it with a 403, the group's other fields saved by them as before: `database` saved at all (403 `دیتابیس فروشگاه را فقط خود مالک عوض یا تست می‌کند.`); in `app`, the site's address changed — any change, its path too: every bot's webhook is under it (403 `آدرس سایت را فقط خود مالک عوض می‌کند؛ پیام‌های تلگرام همه ربات‌ها به همین آدرس فرستاده می‌شود.`); in `telegram`, a new webhook secret (403 `رمز Webhook ربات اصلی را فقط خود مالک عوض می‌کند.`), the main bot's token changed or cleared, or its @username changed — the owner's one-time link opens in that bot (403 `توکن و نام کاربری ربات اصلی را فقط خود مالک عوض می‌کند.`) —, and the Bot API's address changed, its path on the same server too: every bot's token goes there (403 `آدرس API تلگرام را فقط خود مالک عوض می‌کند؛ توکن همه ربات‌ها به همین آدرس فرستاده می‌شود.`, the password never judged for them); in `advanced`, the panels' session length or secure cookie changed (403 `طول Session و کوکی Session پنل‌ها را فقط خود مالک عوض می‌کند.`), the log level, the timeout and the cron token saved by them as before. A value sent back as the screen showed it changes nothing, and the rest of the group saves. The installer's own saves, before an owner signs in, are not these.",
+                "summary": "Save one group of the config.php settings. What would hand over the main bot or the owner's seat is the owner's themselves alone — one of the main bot's admins, working its management with the owner's seat, is refused it with a 403, the group's other fields saved by them as before: `database` saved at all (403 `دیتابیس فروشگاه را فقط خود مالک عوض یا تست می‌کند.`); `mail` saved at all — sign-in and password-reset codes go out by it (403 `ارسال ایمیل را فقط خود مالک تنظیم یا تست می‌کند؛ کدهای ورود و بازیابی رمز عبور از همین راه فرستاده می‌شوند.`); `sms` saved at all — sign-in codes go out by it (403 `ارسال پیامک را فقط خود مالک تنظیم یا تست می‌کند؛ کدهای ورود از همین راه فرستاده می‌شوند.`); in `app`, the site's address changed — any change, its path too: every bot's webhook is under it (403 `آدرس سایت را فقط خود مالک عوض می‌کند؛ پیام‌های تلگرام همه ربات‌ها به همین آدرس فرستاده می‌شود.`); in `telegram`, a new webhook secret (403 `رمز Webhook ربات اصلی را فقط خود مالک عوض می‌کند.`), the main bot's token changed or cleared, or its @username changed — the owner's one-time link opens in that bot (403 `توکن و نام کاربری ربات اصلی را فقط خود مالک عوض می‌کند.`) —, and the Bot API's address changed, its path on the same server too: every bot's token goes there (403 `آدرس API تلگرام را فقط خود مالک عوض می‌کند؛ توکن همه ربات‌ها به همین آدرس فرستاده می‌شود.`, the password never judged for them); in `advanced`, the panels' session length or secure cookie changed (403 `طول Session و کوکی Session پنل‌ها را فقط خود مالک عوض می‌کند.`), the log level, the timeout and the cron token saved by them as before. A value sent back as the screen showed it changes nothing, and the rest of the group saves. The installer's own saves, before an owner signs in, are not these.",
                 "requestBody": {
                     "required": true,
                     "content": {
@@ -10246,7 +10246,7 @@
             ],
             "post": {
                 "x-door": "website",
-                "summary": "Start a password reset. Emails a six-digit code when the address has an account; an address without one gets an email saying so, at most once a day (a second request that day sends nothing). The answer is the same either way. A 422 on the address or the captcha. A 429 when a code went to the address in the last minute, the address got its 10 emails today (counted across all shops), this address network sent its 20 an hour or asked too often, or the address is locked after failed codes (10 wrong an hour, 20 a day). A 502 when the email could not be sent. A 503 when the shop sends no email, the shop's or the installation's email budget is spent, or the captcha could not be checked.",
+                "summary": "Start a password reset. Emails a six-digit code when the address has an account; an address without one gets an email saying so, at most once a day (a second request that day sends nothing). The answer is the same either way. A 422 on the address or the captcha. A 429 when a code went to the address in the last minute, the address got its 10 emails today (counted across all shops), this address network sent its 20 an hour or asked too often, or the address is locked after failed codes (10 wrong an hour, 20 a day). A 502 when the email could not be sent — only where it goes before the answer: on PHP-FPM and LiteSpeed it goes after it, and one that fails there is not counted against any email budget. A 503 when the shop sends no email, the shop's or the installation's email budget is spent, or the captcha could not be checked.",
                 "x-captcha": "password_reset",
                 "requestBody": {
                     "required": true,
@@ -11968,7 +11968,7 @@
                 }
             },
             "patch": {
-                "summary": "Switch the service's auto-renewal («تمدید خودکار») on or off, give it the customer's own name («نام دلخواه», `label`), or both — both judged before either changes. When on, the service is renewed from the wallet before it ends. The name is trimmed and cleared when blank or null; the bot shows it beside the service's name. A 422 when neither is sent; on `auto_renew` while auto-renewal is not offered (`auto_renew.offered`), or for anything but a boolean; on `label` for a name over 32 characters, anything but text, or one holding a line break or another control character.",
+                "summary": "Switch the service's auto-renewal («تمدید خودکار») on or off, give it the customer's own name («نام دلخواه», `label`), or both — both judged before either changes. When on, the service is renewed from the wallet before it ends; it may always be switched off, offered or not. The name is trimmed and cleared when blank or null; the bot shows it beside the service's name. A 422 when neither is sent; on `auto_renew` for switching it on while auto-renewal is not offered (`auto_renew.offered`) — switching it off is always taken —, or for anything but a boolean; on `label` for a name over 32 characters, anything but text, or one holding a line break or another control character.",
                 "security": [
                     {
                         "customer": []
@@ -13133,7 +13133,7 @@
                 }
             ],
             "get": {
-                "summary": "The free test accounts («اکانت تست») the customer can take now: each server giving one, with its traffic and term — or, when they can take none, why (`refusal`): what the bot asks first — a Telegram account linked, their own number while the shop asks it (`shop.phone_required`, or `shop.phone_moments` has `test`), the shop's channels joined — not met, or their quota spent. A 404 while the shop gives none.",
+                "summary": "The free test accounts («اکانت تست») the customer can take now: each server giving one, with its traffic and term — or, when they can take none, why (`refusal`): what the bot asks first — a Telegram account linked, their own number while the shop asks it (`shop.phone_required`, or `shop.phone_moments` has `test`), the shop's channels joined — not met, or their quota spent. A 404 while the shop gives none. A 429 once the customer's requests asked Telegram about the shop's channels 20 times in a minute (a membership confirmed in the last 5 minutes asks nothing, nor does an account that manages the shop), with `Retry-After`.",
                 "security": [
                     {
                         "customer": []
@@ -13159,7 +13159,7 @@
                 }
             },
             "post": {
-                "summary": "Take a free test account on one of the servers `GET /test-account` offers: the service, made at once, counts against the customer's quota as the bot's does. A 404 while the shop gives none; a 422 on `server_id` for a server not giving one now, or on `status` when what the bot asks first — a Telegram account linked, their own number while the shop asks it (`shop.phone_required`, or `shop.phone_moments` has `test`), the shop's channels joined — is not met or the quota refuses (its words say why); a 502 when the server's panel failed (nothing counted).",
+                "summary": "Take a free test account on one of the servers `GET /test-account` offers: the service, made at once, counts against the customer's quota as the bot's does. A 404 while the shop gives none; a 422 on `server_id` for a server not giving one now, or on `status` when what the bot asks first — a Telegram account linked, their own number while the shop asks it (`shop.phone_required`, or `shop.phone_moments` has `test`), the shop's channels joined — is not met or the quota refuses (its words say why); a 502 when the server's panel failed (nothing counted). A 429 once the customer's requests asked Telegram about the shop's channels 20 times in a minute (a membership confirmed in the last 5 minutes asks nothing, nor does an account that manages the shop), with `Retry-After`.",
                 "security": [
                     {
                         "customer": []
@@ -13235,7 +13235,7 @@
                 }
             ],
             "post": {
-                "summary": "Spin the lucky wheel: the cost comes off the wallet, a slice is drawn among those that can reach the customer now, and its prize is given at once — as the bot's «بچرخان» does. Where it landed (`landed`, an index into `slices`) is for the wheel's animation. A prize that could not be given gives the cost back and starts no cooldown (`failure`). A 422 on `status` when what the bot asks first — a Telegram account linked, their own number while the shop asks it (`shop.phone_required`), the shop's channels joined — is not met, while off, for buyers only, too soon (the words say until when) or with no slice that can reach them, nothing spent; a 422 on `status` when the wallet is short.",
+                "summary": "Spin the lucky wheel: the cost comes off the wallet, a slice is drawn among those that can reach the customer now, and its prize is given at once — as the bot's «بچرخان» does. Where it landed (`landed`, an index into `slices`) is for the wheel's animation. A prize that could not be given gives the cost back and starts no cooldown (`failure`). A 422 on `status` when what the bot asks first — a Telegram account linked, their own number while the shop asks it (`shop.phone_required`), the shop's channels joined — is not met, while off, for buyers only, too soon (the words say until when) or with no slice that can reach them, nothing spent; a 422 on `status` when the wallet is short. A 429 once the customer's requests asked Telegram about the shop's channels 20 times in a minute (a membership confirmed in the last 5 minutes asks nothing, nor does an account that manages the shop) — nothing spent —, with `Retry-After`.",
                 "security": [
                     {
                         "customer": []
@@ -13554,10 +13554,15 @@
                 }
             ],
             "post": {
-                "summary": "Write a message in a ticket. Send the text, and optionally a picture (as a form). The ticket waits for support again (a closed ticket reopens and its rating is cleared), and the report group gets the message. A 422 on `body` or `file`; on `file` also once the ticket has 20 pictures the customer uploaded; on `status` once it has 200 messages (open a new ticket instead). A 429 with `Retry-After` past 30 messages in 10 minutes, or 10 pictures in an hour (receipts and ticket pictures together). A 503 while the host has less than 200 MB of free disk, or once the shop's uploads for the day reach 1024 MB. A form larger than PHP accepts is a 413; a form field that is not UTF-8 is a 422 on that field.",
+                "summary": "Write a message in a ticket. Send the text, and optionally a picture (as a form). The ticket waits for support again (a closed ticket reopens and its rating is cleared), and the report group gets the message. A 422 on `body` or `file`; on `file` also once the ticket has 20 pictures the customer uploaded; on `status` once it has 200 messages (open a new ticket instead). A 429 with `Retry-After` past 30 messages in 10 minutes, or 10 pictures in an hour (receipts and ticket pictures together). A 503 while the host has less than 200 MB of free disk, or once the shop's uploads for the day reach 1024 MB. A form larger than PHP accepts is a 413; a form field that is not UTF-8 is a 422 on that field. Repeated with the same `Idempotency-Key`, it answers the ticket with the message that key wrote: never a second message.",
                 "security": [
                     {
                         "customer": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/TicketMessageKey"
                     }
                 ],
                 "requestBody": {
@@ -14782,7 +14787,7 @@
             ],
             "get": {
                 "x-staff": true,
-                "summary": "One customer, as their page shows them. Their row, referral numbers and, for an agent, their agency. A customer of another shop is a 404.",
+                "summary": "One customer, as their page shows them. Their row, referral numbers and, for an agent, their agency, and whether the one asking may credit or debit their wallet (`wallet_adjustable`). A customer of another shop is a 404.",
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -14812,7 +14817,7 @@
             },
             "patch": {
                 "x-staff": true,
-                "summary": "Ban or unban a customer. On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403). A Telegram account linked as the owner in the main bot (`/settings/owner-telegram`) is banned by the owner alone: anyone else — one of the main bot's admins working its management with the owner's seat among them — is refused (403 `این حساب تلگرام مالک فروشگاه است و مسدود نمی‌شود.`). An agent's own account in their bot is banned by the agent or the owner alone: that bot's admins are refused (403 `این حساب نماینده صاحب این ربات است و مسدود نمی‌شود.`).",
+                "summary": "Ban or unban a customer. On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot can only be changed from a panel (403). A Telegram account linked as the owner in the main bot (`/settings/owner-telegram`) is banned by the owner alone: anyone else — one of the main bot's admins working its management with the owner's seat among them — is refused (403 `این حساب تلگرام مالک فروشگاه است و مسدود نمی‌شود.`). An agent's own account in their bot is banned by the agent or the owner alone: that bot's admins are refused (403 `این حساب نماینده صاحب این ربات است و مسدود نمی‌شود.`).",
                 "requestBody": {
                     "required": true,
                     "content": {
@@ -14892,7 +14897,7 @@
             },
             "post": {
                 "x-staff": "wallet",
-                "summary": "Credit or debit a customer's wallet.",
+                "summary": "Credit or debit a customer's wallet. An admin's own wallet is a 403 (`موجودی کیف پول خودتان را نمی‌توانید تغییر دهید؛ این کار با مدیر دیگری است.`); on the website's admin API so is an agent's, and the agent's own account in their bot (`حساب نماینده‌ها فقط از پنل یا «⚙️ مدیریت» ربات تغییر می‌کند.`), and a Telegram account linked as the owner (`حساب مدیران فروشگاه فقط از پنل یا «⚙️ مدیریت» ربات تغییر می‌کند.`) — another admin's is not. `UserDetailResponse.wallet_adjustable` says it in advance.",
                 "requestBody": {
                     "required": true,
                     "content": {
@@ -15023,7 +15028,7 @@
             ],
             "put": {
                 "x-staff": true,
-                "summary": "Set a customer's groups. Replaces their groups with the ones listed. A group they join that brings referrals in (`with_referrals`) takes in the referrals they already have too, and theirs, down the chain — never one of the shop's admins or agents, nor the account of the admin asking, the chain stopping at them; a group they leave keeps their referrals. On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403): a «همکار» group (`agent_pricing`) would set their prices. There, a «همکار» group the customer is not in yet asks the `catalog` grant and a recent sign-in, as a granted operation does (403 `فروشگاه گذاشتن مشتری در گروه «همکار» را به مدیران وب‌سایت نسپرده است.`, or the recent sign-in's refusal); the plain groups, and a «همکار» group they are in already, ask neither. An admin putting their own account in a «همکار» group it is not in — from the bot's management, where no rule above stops it — is a 403 (`قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`). A 422 on `group_ids` when one is not a group of the shop.",
+                "summary": "Set a customer's groups. Replaces their groups with the ones listed. A group they join that brings referrals in (`with_referrals`) takes in the referrals they already have too, and theirs, down the chain — never one of the shop's admins or agents, nor the account of the admin asking, the chain stopping at them; a group they leave keeps their referrals. On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot can only be changed from a panel (403): a «همکار» group (`agent_pricing`) would set their prices. There, a «همکار» group the customer is not in yet asks the `catalog` grant and a recent sign-in, as a granted operation does (403 `فروشگاه گذاشتن مشتری در گروه «همکار» را به مدیران وب‌سایت نسپرده است.`, or the recent sign-in's refusal); the plain groups, and a «همکار» group they are in already, ask neither. An admin putting their own account in a «همکار» group it is not in — from the bot's management, where no rule above stops it — is a 403 (`قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`). A 422 on `group_ids` when one is not a group of the shop.",
                 "requestBody": {
                     "required": true,
                     "content": {
@@ -15073,7 +15078,7 @@
             ],
             "put": {
                 "x-staff": true,
-                "summary": "Excuse a customer from the shop's phone rule, or hold them to it again. Excused, they are never asked for their phone number, wherever the shop asks it (`phone_required`). On the website's admin API, an admin's account (their own included) or an agent's can only be changed from a panel (403). Logged with who did it.",
+                "summary": "Excuse a customer from the shop's phone rule, or hold them to it again. Excused, they are never asked for their phone number, wherever the shop asks it (`phone_required`). On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot can only be changed from a panel (403). Logged with who did it.",
                 "requestBody": {
                     "required": true,
                     "content": {
@@ -15166,7 +15171,7 @@
             ],
             "put": {
                 "x-staff": "payments",
-                "summary": "Set this customer's rule on one payment method — `allow` (its allow list: offered it even while it is switched off, whatever their account's age), `block` (its block list: never offered it, a receipt for an open payment of it refused, none of theirs approved by itself) or null (neither: the method's own rules) —, with why (`note`; left out, a rule that stays the same keeps its note and who set it). A block makes their receipts for the method already in review support's to approve by hand, the block lifted later or not. With `expected_rule` (the rule the page showed), nothing changes when they are on another list, or none, now. Logged with who did it. Answers every method as `GET` does. A 403 for the admin's own account (nobody allows or blocks themselves); on the website's admin API, for an admin's or an agent's account (a panel's to change); for a Telegram account linked as the owner, by anyone but the owner. A 404 for a method of another shop, the wallet and «خارج از فروشگاه». A 422 on `rule`, on `note` over 255 characters, or on `expected_rule` (no rule, or no longer theirs: the message says where they are now).",
+                "summary": "Set this customer's rule on one payment method — `allow` (its allow list: offered it even while it is switched off, whatever their account's age), `block` (its block list: never offered it, a receipt for an open payment of it refused, none of theirs approved by itself) or null (neither: the method's own rules) —, with why (`note`; left out, a rule that stays the same keeps its note and who set it). A block makes their receipts for the method already in review support's to approve by hand, the block lifted later or not. With `expected_rule` (the rule the page showed), nothing changes when they are on another list, or none, now. Logged with who did it. Answers every method as `GET` does. A 403 for the admin's own account (nobody allows or blocks themselves); on the website's admin API, for an admin's or an agent's account, or the agent's own account in their bot (a panel's to change); for a Telegram account linked as the owner, by anyone but the owner. A 404 for a method of another shop, the wallet and «خارج از فروشگاه». A 422 on `rule`, on `note` over 255 characters, or on `expected_rule` (no rule, or no longer theirs: the message says where they are now).",
                 "requestBody": {
                     "required": true,
                     "content": {
@@ -15216,7 +15221,7 @@
             ],
             "post": {
                 "x-staff": true,
-                "summary": "Send a customer a message from support («ارسال پیام»). The shop's bot sends it to their Telegram chat (an agent's customer hears from the agent's bot), under its text «پیام پشتیبانی به مشتری» (📩 پیام از طرف پشتیبانی) unless the bot settings' `support_header` is off; a customer with no Telegram, or who blocked the bot, gets it by email when they have one and the shop's email works. It is kept on their website either way. Plain text, at most 3,500 characters as Telegram counts them, an emoji two (422 on `text`, as for an empty one). On the website's admin API, an admin's account (their own included) or an agent's is written to only from a panel (403). Answers what came of it; logged with who wrote it.",
+                "summary": "Send a customer a message from support («ارسال پیام»). The shop's bot sends it to their Telegram chat (an agent's customer hears from the agent's bot), under its text «پیام پشتیبانی به مشتری» (📩 پیام از طرف پشتیبانی) unless the bot settings' `support_header` is off; a customer with no Telegram, or who blocked the bot, gets it by email when they have one and the shop's email works. It is kept on their website either way. Plain text, at most 3,500 characters as Telegram counts them, an emoji two (422 on `text`, as for an empty one). On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot is written to only from a panel (403). Answers what came of it; logged with who wrote it.",
                 "requestBody": {
                     "required": true,
                     "content": {
@@ -15505,7 +15510,7 @@
             },
             "delete": {
                 "x-staff": "catalog",
-                "summary": "Delete a customer group. Its members just leave it. A 422 while a card-to-card card is shown to it alone (it would be shown to everyone): the message names the cards (the first three, the rest counted); give them another group, or none, first.",
+                "summary": "Delete a customer group. Its members just leave it. Its cashback rules are deleted with it. A 422 while a card-to-card card is shown to it alone (it would be shown to everyone): the message names the cards (the first three, the rest counted); give them another group, or none, first.",
                 "responses": {
                     "204": {
                         "$ref": "#/components/responses/NoContent"
@@ -17621,7 +17626,7 @@
             ],
             "post": {
                 "x-staff": true,
-                "summary": "Clear a referral alert. The referrer earns start gifts and plan rewards again from now on; rewards withheld meanwhile are not paid later. An admin cannot clear an alert on themselves (403). An alert already cleared is a 422 on `status`.",
+                "summary": "Clear a referral alert. The referrer earns start gifts and plan rewards again from now on; rewards withheld meanwhile are not paid later. An admin cannot clear an alert on themselves (403). An alert already cleared is a 404; a 422 on `status` when another request cleared it meanwhile.",
                 "x-no-body": true,
                 "responses": {
                     "204": {
@@ -17914,6 +17919,16 @@
                     "pattern": "^[A-Za-z0-9_-]{1,64}$"
                 }
             },
+            "TicketMessageKey": {
+                "name": "Idempotency-Key",
+                "in": "header",
+                "required": false,
+                "description": "A key the website makes for each message the customer writes (a UUID; the mini app sends one with every message, the same while that message goes again): 1 to 64 Latin letters, digits, `-` and `_`. Without one, every request is a message of its own. Repeating the request with the same key (a network retry, its answer lost) answers with the ticket as it is now, the key's message in it once: never a second message, nor the report group told twice, even when two arrive at the same moment, and neither counted in the customer's 30 messages in 10 minutes nor refused for the room, the pictures or the window that message took itself. The same key with another `body`, or another picture (told by its file name; none is another too), is a 422 on `idempotency_key`; so is a malformed key. A key is the ticket's for good: the next message takes a new key.",
+                "schema": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                }
+            },
             "IdempotencyKey": {
                 "name": "Idempotency-Key",
                 "in": "header",
@@ -17974,7 +17989,7 @@
                 }
             },
             "StaffRefused": {
-                "description": "The website's admin API refused the request. The reasons: the customer is not an admin of the shop («این بخش فقط برای پشتیبانی فروشگاه است.»); the website lets no admins in; the session was signed in by the mini app's launch data (`GET /me`'s `session.method` mini_app: the mini app is the customer side alone, and no way proven since changes that — sign in on the website itself; «کار مدیریت با ورود مینی‌اپ ممکن نیست؛ در خود وب‌سایت وارد شوید.»); the session was signed in with a password alone while the website asks for a strong sign-in (`WWW-Authenticate` names the strong ways, and `POST /me/reauthenticate` can prove one); the session's sign-in is older than 12 hours (any operation; SignInAgain's challenge); the website has not granted the operation; a granted operation, or a payment approval, with a sign-in older than 15 minutes (SignInAgain's challenge); a decision about the admin themselves (their own payment approved or refunded, their own wallet, an order made by hand for them, their own service changed: days and traffic, switched off or on, moved, handed on, deleted; their own review moderated; an alert on their own referrals cleared); an admin's account, their own included, or an agent's (banned, put in a customer group, its two-factor sign-in turned off, its sessions ended); «همکار» switched on for a customer group an admin is in; a payment approved without a receipt in review; or a banned customer.",
+                "description": "The website's admin API refused the request. The reasons: the customer is not an admin of the shop («این بخش فقط برای پشتیبانی فروشگاه است.»); the website lets no admins in; the session was signed in by the mini app's launch data (`GET /me`'s `session.method` mini_app: the mini app is the customer side alone, and no way proven since changes that — sign in on the website itself; «کار مدیریت با ورود مینی‌اپ ممکن نیست؛ در خود وب‌سایت وارد شوید.»); the session was signed in with a password alone while the website asks for a strong sign-in (`WWW-Authenticate` names the strong ways, and `POST /me/reauthenticate` can prove one); the session's sign-in is older than 12 hours (any operation; SignInAgain's challenge); the website has not granted the operation; a granted operation, or a payment approval, with a sign-in older than 15 minutes (SignInAgain's challenge); a decision about the admin themselves (their own payment approved or refunded, their own wallet, an order made by hand for them, their own service changed: days and traffic, switched off or on, moved, handed on, deleted; their own review moderated; an alert on their own referrals cleared); an admin's account, their own included, an agent's, a Telegram account linked as the owner or the agent's own account in their bot (banned, put in a customer group, excused from the phone rule, written to, its two-factor sign-in turned off, its sessions ended; an agent's and those seats' wallets too); «همکار» switched on for a customer group an admin is in; a payment approved without a receipt in review; or a banned customer.",
                 "headers": {
                     "WWW-Authenticate": {
                         "description": "`Bearer error=\"insufficient_user_authentication\", acr_values=\"telegram google password_2fa phone_2fa\"` (RFC 9470) for a sign-in that is too weak; `Bearer error=\"insufficient_user_authentication\", max_age=900` for one that is too old; absent otherwise.",
@@ -19751,7 +19766,8 @@
                     "referral",
                     "agency",
                     "account",
-                    "loyalty"
+                    "loyalty",
+                    "wallet_adjustable"
                 ],
                 "properties": {
                     "user": {
@@ -19774,6 +19790,10 @@
                     },
                     "loyalty": {
                         "$ref": "#/components/schemas/LoyaltyStanding"
+                    },
+                    "wallet_adjustable": {
+                        "type": "boolean",
+                        "description": "Whether the one asking may credit or debit this customer's wallet (`POST /users/{id}/wallet`), whose it is counted: false for an admin's own wallet and, on the website's admin API, for an agent's, a Telegram account linked as the owner, or the agent's own account in their bot (the panels' to change); another admin's is true. On the website the `wallet` grant is asked too (`staff.grants`): offer the control only with both."
                     }
                 }
             },
@@ -19821,7 +19841,7 @@
                 }
             },
             "CustomerMerge": {
-                "description": "An account merged into this customer's account (its row no longer exists): how it signed in, its name, and when the customer merged them. Accounts are only merged by the customer, from the website.",
+                "description": "An account merged into this customer's account (its row no longer exists): how it signed in, its mobile, its name, and when the customer merged them. Accounts are only merged by the customer, from the website.",
                 "type": "object",
                 "additionalProperties": false,
                 "required": [
@@ -19842,6 +19862,7 @@
                             "username",
                             "email",
                             "google",
+                            "phone",
                             "name"
                         ],
                         "properties": {
@@ -19862,6 +19883,11 @@
                             "google": {
                                 "type": "boolean",
                                 "description": "It could sign in with a Google account."
+                            },
+                            "phone": {
+                                "type": "string",
+                                "nullable": true,
+                                "description": "Its verified mobile in E.164; null for none, and for a merge recorded before the shop kept it."
                             },
                             "name": {
                                 "type": "string",
@@ -21048,7 +21074,7 @@
                     },
                     "gateway": {
                         "type": "string",
-                        "description": "Driver key (\"manual\", \"wallet\", \"cubepay\", \"zarinpal\", \"atlaspay\", \"abangateway\", \"plisio\", \"aqayepardakht\", \"variza\", \"bluepal\", \"rialit\", \"rikhtam\", \"nowpayments\", or \"outside\": money support took outside the shop for an order it made)."
+                        "description": "Driver key (\"manual\", \"wallet\", \"cubepay\", \"zarinpal\", \"atlaspay\", \"abangateway\", \"aqayepardakht\", \"variza\", \"bluepal\", \"rialit\", \"rikhtam\", \"nowpayments\", or \"outside\": money support took outside the shop for an order it made)."
                     },
                     "gateway_label": {
                         "type": "string",
@@ -21071,12 +21097,12 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "What the customer was told to pay to: a card transfer's card, the one of its method's cards it was shown («6037 •••• •••• 1119 · holder · bank») — or «کارت در پیوی پشتیبانی داده شد» for one shown none, taken in support's private chat (`BotSettingsData.card_to_support`); for any other, its method's one line as it reads now (`PaymentMethodRow.summary`: a fee passed on to customers, a test mode, Plisio's dollar rate and coins, Variza's card, Rikhtam's coin, NOWPayments' dollar rate and coin); null when its method has none (the wallet, an online method with none of these)."
+                        "description": "What the customer was told to pay to: a card transfer's card, the one of its method's cards it was shown («6037 •••• •••• 1119 · holder · bank») — or «کارت در پیوی پشتیبانی داده شد» for one shown none, taken in support's private chat (`BotSettingsData.card_to_support`); for any other, its method's one line as it reads now (`PaymentMethodRow.summary`: a fee passed on to customers, a test mode, Variza's card, Rikhtam's coin, NOWPayments' dollar rate and coin); null when its method has none (the wallet, an online method with none of these)."
                     },
                     "reference": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; Plisio: its invoice's id (once paid, the paid invoice's, when the customer switched coins); AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid. Null when it has none (a card transfer, an online payment its gateway would not open)."
+                        "description": "The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid. Null when it has none (a card transfer, an online payment its gateway would not open)."
                     },
                     "description": {
                         "type": "string",
@@ -21497,6 +21523,7 @@
                     "type",
                     "status",
                     "amount",
+                    "refunded_amount",
                     "pricing",
                     "discount_amount",
                     "discounts",
@@ -21529,7 +21556,12 @@
                         "$ref": "#/components/schemas/OrderStatus"
                     },
                     "amount": {
-                        "type": "string"
+                        "type": "string",
+                        "description": "Its whole price, in Toman."
+                    },
+                    "refunded_amount": {
+                        "type": "string",
+                        "description": "The share of `amount` a service's delete gave back (`refund_amount` of `POST /subscriptions/{id}/delete`), in Toman; 0 for none. `amount` less this is what the order kept, as the list's `sold_amount` counts it."
                     },
                     "pricing": {
                         "$ref": "#/components/schemas/OrderPricing"
@@ -21721,7 +21753,7 @@
                     },
                     "gateway": {
                         "type": "string",
-                        "description": "Driver key (\"manual\", \"wallet\", \"cubepay\", \"zarinpal\", \"atlaspay\", \"abangateway\", \"plisio\", \"aqayepardakht\", \"variza\", \"bluepal\", \"rialit\", \"rikhtam\", \"nowpayments\", or \"outside\": money support took outside the shop for an order it made)."
+                        "description": "Driver key (\"manual\", \"wallet\", \"cubepay\", \"zarinpal\", \"atlaspay\", \"abangateway\", \"aqayepardakht\", \"variza\", \"bluepal\", \"rialit\", \"rikhtam\", \"nowpayments\", or \"outside\": money support took outside the shop for an order it made)."
                     },
                     "method": {
                         "type": "string",
@@ -21808,11 +21840,11 @@
                             },
                             "sold": {
                                 "type": "integer",
-                                "description": "How many of the listed orders (tab, type, search and dates) are sales: paid, being delivered or delivered."
+                                "description": "How many of the listed orders (tab, type, search and dates) are sales: paid and not given back — paid, being delivered, delivered, or failed and waiting for a retry —, as the daily report and loyalty count them."
                             },
                             "sold_amount": {
                                 "type": "string",
-                                "description": "Their total, in Toman."
+                                "description": "What they kept, in Toman: each order's amount less the share a service's delete gave back of it (`refund_amount` of `POST /subscriptions/{id}/delete`). An order's own `amount` is its whole price, and that share its `refunded_amount`."
                             }
                         }
                     }
@@ -29231,9 +29263,6 @@
                         "$ref": "#/components/schemas/AbanMethodRow"
                     },
                     {
-                        "$ref": "#/components/schemas/PlisioMethodRow"
-                    },
-                    {
                         "$ref": "#/components/schemas/AqayePardakhtMethodRow"
                     },
                     {
@@ -29309,7 +29338,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "type": "object",
@@ -29428,7 +29457,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/ManualGatewayConfig"
@@ -29554,7 +29583,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/CubePayGatewayConfig"
@@ -29669,7 +29698,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/ZarinpalGatewayConfig"
@@ -29784,7 +29813,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/AtlasPayGatewayConfig"
@@ -29899,125 +29928,10 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/AbanGatewayConfig"
-                    },
-                    "min_amount": {
-                        "type": "string",
-                        "nullable": true,
-                        "description": "The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it."
-                    },
-                    "max_amount": {
-                        "type": "string",
-                        "nullable": true,
-                        "description": "The most amount to pay it is offered for, in Toman; null for no most."
-                    },
-                    "min_account_days": {
-                        "type": "integer",
-                        "nullable": true,
-                        "description": "«حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides."
-                    },
-                    "enabled": {
-                        "type": "boolean",
-                        "description": "Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن»."
-                    },
-                    "sort": {
-                        "type": "integer"
-                    },
-                    "counts": {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "required": [
-                            "payments",
-                            "allowed",
-                            "blocked"
-                        ],
-                        "properties": {
-                            "payments": {
-                                "type": "integer",
-                                "description": "The number of payments made with it. A method with payments cannot be deleted."
-                            },
-                            "allowed": {
-                                "type": "integer",
-                                "description": "Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`)."
-                            },
-                            "blocked": {
-                                "type": "integer",
-                                "description": "Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`)."
-                            }
-                        }
-                    },
-                    "created_at": {
-                        "type": "string",
-                        "format": "date-time",
-                        "nullable": true
-                    },
-                    "updated_at": {
-                        "type": "string",
-                        "format": "date-time",
-                        "nullable": true
-                    }
-                }
-            },
-            "PlisioMethodRow": {
-                "description": "A Plisio method (plisio.net), an online gateway for crypto: the customer pays a coin of their choice on Plisio's page and Plisio confirms it on its chain, with no receipt and no review. An order is asked of Plisio in US dollars, at the owner's rate.",
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                    "id",
-                    "driver",
-                    "driver_label",
-                    "kind",
-                    "builtin",
-                    "registers_webhook",
-                    "label",
-                    "summary",
-                    "config",
-                    "min_amount",
-                    "max_amount",
-                    "min_account_days",
-                    "enabled",
-                    "sort",
-                    "counts",
-                    "created_at",
-                    "updated_at"
-                ],
-                "properties": {
-                    "id": {
-                        "type": "integer"
-                    },
-                    "driver": {
-                        "type": "string",
-                        "enum": [
-                            "plisio"
-                        ]
-                    },
-                    "driver_label": {
-                        "type": "string"
-                    },
-                    "kind": {
-                        "$ref": "#/components/schemas/GatewayKind"
-                    },
-                    "builtin": {
-                        "type": "boolean"
-                    },
-                    "registers_webhook": {
-                        "type": "boolean",
-                        "description": "Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed."
-                    },
-                    "label": {
-                        "type": "string",
-                        "description": "The button text customers see, such as \"کارت به کارت (ملت)\"."
-                    },
-                    "summary": {
-                        "type": "string",
-                        "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
-                    },
-                    "config": {
-                        "$ref": "#/components/schemas/PlisioGatewayConfig"
                     },
                     "min_amount": {
                         "type": "string",
@@ -30129,7 +30043,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/AqayePardakhtGatewayConfig"
@@ -30244,7 +30158,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/VarizaGatewayConfig"
@@ -30359,7 +30273,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/BluepalGatewayConfig"
@@ -30474,7 +30388,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/RialitGatewayConfig"
@@ -30589,7 +30503,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/RikhtamGatewayConfig"
@@ -30704,7 +30618,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "$ref": "#/components/schemas/NowPaymentsGatewayConfig"
@@ -30821,7 +30735,7 @@
                     "summary": {
                         "type": "string",
                         "nullable": true,
-                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Plisio's dollar rate and coins («هر دلار ۹۵٬۰۰۰ تومان · USDT_TRX، TRX»), always; Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
+                        "description": "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always."
                     },
                     "config": {
                         "type": "object",
@@ -31045,29 +30959,6 @@
                 "properties": {
                     "pin": {
                         "$ref": "#/components/schemas/SecretState"
-                    }
-                }
-            },
-            "PlisioGatewayConfig": {
-                "description": "A Plisio method's settings (`PlisioMethodRow.config`): the merchant's secret key, kept encrypted and never shown — only whether one is kept and a hint to recognise it —, how many Toman a US dollar is, and the coins offered.",
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                    "api_key",
-                    "usd_rate",
-                    "currencies"
-                ],
-                "properties": {
-                    "api_key": {
-                        "$ref": "#/components/schemas/SecretState"
-                    },
-                    "usd_rate": {
-                        "type": "integer",
-                        "description": "Toman a US dollar is: an order's Toman are asked of Plisio in dollars at this rate, a cent rounded up. The owner keeps it up with the market; 0 for a method saved without one, which opens no invoice."
-                    },
-                    "currencies": {
-                        "type": "string",
-                        "description": "The coins offered, Plisio's ids comma-separated (\"USDT_TRX,TRX,TON\"); \"\" for every coin switched on in Plisio's panel."
                     }
                 }
             },
@@ -31845,71 +31736,6 @@
                     }
                 }
             },
-            "PlisioMethodRequest": {
-                "description": "A Plisio method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's secret key from Plisio's panel (API › API settings), how many Toman a dollar is, and the coins offered. It names `api_key` (blank keeps the kept one) or `clear_api_key`, as the panels' form does with every save.",
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                    "usd_rate"
-                ],
-                "properties": {
-                    "label": {
-                        "type": "string",
-                        "description": "The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged."
-                    },
-                    "enabled": {
-                        "type": "boolean",
-                        "description": "Left out: on for a new method, unchanged for an existing one."
-                    },
-                    "min_amount": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/AmountInput"
-                            }
-                        ],
-                        "nullable": true,
-                        "description": "The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged."
-                    },
-                    "max_amount": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/AmountInput"
-                            }
-                        ],
-                        "nullable": true,
-                        "description": "The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged."
-                    },
-                    "min_account_days": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/WholeNumberInput"
-                            }
-                        ],
-                        "nullable": true,
-                        "description": "«حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged."
-                    },
-                    "api_key": {
-                        "type": "string",
-                        "description": "The secret key as Plisio's panel shows it: 16 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`)."
-                    },
-                    "clear_api_key": {
-                        "type": "boolean",
-                        "description": "True empties the kept key, which is refused: a Plisio method cannot go without one (type another instead)."
-                    },
-                    "usd_rate": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/WholeNumberInput"
-                            }
-                        ],
-                        "description": "Toman a US dollar is, 1,000 to 100,000,000: what each order is converted at to be asked of Plisio in dollars."
-                    },
-                    "currencies": {
-                        "type": "string",
-                        "description": "Plisio's ids of the coins offered, comma-separated — any case, spaces or Persian commas taken (\"usdt_trx، trx\" is \"USDT_TRX,TRX\") —; blank for every coin switched on in Plisio's panel. At most 300 characters."
-                    }
-                }
-            },
             "NowPaymentsMethodRequest": {
                 "description": "A NOWPayments method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's API key and IPN secret from NOWPayments' dashboard (Settings › Payments), how many Toman a dollar is, and the one coin its page asks for. It names each secret (blank keeps the kept one) or its `clear_*`, as the panels' form does with every save.",
                 "type": "object",
@@ -32576,80 +32402,6 @@
                     }
                 }
             },
-            "PlisioMethodCreateRequest": {
-                "description": "A new Plisio method: its driver and its form (PlisioMethodRequest), with the label, the secret key and the dollar's rate required.",
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                    "driver",
-                    "label",
-                    "usd_rate"
-                ],
-                "properties": {
-                    "driver": {
-                        "type": "string",
-                        "enum": [
-                            "plisio"
-                        ],
-                        "description": "A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`."
-                    },
-                    "label": {
-                        "type": "string",
-                        "description": "The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged."
-                    },
-                    "enabled": {
-                        "type": "boolean",
-                        "description": "Left out: on for a new method, unchanged for an existing one."
-                    },
-                    "min_amount": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/AmountInput"
-                            }
-                        ],
-                        "nullable": true,
-                        "description": "The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged."
-                    },
-                    "max_amount": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/AmountInput"
-                            }
-                        ],
-                        "nullable": true,
-                        "description": "The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged."
-                    },
-                    "min_account_days": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/WholeNumberInput"
-                            }
-                        ],
-                        "nullable": true,
-                        "description": "«حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged."
-                    },
-                    "api_key": {
-                        "type": "string",
-                        "description": "The secret key as Plisio's panel shows it: 16 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`)."
-                    },
-                    "clear_api_key": {
-                        "type": "boolean",
-                        "description": "True empties the kept key, which is refused: a Plisio method cannot go without one (type another instead)."
-                    },
-                    "usd_rate": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/WholeNumberInput"
-                            }
-                        ],
-                        "description": "Toman a US dollar is, 1,000 to 100,000,000: what each order is converted at to be asked of Plisio in dollars."
-                    },
-                    "currencies": {
-                        "type": "string",
-                        "description": "Plisio's ids of the coins offered, comma-separated — any case, spaces or Persian commas taken (\"usdt_trx، trx\" is \"USDT_TRX,TRX\") —; blank for every coin switched on in Plisio's panel. At most 300 characters."
-                    }
-                }
-            },
             "NowPaymentsMethodCreateRequest": {
                 "description": "A new NOWPayments method: its driver and its form (NowPaymentsMethodRequest), with the label, both secrets and the dollar's rate required.",
                 "type": "object",
@@ -32890,9 +32642,6 @@
                         "$ref": "#/components/schemas/AbanMethodCreateRequest"
                     },
                     {
-                        "$ref": "#/components/schemas/PlisioMethodCreateRequest"
-                    },
-                    {
                         "$ref": "#/components/schemas/AqayePardakhtMethodCreateRequest"
                     },
                     {
@@ -32932,9 +32681,6 @@
                     },
                     {
                         "$ref": "#/components/schemas/AbanMethodRequest"
-                    },
-                    {
-                        "$ref": "#/components/schemas/PlisioMethodRequest"
                     },
                     {
                         "$ref": "#/components/schemas/AqayePardakhtMethodRequest"
@@ -33269,7 +33015,7 @@
                     },
                     "label": {
                         "type": "string",
-                        "description": "The button text; on a reply keyboard, also what a tap sends."
+                        "description": "The button text, one line: a line break with the spaces around it, or any other control character, is saved as one space, and the label trimmed. On a reply keyboard, also what a tap sends."
                     },
                     "style": {
                         "allOf": [
@@ -36788,7 +36534,7 @@
                     },
                     "renew_window_percent": {
                         "type": "integer",
-                        "description": "A customer may renew a running service once at most this percent of its traffic is left (beside `renew_window_days`); 0 — however much is left."
+                        "description": "A customer may renew a running service once at most this percent of its traffic is left (beside `renew_window_days`); 0 — however much is left. A service with unlimited traffic has no share of it to fall to: while `renew_window_days` is 0, it counts the share of its term left instead — let in once at most this percent of its term is left before its end date."
                     },
                     "renew_extend": {
                         "type": "boolean",
@@ -45802,7 +45548,7 @@
                             },
                             "offered": {
                                 "type": "boolean",
-                                "description": "The switch can be set (`PATCH`): the service is active, has an end date and still has its plan, and the wallet payment method is on and takes the customer's renewal price (within its least and most amount; a service whose renewal it does not take is renewed by hand)."
+                                "description": "The switch can be turned on (`PATCH`): the service is active, has an end date and still has its plan, and the wallet payment method is on and takes the customer's renewal price (within its least and most amount; a service whose renewal it does not take is renewed by hand). It gates turning it on only: a switch that is on can always be turned off, offered or not."
                             },
                             "days_before": {
                                 "type": "integer",
@@ -45837,12 +45583,12 @@
                                 "type": "string",
                                 "format": "date-time",
                                 "nullable": true,
-                                "description": "While closed: the moment its end date comes within the window (that end date less the window's days); null otherwise."
+                                "description": "While closed: the moment its end date comes within the window — that end date less the window's days; with unlimited traffic and no days set, less the shop's percent of its term (the share of the term left at which it opens) —; null otherwise."
                             },
                             "days_before": {
                                 "type": "integer",
                                 "nullable": true,
-                                "description": "While closed and its clock waits for its first connection (no end date yet): it opens this many days before the end date it will have; null otherwise."
+                                "description": "While closed and its clock waits for its first connection (no end date yet): it opens this many days before the end date it will have — with unlimited traffic and no days set, the shop's percent of its term in whole days, rounded down; null otherwise (a share under a day too)."
                             },
                             "traffic_percent": {
                                 "type": "integer",
@@ -46246,7 +45992,7 @@
                     },
                     "amount": {
                         "type": "string",
-                        "description": "The sum to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell transfers apart (CubePay, AbanGateway) or the customer pays the gateway's fee (`fee`). Show this one as what to pay. A page may still ask it otherwise: Variza's asks a few Toman more of its own, and Plisio's and NOWPayments' the same in a coin the customer picks there (at the shop's dollar rate), Rikhtam's in the coin set or picked there (at Rikhtam's rate)."
+                        "description": "The sum to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell transfers apart (CubePay, AbanGateway) or the customer pays the gateway's fee (`fee`). Show this one as what to pay. A page may still ask it otherwise: Variza's asks a few Toman more of its own, and NOWPayments' the same in a coin the customer picks there (at the shop's dollar rate), Rikhtam's in the coin set or picked there (at Rikhtam's rate)."
                     },
                     "amount_rial": {
                         "type": "string",

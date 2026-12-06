@@ -106,7 +106,7 @@ final class AgentAccountScreen extends BaseScreen
 
         $view->card([
             'حجم باقی‌مانده' => $bot === [] ? Fmt::NONE : Fmt::bytes((int) ($bot['traffic_balance'] ?? 0)),
-            'سطح نمایندگی' => $level === [] ? 'نمایندگی فعال نیست' : Fmt::e(Json::text($level, 'name')),
+            'سطح نمایندگی' => $level === [] ? 'نمایندگی فعال نیست' : Fmt::e(Fmt::name(Json::text($level, 'name'))),
             'قیمت هر گیگابایت' => $level === [] ? null : Fmt::money(Json::text($level, 'price_per_gb')),
             'کیف پول شما در فروشگاه' => Messages::balance($balance),
             // In debt: within the credit, at its end (nothing left to spend), or past it (support's debit by hand).
@@ -248,8 +248,9 @@ final class AgentAccountScreen extends BaseScreen
             $description = Json::text($line, 'description');
             $reviewer = Json::text($line, 'reviewer');
             $view->line(($bytes > 0 ? '➕ ' : '➖ ') . Fmt::bytes(abs($bytes)) . ' · ' . Fmt::e(Sales::word(self::TYPES, $line['type'] ?? ''))
-                // The shop's own notes name orders by number («فروش · سفارش #33»): each kept whole.
-                . ($description !== null ? ' · ' . (preg_replace('/#\d+/', "\u{2068}\$0\u{2069}", Fmt::e(Fmt::cut($description, 60))) ?? '') : ''))
+                // The shop's own notes name orders by number («فروش · سفارش #33»): each kept whole — set apart before the
+                // note is escaped, so an entity it is escaped into («&#039;» of an apostrophe) is never split.
+                . ($description !== null ? ' · ' . Fmt::e(preg_replace('/#\d+/', "\u{2068}\$0\u{2069}", Fmt::cut($description, 60)) ?? '') : ''))
                 ->line('<i>' . Fmt::date(Json::text($line, 'created_at')) . ' · مانده ' . Fmt::bytes((int) ($line['balance_after'] ?? 0))
                 . ($reviewer !== null ? ' · ' . Sales::reviewer($reviewer, Json::text($line, 'reviewer_name')) : '') . '</i>');
         }

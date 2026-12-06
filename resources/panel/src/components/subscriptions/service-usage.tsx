@@ -5,6 +5,14 @@ import { formatBytes, formatDate, formatDeadline, formatDuration, timeLeft, UNLI
 import type { Tone } from '@/lib/statuses'
 import { cn } from '@/lib/utils'
 
+/** A service that ended with its traffic used up, as the bot's service card says it. */
+const TRAFFIC_USED_UP = 'حجم تمام شده'
+
+/** Whether a deadline has passed — timeLeft() says «تمام شده» then. */
+function passed(iso: string): boolean {
+  return Date.parse(iso) <= Date.now()
+}
+
 /** Traffic used against the quota: the amounts, and a bar when there is a quota — amber from 80٪, red once spent. */
 export function UsageMeter({ traffic, className }: { traffic: SubscriptionRow['traffic']; className?: string }) {
   if (traffic.limit <= 0) {
@@ -30,13 +38,26 @@ export function UsageMeter({ traffic, className }: { traffic: SubscriptionRow['t
 }
 
 /**
- * When a service ends, worded as the bot words it: the date and the days (or, within a day, hours) left — amber inside
- * the "ending soon" window —, its term while it waits for the first connection, or never.
+ * When a service ends, worded as the bot words it (Messages::expiry()): the date and the days (or, within a day, hours)
+ * left — amber inside the "ending soon" window —, its term while it waits for the first connection, or never. One whose
+ * traffic is used up before its date — ended, or not marked so yet — says so («حجم تمام شده», the bot's word for it) in
+ * place of the days left; once its date passed, that its time is over («تمام شده») comes first, as in the bot. One with
+ * no date says what the bot says (its term, or never): the meter beside it shows the traffic gone.
  */
-export function ServiceExpiry({ subscription }: { subscription: Pick<SubscriptionRow, 'status' | 'expires_at' | 'duration_hours' | 'expiring_soon'> }) {
+export function ServiceExpiry({ subscription }: { subscription: Pick<SubscriptionRow, 'status' | 'expires_at' | 'duration_hours' | 'expiring_soon' | 'traffic'> }) {
   // A deleted service has no client left to wait for or to run out: its end is a date on record, nothing more.
   if (subscription.status === 'deleted') {
     return subscription.expires_at === null ? <Dash /> : <span className="whitespace-nowrap">{formatDate(subscription.expires_at, { dateStyle: 'medium' })}</span>
+  }
+
+  const { limit, used } = subscription.traffic
+  if (subscription.expires_at !== null && limit > 0 && used >= limit && !passed(subscription.expires_at)) {
+    return (
+      <div className="grid gap-0.5">
+        <span className="whitespace-nowrap">{formatDeadline(subscription.expires_at)}</span>
+        <span className="text-footnote text-muted-foreground">{TRAFFIC_USED_UP}</span>
+      </div>
+    )
   }
 
   if (subscription.expires_at === null) {

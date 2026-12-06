@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Door;
 
 use App\Core\Exceptions\DomainRuleException;
+use App\Core\Http\ErrorHandler;
 use App\Core\Http\Json;
 use App\Modules\Auth\CurrentPrincipal;
 use App\Modules\Auth\Principal;
@@ -48,7 +49,7 @@ final class BotAdminDoor implements MiddlewareInterface
         $seat = $request->getAttribute(self::SEAT);
         $route = RouteContext::fromRequest($request)->getRoute();
         if (!$seat instanceof AdminSeat || $route === null || !str_starts_with($route->getPattern(), self::PATH . '/' . $seat->kind->value . '/')) {
-            return Json::error($this->responses->createResponse(), 'صفحه مورد نظر پیدا نشد.', 404);
+            return Json::error($this->responses->createResponse(), ErrorHandler::MESSAGES[404], 404);
         }
 
         $principal = $seat->principal;

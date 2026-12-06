@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Catalog;
 
+use App\Modules\Subscriptions\Services\ServiceTerms;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
@@ -70,7 +71,10 @@ final class TestScreen extends BaseScreen
         return $view->back(TestsScreen::ID);
     }
 
-    /** How long a running test has left: «۵ ساعت مانده», «۲ روز مانده». */
+    /**
+     * How long a running test has left, rounded up as the bot and the panel say it (Messages::expiry): «۵ ساعت مانده»
+     * under a day, «۲ روز مانده».
+     */
     private static function left(Carbon $expires): string
     {
         $seconds = $expires->getTimestamp() - Carbon::now()->getTimestamp();
@@ -78,6 +82,6 @@ final class TestScreen extends BaseScreen
             return 'تمام شده';
         }
 
-        return $seconds <= 86400 ? Persian::number((int) ceil($seconds / 3600)) . ' ساعت مانده' : Persian::number((int) ceil($seconds / 86400)) . ' روز مانده';
+        return $seconds < ServiceTerms::DAY ? Persian::number((int) ceil($seconds / ServiceTerms::HOUR)) . ' ساعت مانده' : Persian::number((int) ceil($seconds / ServiceTerms::DAY)) . ' روز مانده';
     }
 }

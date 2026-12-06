@@ -9,7 +9,7 @@ nothing of it. Paths are under the [base address](Store-API.md#the-base-address)
 
 **The website shows reviews only while the shop says so**: the panel's «تنظیمات وب‌سایت › نظرات» switch
 ([Website](Website.md#reviews)), off as a website starts. Off, `GET` and `POST /reviews` both answer `404`
-(`این وب‌سایت نظرات مشتریان را نشان نمی‌دهد و نظری نمی‌گیرد.`): hide the reviews and their form.
+(`نظرات مشتریان خاموش است: نظری نشان داده نمی‌شود و نظر تازه‌ای گرفته نمی‌شود.`): hide the reviews and their form.
 
 ## The reviews the shop shows
 

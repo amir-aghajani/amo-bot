@@ -123,7 +123,6 @@ final class Words
         return null;
     }
 
-
     /**
      * The ids of the rows a discount or a sale names (its plans, its servers); null for every one.
      *
@@ -213,7 +212,7 @@ final class Words
             'wallet' => Fmt::money($amount) . ' شارژ کیف پول',
             'traffic' => Fmt::digits(str_replace('.', '٫', self::trim($amount))) . ' گیگابایت حجم',
             'days' => Fmt::number($amount) . ' روز زمان',
-            'plan' => $plan !== null ? 'سرویس «' . (string) ($plan['name'] ?? '') . '»' : 'سرویس رایگان — پلنش حذف شده',
+            'plan' => $plan !== null ? 'سرویس «' . Fmt::name((string) ($plan['name'] ?? '')) . '»' : 'سرویس رایگان — پلنش حذف شده',
             default => self::PRIZES['nothing'],
         };
     }
@@ -402,7 +401,8 @@ final class Words
     }
 
     /**
-     * Rows by id, each by `$name`, one switched off marked with `$off`.
+     * Rows by id, each by `$name` as a line shows it (Fmt::name(): a Latin one set apart), one switched off marked with
+     * `$off`.
      *
      * @return array<int, string>
      */
@@ -411,7 +411,7 @@ final class Words
         $named = [];
         foreach (is_array($rows) ? $rows : [] as $row) {
             if (is_array($row) && is_int($row['id'] ?? null)) {
-                $named[$row['id']] = (string) ($row[$name] ?? '') . ($off !== '' && ($row['is_active'] ?? true) === false ? ' (' . $off . ')' : '');
+                $named[$row['id']] = Fmt::name((string) ($row[$name] ?? '')) . ($off !== '' && ($row['is_active'] ?? true) === false ? ' (' . $off . ')' : '');
             }
         }
 

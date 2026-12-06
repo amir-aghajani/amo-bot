@@ -20,10 +20,12 @@ use App\Support\Persian;
  * card — category and place, quota, the three prices, state, sales, extras, its button and badge —, its description,
  * and the servers it is sold on with why one cannot sell now; then what the panel's row menu does:
  * «✏️ ویرایش» (PlanEditScreen, the main action), the switch (on or off as its button says), «📄 ساخت کپی» (opened in
- * its form at once, switched off), a place up or down among its category's plans, and «🗑 حذف پلن» — asked first, or
+ * its form at once, switched off — once a page: the button tapped again before the page shows anew opens the copy it
+ * made, `copied` in the chat's state), a place up or down among its category's plans, and «🗑 حذف پلن» — asked first, or
  * refused up front once an order or a service points at it.
  *
- * Actions: `tog` (id, 1|0: the switch set), `dup` (id), `up` (id), `down` (id), `del` (id: asks), `gone` (id: deletes).
+ * Actions: `tog` (id, 1|0: the switch set), `dup` (id), `up` / `down` (id, its place from 1 among its category's as
+ * drawn: moved only from there), `del` (id: asks), `gone` (id: deletes).
  */
 final class PlanScreen extends BaseScreen
 {
@@ -57,7 +59,17 @@ final class PlanScreen extends BaseScreen
                 $admin->notice($on ? '✅ فعال شد' : Words::INACTIVE . ' شد');
                 break;
             case 'dup':
+                $made = $admin->state(self::ID)['copied'] ?? null;
+                if (is_array($made) && (int) ($made['from'] ?? 0) === $id) {
+                    // The button again before the plan's page showed anew (a double tap): the copy made, not another.
+                    $copy = (int) ($made['copy'] ?? 0);
+
+                    return (int) ($admin->state(PlanEditScreen::ID)['id'] ?? 0) === $copy && PlanEditScreen::draft($admin) !== null
+                        ? $admin->open(PlanEditScreen::ID)
+                        : $admin->open(PlanEditScreen::ID, 'edit', [$copy]);
+                }
                 $copy = (array) ($admin->api->post("/plans/{$id}/duplicate")['plan'] ?? []);
+                $admin->remember(self::ID, ['copied' => ['from' => $id, 'copy' => (int) ($copy['id'] ?? 0)]]);
                 $admin->notice('📄 کپی پلن ساخته شد (غیرفعال)');
 
                 return $admin->open(PlanEditScreen::ID, 'edit', [(int) ($copy['id'] ?? 0)]);
@@ -66,7 +78,11 @@ final class PlanScreen extends BaseScreen
                 $plans = PlansScreen::plans($admin);
                 $plan = CatalogFmt::find($plans, $id);
                 $category = self::category($plan ?? []);
-                $ids = $plan === null ? null : CatalogFmt::moved($plans, $id, $action === 'up' ? -1 : 1, static fn(array $row): bool => self::category($row) === $category);
+                $same = static fn(array $row): bool => self::category($row) === $category;
+                // Only from the place its button was drawn at: a second tap (a double tap, an older window) moves nothing
+                // again, the plan shown where it now is.
+                $place = $plan === null ? null : CatalogFmt::placeOf($plans, $id, $same);
+                $ids = self::stillAt($args, 1, $place) ? CatalogFmt::moved($plans, $id, $action === 'up' ? -1 : 1, $same) : null;
                 if ($ids !== null) {
                     $admin->api->post('/plans/reorder', ['ids' => $ids]);
                     $admin->notice($action === 'up' ? Words::UP . ' یک جا بالاتر رفت' : Words::DOWN . ' یک جا پایین‌تر رفت');
@@ -109,11 +125,15 @@ final class PlanScreen extends BaseScreen
     private function view(Admin $admin, array $plan, array $plans): View
     {
         $id = (int) $plan['id'];
+        if (($admin->state(self::ID)['copied'] ?? null) !== null) {
+            // The page shown again: its «📄 ساخت کپی» makes another copy.
+            $admin->remember(self::ID, ['copied' => null]);
+        }
         $active = (bool) ($plan['is_active'] ?? false);
         $category = is_array($plan['category'] ?? null) ? $plan['category'] : null;
         $counts = Json::part($plan, 'counts');
         $badge = CatalogFmt::BADGES[(string) ($plan['badge'] ?? '')] ?? null;
-        $view = View::make(Icons::PLANS . ' ' . (string) $plan['name'], ...CatalogFmt::under(Fmt::bare(PlansScreen::TITLE)));
+        $view = View::make(Icons::PLANS . ' ' . CatalogFmt::name((string) $plan['name']), ...CatalogFmt::under(Fmt::bare(PlansScreen::TITLE)));
         if ((bool) ($plan['hidden_by_owner'] ?? false)) {
             $view->line('🚫 پنهان‌شده توسط پشتیبانی: ' . Fmt::e(is_string($plan['unsellable_reason'] ?? null) ? $plan['unsellable_reason'] : 'پشتیبانی فروشگاه اصلی این پلن را پنهان کرده است.'));
         } elseif ($active && is_string($plan['unsellable_reason'] ?? null)) {
@@ -153,7 +173,7 @@ final class PlanScreen extends BaseScreen
             if (!is_array($entry) || !is_array($entry['server'] ?? null)) {
                 continue;
             }
-            $name = Fmt::e((string) ($entry['server']['name'] ?? ''));
+            $name = Fmt::e(CatalogFmt::name((string) ($entry['server']['name'] ?? '')));
             $inbounds = count(Json::part($entry, 'inbounds'));
             $view->line(is_string($entry['unsellable_reason'] ?? null)
                 ? '⚠️ ' . $name . ': ' . Fmt::e($entry['unsellable_reason'] . ' تا درست نشود، مشتری این پلن را روی «' . $entry['server']['name'] . '» نمی‌بیند.')
@@ -171,8 +191,8 @@ final class PlanScreen extends BaseScreen
         )
             ->row(Button::to('📄 ساخت کپی', self::ID, 'dup', $id))
             ->row(
-                $at !== false && $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id) : null,
-                $at !== false && $at < count($siblings) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id) : null,
+                $at !== false && $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $at + 1) : null,
+                $at !== false && $at < count($siblings) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $at + 1) : null,
             )
             ->row(Button::to(Words::DELETE . ' پلن', self::ID, 'del', $id)->danger());
 

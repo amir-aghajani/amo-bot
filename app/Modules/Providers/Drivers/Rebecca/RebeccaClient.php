@@ -140,7 +140,7 @@ final class RebeccaClient
         $detail = self::detail($body);
 
         throw match (true) {
-            $status === 401 => new AuthenticationException("The panel refused the API key (HTTP 401): {$detail}", AuthenticationFailure::Token, $detail, self::HINT_KEY),
+            $status === 401 => new AuthenticationException("The panel refused the API key (HTTP 401): {$detail}", AuthenticationFailure::Token, $detail, self::HINT_KEY, httpStatus: 401),
             $status === 404 && $detail === self::USER_NOT_FOUND => new NotFoundException("Rebecca {$method} {$path}: {$detail}"),
             $status === 404 && in_array($detail, self::ROUTE_NOT_FOUND, true) => new UnexpectedResponseException(404, hint: self::HINT_ADDRESS),
             default => RebeccaApiException::refused($method, $path, $status, $detail),

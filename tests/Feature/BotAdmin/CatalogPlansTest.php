@@ -6,7 +6,9 @@ namespace Tests\Feature\BotAdmin;
 
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Providers\DTO\Capabilities;
+use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Nav;
+use App\Modules\Telegram\Models\TelegramSession;
 use App\Modules\Telegram\Update\ReceivedUpdates;
 use App\Modules\Users\Enums\UserRole;
 use Illuminate\Support\Carbon;
@@ -119,6 +121,7 @@ final class CatalogPlansTest extends BotTestCase
         self::assertStringContainsString('توضیحات', $this->said()[0]);
         $this->tapAs(Nav::to('ple', 'skip', 'description'));
         $this->sayAs('۹۰۰۰۰');
+        self::assertStringContainsString('نماینده‌ها و مشتری‌های گروه‌های همکار این قیمت را می‌پردازند', $this->said()[0], 'who pays the agent price');
         $this->tapAs(Nav::to('ple', 'skip', 'agent_price'));
         self::assertStringContainsString('پلن تازه', $this->said()[0], 'the summary');
         self::assertStringContainsString('۱۲ ساعت', $this->said()[0]);
@@ -243,6 +246,92 @@ final class CatalogPlansTest extends BotTestCase
         self::assertContains(Nav::to('ple', 'x', 'description'), $this->callbacks(0), '«🗑 خالی کردن» for a field that may be empty');
     }
 
+    public function testAQuestionsValueNowIsReadBackAsItsAnswer(): void
+    {
+        $this->owner();
+        $plan = $this->plan(['price' => '0.00', 'traffic_gb' => 0.5, 'duration_hours' => 30], $this->sellingServer());
+
+        $this->tapAs(Nav::to('ple', 'edit', $plan->id));
+        $this->tapAs(Nav::to('ple', 'f', 'price'));
+        self::assertStringContainsString('مقدار فعلی: <code>رایگان</code>', $this->said()[0]);
+        $this->sayAs('رایگان');
+        self::assertStringNotContainsString('مبلغ را به تومان', implode("\n", $this->said()), 'the price as the summary says it is taken');
+
+        $this->tapAs(Nav::to('ple', 'f', 'traffic_gb'));
+        self::assertStringContainsString('مقدار فعلی: <code>۰٫۵ گیگابایت</code>', $this->said()[0], 'in gigabytes, not the summary\'s «۵۱۲ مگابایت»');
+        self::assertStringContainsString('حداکثر ۱۰۰٬۰۰۰ گیگابایت', $this->said()[0], 'the limits say the most too');
+        $this->sayAs('۱٫۵ گیگابایت');
+        self::assertStringNotContainsString('حجم را به گیگابایت بنویسید', implode("\n", $this->said()), 'a fraction with its unit is taken');
+
+        $this->tapAs(Nav::to('ple', 'f', 'duration_hours'));
+        self::assertStringContainsString('مقدار فعلی: <code>۱ روز و ۶ ساعت</code>', $this->said()[0]);
+        $this->sayAs('۲ روز و ۶ ساعت');
+        self::assertStringNotContainsString('مدت را به روز بنویسید', implode("\n", $this->said()), 'days and hours as the summary says them are taken');
+
+        $this->tapAs(Nav::to('ple', 'save'));
+        $plan->refresh();
+        self::assertSame(['0.00', 54], [$plan->price, $plan->duration_hours]);
+        self::assertSame(1.5, (float) $plan->traffic_gb);
+    }
+
+    public function testADoubleTapOnTheCopyMakesOneCopy(): void
+    {
+        $this->owner();
+        $plan = $this->plan(['name' => 'اصلی'], $this->sellingServer());
+
+        $this->tapAs(Nav::to('plv', 'show', $plan->id));
+        $this->tapAs(Nav::to('plv', 'dup', $plan->id));
+        $this->tapAs(Nav::to('plv', 'dup', $plan->id));
+        self::assertSame(1, Plan::query()->where('name', 'اصلی (کپی)')->count(), 'the same window\'s button again makes no second copy');
+        self::assertStringContainsString('ویرایش «اصلی (کپی)»', $this->said()[0], 'the copy the first tap made');
+
+        $this->tapAs(Nav::to('plv', 'show', $plan->id));
+        $this->tapAs(Nav::to('plv', 'dup', $plan->id));
+        self::assertSame(2, Plan::query()->where('name', 'اصلی (کپی)')->count(), 'from the page shown again, another');
+    }
+
+    public function testADraftBegunInAnotherShopIsNoneWhereTheSeatFallsBack(): void
+    {
+        $this->owner();
+        $bot = $this->agentBot();
+        $this->tapAs(Nav::to('shop', 'pick', $bot->id));
+        $this->tapAs(Nav::to('ple', 'new'));
+        $this->sayAs('پلن نماینده');
+        // The shop picked is gone: the owner's seat falls back to the main shop (AdminSeats), the chat's screens kept.
+        $session = TelegramSession::of(self::OWNER) ?? self::fail('no chat');
+        $data = $session->data ?? [];
+        $data[Admin::FACT]['shop'] = $bot->id + 1000;
+        $session->forceFill(['data' => $data])->save();
+
+        $this->tapAs(Nav::to('pl'));
+        self::assertNotContains(Nav::to('ple', 'sum'), $this->callbacks(0), 'the other shop\'s draft is not offered here');
+        $this->tapAs(Nav::to('ple', 'sum'));
+        self::assertStringNotContainsString('پلن نماینده', implode("\n", $this->said()), 'nor opened, to be saved in the main shop');
+    }
+
+    public function testAServerDeletedSinceTheFormOpenedIsSaidSoInTheMainShop(): void
+    {
+        $this->owner();
+        $gone = $this->sellingServer('رفته');
+        $plan = $this->plan([], [$this->sellingServer(), $gone]);
+
+        $this->tapAs(Nav::to('ple', 'edit', $plan->id));
+        $gone->delete();
+        $this->tapAs(Nav::to('ple', 'sum', 'servers'));
+        self::assertStringContainsString('این سرور دیگر نیست', $this->said()[0]);
+        self::assertStringNotContainsString('پنهان کرده است', $this->said()[0], 'the main shop keeps no server from itself');
+    }
+
+    public function testALatinNameIsSetApartInItsRow(): void
+    {
+        $this->owner();
+        $server = $this->sellingServer('Berlin');
+        $this->plan(['name' => 'Atom'], $server);
+
+        $this->tapAs(Nav::to('pl'));
+        self::assertContains("🟢 \u{200F}\u{200E}Atom\u{200E}\u{200F} · ۱۲۰٬۰۰۰ تومان", $this->buttonLabels(0), 'the row stays right to left, the name in its own order');
+    }
+
     public function testARefusedSaveKeepsTheDraftOnTheTabToFix(): void
     {
         $this->owner();
@@ -280,8 +369,11 @@ final class CatalogPlansTest extends BotTestCase
         $this->tapAs(Nav::to('plv', 'tog', $first->id, 0));
         self::assertFalse($first->refresh()->is_active, 'a second tap sets it the same: never flipped back');
 
-        $this->tapAs(Nav::to('plv', 'down', $first->id));
+        self::assertContains(Nav::to('plv', 'down', $first->id, 1), $this->offered(), 'the button carries the place it moves from');
+        $this->tapAs(Nav::to('plv', 'down', $first->id, 1));
         self::assertSame(['دوم', 'اول', 'فروخته'], Plan::query()->oldest('sort')->pluck('name')->all());
+        $this->tapAs(Nav::to('plv', 'down', $first->id, 1));
+        self::assertSame(['دوم', 'اول', 'فروخته'], Plan::query()->oldest('sort')->pluck('name')->all(), 'a double tap moves it once');
 
         $this->tapAs(Nav::to('plv', 'dup', $second->id));
         $copy = Plan::query()->where('name', 'دوم (کپی)')->sole();
@@ -524,6 +616,9 @@ final class CatalogPlansTest extends BotTestCase
         $this->sendTo($bot, $this->message('۵۰۰۰۰', chat: self::AGENT_TELEGRAM_ID));
         self::assertStringContainsString('از حجم نمایندگی کم می‌کند', $this->said()[0], 'an agent\'s plan sells their traffic');
         self::assertNotContains(Nav::to('ple', 'v', 'traffic_gb', '0'), $this->offered(), 'no unlimited traffic to sell');
+        $this->sendTo($bot, $this->tap(Nav::to('ple', 'f', 'agent_price'), chat: self::AGENT_TELEGRAM_ID));
+        self::assertStringContainsString('مشتری‌های گروه‌های همکار این قیمت را می‌پردازند', $this->said()[0]);
+        self::assertStringNotContainsString('نماینده‌ها و', $this->said()[0], 'an agent\'s shop has no agents to pay it');
 
         $this->sendTo($bot, $this->tap(Nav::to('tsr'), chat: self::AGENT_TELEGRAM_ID));
         self::assertSame([Nav::to('tsr'), Nav::to('h'), Nav::to('ts')], $this->callbacks(0), 'a server\'s terms are the owner\'s: the list only reads — «⬅️ بازگشت» on the right, «🏠 خانه» and «🔄» beside it');

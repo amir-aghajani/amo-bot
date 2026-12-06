@@ -10,6 +10,7 @@ use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Keyboard\KeyboardLayouts;
 use App\Modules\Users\Enums\UserRole;
 use App\Support\Traffic;
+use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
 
 /**
@@ -47,6 +48,20 @@ final class CatalogTestsTest extends BotTestCase
         self::assertStringContainsString('از اولین اتصال', $page);
         self::assertStringContainsString('۵ ساعت مانده', $page);
         self::assertContains(Nav::to('sbv', 'show', $service->id), $this->callbacks(0), 'its service a tap away');
+    }
+
+    public function testATestWithADayLeftSaysADayAsTheBotAndThePanelDo(): void
+    {
+        Carbon::setTestNow(now()->startOfSecond());
+        $this->owner();
+        $server = $this->sellingServer();
+        $ali = $this->customer(['first_name' => 'Ali']);
+        $service = $this->subscription($ali, $this->plan([], $server), $server, 'test_ali_1', ['expires_at' => now()->addDay()]);
+        $test = TestAccount::query()->create(['user_id' => $ali->id, 'server_id' => $server->id, 'subscription_id' => $service->id, 'traffic_bytes' => Traffic::MEGABYTE, 'duration_hours' => 24, 'on_hold' => false, 'issued_at' => now()]);
+
+        $this->tapAs(Nav::to('ts'));
+        $this->tapAs(Nav::to('tsv', 'show', $test->id));
+        self::assertStringContainsString('۱ روز مانده', $this->said()[0], 'a whole day left is a day (Messages::expiry), not «۲۴ ساعت»');
     }
 
     public function testTheListNarrowsToOneCustomersTests(): void

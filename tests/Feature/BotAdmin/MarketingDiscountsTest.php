@@ -9,6 +9,7 @@ use App\Modules\Discounts\Services\DiscountCodes;
 use App\Modules\Discounts\Services\DiscountForm;
 use App\Modules\Discounts\Services\DiscountSettings;
 use App\Modules\Orders\Enums\OrderStatus;
+use App\Modules\Telegram\Admin\Sections\Marketing\Form\FormScreen;
 use App\Modules\Telegram\Admin\Sections\Marketing\Form\Moment;
 use App\Modules\Telegram\Admin\Sections\Marketing\Words as Marketing;
 use App\Modules\Telegram\Admin\Ui\Admin;
@@ -132,11 +133,12 @@ final class MarketingDiscountsTest extends BotTestCase
         $this->send($this->tap(Nav::to('dcf', 'pick', 1, 0), chat: self::OWNER));
         $this->send($this->message('۲۰', chat: self::OWNER));
         $this->send($this->tap(Nav::to('dcf', 'skip', 4), chat: self::OWNER));
-        self::assertContains(Nav::to('dcf', 'mt', 5, 0, 1), $this->buttons(), 'a tick\'s button carries the tick it sets');
+        $purchase = FormScreen::mark('purchase');
+        self::assertContains(Nav::to('dcf', 'mt', 5, 0, 1, $purchase), $this->buttons(), 'a tick\'s button carries the tick it sets, and a mark of its choice');
 
-        $this->send($this->tap(Nav::to('dcf', 'mt', 5, 0, 1), chat: self::OWNER));
-        $this->send($this->tap(Nav::to('dcf', 'mt', 5, 0, 1), chat: self::OWNER));
-        self::assertContains(Nav::to('dcf', 'mt', 5, 0, 0), $this->buttons(), 'tapped twice: still ticked');
+        $this->send($this->tap(Nav::to('dcf', 'mt', 5, 0, 1, $purchase), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('dcf', 'mt', 5, 0, 1, $purchase), chat: self::OWNER));
+        self::assertContains(Nav::to('dcf', 'mt', 5, 0, 0, $purchase), $this->buttons(), 'tapped twice: still ticked');
         self::assertStringContainsString('✅ خرید', json_encode($this->inlineKeyboard($this->buttonsCall()), JSON_UNESCAPED_UNICODE) ?: '');
 
         // A fixed code saved without its amount: the API's `value` is the amount's here, not the percent's.
@@ -442,6 +444,50 @@ final class MarketingDiscountsTest extends BotTestCase
         self::assertNull(Moment::parse('1404/12/30', 0), 'not in a common year');
         self::assertNull(Moment::parse('1405/13/01', 0));
         self::assertNull(Moment::parse('فردا', 0));
+    }
+
+    public function testAFieldsButtonForAWayTheFieldDoesNotTakeChangesNothing(): void
+    {
+        $this->owner();
+        $this->send($this->message('/admin', chat: self::OWNER));
+        $this->send($this->tap(Nav::to('dcf', 'new'), chat: self::OWNER));
+        $this->send($this->message('nowruz', chat: self::OWNER));
+        $this->send($this->tap(Nav::to('dcf', 'sum'), chat: self::OWNER));
+
+        // Forged, or of an older window: the code emptied though it may not be, «همه» on a field of no ticks, a choice put
+        // into the kinds' ticks, a field's button that names no field.
+        foreach ([Nav::to('dcf', 'clr', 0), Nav::to('dcf', 'all', 0), Nav::to('dcf', 'pick', 5, 0), Nav::to('dcf', 'clr')] as $tap) {
+            $this->send($this->tap($tap, chat: self::OWNER));
+            self::assertStringContainsString('<code>NOWRUZ</code>', $this->said()[0], "{$tap}: the code kept");
+            $draft = (TelegramSession::of(self::OWNER) ?? self::fail('no chat'))->data[Admin::FACT]['screens']['dcf']['draft'] ?? self::fail('no form open');
+            self::assertSame(['NOWRUZ', null], [$draft['code'] ?? null, array_key_exists('order_types', $draft) ? $draft['order_types'] : 'missing'], "{$tap}: the draft as it was");
+        }
+    }
+
+    public function testACodesButtonNamingNoCodeOpensTheListWithoutReadingEveryCode(): void
+    {
+        $this->owner();
+        foreach (range(1, 60) as $n) {
+            $this->code('BULK' . $n);
+        }
+        $this->send($this->message('/admin', chat: self::OWNER));
+        $codeQueries = function (string $tap): int {
+            $this->db()->flushQueryLog();
+            $this->send($this->tap($tap, chat: self::OWNER));
+
+            return count(array_filter($this->db()->getQueryLog(), static fn(array $query): bool => str_contains((string) $query['query'], 'discount_codes')));
+        };
+        $this->db()->enableQueryLog();
+        try {
+            $list = $codeQueries(Nav::to('dc'));
+            $forged = $codeQueries(Nav::to('dcv'));
+        } finally {
+            $this->db()->disableQueryLog();
+            $this->db()->flushQueryLog();
+        }
+
+        self::assertStringContainsString(Marketing::DISCOUNTS, $this->said()[0], 'the list opens');
+        self::assertSame($list, $forged, 'no code is looked for page after page: the list\'s own reads alone');
     }
 
     /** @return list<string> The window's buttons' data. */

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Support;
 
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
+use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
 use App\Modules\Telegram\Admin\Sections\Sales\Sales;
 use App\Modules\Telegram\Admin\Ui\Admin;
@@ -138,8 +139,9 @@ final class TicketScreen extends BaseScreen
         }
         $message = $answer->message();
         $picture = $answer->picture();
+        // A file that is no picture, or one Telegram hands no bot (past 20 MB, over the panel's 10 MB anyway).
         if ($picture === null && (isset($message['photo']) || isset($message['document']))) {
-            throw new ApiRefusal(422, 'فقط تصویر ' . Fmt::ltr('JPG') . '، ' . Fmt::ltr('PNG') . ' یا ' . Fmt::ltr('WebP') . ' همراه پاسخ فرستاده می‌شود؛ تصویر را دوباره بفرستید، یا فقط متن پاسخ را.');
+            throw new ApiRefusal(422, 'فقط تصویر ' . Fmt::ltr('JPG') . '، ' . Fmt::ltr('PNG') . ' یا ' . Fmt::ltr('WebP') . ' تا ۱۰ مگابایت همراه پاسخ فرستاده می‌شود؛ تصویر را دوباره بفرستید، یا فقط متن پاسخ را.');
         }
 
         return $this->answer($admin, $id, $answer->text(), $picture);
@@ -285,11 +287,14 @@ final class TicketScreen extends BaseScreen
         }
         $view->row(
             Links::customer($admin, $customer, 'مشتری'),
-            $service !== null && is_int($service['id'] ?? null) ? Links::to($admin, Icons::SERVICES . ' سرویس', Links::SERVICE, Nav::SHOW, $service['id']) : null,
+            // The service's «⬅️ بازگشت» comes back here (CustomerRowsScreen::origin()).
+            $service !== null && is_int($service['id'] ?? null) ? Links::to($admin, Icons::SERVICES . ' سرویس', Links::SERVICE, Nav::SHOW, $service['id'], ...CustomerRowsScreen::origin($admin, self::ID, $id, Links::SERVICE, $service['id'])) : null,
         );
         $view->row($closed ? null : Button::to('🔒 بستن تیکت', self::ID, 'cls', $id)->danger());
 
-        return $view->back(CustomerRowsScreen::back($admin, self::ID, $id, TicketsScreen::ID))->refresh(self::ID, Nav::SHOW, $id, $page);
+        [$back, $at] = CustomerRowsScreen::back($admin, self::ID, $id, TicketsScreen::ID);
+
+        return $view->back($back, Nav::SHOW, ...$at)->refresh(self::ID, Nav::SHOW, $id, $page);
     }
 
     /**
@@ -393,7 +398,8 @@ final class TicketScreen extends BaseScreen
             $reviewer = Json::text($message, 'reviewer');
             $who = Icons::SUPPORT . ' <b>' . self::SUPPORT . '</b>' . ($reviewer === null || $reviewer === self::SUPPORT ? '' : ' · ' . Sales::reviewer($reviewer, Json::text($message, 'reviewer_name')));
         } else {
-            $who = Icons::CUSTOMER . ' <b>' . Fmt::e(Words::name(is_array($ticket['customer'] ?? null) ? $ticket['customer'] : null)) . '</b>';
+            // Isolated: a Latin name first in the line would lay the whole line out left to right.
+            $who = Icons::CUSTOMER . ' <b>' . Fmt::e(Customer::isolate(Words::name(is_array($ticket['customer'] ?? null) ? $ticket['customer'] : null))) . '</b>';
         }
 
         return $who . ' · ' . Fmt::e(self::CHANNEL[$channel] ?? $channel) . ' · ' . Fmt::date(is_string($message['created_at'] ?? null) ? $message['created_at'] : null, true);

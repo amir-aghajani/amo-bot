@@ -29,7 +29,7 @@ const WAIT_MS = 5_000
 const MARK_MS = 2_000
 
 /** The mark on the field arrived at (index.css draws it). */
-export const ARRIVED = 'data-arrived'
+const ARRIVED = 'data-arrived'
 
 /** What a control the focus can go to is. */
 const FOCUSABLE = 'input:not([type="hidden"]), select, textarea, button, [contenteditable="true"], [tabindex]:not([tabindex="-1"])'

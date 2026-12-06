@@ -147,7 +147,10 @@ export function RefundPart({ service, quote, quoted: data, draft, onChange, refu
 
   const days = data.time_left === null ? null : timeOf(service)
   const typed = tomanOf(draft.amount)
-  const outside = draft.on && (typed === null || typed > paid) ? `مبلغی تا ${formatMoney(data.paid)} بنویسید؛ بیشتر از پرداخت دوره فعلی برنمی‌گردد.` : undefined
+  // The most that may go back in whole Toman: what was paid, rounded down — a cashback may have left it a part of a Toman
+  // over, which formatMoney() would round up to an amount the delete refuses.
+  const most = formatMoney(Math.floor(paid))
+  const outside = draft.on && (typed === null || typed > paid) ? `مبلغی تا ${most} بنویسید؛ بیشتر از پرداخت دوره فعلی برنمی‌گردد.` : undefined
 
   return (
     <section aria-label="بازگشت وجه" className="grid gap-3 rounded-lg border border-border bg-card p-3">
@@ -196,7 +199,7 @@ export function RefundPart({ service, quote, quoted: data, draft, onChange, refu
           value={draft.amount}
           onChange={(amount) => onChange({ ...draft, amount })}
           error={outside}
-          hint={`حداکثر ${formatMoney(data.paid)}، پرداخت دوره فعلی؛ پیش‌فرض همان مبلغ محاسبه‌شده.`}
+          hint={`حداکثر ${most}، پرداخت دوره فعلی؛ پیش‌فرض همان مبلغ محاسبه‌شده.`}
           says={(money) => `= ${money} به کیف پول مشتری`}
           zero="0 یعنی بدون بازگشت وجه."
           inputClassName="sm:max-w-48"

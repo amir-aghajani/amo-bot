@@ -21,7 +21,8 @@ use App\Support\Persian;
  * One customer group (a row of the panel's «گروه‌ها»; it has no route for one: read from the list): a card of its members,
  * its «همکار» and «زیرمجموعه‌ها هم عضو شوند» switches and its place in the admin's order; its customers on the users list
  * (the screen's main way on); and the group renamed (typed), switched, moved up or down, deleted — asked first, red, in
- * the panel's words (its customers only leave it; a card shown to it and to other groups is shown to those alone after);
+ * the panel's words (its customers only leave it; a card shown to it and to other groups is shown to those alone after;
+ * the cashback rules for its members go with it, the cashback earned staying);
  * a delete the panel refuses (a card-to-card card shown to this group alone) said over the group, whole, as it names the
  * cards. A group the seat's own account is in (one of the shop's
  * admins') is not switched to «همکار» from here: their own prices are another admin's. «زیرمجموعه‌ها هم عضو شوند»
@@ -30,11 +31,15 @@ use App\Support\Persian;
  *
  * Opened with the group's id. Actions: `users` (id: the users list narrowed to it), `name` (id: asks), `ap` (id, 1|0:
  * «همکار» on or off), `rf` (id, 1|0: «زیرمجموعه‌ها هم عضو شوند» on — asked first with members — or off), `rfy` (id: on,
- * as asked), `up` / `down` (id), `del` (id: asks), `gone` (id: deleted). Answers: `name` (id).
+ * as asked), `up` / `down` (id, its place from 1 as drawn: moved only from there), `del` (id: asks), `gone` (id:
+ * deleted). Answers: `name` (id).
  */
 final class GroupScreen extends BaseScreen
 {
     public const ID = 'ugv';
+
+    /** What the cashback earned so far keeps, whatever a delete takes of the rules (the panel's CASHBACK_KEPT). */
+    private const CASHBACK_KEPT = 'کش‌بکی که سفارش‌ها تا امروز گرفته‌اند سر جایش می‌ماند.';
 
     /** A delete's line on the cards shown to the group (the panel's CARDS_ON_DELETE, groups-list.tsx). */
     public const CARDS_ON_DELETE = 'کارتی از روش‌های کارت به کارت که برای این گروه و گروه‌های دیگر است، بعد از حذف فقط به مشتری‌های آن گروه‌های دیگر نشان داده می‌شود؛ گروهی که تنها گروه یک کارت است حذف نمی‌شود.';
@@ -70,6 +75,10 @@ final class GroupScreen extends BaseScreen
                 return $admin->ask(GroupsScreen::nameQuestion(self::ID, 'name', [$id], $name));
             case 'ap':
                 $on = ($args[1] ?? '') === '1';
+                // A second tap of a stale button: as it stands already, nothing sent.
+                if ($on === Json::on($group, 'agent_pricing')) {
+                    return $this->show($admin, [(string) $id]);
+                }
                 $admin->api->put("/customer-groups/{$id}", ['name' => $name, 'agent_pricing' => $on]);
                 $admin->notice($on ? '▶️ «همکار» روشن شد' : '⏸ «همکار» خاموش شد');
 
@@ -87,7 +96,7 @@ final class GroupScreen extends BaseScreen
                         '«' . GroupsScreen::REFERRALS . '» روشن شود؟',
                         Button::to(Words::yes('روشن شود', '▶️'), self::ID, 'rfy', $id),
                         Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id),
-                        Fmt::e('زیرمجموعه‌های ' . Persian::number($members) . ' عضو فعلی «' . $name . '»، و زیرمجموعه‌های آن‌ها تا آخر زنجیره، همین حالا عضو گروه می‌شوند؛ خاموش کردنش بعدا کسی را بیرون نمی‌آورد. مدیران ربات و نماینده‌ها این‌طور عضو نمی‌شوند و کسی هم از راه آن‌ها نمی‌آید، حتی اگر خودشان عضو گروه باشند.')
+                        Fmt::e('زیرمجموعه‌های ' . Persian::number($members) . ' عضو فعلی «' . Fmt::name($name) . '»، و زیرمجموعه‌های آن‌ها تا آخر زنجیره، همین حالا عضو گروه می‌شوند؛ خاموش کردنش بعدا کسی را بیرون نمی‌آورد. مدیران ربات و نماینده‌ها این‌طور عضو نمی‌شوند و کسی هم از راه آن‌ها نمی‌آید، حتی اگر خودشان عضو گروه باشند.')
                             . (Json::on($group, 'agent_pricing') ? "\n" . Fmt::e('این گروه «همکار» است؛ آن‌ها هم قیمت نماینده می‌پردازند.') : ''),
                     );
                 }
@@ -104,7 +113,9 @@ final class GroupScreen extends BaseScreen
                 $ids = Customer::ids($groups);
                 $at = (int) array_search($id, $ids, true);
                 $to = $action === 'up' ? $at - 1 : $at + 1;
-                if (isset($ids[$to])) {
+                // Only from the place its button was drawn at: a second tap (a double tap, an older window) moves nothing
+                // again, the group shown where it now is.
+                if (self::stillAt($args, 1, $at + 1) && isset($ids[$to])) {
                     [$ids[$at], $ids[$to]] = [$ids[$to], $ids[$at]];
                     $admin->api->post('/customer-groups/reorder', ['ids' => $ids]);
                     $admin->notice('✅ ترتیب ذخیره شد');
@@ -123,7 +134,7 @@ final class GroupScreen extends BaseScreen
                     'این گروه حذف شود؟',
                     Button::to(Words::yes('حذف شود'), self::ID, 'gone', $id),
                     Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id),
-                    Fmt::e('«' . $name . '» حذف می‌شود.') . "\n" . $details . "\n" . Fmt::e(self::CARDS_ON_DELETE),
+                    Fmt::e('«' . Fmt::name($name) . '» حذف می‌شود.') . "\n" . $details . "\n" . Fmt::e(self::CARDS_ON_DELETE) . (($cashback = self::cashbackOnDelete($admin, $id)) === null ? '' : "\n" . Fmt::e($cashback)),
                     danger: true,
                 );
             case 'gone':
@@ -144,6 +155,26 @@ final class GroupScreen extends BaseScreen
         }
 
         return $this->show($admin, [(string) $id]);
+    }
+
+    /**
+     * What a delete does to the cashback rules for the group's members alone — the database deletes them with it — in the
+     * panel's words (groups-list.tsx's cashbackOnDelete()): how many go, or, the rules unread (a seat the route refuses),
+     * that its rules go whatever they are; null for a group no rule names.
+     */
+    private static function cashbackOnDelete(Admin $admin, int $id): ?string
+    {
+        try {
+            $rules = array_filter(Json::rows($admin->api->get('/cashback/rules'), 'rules'), static fn(array $rule): bool => Customer::int(Json::part($rule, 'customer_group'), 'id') === $id);
+        } catch (ApiRefusal) {
+            return 'قانون‌های کش‌بک این گروه هم حذف می‌شوند؛ ' . self::CASHBACK_KEPT;
+        }
+
+        return match (count($rules)) {
+            0 => null,
+            1 => 'قانون کش‌بک این گروه هم حذف می‌شود؛ ' . self::CASHBACK_KEPT,
+            default => Persian::number(count($rules)) . ' قانون کش‌بک این گروه هم حذف می‌شوند؛ ' . self::CASHBACK_KEPT,
+        };
     }
 
     /**
@@ -224,7 +255,7 @@ final class GroupScreen extends BaseScreen
         $ids = Customer::ids($groups);
         $at = (int) array_search($id, $ids, true);
 
-        $view = View::make(Icons::GROUPS . ' ' . (Customer::text($group, 'name') ?? ''), ...GroupsScreen::under(Fmt::bare(GroupsScreen::TITLE)))
+        $view = View::make(Icons::GROUPS . ' ' . Fmt::name(Customer::text($group, 'name')), ...GroupsScreen::under(Fmt::bare(GroupsScreen::TITLE)))
             ->card([
                 'مشتری‌ها' => Fmt::number(Customer::members($group)) . ' نفر',
                 'همکار' => Fmt::onOff($partner),
@@ -245,11 +276,11 @@ final class GroupScreen extends BaseScreen
             Button::to(Words::turn(!$referrals, GroupsScreen::REFERRALS), self::ID, 'rf', $id, $referrals ? 0 : 1),
         )
             ->row(
-                $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id) : null,
-                $at < count($ids) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id) : null,
+                $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $at + 1) : null,
+                $at < count($ids) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $at + 1) : null,
             )
             ->row(Button::to(Words::DELETE . ' گروه', self::ID, 'del', $id)->danger());
 
-        return $view->help('همکار: ' . GroupsScreen::PARTNER . "\n" . GroupsScreen::REFERRALS . ': ' . GroupsScreen::REFERRALS_HINT)->back(GroupsScreen::ID);
+        return $view->help('همکار: ' . GroupsScreen::partner($admin) . "\n" . GroupsScreen::REFERRALS . ': ' . GroupsScreen::REFERRALS_HINT)->back(GroupsScreen::ID);
     }
 }

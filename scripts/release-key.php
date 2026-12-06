@@ -58,13 +58,18 @@ if ($current !== '' && !$rotate) {
 
 $pair = sodium_crypto_sign_keypair();
 $secret = base64_encode(sodium_crypto_sign_secretkey($pair));
+// The file is its owner's alone from the moment it is made (umask), not only once written: no one else opens it between.
+$umask = umask(0o077);
 $handle = fopen($secretFile, 'x');
+umask($umask);
 if ($handle === false || fwrite($handle, $secret . PHP_EOL) !== strlen($secret . PHP_EOL)) {
     fail("Could not write {$secretFile}.");
 }
 fclose($handle);
 chmod($secretFile, 0o600);
-file_put_contents($public, base64_encode(sodium_crypto_sign_publickey($pair)) . PHP_EOL);
+if (file_put_contents($public, base64_encode(sodium_crypto_sign_publickey($pair)) . PHP_EOL) === false) {
+    fail("Could not write resources/release-key.pub: delete {$secretFile} and run this again.");
+}
 sodium_memzero($pair);
 sodium_memzero($secret);
 

@@ -68,12 +68,16 @@ final class ServiceTransferHandler implements Handler
         }
 
         $args = $ctx->update->callbackArgs(self::PREFIX) ?? [];
-        $service = $this->services->find($ctx, (int) ($args[0] ?? 0));
-        if ($service === null) {
+        $id = (int) ($args[0] ?? 0);
+        if (isset($args[1])) {
+            $this->confirm($ctx, $id, (int) $args[1]);
+
             return;
         }
-
-        isset($args[1]) ? $this->confirm($ctx, $service, (int) $args[1]) : $this->ask($ctx, $service);
+        $service = $this->services->find($ctx, $id);
+        if ($service !== null) {
+            $this->ask($ctx, $service);
+        }
     }
 
     /** `transfer:{id}` — the recipient's id asked for, while the service may go now; otherwise why not. */
@@ -83,13 +87,13 @@ final class ServiceTransferHandler implements Handler
             $this->transfers->check($service, Actor::customer($ctx->user));
         } catch (ValidationException $e) {
             $ctx->session->clear();
-            $ctx->edit($this->texts->render(BotText::TransferRefused, ['reason' => $e->getMessage()]), $this->backToService($service));
+            $ctx->edit($this->texts->render(BotText::TransferRefused, ['reason' => $e->getMessage()]), $this->backToService($service->id));
 
             return;
         }
 
         $ctx->session->enter(self::STATE, [self::SERVICE => $service->id]);
-        $ctx->edit($this->texts->render(BotText::TransferAsk, ['client' => $service->shownAs()]), $this->backToService($service));
+        $ctx->edit($this->texts->render(BotText::TransferAsk, ['client' => $service->shownAs()]), $this->backToService($service->id));
     }
 
     /**
@@ -111,25 +115,30 @@ final class ServiceTransferHandler implements Handler
             fn(string $typed): User => $this->transfers->recipient($service, $typed, Actor::customer($ctx->user)),
             BotText::TransferRecipientRefused,
             BotText::TransferRefused,
-            $this->backToService($service),
+            $this->backToService($service->id),
         );
         if ($recipient === null) {
             return;
         }
 
-        $ctx->session->enter(self::confirmation($service, $recipient->id), [self::SERVICE => $service->id]);
+        $ctx->session->enter(self::confirmation($service->id, $recipient->id), [self::SERVICE => $service->id]);
         $ctx->reply($this->texts->render(BotText::TransferConfirm, ['client' => $service->shownAs(), 'name' => $recipient->shownAs()]), [
             'reply_markup' => $this->buttons->confirmChange($service->id, BotText::TransferYes, CallbackData::build(self::PREFIX, $service->id, $recipient->id)),
         ]);
     }
 
     /**
-     * `transfer:{id}:{recipient}` — the confirmation, claimed first: the service handed over (every rule asked again), said
-     * in place of the question; a refusal says why.
+     * `transfer:{id}:{recipient}` — the confirmation, claimed first: a second tap — the service handed over by the first —
+     * or one after the chat moved on gets the popup alone, the answer on screen left as it is. Then the service, still
+     * the customer's, handed over (every rule asked again), said in place of the question; a refusal says why.
      */
-    private function confirm(Context $ctx, Subscription $service, int $recipientId): void
+    private function confirm(Context $ctx, int $serviceId, int $recipientId): void
     {
-        $this->recipients->confirm($ctx, self::confirmation($service, $recipientId), $recipientId, function (User $recipient) use ($ctx, $service): void {
+        $this->recipients->confirm($ctx, self::confirmation($serviceId, $recipientId), $recipientId, function (User $recipient) use ($ctx, $serviceId): void {
+            $service = $this->services->find($ctx, $serviceId);
+            if ($service === null) {
+                return;
+            }
             // Named as the giver knew it: their own name for it goes with the handover.
             $shown = $service->shownAs();
             $this->transfers->transfer($service, $recipient, Actor::customer($ctx->user));
@@ -137,18 +146,18 @@ final class ServiceTransferHandler implements Handler
                 $this->texts->render(BotText::TransferDone, ['client' => $shown, 'name' => $recipient->shownAs()]),
                 ['reply_markup' => $this->buttons->backOnly(MenuHandler::subscriptionsCallback(1))],
             );
-        }, BotText::TransferExpired, BotText::TransferRefused, $this->backToService($service));
+        }, BotText::TransferExpired, BotText::TransferRefused, $this->backToService($serviceId));
     }
 
     /** @return array{reply_markup: array<string, mixed>} «بازگشت» to the service's screen. */
-    private function backToService(Subscription $service): array
+    private function backToService(int $serviceId): array
     {
-        return ['reply_markup' => $this->buttons->backOnly(SubscriptionHandler::serviceCallback($service->id))];
+        return ['reply_markup' => $this->buttons->backOnly(SubscriptionHandler::serviceCallback($serviceId))];
     }
 
     /** The state that waits on the one confirmation of handing the service to that recipient. */
-    private static function confirmation(Subscription $service, int $recipientId): string
+    private static function confirmation(int $serviceId, int $recipientId): string
     {
-        return self::STATE . '.' . $service->id . '.' . $recipientId;
+        return self::STATE . '.' . $serviceId . '.' . $recipientId;
     }
 }

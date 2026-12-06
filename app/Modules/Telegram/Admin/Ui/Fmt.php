@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Ui;
 
 use App\Modules\Telegram\Messages;
+use App\Modules\Telegram\Texts\PremiumText;
 use App\Support\Money;
 use App\Support\Persian;
 use Illuminate\Support\Carbon;
@@ -12,7 +13,7 @@ use Illuminate\Support\Carbon;
 /**
  * How the management screens say things — the way the bot's other messages do (Persian digits, Toman, gigabytes, Jalali
  * dates) — from the panels' JSON: money as decimal strings, moments as ISO 8601, bytes as integers. Everything returned
- * is HTML-safe, but for plain(), bare() and cut(): plain text, for a button's label or a title.
+ * is HTML-safe, but for plain(), bare(), cut() and name(): plain text, for a button's label or a title.
  */
 final class Fmt
 {
@@ -141,6 +142,21 @@ final class Fmt
     public static function badge(int $count): string
     {
         return $count > 0 ? ' (' . Persian::number($count) . ')' : '';
+    }
+
+    /**
+     * A name the owner typed — a plan's, a category's, a server's, a level's — in a Persian line (plain text): one with
+     * Latin letters set apart with direction marks, as the customers' bot sets it (PremiumText::inLine()) — bare,
+     * «Atom · ۱۲۰٬۰۰۰ تومان» is laid out left to right —, cut to `$most` characters with «…», the marks counted: a button's
+     * label keeps its length. Plain text: e() it into a line; a button's label or a title takes it as it is.
+     */
+    public static function name(?string $name, int $most = PHP_INT_MAX): string
+    {
+        $cut = self::cut($name, $most);
+        $marked = PremiumText::name($cut, null)->inLine();
+        $marks = mb_strlen($marked) - mb_strlen($cut);
+
+        return mb_strlen($marked) <= $most ? $marked : PremiumText::name(self::cut($name, max(1, $most - $marks)), null)->inLine();
     }
 
     /** Text cut to `$most` characters with «…», for a line in a list. */

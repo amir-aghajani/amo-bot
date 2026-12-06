@@ -19,7 +19,6 @@ final class CustomerPaymentsScreen extends CustomerRowsScreen
 
     public const TITLE = Icons::PAYMENTS . ' پرداخت‌ها';
 
-
     protected function screen(): string
     {
         return self::ID;

@@ -95,7 +95,7 @@ export function SettingsPage() {
                 می‌توانید خود فایل را همان‌جا ویرایش کنید.
               </Callout>
             )}
-            {reads && !data && !failure.error && <Skeleton className="h-80 w-full rounded-xl" />}
+            {reads && !data && !failure.error && <Skeleton className="h-80 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری تنظیمات" />}
           </>
         )
       }}

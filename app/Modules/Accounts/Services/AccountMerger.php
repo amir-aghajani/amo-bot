@@ -172,6 +172,7 @@ final class AccountMerger
                     'username' => $merged->username,
                     'email' => $merged->email,
                     'google' => $merged->google_sub !== null,
+                    'phone' => $merged->phone,
                     'first_name' => $merged->first_name,
                     'last_name' => $merged->last_name,
                     'created_at' => $merged->created_at?->toIso8601String(),

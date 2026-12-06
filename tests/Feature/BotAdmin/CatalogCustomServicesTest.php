@@ -53,6 +53,10 @@ final class CatalogCustomServicesTest extends BotTestCase
         self::assertCount(2, (array) $this->setting('custom_traffic_tiers'));
         $this->tapAs(Nav::to('cst', 'gone', 'traffic', 50));
         self::assertSame([['from' => 1, 'price' => '3000.00']], $this->setting('custom_traffic_tiers'));
+        self::assertSame('🗑 پله حذف شد', $this->popup());
+        $this->tapAs(Nav::to('cst', 'gone', 'traffic', 50));
+        self::assertSame('این پله دیگر نیست.', $this->popup(), 'a second tap saves nothing and says nothing was done');
+        self::assertSame([['from' => 1, 'price' => '3000.00']], $this->setting('custom_traffic_tiers'));
 
         $this->tapAs(Nav::to('cst', 'add', 'traffic'));
         $this->sayAs('۵۰');
@@ -77,6 +81,25 @@ final class CatalogCustomServicesTest extends BotTestCase
         $this->tapAs(Nav::to('csc', 'gb'));
         $this->sayAs('۶۰۰ گیگ');
         self::assertStringContainsString('مشتری بین ۱ تا ۵۰۰ گیگابایت می‌سازد', $this->said()[0], 'past what may be built: why there is no price');
+    }
+
+    public function testThePageSaysWhyNothingIsBuiltAndWhichServerCannotSell(): void
+    {
+        $this->owner();
+        $off = $this->sellingServer('خاموش', ['is_active' => false]);
+        $this->botSettings('custom_services', [
+            'custom_enabled' => true,
+            'custom_traffic_tiers' => [['from' => 600, 'price' => '2000']],
+            'custom_traffic_max' => 500,
+            'custom_days_tiers' => [['from' => 1, 'price' => '1000']],
+            'custom_servers' => [$off->id],
+        ]);
+
+        $this->tapAs(Nav::to('cs'));
+        $page = $this->said()[0];
+        self::assertStringContainsString('حجم: کمترین مقدار (یا شروع اولین پله) از بیشترین بیشتر است', $page, 'the first tier past the most: nothing to build');
+        self::assertStringNotContainsString('مدت: کمترین', $page);
+        self::assertStringContainsString('خاموش (الان نمی‌فروشد)', $page, 'a server that cannot take a client marked, as on the settings card');
     }
 
     public function testAShopsAdminSwitchesThemAsTheOwnerDoes(): void

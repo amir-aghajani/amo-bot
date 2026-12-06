@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Support;
 
+use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
 use App\Modules\Telegram\Admin\Sections\Customers\UsersScreen;
 use App\Modules\Telegram\Admin\Sections\Sales\Sales;
 use App\Modules\Telegram\Admin\Ui\Admin;
@@ -61,6 +62,8 @@ final class DashboardRecentScreen extends BaseScreen
                 Links::ORDER,
                 Nav::SHOW,
                 $id,
+                // Its «⬅️ بازگشت» comes back here (CustomerRowsScreen::opened()).
+                CustomerRowsScreen::FROM . self::ID . '.' . self::ORDERS,
             ));
         }
 
@@ -98,6 +101,8 @@ final class DashboardRecentScreen extends BaseScreen
             return $kind;
         }
 
-        return str_starts_with($type, 'extra_') ? $kind . ' · ' . $order['plan'] : $order['plan'];
+        $plan = Fmt::name($order['plan']);
+
+        return str_starts_with($type, 'extra_') ? $kind . ' · ' . $plan : $plan;
     }
 }

@@ -367,9 +367,6 @@ final class StoreSubscriptionsTest extends HttpTestCase
         $running = $this->subscription($this->customer, $this->plan, $this->server, 'ali_2', ['auto_renew' => true]);
         $path = $this->storeApi($this->website, "/subscriptions/{$running->id}");
         self::assertSame(['on' => true, 'offered' => false, 'days_before' => 2], $this->decode($this->get($path))['subscription']['auto_renew']);
-        self::assertSame(422, $this->patchJson($path, ['auto_renew' => false])->getStatusCode());
-        self::assertTrue($running->refresh()->auto_renew);
-
         foreach ([['auto_renew' => 'yes'], ['auto_renew' => null]] as $body) {
             $response = $this->unchecked()->patchJson($path, $body);
             self::assertSame([422, ['auto_renew' => [Validation::NOT_A_SWITCH]]], [$response->getStatusCode(), $this->decode($response)['errors']], json_encode($body) ?: '');
@@ -377,6 +374,11 @@ final class StoreSubscriptionsTest extends HttpTestCase
         $nothing = $this->unchecked()->patchJson($path, []);
         self::assertSame([422, CustomerSubscriptions::NOTHING_TO_CHANGE], [$nothing->getStatusCode(), $this->decode($nothing)['message']], 'nothing to change: neither the switch nor a name sent');
         self::assertTrue($running->refresh()->auto_renew);
+
+        self::assertSame(['on' => false, 'offered' => false, 'days_before' => 2], $this->decode($this->patchJson($path, ['auto_renew' => false]))['subscription']['auto_renew'], 'left on, it is switched off whatever stopped offering it');
+        self::assertFalse($running->refresh()->auto_renew);
+        self::assertSame(422, $this->patchJson($path, ['auto_renew' => true])->getStatusCode(), 'but not on again');
+        self::assertFalse($running->refresh()->auto_renew);
     }
 
     public function testAutoRenewIsNotOfferedAtAPriceTheWalletDoesNotTake(): void
@@ -388,8 +390,8 @@ final class StoreSubscriptionsTest extends HttpTestCase
         $wallet->forceFill(['min_amount' => '150000'])->save();
 
         self::assertSame([false, false], $offered(), 'the wallet takes 150,000 Toman at least: a renewal of 120,000 is made by hand');
-        $this->assertRefusedUnder('auto_renew', (new AutoRenewUnavailableException())->getMessage(), $this->patchJson($this->storeApi($this->website, "/subscriptions/{$switched->id}"), ['auto_renew' => false]));
-        self::assertTrue($switched->refresh()->auto_renew);
+        $this->assertRefusedUnder('auto_renew', (new AutoRenewUnavailableException())->getMessage(), $this->patchJson($this->storeApi($this->website, "/subscriptions/{$switched->id}"), ['auto_renew' => true]));
+        self::assertTrue($switched->refresh()->auto_renew, 'nothing changed');
 
         $wallet->forceFill(['min_amount' => '120000'])->save();
         self::assertSame([true, true], $offered(), 'its least the price itself, both ends included');

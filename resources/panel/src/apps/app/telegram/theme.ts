@@ -50,7 +50,7 @@ export function setAccent(color: string | null): void {
 }
 
 /** The shop's accent and the text on it, #rrggbb (Telegram's main button in its colours); null while it set none. */
-export function accentPair(): { color: string; textColor: string } | null {
+function accentPair(): { color: string; textColor: string } | null {
   return brand === null ? null : { color: brand, textColor: onAccent(brand) }
 }
 
@@ -88,7 +88,7 @@ const WHITE: Rgb = [255, 255, 255]
 const BLACK: Rgb = [0, 0, 0]
 
 /** `#rgb` or `#rrggbb` as its channels, 0 to 255; null for anything else. */
-export function rgbOf(color: string): Rgb | null {
+function rgbOf(color: string): Rgb | null {
   const digits = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim())?.[1]
   if (digits === undefined) return null
   const full = digits.length === 3 ? [...digits].map((digit) => digit + digit).join('') : digits
@@ -108,19 +108,19 @@ function linear(channel: number): number {
 }
 
 /** WCAG's relative luminance: 0 for black, 1 for white. */
-export function luminance([red, green, blue]: Rgb): number {
+function luminance([red, green, blue]: Rgb): number {
   return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
 }
 
 /** WCAG's contrast ratio of two colours: 1 (the same) to 21 (black on white). */
-export function contrast(one: Rgb, other: Rgb): number {
+function contrast(one: Rgb, other: Rgb): number {
   const [a, b] = [luminance(one), luminance(other)]
 
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
 }
 
 /** The text on a filled accent: white while it holds 3:1 there (as on Telegram's own buttons), black on a light colour. */
-export function onAccent(color: string): string {
+function onAccent(color: string): string {
   const rgb = rgbOf(color)
 
   return rgb === null || contrast(rgb, WHITE) >= 3 ? '#ffffff' : '#000000'
@@ -130,7 +130,7 @@ export function onAccent(color: string): string {
  * The accent as text or an icon on `grounds` (#rrggbb): the colour itself while it stands out `target`:1 on each (4.5,
  * WCAG's for text), else mixed toward white on dark grounds — toward black on light ones — just as far as it must.
  */
-export function readableOn(color: string, grounds: readonly string[], target = 4.5): string {
+function readableOn(color: string, grounds: readonly string[], target = 4.5): string {
   const rgb = rgbOf(color)
   const under = grounds.map(rgbOf).filter((ground): ground is Rgb => ground !== null)
   const [first] = under

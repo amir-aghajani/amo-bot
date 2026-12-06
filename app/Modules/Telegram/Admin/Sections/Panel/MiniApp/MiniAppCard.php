@@ -28,8 +28,9 @@ abstract class MiniAppCard extends Card
     }
 
     /**
-     * Why Telegram does not open the app while APP_URL is not https (plain text) — said to the owner with where to fix
-     * it, to an agent as the owner's —; nothing while it is.
+     * Why Telegram does not open the app while APP_URL is not https (plain text) — said to the owner themselves with
+     * where to fix it, to anyone else (an agent, a shop's admin: the address is the owner's alone) as the owner's —;
+     * nothing while it is.
      *
      * @param array<string, mixed> $app
      */
@@ -41,6 +42,6 @@ abstract class MiniAppCard extends Card
 
         return "تلگرام مینی‌اپ را فقط از آدرس https باز می‌کند و آدرس برنامه (\u{2068}APP_URL\u{2069}) این فروشگاه https نیست؛ تا https نشود، "
             . (Json::on($app, 'enabled') ? 'تلگرام مینی‌اپ را برای مشتری باز نمی‌کند.' : 'مینی‌اپ روشن نمی‌شود.') . ' '
-            . ($seat->isOwner() ? 'آدرس را در «تنظیمات پنل › برنامه» با https بنویسید.' : 'آدرس برنامه را مالک فروشگاه تنظیم می‌کند.');
+            . ($seat->principal->isTheOwner() ? 'آدرس را در «تنظیمات پنل › برنامه» با https بنویسید.' : 'آدرس برنامه را مالک فروشگاه تنظیم می‌کند.');
     }
 }

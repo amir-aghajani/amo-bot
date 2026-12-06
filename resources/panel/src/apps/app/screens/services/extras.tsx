@@ -57,6 +57,9 @@ const ORDER: Kind[] = ['traffic', 'time', 'devices']
 /** The fields of an extra's order the screen shows a refusal under, beside their inputs. */
 const SHOWN = ['method_id', 'discount_code'] as const
 
+/** A free extra asks no way to pay: a refusal of the one it names is the notice's, or nothing would show it. */
+const FREE_SHOWN = ['discount_code'] as const
+
 /** How long a typed amount rests before it is priced. */
 const SETTLE_MS = 400
 
@@ -84,9 +87,9 @@ export default function ExtrasScreen() {
   const failed = service.isError ? service.error : offer.isError ? offer.error : null
 
   return (
-    <Screen back title="خرید اضافه" subtitle={subscription === undefined ? undefined : serviceTitle(subscription)} bottom="action">
+    <Screen back title="خرید اضافه" subtitle={subscription === undefined ? undefined : serviceTitle(subscription)}>
       {gone ? (
-        <Empty icon={WifiOff} title="این سرویس در حساب شما نیست" action={<Button onClick={() => navigate('/services', { replace: true })}>سرویس‌های من</Button>} />
+        <Empty icon={WifiOff} title="این سرویس در حساب شما نیست" text="شاید منتقل یا حذف شده باشد." action={<Button onClick={() => navigate('/services', { replace: true })}>سرویس‌های من</Button>} />
       ) : subscription !== undefined && offer.data !== undefined ? (
         // Shown while there is something to show: a read again that failed takes no checkout (nor its attempt) away. An
         // offer not read again holds pay until it is.
@@ -132,7 +135,9 @@ function Extras({ service, offer, fresh, refresh }: ExtrasProps) {
   const [asked] = useSearchParams()
   const [chosen, setChosen] = useState<Kind | null>(() => kinds.find((kind) => kind === asked.get('kind')) ?? null)
   const kind = chosen !== null && kinds.includes(chosen) ? chosen : (kinds[0] ?? null)
-  const [amount, setAmount] = useState<Amount>(null)
+  // The amount picked holds for its own kind alone: one no longer sold (the offer read again) takes none of it to another.
+  const [picked, setPicked] = useState<{ kind: Kind; amount: NonNullable<Amount> } | null>(null)
+  const amount: Amount = picked !== null && picked.kind === kind ? picked.amount : null
   const [typed, setTyped] = useState('')
   const settledTyped = useSettled(typed, SETTLE_MS)
 
@@ -156,6 +161,9 @@ function Extras({ service, offer, fresh, refresh }: ExtrasProps) {
         code.recheck()
       } else if (fieldProblem(error, 'method_id') !== undefined) {
         void payment.methods.refetch()
+      } else {
+        // Refused for the service or the amount (no longer sold, the service changed meanwhile): the offer is read again.
+        refresh()
       }
     },
   )
@@ -177,9 +185,9 @@ function Extras({ service, offer, fresh, refresh }: ExtrasProps) {
   if (kind === null || sale === null || words === null) {
     return <Empty icon={BatteryCharging} title="الان چیزی برای این سرویس فروخته نمی‌شود" text="حجم، زمان یا کاربر اضافه برای این سرویس در دسترس نیست." />
   }
-  const pick = changing((next: Amount) => {
-    setAmount(next)
-    if (next !== null && 'option' in next) setTyped('')
+  const pick = changing((next: NonNullable<Amount>) => {
+    setPicked({ kind, amount: next })
+    if ('option' in next) setTyped('')
   })
   const count = wholeNumberOf(typed)
   // One of the options' amounts is sold whatever the bounds (priceOf()).
@@ -194,7 +202,7 @@ function Extras({ service, offer, fresh, refresh }: ExtrasProps) {
           options={kinds.map((value) => ({ value, label: KINDS[value].tab }))}
           onChange={changing((value: Kind) => {
             setChosen(value)
-            setAmount(null)
+            setPicked(null)
             setTyped('')
           })}
         />
@@ -253,10 +261,12 @@ function Extras({ service, offer, fresh, refresh }: ExtrasProps) {
             total={total}
             before={quote?.base ?? price.before}
           />
-          {!price.exact && quote === null && <p className="text-hint -mt-2 px-4 text-caption">مبلغ دقیق تعداد دلخواه را فروشگاه حساب می‌کند و ممکن است یکی دو تومان کمتر باشد.</p>}
-          <OrderNotice ordering={ordering} fields={SHOWN} />
+          {/* Under the bill as a section's note sits under its card: 8px below it. */}
+          {!price.exact && quote === null && <p className="text-hint -mt-3 px-4 text-caption">مبلغ دقیق تعداد دلخواه را فروشگاه حساب می‌کند و ممکن است یکی دو تومان کمتر باشد.</p>}
         </>
       )}
+      {/* Said with no amount picked too: the offer read again after a refusal may no longer sell the one that was. */}
+      <OrderNotice ordering={ordering} fields={price === null ? [] : free ? FREE_SHOWN : SHOWN} />
 
       <MainAction
         text={total === undefined ? null : free ? 'دریافت رایگان' : `پرداخت ${formatMoney(total)}`}

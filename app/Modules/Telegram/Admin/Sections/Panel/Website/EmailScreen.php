@@ -59,7 +59,7 @@ final class EmailScreen extends WebsiteCard
         $view->section('🛡 تایید امنیتی')
             ->card(['نوع' => Fmt::e(CaptchaScreen::driverLabel(self::part($values, 'captcha')))])
             ->row(Button::to('🛡 تایید امنیتی', CaptchaScreen::ID));
-        if ((self::part($values, 'email')['mail_ready'] ?? false) !== true && Access::main($admin->seat)) {
+        if ((self::part($values, 'email')['mail_ready'] ?? false) !== true && Access::theOwner($admin->seat)) {
             $view->row(Button::to('📧 تنظیمات ایمیل پنل', MailScreen::ID)->primary());
         }
     }

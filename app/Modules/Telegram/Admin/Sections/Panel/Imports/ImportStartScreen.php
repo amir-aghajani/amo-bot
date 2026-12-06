@@ -21,7 +21,8 @@ use App\Modules\Telegram\Admin\Ui\Words as Vocabulary;
 /**
  * «انتقال تازه»: which bot the data is of — each bot AmoBot reads, with what comes over and its notes —, then where it is
  * read from: the bot's backup file, sent here, or its database, connected to (ImportDatabaseScreen). Either starts the
- * import's reading, which ImportsScreen then goes on with.
+ * import's reading, which ImportsScreen then goes on with. While another import is under way — begun in the panel, or
+ * reached from an older window — ImportsScreen opens instead, as the panel shows its start only with none open.
  *
  * Actions: `m` (n: migrator n picked), `up` (asks for the file).
  */
@@ -37,6 +38,9 @@ final class ImportStartScreen extends BaseScreen
     public function show(Admin $admin, array $args): View
     {
         $page = $admin->api->get('/imports');
+        if (is_array($page['current'] ?? null)) {
+            return $admin->open(ImportsScreen::ID);
+        }
         $migrators = DraftForm::drivers(Json::rows($page, 'migrators'));
         $picked = self::picked($admin, $migrators);
         $view = View::make('➕ انتقال تازه', ...ImportsScreen::under())
@@ -86,6 +90,10 @@ final class ImportStartScreen extends BaseScreen
                 }
                 break;
             case 'up':
+                if (self::underWay($admin)) {
+                    return $admin->open(ImportsScreen::ID);
+                }
+
                 return $admin->ask(new Prompt('فایل پشتیبان ربات قبلی', self::ID, 'up', [], "فایل \u{2068}.zip\u{2069}، \u{2068}.sql\u{2069} یا \u{2068}.gz\u{2069} را به صورت فایل همین‌جا بفرستید؛ تا ۲۰ مگابایت. خواندنش چند لحظه طول می‌کشد.", file: true));
         }
 
@@ -103,6 +111,12 @@ final class ImportStartScreen extends BaseScreen
         $admin->notice('✅ فایل رسید؛ خواندنش را با «▶️ ادامه» پیش ببرید.');
 
         return $admin->open(ImportsScreen::ID);
+    }
+
+    /** Whether an import is under way (GET /imports' `current`): no new one starts beside it. */
+    public static function underWay(Admin $admin): bool
+    {
+        return is_array($admin->api->get('/imports')['current'] ?? null);
     }
 
     /**

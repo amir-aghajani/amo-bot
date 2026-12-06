@@ -98,7 +98,8 @@ final class BotServiceTransferTest extends BotTestCase
         self::assertSame([], $this->telegram()->sentTo(self::CHAT), 'the giver is answered in place, no notice beside it');
 
         $this->send($this->tap($yes));
-        self::assertSame([self::text(BotText::ServiceNotFound)], $this->said(), 'a second tap: the service is not theirs any more');
+        self::assertSame(self::text(BotText::TransferExpired), $this->popup(), 'a second tap: the confirmation is good once');
+        self::assertSame([], $this->said(), 'the answer on screen left as it is, never turned into «not found»');
         self::assertSame($this->sara->id, $this->service->fresh()?->user_id);
     }
 
@@ -133,18 +134,20 @@ final class BotServiceTransferTest extends BotTestCase
         self::assertSame([], $this->telegram()->sentTo(self::SARA), 'Sara was only asked about');
     }
 
-    public function testAQuestionTappedOutOfTurnEndsTheStep(): void
+    public function testAQuestionTappedOutOfTurnHandsNothingOverAndLeavesTheOneOnScreen(): void
     {
         $this->transfersOn();
-        $this->customer(['telegram_id' => 7272, 'username' => 'reza']);
+        $reza = $this->customer(['telegram_id' => 7272, 'username' => 'reza']);
         $this->send($this->tap(ServiceTransferHandler::askCallback($this->service->id)));
         $this->send($this->message((string) self::SARA));
         $this->send($this->message('7272'));
 
         $this->send($this->tap(ServiceTransferHandler::PREFIX . $this->service->id . ':' . $this->sara->id));
-
         self::assertSame(self::text(BotText::TransferExpired), $this->popup(), 'the question about Sara is over');
-        self::assertSame($this->ali->id, $this->service->fresh()?->user_id);
+        self::assertSame($this->ali->id, $this->service->fresh()?->user_id, 'nothing handed over');
+
+        $this->send($this->tap(ServiceTransferHandler::PREFIX . $this->service->id . ':' . $reza->id));
+        self::assertSame($reza->id, $this->service->fresh()?->user_id, 'the question on screen still stands (ChatSession::claim() changes nothing it does not win)');
     }
 
     public function testCancellingShowsTheServiceAgainAndHandsNothingOver(): void

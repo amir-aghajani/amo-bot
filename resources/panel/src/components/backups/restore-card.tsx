@@ -138,6 +138,10 @@ export function RestoreCard({ status }: { status: BackupsStatus }) {
               {picked ? 'انتخاب فایل دیگر' : 'انتخاب فایل پشتیبان'}
             </Button>
           </div>
+          {/* A large file over a slow connection goes up for minutes: said, as the download's making is. */}
+          <p role="status" className="text-footnote text-muted-foreground empty:hidden">
+            {inspect.isPending ? 'فایل در حال بارگذاری و بررسی است؛ برای فایل بزرگ ممکن است چند دقیقه طول بکشد.' : ''}
+          </p>
           <p className="text-footnote leading-relaxed text-muted-foreground">
             فایل پشتیبانی (<bdi dir="ltr">.json.gz</bdi>) که از همین‌جا گرفته شده است{limit > 0 && <>؛ هاست فایل بزرگ‌تر از {formatBytes(limit)} را نمی‌پذیرد</>}.
           </p>
@@ -274,6 +278,9 @@ function Inspection({ picked, status, confirmed, onConfirm, restoring, error, on
           انصراف
         </Button>
       </div>
+      <p role="status" className="text-footnote text-muted-foreground empty:hidden">
+        {restoring ? 'بازگردانی در حال انجام است؛ ممکن است چند دقیقه طول بکشد.' : ''}
+      </p>
       <p className="text-footnote text-faint">این فایل تا {formatDate(inspection.expires_at, { timeStyle: 'short' })} آماده بازگردانی می‌ماند؛ پس از آن باید دوباره انتخاب شود.</p>
     </div>
   )

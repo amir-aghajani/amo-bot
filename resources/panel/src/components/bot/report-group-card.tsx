@@ -34,12 +34,14 @@ export function ReportGroupCard() {
     setSeenConnection(connectedAt)
     setReplacing(false)
   }
+  // A group Telegram gave no name: named as the card's header names it.
+  const title = group?.title ?? 'گروه بدون نام'
 
   return (
     <Card>
-      <CardHeader className="border-b border-border pb-4">
+      <CardHeader className="pb-4">
         <CardHeading>
-          <CardTitle>گروه گزارش‌ها</CardTitle>
+          <CardTitle className="text-heading">گروه گزارش‌ها</CardTitle>
           <CardDescription>
             {'گزارش خریدها، تمدیدها، اکانت‌های تست، حذف سرویس‌ها، شارژ کیف پول، رسیدها، کاربران جدید، خطاها، تیکت‌ها، نظرات، پشتیبان‌ها'}
             {mainShop ? '، آمار روزانه و درخواست‌های نمایندگی' : ' و آمار روزانه'} در یک گروه تلگرام، هر کدام در تاپیک خودش. ربات تاپیک‌ها را خودش می‌سازد و مدیرهای ربات رسیدها را همان‌جا با دکمه
@@ -48,11 +50,11 @@ export function ReportGroupCard() {
         </CardHeading>
       </CardHeader>
 
-      <CardContent className="grid gap-5 pt-5">
+      <CardContent className="grid gap-5 pb-5">
         {failure.error && <ErrorState what="گروه گزارش‌ها" error={failure.error} onRetry={() => void refetch()} retrying={failure.retrying} />}
 
         {!group ? (
-          !failure.error && <Skeleton className="h-40 w-full" />
+          !failure.error && <Skeleton className="h-40 w-full" aria-busy="true" aria-label="در حال بارگذاری گروه گزارش‌ها" />
         ) : group.connected ? (
           <>
             <ConnectedGroup group={group} />
@@ -76,7 +78,7 @@ export function ReportGroupCard() {
             {replacing && (
               <div className="grid gap-4 border-t border-border pt-5">
                 <ConnectSteps group={group} creating={link.isPending} onCreate={() => link.mutate()} />
-                <p className="text-footnote text-muted-foreground">با وصل شدن گروه دیگر، گزارش‌ها به آن گروه می‌رود و «{group.title}» کنار گذاشته می‌شود.</p>
+                <p className="text-footnote text-muted-foreground">با وصل شدن گروه دیگر، گزارش‌ها به آن گروه می‌رود و «{title}» کنار گذاشته می‌شود.</p>
               </div>
             )}
           </>
@@ -89,7 +91,7 @@ export function ReportGroupCard() {
         open={disconnecting}
         onClose={() => setDisconnecting(false)}
         title="قطع اتصال گروه گزارش‌ها"
-        description={group?.title ? `گزارش‌ها دیگر به «${group.title}» فرستاده نمی‌شود و گزارش‌هایی که در صف مانده‌اند دور ریخته می‌شوند.` : undefined}
+        description={`گزارش‌ها دیگر به «${title}» فرستاده نمی‌شود و گزارش‌هایی که در صف مانده‌اند دور ریخته می‌شوند.`}
         confirmLabel="قطع اتصال"
         destructive
         pending={disconnect.isPending}

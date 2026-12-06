@@ -11,7 +11,7 @@ import { api } from '@/lib/api'
 import type { DriverDescription, Probe, ServerRequest, ServerRow } from '@/lib/api-types'
 import { messageOf } from '@/lib/failure'
 import { queryKeys } from '@/lib/query-keys'
-import { trimmed, useForm } from '@/lib/use-form'
+import { secretsBlank, trimmed, useForm } from '@/lib/use-form'
 import { useProbe } from '@/lib/use-probe'
 
 interface ServerFormProps {
@@ -46,7 +46,6 @@ export function ServerForm({ driver, server, onSaved, onCancel }: ServerFormProp
       form.setFormError(failure.status === 422 ? null : messageOf(failure))
     },
   })
-  const locked = busy || probe.busy
 
   // Opened in the picker, the form takes the focus at its first field: the card that opened it went with the picker.
   const formRef = useRef<HTMLFormElement>(null)
@@ -70,13 +69,14 @@ export function ServerForm({ driver, server, onSaved, onCancel }: ServerFormProp
     void probe.run()
   }
 
-  // A new server's panel is asked as it is added — the answer comes back with it; an edit asks nothing.
+  // A new server's panel is asked as it is added — the answer comes back with it; an edit asks nothing. Saved, a secret
+  // typed — or its «پاک کردن» — is the server's: its field is blank again, never kept to be revealed or sent again.
   const save = handleSubmit(async () => {
     const data = await submit(
       (): Promise<{ server: ServerRow; probe: Probe | null }> =>
         server ? api.put(`/servers/${server.id}`, request()).then(({ server: saved }) => ({ server: saved, probe: null })) : api.post('/servers', request()),
       // The servers list shows it — new, or with its new name and state.
-      { invalidates: [queryKeys.servers] },
+      { invalidates: [queryKeys.servers], saved: secretsBlank },
     )
     if (data) {
       toast.success(server ? 'تنظیمات سرور ذخیره شد' : 'سرور اضافه شد')
@@ -111,7 +111,8 @@ export function ServerForm({ driver, server, onSaved, onCancel }: ServerFormProp
         dirty={dirty}
         onRevert={revert}
         start={
-          <Button variant="secondary" icon={PlugZap} busy={probe.busy} onClick={test} disabled={locked}>
+          // Held, not disabled, while the test or a save runs: the button pressed keeps the focus.
+          <Button variant="secondary" icon={PlugZap} busy={probe.busy} aria-disabled={busy} onClick={test}>
             تست اتصال
           </Button>
         }

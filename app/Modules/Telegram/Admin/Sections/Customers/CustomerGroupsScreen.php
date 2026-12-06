@@ -65,7 +65,7 @@ final class CustomerGroupsScreen extends BaseScreen
                 // Two taps at once (the webhook takes updates side by side): the customer's row locked first, their groups
                 // read after it, so the second reads what the first saved — never a group of the first's lost. The
                 // panel's API is served in-process on this same connection (PanelBridge): its own transaction a savepoint.
-                $this->db->table('users')->where('id', $id)->lockForUpdate()->value('id');
+                $this->db->table('users')->where('id', $id)->where('bot_id', $admin->seat->shop()->id)->lockForUpdate()->value('id');
 
                 return $this->switched($admin, $id, self::id($args, 1), ($args[2] ?? '') === '1');
             });
@@ -99,7 +99,7 @@ final class CustomerGroupsScreen extends BaseScreen
             $admin->api->put("/users/{$id}/groups", ['group_ids' => $next]);
             $after = self::group($admin, $group);
         }
-        $name = Customer::text($before, 'name') ?? UsersScreen::GONE_GROUP;
+        $name = Fmt::name(Customer::text($before, 'name') ?? UsersScreen::GONE_GROUP);
         if (!$in) {
             return '▫️ از «' . $name . '» برداشته شد';
         }
@@ -164,7 +164,7 @@ final class CustomerGroupsScreen extends BaseScreen
             $groupId = Customer::int($group, 'id');
             $member = in_array($groupId, $in, true);
             if ($member && !in_array($groupId, $shown, true)) {
-                $elsewhere[] = Customer::text($group, 'name') ?? '';
+                $elsewhere[] = Fmt::name(Customer::text($group, 'name'));
             }
             $switches[] = Button::to(GroupsScreen::label($group, $member ? Words::PICKED : '▫️ '), self::ID, 'sw', $id, $groupId, $member ? 0 : 1);
         }
@@ -173,7 +173,7 @@ final class CustomerGroupsScreen extends BaseScreen
             $view->note('این حساب خود شماست؛ گذاشتنش در گروه «همکار» با مدیر دیگری است.');
         }
 
-        return $view->help('هر گروه را بزنید تا مشتری در آن گذاشته یا از آن برداشته شود.' . "\n" . Icons::AGENTS . ' گروه «همکار»: ' . Fmt::e(GroupsScreen::PARTNER) . "\n" . Icons::REFERRALS . ' گروه «با زیرمجموعه‌ها»: زیرمجموعه‌های مشتری، تا آخر زنجیره، هم با او به گروه می‌آیند و برداشتن او آن‌ها را بیرون نمی‌آورد. مدیران ربات و نماینده‌ها این‌طور عضو نمی‌شوند و کسی هم از راه آن‌ها نمی‌آید، حتی وقتی خودتان آن‌ها را در گروه بگذارید.')
+        return $view->help('هر گروه را بزنید تا مشتری در آن گذاشته یا از آن برداشته شود.' . "\n" . Icons::AGENTS . ' گروه «همکار»: ' . Fmt::e(GroupsScreen::partner($admin)) . "\n" . Icons::REFERRALS . ' گروه «با زیرمجموعه‌ها»: زیرمجموعه‌های مشتری، تا آخر زنجیره، هم با او به گروه می‌آیند و برداشتن او آن‌ها را بیرون نمی‌آورد. مدیران ربات و نماینده‌ها این‌طور عضو نمی‌شوند و کسی هم از راه آن‌ها نمی‌آید، حتی وقتی خودتان آن‌ها را در گروه بگذارید.')
             ->paged(1, $switches, $page, static fn(int $at): array => [self::ID, 'pg', [$id, $at]])
             ->back(CustomerScreen::ID, Nav::SHOW, $id);
     }

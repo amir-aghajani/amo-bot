@@ -28,6 +28,7 @@ use App\Modules\Telegram\Reports\ShopReports;
 use App\Modules\Users\Services\UserDirectory;
 use App\Support\Money;
 use App\Support\Persian;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Psr\Log\LoggerInterface;
@@ -84,6 +85,7 @@ final class Deposits
         private readonly PaymentActions $actions,
         private readonly ShopReports $reports,
         private readonly MethodAccess $access,
+        private readonly ConnectionInterface $db,
         private readonly LoggerInterface $logger,
     ) {}
 
@@ -359,7 +361,7 @@ final class Deposits
     private function held(Payment $payment, Deposit $deposit): ?string
     {
         if ($this->access->blocksPayment($payment)) {
-            self::holdFor($payment, $deposit);
+            $this->holdFor($payment, $deposit);
 
             return sprintf("پرداخت \u{200E}#%d همین مبلغ را می‌خواهد، اما مشتری‌اش در لیست سیاه «%s» است؛ خودکار تایید نشد و سفارشش تا تصمیم پشتیبانی باز می‌ماند و خودکار لغو نمی‌شود.", $payment->id, $payment->method->label);
         }
@@ -369,17 +371,22 @@ final class Deposits
 
     /**
      * Marks the payment as one the deposit was held for (Payment::DEPOSIT_HELD: the deposit's id), in one conditional
-     * update while it still waits — the money support is to look at keeps its order (Payment::isWithSupport()).
+     * update while it still waits — the money support is to look at keeps its order (Payment::isWithSupport()). Its
+     * invoice is read again under its lock, as the marks beside it are written (ReceiptsInReview::byHand()): a receipt
+     * marked «by hand only» since the payment was found keeps that mark.
      */
-    private static function holdFor(Payment $payment, Deposit $deposit): void
+    private function holdFor(Payment $payment, Deposit $deposit): void
     {
-        $payment->forceFill(['invoice' => [Payment::DEPOSIT_HELD => $deposit->id] + ($payment->invoice ?? [])]);
-        $payment->updateTimestamps();
-        $written = Payment::query()->whereKey($payment->id)
-            ->whereIn('status', [PaymentStatus::Pending->value, PaymentStatus::AwaitingReview->value, PaymentStatus::Failed->value])
-            ->toBase()
-            ->update($payment->getDirty()) === 1;
-        $written ? $payment->syncOriginal() : $payment->refresh();
+        $this->db->transaction(static function () use ($payment, $deposit): void {
+            $invoice = Payment::query()->whereKey($payment->id)->lockForUpdate()->first(['id', 'invoice'])?->invoice;
+            $payment->forceFill(['invoice' => [Payment::DEPOSIT_HELD => $deposit->id] + ($invoice ?? [])]);
+            $payment->updateTimestamps();
+            $written = Payment::query()->whereKey($payment->id)
+                ->whereIn('status', [PaymentStatus::Pending->value, PaymentStatus::AwaitingReview->value, PaymentStatus::Failed->value])
+                ->toBase()
+                ->update($payment->getDirty()) === 1;
+            $written ? $payment->syncOriginal() : $payment->refresh();
+        });
     }
 
     /**

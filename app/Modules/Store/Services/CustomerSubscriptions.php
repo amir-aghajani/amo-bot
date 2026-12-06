@@ -163,7 +163,7 @@ final class CustomerSubscriptions
 
     /**
      * Change what the customer sends of the service, one of the two at least, both judged before either is changed: its
-     * «تمدید خودکار» on or off, while it is offered (AutoRenewal::set()), and `label`, their own name for it — trimmed,
+     * «تمدید خودکار» — on while it is offered, off always (AutoRenewal::set()) —, and `label`, their own name for it — trimmed,
      * LABEL_MAX characters at most, cleared when blank or null.
      *
      * @param array<string, mixed> $input {auto_renew?, label?}

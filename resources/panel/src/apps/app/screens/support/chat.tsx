@@ -22,7 +22,7 @@ import { told } from '@/apps/app/ui/toaster'
 import { IconTile } from '@/apps/app/ui/visuals'
 import { ApiError } from '@/lib/api'
 import type { StoreTicketDetail, StoreTicketMessage, StoreTicketResponse } from '@/lib/api-types'
-import { formatDate } from '@/lib/format'
+import { formatDate, formatNumber } from '@/lib/format'
 
 /*
  * A ticket's conversation (`/support/:id`), as a messenger shows a chat: its messages as bubbles under their days, the
@@ -45,6 +45,9 @@ const NEAR_BOTTOM_PX = 160
 
 /** The longest note a rating takes. */
 const NOTE_MOST = 500
+
+/** The ticket is not the customer's (any more), or none at all: the API's 404. */
+const gone = (error: unknown) => error instanceof ApiError && error.status === 404
 
 function scrollToBottom(behavior: ScrollBehavior): void {
   window.scrollTo({ top: document.documentElement.scrollHeight, behavior })
@@ -98,8 +101,8 @@ function Conversation({ id }: { id: number }) {
       return answer
     },
     refetchOnMount: 'always',
-    // Not while a message is on its way: its answer brings the ticket.
-    refetchInterval: active && !outbox.sending ? POLL_MS : false,
+    // Not while a message is on its way (its answer brings the ticket), nor once the ticket is gone (a 404: not theirs).
+    refetchInterval: (query) => (active && !outbox.sending && !gone(query.state.error) ? POLL_MS : false),
   })
 
   // Support's answer came while the customer has the conversation in front of them: it is read.
@@ -183,7 +186,7 @@ function Conversation({ id }: { id: number }) {
   }
   const onHeight = useCallback((height: number) => setRoom(height), [])
 
-  if (ticket.error instanceof ApiError && ticket.error.status === 404) return <Missing />
+  if (gone(ticket.error)) return <Missing />
   // The conversation stays while there is one: a read again that failed (the next comes in a few seconds) takes neither
   // it nor the message being written away.
   if (detail === undefined) {
@@ -274,7 +277,7 @@ function Conversation({ id }: { id: number }) {
         )}
         {full && (
           <div className="py-3">
-            <Notice tone="warning">این تیکت به سقف ۲۰۰ پیام رسیده؛ برای ادامه، تیکت تازه‌ای باز کنید.</Notice>
+            <Notice tone="warning">{`این تیکت به سقف ${formatNumber(MESSAGES_MOST)} پیام رسیده؛ برای ادامه، تیکت تازه‌ای باز کنید.`}</Notice>
           </div>
         )}
       </div>
@@ -378,13 +381,16 @@ function RatingForm({ ticketId }: { ticketId: number }) {
     onError: () => result('error'),
   })
   const general = rate.error !== null && fieldProblem(rate.error, 'rating') === undefined && fieldProblem(rate.error, 'note') === undefined ? problemOf(rate.error) : null
-  // A refusal is of what was sent: changed, it says nothing of it any more.
+  // A refusal is of what was sent: changed, it says nothing of it any more. One on its way keeps its busy button.
+  const forget = () => {
+    if (rate.isError) rate.reset()
+  }
   const pick = (value: number) => {
-    rate.reset()
+    forget()
     setStars(value)
   }
   const write = (value: string) => {
-    rate.reset()
+    forget()
     setNote(value)
   }
 

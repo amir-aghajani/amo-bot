@@ -100,7 +100,9 @@ use App\Modules\Store\Services\Storefront;
 use App\Modules\Telegram\Admin\Door\BotAdminDoor;
 use App\Modules\Tutorials\Api\TutorialsController;
 use App\Modules\Updates\Controllers\UpdateController;
+use Psr\Http\Message\ServerRequestInterface;
 use Slim\App;
+use Slim\Exception\HttpNotFoundException;
 use Slim\Routing\RouteCollectorProxy;
 
 /*
@@ -541,6 +543,9 @@ return static function (App $app): void {
             $operations($agent);
             $configuration($agent);
         });
+        // Any other method or path here: the router's fallback for every method, so a wrong method is no 405 that names
+        // the methods a route takes — the door answers it with its 404 as it answers everything from outside.
+        $door->map(['*'], '/{path:.*}', static fn(ServerRequestInterface $request): never => throw new HttpNotFoundException($request));
     })->add(BotAdminDoor::class);
 
     // The Store API: the store key names a shop's website or its Telegram mini app (each has a key of its own), and the

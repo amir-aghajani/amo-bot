@@ -19,8 +19,8 @@ import { formatDate } from '@/lib/format'
 
 /*
  * «تاریخچه»: the wallet's ledger and the customer's orders, a segment each, newest first and set apart by day, read a
- * page at a time as the list is scrolled down (or «بیشتر» is pressed). An order opens its invoice. The segment is kept in
- * the address, so coming back from an invoice finds the orders again.
+ * page at a time as the list is scrolled down (or its button is pressed). An order opens its invoice. The segment is
+ * kept in the address, so coming back from an invoice finds the orders again.
  */
 
 type Tab = 'transactions' | 'orders'
@@ -54,22 +54,27 @@ interface PagedListProps<T> {
   at: (row: T) => string | null
   row: (row: T) => ReactNode
   empty: ReactNode
+  /** The words of the button that reads the next page. */
+  more: string
 }
 
-/** A paged list by day: its first load, its failure, nothing, or its days — and the next page once its end is in sight. */
-function PagedList<T>({ query, rows, at, row, empty }: PagedListProps<T>) {
+/**
+ * A paged list by day: its first load, its failure, nothing, or its days — and the next page once its end is in sight.
+ * A next page that failed is asked again only by its button: its end still in sight would ask it again and again.
+ */
+function PagedList<T>({ query, rows, at, row, empty, more }: PagedListProps<T>) {
   const end = useRef<HTMLDivElement>(null)
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = query
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query
 
   useEffect(() => {
     const sentinel = end.current
-    if (sentinel === null || !hasNextPage || typeof IntersectionObserver === 'undefined') return
+    if (sentinel === null || !hasNextPage || isFetchNextPageError || typeof IntersectionObserver === 'undefined') return
     const observer = new IntersectionObserver(([entry]) => {
       if (entry?.isIntersecting && !isFetchingNextPage) void fetchNextPage()
     })
     observer.observe(sentinel)
     return () => observer.disconnect()
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
+  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage])
 
   // The rows stay while there are some: a read again (or of the next page) that failed takes none of them away.
   if (query.data === undefined) {
@@ -93,9 +98,9 @@ function PagedList<T>({ query, rows, at, row, empty }: PagedListProps<T>) {
       {query.isFetchNextPageError && <Notice tone="danger">{problemOf(query.error)}</Notice>}
       {/* Only while there is more: an empty block would still take the screen's gap. */}
       {hasNextPage && (
-        <div ref={end} className="flex justify-center">
-          <Button variant="secondary" size="sm" busy={isFetchingNextPage} onClick={() => void fetchNextPage()}>
-            بیشتر
+        <div ref={end}>
+          <Button variant="secondary" block busy={isFetchingNextPage} onClick={() => void fetchNextPage()}>
+            {more}
           </Button>
         </div>
       )}
@@ -159,6 +164,7 @@ export default function HistoryScreen() {
           at={(line) => line.created_at}
           row={(line) => <LedgerLine key={line.id} line={line} time="time" />}
           empty={<Empty icon={ReceiptText} title="هنوز تراکنشی نیست" text="شارژ کیف پول، پرداخت‌ها و برگشت پول اینجا ثبت می‌شود." />}
+          more="تراکنش‌های بیشتر"
         />
       ) : (
         <PagedList
@@ -167,6 +173,7 @@ export default function HistoryScreen() {
           at={(order) => order.created_at}
           row={(order) => <OrderLine key={order.id} order={order} />}
           empty={<Empty icon={ShoppingBag} title="هنوز سفارشی ندارید" text="خریدها، تمدیدها و شارژهای کیف پول شما اینجا می‌آید." />}
+          more="سفارش‌های بیشتر"
         />
       )}
     </Screen>

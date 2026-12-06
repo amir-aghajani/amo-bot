@@ -79,7 +79,8 @@ after a question.
   «کاربر اضافه».
 - «شروع» and «پایان» — a Jalali day («1405/07/20») and an hour each, in the shop's time zone (`APP_TIMEZONE`); empty,
   from now and without end. The form says the day back in words as you type it.
-  - A day typed for «پایان» ends at 23:00 of it, unless you pick another hour.
+  - A day typed for «پایان» ends at 23:00 of it, unless you pick another hour. A saved end with minutes (an imported
+    code's) keeps them until you change its day or hour.
   - A code that should end at a given hour of a given day — an "hourly" code — is one whose «پایان» says so: from that
     moment it is refused.
   - Neither may fall after 17 January 2038 («۲۸ دی ۱۴۱۶»), the last day the shop can keep: a later one is refused («…
@@ -177,7 +178,9 @@ for good — a colleague, a reseller, a friend of the shop. Set it with «تعی
 the automatic discounts: a sale or their loyalty tier's discount that is larger takes its place, never adds to it. The
 same card is on a customer's page in the bot's management; a bot admin never sets their own there — «قیمت‌های خودتان را
 نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.» —: another admin, or you, does
-([Managing the shop from the bot](Bot-Management.md#what-an-admin-may-not-do)).
+([Managing the shop from the bot](Bot-Management.md#what-an-admin-may-not-do)). From the report group's card it is never
+set on the admin's own account, an agent's, another admin's, a Telegram account linked as the owner or the agent's own
+account in their bot.
 
 Two accounts of one customer merged keep the larger of their two percents.
 

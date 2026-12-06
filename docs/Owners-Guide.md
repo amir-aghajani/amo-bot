@@ -32,8 +32,8 @@ A new shop sells once it has a bot, a server, a plan and a way to pay. In order:
 4. **A way to pay** — the wallet is built in; for card-to-card payments add your card in «فروشگاه › روش‌های پرداخت»
    (confirmed by the bank's SMS with no receipt, if you wish, through ForApp or Rikhtam:
    [«تایید خودکار واریز»](Payment-Methods.md#confirmed-by-the-banks-sms)), and for payments confirmed without a receipt
-   an online gateway — CubePay, Zarinpal, AtlasPay, AbanGateway, Plisio, AqayePardakht, Variza, Bluepal, Rialit,
-   Rikhtam's crypto payments or NOWPayments ([Payment methods](Payment-Methods.md)).
+   an online gateway — CubePay, Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza, Bluepal, Rialit, Rikhtam's
+   crypto payments or NOWPayments ([Payment methods](Payment-Methods.md)).
 5. **The bot's rules and words** — the support contact, required channels, top-ups, renewals, the prices of extra
    traffic and time, reminders and the removal of ended services in «تنظیمات ربات» ([Bot settings](Bot-Settings.md));
    the welcome, the texts and the menu in «ربات › متن‌های ربات» and «ربات › کیبوردها»

@@ -66,7 +66,8 @@ export function ServersPage() {
                       <Badge variant="outline" dir="ltr">
                         {server.driver_label}
                       </Badge>
-                      <span className="max-w-40 truncate text-caption md:max-w-56" dir="ltr">
+                      {/* Cut short in the list, whole on hover and on the server's page. */}
+                      <span className="max-w-40 truncate text-caption md:max-w-56" dir="ltr" title={server.base_url}>
                         {server.base_url}
                       </span>
                     </span>

@@ -13,7 +13,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { PlanInboundRef, PlanOptions, PlanServerEntryInput } from '@/lib/api-types'
-import { idLabel } from '@/lib/direction'
+import { idLabel, isolate } from '@/lib/direction'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -114,7 +114,9 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
                 <ServerIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
                 <div className="grid min-w-0 flex-1 gap-1.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-body font-medium">{name}</span>
+                    <span className="text-body font-medium">
+                      <bdi>{name}</bdi>
+                    </span>
                     <span className="text-footnote text-muted-foreground">
                       {whole ? 'کل سرور' : entry.all_inbounds ? `کل سرور · ${formatNumber(inbounds.length)} اینباند قابل فروش` : `${formatNumber(inbounds.length)} اینباند انتخاب‌شده`}
                     </span>
@@ -140,7 +142,8 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
                     </p>
                   )}
                 </div>
-                <IconButton aria-label={`حذف ${name}`} className="-me-1 size-7" onClick={() => remove(entry.server_id)}>
+                {/* A finger's 44px on a phone. */}
+                <IconButton aria-label={`حذف ${isolate(name)}`} className="-me-1 size-7 max-md:size-11" onClick={() => remove(entry.server_id)}>
                   <X className="size-4" aria-hidden />
                 </IconButton>
               </li>
@@ -153,7 +156,7 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
         failure.error ? (
           <ErrorState what="سرورها" error={failure.error} onRetry={() => void options.refetch()} retrying={failure.retrying} />
         ) : (
-          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-24 w-full" aria-busy="true" aria-label="در حال بارگذاری سرورها" />
         )
       ) : servers.length === 0 ? (
         <p className={cn('rounded-lg border border-dashed border-border-strong p-3 text-footnote leading-relaxed text-muted-foreground', errors.length > 0 && 'border-danger-line')}>
@@ -195,7 +198,7 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
                           : `${formatNumber(s.inbounds.filter(sellable).length)} اینباند قابل فروش`
                     }
                   >
-                    {s.name}
+                    <bdi>{s.name}</bdi>
                   </SelectItem>
                 ))}
               </SelectContent>

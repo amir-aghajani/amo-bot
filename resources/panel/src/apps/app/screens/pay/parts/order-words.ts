@@ -27,22 +27,28 @@ export function orderSubject(order: StoreOrder): string {
   return order.package_name ?? ORDER_KINDS[order.type]
 }
 
+/** Each extra's tab on the service's «خرید اضافه» (its `kind`). */
+const EXTRA_KINDS = { extra_traffic: 'traffic', extra_time: 'time', extra_devices: 'devices' } as const
+
 /**
  * Where the customer orders the same again — a new attempt, which finds this very order while its price stands (and,
- * for a card, the same card) —: the plan's checkout, the builder, the service's renewal or extras, the top-up. Null for
- * a kind the app does not sell.
+ * for a card, the same card) —: the plan's checkout on its location, the builder, the service's renewal or the extra's
+ * own tab, the top-up; with the order's discount code (parts/checkout/discount-code's useCarriedCode()), which the
+ * checkout checks again, as the bot keeps it on «پرداخت دوباره». Null for a kind the app does not sell.
  */
-export function orderAgain(order: StoreOrder): { to: string; state?: { serverId: number } } | null {
+export function orderAgain(order: StoreOrder): { to: string; state?: { serverId?: number; code?: string } } | null {
+  // A code deleted since (no id) is none: it would only be refused, at the cost of a try.
+  const code = order.discount_code === null || order.discount_code.id === null ? {} : { code: order.discount_code.code }
   switch (order.type) {
     case 'purchase':
-      if (order.plan === null) return { to: '/buy/custom' }
-      return { to: `/buy/plans/${order.plan.id}`, state: order.server === null ? undefined : { serverId: order.server.id } }
+      if (order.plan === null) return { to: '/buy/custom', state: code }
+      return { to: `/buy/plans/${order.plan.id}`, state: { ...code, ...(order.server === null ? {} : { serverId: order.server.id }) } }
     case 'renewal':
-      return order.subscription === null ? null : { to: `/services/${order.subscription.id}/renew` }
+      return order.subscription === null ? null : { to: `/services/${order.subscription.id}/renew`, state: code }
     case 'extra_traffic':
     case 'extra_time':
     case 'extra_devices':
-      return order.subscription === null ? null : { to: `/services/${order.subscription.id}/extras` }
+      return order.subscription === null ? null : { to: `/services/${order.subscription.id}/extras?kind=${EXTRA_KINDS[order.type]}`, state: code }
     case 'wallet_topup':
       return { to: '/wallet/top-up' }
     case 'traffic':

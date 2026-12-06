@@ -18,6 +18,7 @@ use App\Modules\Telegram\Reports\ReportGroupState;
 use App\Modules\Telegram\Reports\ReportSettings;
 use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Tutorials\Services\TutorialFiles;
+use App\Support\Validation;
 use Psr\Http\Message\UploadedFileInterface;
 use Psr\Log\LoggerInterface;
 
@@ -131,8 +132,10 @@ final class Backups
         if (in_array($upload->getError(), [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) {
             throw BackupRefusedException::because(sprintf(BackupRefusedException::TOO_LARGE, Messages::bytes(self::uploadLimit())));
         }
-        if ($upload->getError() !== UPLOAD_ERR_OK) {
-            throw BackupRefusedException::because(BackupRefusedException::NOT_A_BACKUP);
+        // Cut short on its way (or not kept by PHP): said so, never taken for a file that is no backup.
+        $failure = Validation::uploadFailure($upload);
+        if ($failure !== null) {
+            throw BackupRefusedException::because($failure);
         }
 
         $token = bin2hex(random_bytes(16));

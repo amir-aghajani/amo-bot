@@ -216,6 +216,8 @@ interface PlanFormProps {
 export function PlanForm({ plan, addServers, onSaved, onCancel }: PlanFormProps) {
   // An agent's shop sells the traffic it bought: a plan there must have some (the server refuses one without).
   const agentShop = !useMainShop()
+  // Who pays the agent price: in an agent's shop, which has no agents, only the customers of its «همکار» groups.
+  const agentPayers = agentShop ? 'مشتری‌های گروه‌های همکار' : 'نماینده‌ها و مشتری‌های گروه‌های همکار'
   const { values, set, patch, revert, errors, error, formError, busy, dirty, submit, handleSubmit } = useForm<Values>(() => initialValues(plan), { reads: readOf })
   const [section, setSection] = useState<Section>('details')
   const tabs = useId()
@@ -305,7 +307,7 @@ export function PlanForm({ plan, addServers, onSaved, onCancel }: PlanFormProps)
                     <SelectItem value="none">بدون دسته</SelectItem>
                     {options.data?.categories.map((category) => (
                       <SelectItem key={category.id} value={String(category.id)}>
-                        {category.name}
+                        <bdi>{category.name}</bdi>
                         {!category.is_active && <span className="text-muted-foreground"> (غیرفعال)</span>}
                       </SelectItem>
                     ))}
@@ -387,9 +389,9 @@ export function PlanForm({ plan, addServers, onSaved, onCancel }: PlanFormProps)
                 value={values.agent_price}
                 onChange={(price) => set('agent_price', price)}
                 error={error('agent_price')}
-                hint="نماینده‌ها و مشتری‌های گروه‌های همکار این قیمت را می‌پردازند، در خرید و تمدید؛ باید کمتر از قیمت باشد. خالی یعنی ندارد."
-                zero="رایگان برای نماینده‌ها و مشتری‌های گروه‌های همکار، در خرید و تمدید."
-                says={(money) => `= ${money}؛ نماینده‌ها و مشتری‌های گروه‌های همکار این قیمت را می‌پردازند، در خرید و تمدید؛ باید کمتر از قیمت باشد.`}
+                hint={`${agentPayers} این قیمت را می‌پردازند، در خرید و تمدید؛ باید کمتر از قیمت باشد. خالی یعنی ندارد.`}
+                zero={`رایگان برای ${agentPayers}، در خرید و تمدید.`}
+                says={(money) => `= ${money}؛ ${agentPayers} این قیمت را می‌پردازند، در خرید و تمدید؛ باید کمتر از قیمت باشد.`}
               />
             </div>
 

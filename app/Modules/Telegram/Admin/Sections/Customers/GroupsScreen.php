@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Customers;
 
+use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Catalog\CatalogFmt;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
@@ -18,12 +19,14 @@ use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Users\Services\CustomerGroups;
 use App\Support\Persian;
+use App\Support\Validation;
 
 /**
  * «👫 گروه‌های کاربران» (the users page's «گروه‌ها» section): the admin's customer groups in their order, how many over
  * them, each a button with its members counted, «🤝 همکار» marked (agent prices) and «🔗 با زیرمجموعه‌ها» (its members'
  * referrals join it) — their emoji alone beside a long name (label()) —, opening the group's own screen (GroupScreen);
- * and «➕ افزودن گروه» — its name typed, «همکار» and «زیرمجموعه‌ها هم عضو شوند» switched on the form, then one POST.
+ * and «➕ افزودن گروه» — its name typed (one too long or taken refused at its question, as a rename's is), «همکار» and
+ * «زیرمجموعه‌ها هم عضو شوند» switched on the form, then one POST.
  *
  * The panel lists every group at once (no pages): this screen pages them itself. Actions: `page` (n), `add` (the name
  * asked; `new` for a new group, else the draft's again), `ap` (1|0: the draft's «همکار» on or off), `rf` (1|0: its
@@ -35,8 +38,14 @@ final class GroupsScreen extends BaseScreen
 
     public const TITLE = Icons::GROUPS . ' گروه‌های کاربران';
 
-    /** What a «همکار» group's members pay, in the panel's words. */
-    public const PARTNER = 'مشتری‌های این گروه مثل نماینده‌ها قیمت نماینده پلن‌ها را می‌پردازند.';
+    /**
+     * What a «همکار» group's members pay, in the panel's words (group-form.tsx's agentPricingHint()): an agent's shop has
+     * no agents to be like.
+     */
+    public static function partner(Admin $admin): string
+    {
+        return $admin->seat->shop()->isMain() ? 'مشتری‌های این گروه مثل نماینده‌ها قیمت نماینده پلن‌ها را می‌پردازند.' : 'مشتری‌های این گروه قیمت نماینده پلن‌ها را می‌پردازند.';
+    }
 
     /** The group switch that takes its members' referrals in (`with_referrals`), as the panel's form names it. */
     public const REFERRALS = 'زیرمجموعه‌ها هم عضو شوند';
@@ -89,7 +98,7 @@ final class GroupsScreen extends BaseScreen
         $view->row(Button::to(Words::add('گروه'), self::ID, 'add', 'new')->success());
 
         return $view->pager($page, $pages, self::ID, 'page')
-            ->help('مشتری‌ها را برای خودتان دسته کنید — ' . Fmt::ltr('VIP') . '، همکاران، یک کمپین —؛ پیام همگانی را می‌شود فقط برای یک گروه فرستاد. مشتری را از صفحه خودش، «' . Icons::GROUPS . ' گروه‌ها»، در گروه بگذارید.' . "\n" . Icons::AGENTS . ' گروه «همکار»: ' . self::PARTNER . "\n" . Icons::REFERRALS . ' «' . self::REFERRALS . '»: ' . self::REFERRALS_HINT)
+            ->help('مشتری‌ها را برای خودتان دسته کنید — ' . Fmt::ltr('VIP') . '، همکاران، یک کمپین —؛ پیام همگانی را می‌شود فقط برای یک گروه فرستاد. مشتری را از صفحه خودش، «' . Icons::GROUPS . ' گروه‌ها»، در گروه بگذارید.' . "\n" . Icons::AGENTS . ' گروه «همکار»: ' . self::partner($admin) . "\n" . Icons::REFERRALS . ' «' . self::REFERRALS . '»: ' . self::REFERRALS_HINT)
             ->back(CatalogFmt::HUB)
             ->refresh(self::ID);
     }
@@ -136,10 +145,31 @@ final class GroupsScreen extends BaseScreen
         if ($action !== 'name') {
             return $this->show($admin, []);
         }
+        $name = $answer->text();
+        self::nameTaken($admin, $name);
         $draft = $admin->state(self::ID);
-        $admin->remember(self::ID, ['name' => $answer->text(), 'partner' => Json::on($draft, 'partner'), 'referrals' => Json::on($draft, 'referrals')]);
+        $admin->remember(self::ID, ['name' => $name, 'partner' => Json::on($draft, 'partner'), 'referrals' => Json::on($draft, 'referrals')]);
 
         return $this->draft($admin);
+    }
+
+    /**
+     * A new group's name refused at its question as the panel refuses it (CustomerGroups::validate()) — past its length,
+     * or another group's already (case aside, as MySQL compares it) —, not first at «✔️ ساختن», which the panel still
+     * checks: a name taken meanwhile.
+     *
+     * @throws ApiRefusal 422 under `name`, the question still waiting
+     */
+    private static function nameTaken(Admin $admin, string $name): void
+    {
+        if (mb_strlen($name) > CustomerGroups::NAME_MAX) {
+            throw ApiRefusal::typed('name', Validation::tooLong('نام گروه', CustomerGroups::NAME_MAX));
+        }
+        foreach (Customer::groups($admin) as $group) {
+            if (mb_strtolower(Customer::text($group, 'name') ?? '') === mb_strtolower($name)) {
+                throw ApiRefusal::typed('name', CustomerGroups::TAKEN);
+            }
+        }
     }
 
     /**
@@ -162,7 +192,7 @@ final class GroupsScreen extends BaseScreen
             $tail = $members . implode('', array_map(static fn(array $flag): string => ' · ' . $flag[0], $marks));
         }
 
-        return $mark . Fmt::cut($name, Button::LABEL_MOST - mb_strlen($mark . $tail)) . $tail;
+        return $mark . Fmt::name($name, Button::LABEL_MOST - mb_strlen($mark . $tail)) . $tail;
     }
 
     /** The new group said once more: its name and its two switches as a card, the switches to flip, «✔️ ساختن». */
@@ -179,7 +209,7 @@ final class GroupsScreen extends BaseScreen
                 'همکار' => Fmt::onOff($partner),
                 self::REFERRALS => Fmt::onOff($referrals),
             ])
-            ->note('همکار: ' . self::PARTNER)
+            ->note('همکار: ' . self::partner($admin))
             ->note(self::REFERRALS . ': ' . self::REFERRALS_HINT)
             ->tiles(Button::to(Words::turn(!$partner, 'همکار'), self::ID, 'ap', $partner ? 0 : 1), Button::to(Words::turn(!$referrals, self::REFERRALS), self::ID, 'rf', $referrals ? 0 : 1))
             ->row(Button::to(Words::CREATE, self::ID, 'make')->success())

@@ -42,8 +42,13 @@ export function nameReady(name: ServiceName): boolean {
   return name.mode !== 'custom' || NAME.test(typedName(name))
 }
 
+/** Whether the name is asked: only while the shop offers more than one way (`shop.name_modes`). */
+export function asksName(modes: readonly ClientNameMode[]): boolean {
+  return modes.length > 1
+}
+
 interface ServiceNameFieldProps {
-  /** The ways the shop offers (`shop.name_modes`); with one, nothing is asked. */
+  /** The ways the shop offers (`shop.name_modes`); with one, nothing is asked (asksName()). */
   modes: readonly ClientNameMode[]
   value: ServiceName
   onChange: (name: ServiceName) => void
@@ -52,7 +57,7 @@ interface ServiceNameFieldProps {
 }
 
 export function ServiceNameField({ modes, value, onChange, error }: ServiceNameFieldProps) {
-  if (modes.length < 2) return null
+  if (!asksName(modes)) return null
 
   // The words under the control start where the card's words do (12 + 4px), the box inside it a filled field, flat.
   return (

@@ -40,7 +40,7 @@ final class AgencyLevelsScreen extends BaseScreen
         }
         foreach ($levels as $level) {
             $view->row(Button::to(
-                (string) ($level['name'] ?? '') . ' · ' . Fmt::plain(Fmt::money((string) ($level['price_per_gb'] ?? '0'))) . ' هر گیگ · ' . Fmt::plain(Fmt::number((int) ($level['counts']['agents'] ?? 0))) . ' نماینده',
+                Fmt::name((string) ($level['name'] ?? '')) . ' · ' . Fmt::plain(Fmt::money((string) ($level['price_per_gb'] ?? '0'))) . ' هر گیگ · ' . Fmt::plain(Fmt::number((int) ($level['counts']['agents'] ?? 0))) . ' نماینده',
                 AgencyLevelScreen::ID,
                 'show',
                 (int) ($level['id'] ?? 0),

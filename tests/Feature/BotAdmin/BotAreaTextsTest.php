@@ -15,7 +15,9 @@ use App\Modules\Telegram\Session\SessionStore;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Users\Enums\UserRole;
+use GuzzleHttp\Psr7\Response;
 use Tests\BotTestCase;
+use Tests\Support\FakeTelegram;
 
 /**
  * «📝 متن‌های ربات» from the bot (Sections\Bot\Texts): the groups and the panel's tabs and search, a text reworded by a
@@ -113,6 +115,28 @@ final class BotAreaTextsTest extends BotTestCase
         self::assertSame("\n\n🎁 <i>تازه</i> %regular%", $this->service(BotTexts::class)->present(BotText::PlanFirstPurchase)['value']);
     }
 
+    public function testAnEmptiedPartWrittenAgainTakesItsDefaultsSpacing(): void
+    {
+        $this->asOwner();
+
+        $this->send($this->tap(Nav::to('txv', 'empty', 'subscriptions_page')));
+        self::assertSame('', $this->service(BotTexts::class)->present(BotText::SubscriptionsPage)['value'], 'emptied: no spacing of its own left');
+
+        // Telegram takes the leading line break off what is sent: the part gets the blank line its default has above it.
+        $this->send($this->tap(Nav::to('txv', 'e', 'subscriptions_page')));
+        $this->send($this->message('برگه %page% از %pages%'));
+        self::assertSame("\nبرگه %page% از %pages%", $this->service(BotTexts::class)->present(BotText::SubscriptionsPage)['value']);
+    }
+
+    public function testARefusedPreviewIsSaidInWords(): void
+    {
+        $this->asOwner();
+
+        $this->telegram()->on('sendMessage', static fn(): Response => FakeTelegram::flood(12));
+        $this->send($this->tap(Nav::to('txv', 'pv', 'welcome')));
+        self::assertSame('پیش‌نمایش فرستاده نشد: تلگرام فعلا پیام بیشتری نمی‌پذیرد؛ ۱۲ ثانیه بعد دوباره امتحان کنید.', $this->popup(), 'never Telegram\'s English description');
+    }
+
     public function testAButtonsPreviewLeavesOneWindow(): void
     {
         $this->asOwner();
@@ -157,6 +181,9 @@ final class BotAreaTextsTest extends BotTestCase
         self::assertContains(Nav::to('txe', 'deld', '222', 1), $this->callbacks(0));
         $this->send($this->tap(Nav::to('txe', 'deld', '222', 1)));
         self::assertSame(0, CustomEmoji::query()->count(), 'taken off through the panel\'s route');
+        $this->send($this->tap(Nav::to('txe', 'deld', '222', 1)));
+        self::assertSame('این ایموجی دیگر در فهرست نیست', $this->popup(), 'a second «yes»: gone already, said as such, not a refusal');
+        self::assertContains(Nav::to('txe', 'add'), $this->buttons(), 'and the list');
 
         $this->send($this->tap(Nav::to('txe', 'add')));
         self::assertStringContainsString(Messages::EMOJI_ASK, $this->said()[0]);

@@ -17,6 +17,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
 import type { BackupKept, BackupsResponse, BackupsStatus } from '@/lib/api-types'
 import { useMainShop, useSession } from '@/lib/auth'
+import { isolate } from '@/lib/direction'
 import { formatBytes, formatNumber } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 
@@ -77,7 +78,7 @@ export function BackupsSection({ scheduleSettings }: BackupsSectionProps) {
   const failed = failure.error && <ErrorState what="پشتیبان‌گیری" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
 
   // A later read that fails is said over the cards, which keep a file picked.
-  if (!read.data) return failed || <Skeleton className="h-96 w-full rounded-xl" />
+  if (!read.data) return failed || <Skeleton className="h-96 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری پشتیبان‌گیری" />
   const status = read.data.backups
 
   return (
@@ -229,7 +230,15 @@ function KeptCard({ kept }: { kept: BackupKept[] }) {
                     </span>
                   </div>
                   {/* Held while any of them is fetched — held, not disabled, so the one pressed keeps the focus. */}
-                  <Button variant="secondary" size="sm" icon={Download} busy={saving(path)} aria-disabled={busy} aria-label={`دریافت ${each.name}`} onClick={() => save({ path, fallback: each.name })}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={Download}
+                    busy={saving(path)}
+                    aria-disabled={busy}
+                    aria-label={`دریافت ${isolate(each.name)}`}
+                    onClick={() => save({ path, fallback: each.name })}
+                  >
                     دریافت
                   </Button>
                 </li>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
 import { goPay } from '@/apps/app/lib/checkout'
@@ -34,9 +34,12 @@ interface Ordering<B> {
   problem: (field: string) => string | undefined
   /** The last refusal, in the customer's words, unless it is under one of `fields` (shown by their own inputs); null for none. */
   notice: (fields: readonly string[]) => string | null
-  /** Forget the last refusal: the customer changed what they order, so it no longer says anything of it. The same function every time. */
+  /**
+   * Forget the last refusal: the customer changed what they order, so it no longer says anything of it — not while an
+   * order is on its way (pay stays held). The same function every time.
+   */
   dismiss: () => void
-  /** `change`, after forgetting the last refusal (a new function each time: not for an effect's dependencies). */
+  /** `change`, after forgetting the last refusal as `dismiss` does (a new function each time: not for an effect's dependencies). */
   changing: <A extends unknown[]>(change: (...args: A) => void) => (...args: A) => void
 }
 
@@ -55,9 +58,15 @@ export function useOrdering<B>(post: (body: B, key: string) => Promise<StoreChec
     return () => clearTimeout(timer)
   }, [hold])
 
+  // Whether an order is on its way. Its refusal is forgotten only once it answered: forgetting it meanwhile would forget
+  // that it is on its way too — pay would turn on again, and a changed order go out as a second one beside it.
+  const flying = useRef(false)
   const mutation = useMutation({
     mutationFn: (body: B) => post(body, attempt.key(body)),
     meta: { quiet: true },
+    onMutate: () => {
+      flying.current = true
+    },
     onSuccess: ({ checkout }, body) => {
       attempt.done(body)
       goPay(navigate, checkout)
@@ -69,8 +78,14 @@ export function useOrdering<B>(post: (body: B, key: string) => Promise<StoreChec
       if (error instanceof ApiError && error.status === 429) setHold({ seconds: error.facts.retryAfter ?? 60 })
       onRefused?.(error)
     },
+    onSettled: () => {
+      flying.current = false
+    },
   })
   const { error, reset } = mutation
+  const dismiss = useCallback(() => {
+    if (!flying.current) reset()
+  }, [reset])
 
   return {
     send: mutation.mutate,
@@ -79,14 +94,24 @@ export function useOrdering<B>(post: (body: B, key: string) => Promise<StoreChec
     repriced: repriced(error),
     problem: (field) => fieldProblem(error, field),
     notice: (fields) => (error === null || fields.some((field) => fieldProblem(error, field) !== undefined) ? null : problemOf(error)),
-    dismiss: reset,
+    dismiss,
     changing:
       (change) =>
       (...args) => {
-        reset()
+        dismiss()
         change(...args)
       },
   }
+}
+
+/**
+ * The fields a purchase's checkout (a plan's, a built service's) shows a refusal under, beside their inputs: the name's
+ * while it is asked (`name`: asksName()), the code, the location's while there is a choice of one (`locations`), the
+ * way to pay's while it is asked (not for a free order). Any other refusal is <OrderNotice>'s — a name refused while no
+ * name is asked among them.
+ */
+export function purchaseFields({ locations, name, free }: { locations: number; name: boolean; free: boolean }): string[] {
+  return [...(name ? ['name_mode', 'client_name'] : []), 'discount_code', ...(locations > 1 ? ['server_id'] : []), ...(free ? [] : ['method_id'])]
 }
 
 /** The order's refusal no field shows: the price changed (a warning: confirm it again), or why it was not made. */

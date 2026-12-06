@@ -7,7 +7,7 @@ import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { RowTitleButton } from '@/components/list-view'
 import { OrderControls } from '@/components/order-controls'
-import { Page, useReadFailure } from '@/components/page'
+import { Page, PageSection, useReadFailure } from '@/components/page'
 import { PageHeader } from '@/components/page-header'
 import { EditorModal, useEditor } from '@/components/row-editor'
 import { EditMenu, RemoveConfirm } from '@/components/sortable-list'
@@ -111,6 +111,13 @@ export function PlatformView({ id }: { id: number }) {
         }
       />
 
+      {/* About the whole page, so under its header — before its parts. */}
+      {platform.is_active && guides.length > 0 && !guides.some((guide) => guide.is_active) && (
+        <Callout tone="warning" icon={TriangleAlert}>
+          هیچ آموزش این دستگاه روشن نیست؛ تا یکی روشن نشود، دستگاه به مشتری نشان داده نمی‌شود.
+        </Callout>
+      )}
+
       <Card>
         <CardContent className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-4">
           <div className="grid min-w-0 flex-1 basis-64 gap-1">
@@ -130,44 +137,40 @@ export function PlatformView({ id }: { id: number }) {
         </CardContent>
       </Card>
 
-      {platform.is_active && guides.length > 0 && !guides.some((guide) => guide.is_active) && (
-        <Callout tone="warning" icon={TriangleAlert}>
-          هیچ آموزش این دستگاه روشن نیست؛ تا یکی روشن نشود، دستگاه به مشتری نشان داده نمی‌شود.
-        </Callout>
-      )}
-
-      {guides.length === 0 ? (
-        <EmptyState
-          framed
-          icon={BookOpenText}
-          title="این دستگاه هنوز آموزشی ندارد"
-          description="برای هر برنامه‌ای که مشتری روی این دستگاه نصب می‌کند یک آموزش بسازید: مراحل، لینک دانلود، عکس یا ویدیو."
-          action={add('secondary')}
-        />
-      ) : (
-        <ul className="grid gap-4 md:grid-cols-2" aria-label={`آموزش‌های ${platform.name}`}>
-          {guides.map((guide, index) => (
-            <GuideCard
-              key={guide.id}
-              guide={guide}
-              index={index}
-              count={guides.length}
-              onOpen={(tab) => setOpened({ id: guide.id, tab })}
-              held={tutorials.reorderGuides.isPending}
-              onMove={(delta) => {
-                const ids = swapped(
-                  guides.map((row) => row.id),
-                  index,
-                  delta,
-                )
-                if (ids) tutorials.reorderGuides.mutate({ platform, ids })
-              }}
-              onSwitch={(changes) => tutorials.patchGuide.mutate({ guide, changes })}
-              onRemove={() => setRemoving(guide)}
-            />
-          ))}
-        </ul>
-      )}
+      <PageSection title="آموزش‌ها">
+        {guides.length === 0 ? (
+          <EmptyState
+            framed
+            icon={BookOpenText}
+            title="این دستگاه هنوز آموزشی ندارد"
+            description="برای هر برنامه‌ای که مشتری روی این دستگاه نصب می‌کند یک آموزش بسازید: مراحل، لینک دانلود، عکس یا ویدیو."
+            action={add('secondary')}
+          />
+        ) : (
+          <ul className="grid gap-4 md:grid-cols-2" aria-label={`آموزش‌های ${platform.name}`}>
+            {guides.map((guide, index) => (
+              <GuideCard
+                key={guide.id}
+                guide={guide}
+                index={index}
+                count={guides.length}
+                onOpen={(tab) => setOpened({ id: guide.id, tab })}
+                held={tutorials.reorderGuides.isPending}
+                onMove={(delta) => {
+                  const ids = swapped(
+                    guides.map((row) => row.id),
+                    index,
+                    delta,
+                  )
+                  if (ids) tutorials.reorderGuides.mutate({ platform, ids })
+                }}
+                onSwitch={(changes) => tutorials.patchGuide.mutate({ guide, changes })}
+                onRemove={() => setRemoving(guide)}
+              />
+            ))}
+          </ul>
+        )}
+      </PageSection>
 
       <EditorModal editor={editor} size="lg" title={(row) => `ویرایش «${row?.name ?? ''}»`}>
         {(row) => (
@@ -257,7 +260,7 @@ function GuideCard({ guide, index, count, onOpen, held, onMove, onSwitch, onRemo
           <OrderControls label={guide.title} index={index} count={count} held={held} onMove={onMove} />
           <div className="ms-auto flex items-center gap-1">
             <Button variant="secondary" size="sm" onClick={() => onOpen('details')}>
-              ویرایش
+              ویرایش<span className="sr-only"> {guide.title}</span>
             </Button>
             <EditMenu label={guide.title} onRemove={onRemove}>
               <DropdownMenuItem onSelect={() => onOpen('media')}>

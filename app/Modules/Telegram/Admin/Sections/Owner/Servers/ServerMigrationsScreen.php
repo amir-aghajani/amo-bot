@@ -59,7 +59,7 @@ final class ServerMigrationsScreen extends BaseScreen
         $jobs = Json::rows($answer, 'migrations');
         $leftovers = (array) ($answer['leftovers'] ?? []);
 
-        $view = View::make(self::TITLE, UiWords::ROOT, Fmt::bare(ServersScreen::TITLE), (string) ($server['name'] ?? ''))
+        $view = View::make(self::TITLE, UiWords::ROOT, Fmt::bare(ServersScreen::TITLE), Fmt::name((string) ($server['name'] ?? '')))
             ->line('همه سرویس‌های این سرور، از همه فروشگاه‌ها، به یک سرور دیگر؛ برای خالی کردن سرور، یا نجات سرویس‌ها وقتی پنلش از دسترس خارج شده است.');
         $pending = (int) ($leftovers['pending'] ?? 0);
         if ($pending > 0) {
@@ -89,7 +89,7 @@ final class ServerMigrationsScreen extends BaseScreen
                 }
             }
             if ((int) ($job['failed'] ?? 0) > 0) {
-                $view->row(Button::to('❌ سرویس‌های ناموفق «' . (string) ($job['target']['name'] ?? '') . '»', ServerMigrationFailuresScreen::ID, 'show', $jobId));
+                $view->row(Button::to('❌ سرویس‌های ناموفق «' . Fmt::name((string) ($job['target']['name'] ?? '')) . '»', ServerMigrationFailuresScreen::ID, 'show', $jobId));
             }
         }
         if ($open === null) {
@@ -114,7 +114,7 @@ final class ServerMigrationsScreen extends BaseScreen
             case 'run':
                 $row = (array) ($admin->api->post("/servers/{$id}/migrations/{$job}/run")['migration'] ?? []);
                 $admin->notice(match ($row['status'] ?? null) {
-                    'done' => (int) ($row['moved'] ?? 0) > 0 ? '✅ ' . Fmt::number((int) $row['moved']) . ' سرویس به «' . (string) ($row['target']['name'] ?? '') . '» منتقل شد' : 'انتقال تمام شد؛ سرویسی منتقل نشد',
+                    'done' => (int) ($row['moved'] ?? 0) > 0 ? '✅ ' . Fmt::number((int) $row['moved']) . ' سرویس به «' . Fmt::name((string) ($row['target']['name'] ?? '')) . '» منتقل شد' : 'انتقال تمام شد؛ سرویسی منتقل نشد',
                     'failed' => '⛔️ انتقال ناتمام ماند؛ دلیلش این‌جا آمده است',
                     default => Fmt::plain(self::reached($row)),
                 });
@@ -174,7 +174,7 @@ final class ServerMigrationsScreen extends BaseScreen
     {
         $status = (string) ($job['status'] ?? '');
         $open = in_array($status, ['queued', 'running', 'paused'], true);
-        $lines = ['<b>به «' . Fmt::e((string) ($job['target']['name'] ?? '')) . '»</b> · ' . Fmt::e(self::MODES[(string) ($job['mode'] ?? '')] ?? '') . ' · ' . Fmt::e(self::STATUS[$status] ?? $status)];
+        $lines = ['<b>به «' . Fmt::e(Fmt::name((string) ($job['target']['name'] ?? ''))) . '»</b> · ' . Fmt::e(self::MODES[(string) ($job['mode'] ?? '')] ?? '') . ' · ' . Fmt::e(self::STATUS[$status] ?? $status)];
         $lines[] = $open ? self::reached($job) . ' · ' . self::outcome($job) : self::outcome($job);
         if ($open && is_string($job['waiting_reason'] ?? null)) {
             $lines[] = '⚠️ ' . (($job['waiting_on'] ?? null) === 'source'
@@ -188,7 +188,7 @@ final class ServerMigrationsScreen extends BaseScreen
         if (is_string($job['last_failure'] ?? null)) {
             $lines[] = '❌ آخرین خطا: ' . Fmt::e($job['last_failure']);
         }
-        $plans = is_array($job['plans'] ?? null) ? implode('، ', array_map(static fn(mixed $plan): string => is_array($plan) ? (string) ($plan['name'] ?? '') : '', $job['plans'])) : null;
+        $plans = is_array($job['plans'] ?? null) ? implode('، ', array_map(static fn(mixed $plan): string => is_array($plan) ? Fmt::name((string) ($plan['name'] ?? '')) : '', $job['plans'])) : null;
         $lines[] = '<i>' . implode(' · ', array_filter([
             Fmt::date(is_string($job['created_at'] ?? null) ? $job['created_at'] : null, true),
             Words::reviewer($job),
@@ -234,6 +234,6 @@ final class ServerMigrationsScreen extends BaseScreen
     {
         $row = (array) ($admin->api->get("/servers/{$server}/migrations/{$job}")['migration'] ?? []);
 
-        return 'انتقال به «' . Fmt::e((string) ($row['target']['name'] ?? '')) . '»' . "\n";
+        return 'انتقال به «' . Fmt::e(Fmt::name((string) ($row['target']['name'] ?? ''))) . '»' . "\n";
     }
 }

@@ -74,13 +74,14 @@ export function driverPayload(driver: DriverDescription, draft: DriverDraft): Dr
 }
 
 /**
- * Whether a blank secret would keep the stored one although a shown field it is bound to (`bound_to`) moved — which the
- * server refuses in the field's `moved` words. Values are compared as the server compares them: a number by its
- * digits, an address by its origin, a proxy's host in lower case.
+ * Whether a blank secret — spaces alone are blank, as the server trims them — would keep the stored one although a shown
+ * field it is bound to (`bound_to`) moved, which the server refuses in the field's `moved` words. Values are compared as
+ * the server compares them: a number by its digits, an address by its origin, a proxy's host in lower case.
  */
 export function leftBehind(driver: DriverDescription, field: FieldDescription, draft: DriverDraft, stored?: DriverValues): boolean {
+  if (!field.secret) return false
   const kept = stored?.[field.name]
-  if (!isSecretState(kept) || !kept.set || draft[field.name] !== '' || draft[`clear_${field.name}`] === true) return false
+  if (!isSecretState(kept) || !kept.set || String(draft[field.name] ?? '').trim() !== '' || draft[`clear_${field.name}`] === true) return false
 
   const shown = shownFields(driver, draft)
   return field.bound_to.some((name) => {

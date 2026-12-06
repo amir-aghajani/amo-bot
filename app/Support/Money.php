@@ -123,7 +123,7 @@ final class Money
 
     /**
      * `$toman` in US dollars at `$rate` Toman a dollar, rounded up to a whole cent ("12.35"), never nothing: what a crypto
-     * gateway that prices in dollars is asked (Plisio, NOWPayments).
+     * gateway that prices in dollars is asked (NOWPayments).
      *
      * @return numeric-string
      */

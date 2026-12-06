@@ -1,6 +1,7 @@
 # Every push to main and every pull request to it: the PHP side (code style, PHPStan, the test suite — every API answer
 # checked against resources/api/openapi.yaml — and the documentation's check) on the PHP versions shops run, and the
-# panels (`pnpm check`: API types current, types, lint, unused code, format, the unit tests — then a production build).
+# panels (`pnpm check`: API types and the settings index current, types, lint, unused code, format, the lib tests — then
+# a production build).
 name: CI
 
 on:

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Panel\Config;
 
+use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
+use App\Modules\Telegram\Admin\Sections\Panel\Access;
 use App\Modules\Telegram\Admin\Sections\Panel\Forms\DraftForm;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
@@ -18,12 +20,19 @@ use App\Modules\Telegram\Admin\Ui\View;
  * «پیامک» of config.php: how the websites' sign-in codes go out by SMS — none or an SMS driver drawn from its
  * description — and whether agents' websites may send them too, on the owner's account; then the account's credit,
  * read from its provider on a tap, and a test code sent by the settings saved, the code shown to match the SMS against.
+ * The owner's themselves alone: one of the main shop's admins is not offered it.
  *
  * Actions besides the form's: `credit` (read), `st` (asks the number), its answer.
  */
 final class SmsScreen extends ConfigScreen
 {
     public const ID = 'ppn';
+
+    /** The owner themselves: whoever sets how SMS goes receives every code the shop texts (ConfigSettings refuses anyone else). */
+    public function allows(AdminSeat $seat): bool
+    {
+        return Access::theOwner($seat);
+    }
 
     /** No SMS at all: the first choice, and what it means. */
     private const NONE = [

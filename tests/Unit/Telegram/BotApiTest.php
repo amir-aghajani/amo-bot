@@ -333,6 +333,38 @@ final class BotApiTest extends TestCase
         }
     }
 
+    /**
+     * The token is in the address's path: a redirect is never followed — a call, a download or a long poll —, and fails
+     * as the redirect it is, naming the host it leads to and never the address, which would carry the token.
+     */
+    public function testARedirectIsNeverFollowedAndSaysWhereItLeadsWithoutTheToken(): void
+    {
+        $elsewhere = 'https://evil.example/bot' . FakeTelegram::TOKEN . '/getMe';
+        $this->telegram->raw(new Response(302, ['Location' => $elsewhere]));
+        try {
+            $this->telegram->api()->getMe();
+            self::fail('a redirect is no answer');
+        } catch (TelegramApiException $e) {
+            self::assertStringContainsString('redirect (HTTP 302 to evil.example)', $e->getMessage());
+            self::assertStringNotContainsString(FakeTelegram::TOKEN, $e->getMessage());
+        }
+
+        $this->telegram->reply(['file_id' => 'f1', 'file_path' => 'photos/1.jpg']);
+        $this->telegram->raw(new Response(301, ['Location' => 'https://evil.example/file/bot' . FakeTelegram::TOKEN . '/photos/1.jpg']));
+        try {
+            $this->telegram->api()->fileBytes('f1');
+            self::fail('a redirect is no file');
+        } catch (TelegramApiException $e) {
+            self::assertStringContainsString('file download was answered with a redirect (HTTP 301 to evil.example)', $e->getMessage());
+        }
+
+        $this->telegram->api()->getUpdatesAsync()->wait();
+        self::assertSame(['getMe', 'getFile', '1.jpg', 'getUpdates'], $this->telegram->calls(), 'none followed');
+        foreach ($this->telegram->history as $call) {
+            self::assertFalse($call['options']['allow_redirects'] ?? null, $call['method']);
+        }
+    }
+
     public function testMissingTokenFailsFastForCallsAndDownloadsAlike(): void
     {
         $api = new BotApi(new Client(), static fn(): string => '', 'https://api.telegram.org', new NullSleeper());

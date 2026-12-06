@@ -15,8 +15,8 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 
 /**
  * The admin's customer groups (a section of the users page), in the admin's order. Membership is set on a customer
- * (UsersController::groups); deleting a group just takes its customers out of it — refused while a card is shown to it
- * alone (CustomerGroups::delete()).
+ * (UsersController::groups); deleting a group takes its customers out of it, and its cashback rules
+ * (`cashback_rules.customer_group_id`) go with it — refused while a card is shown to it alone (CustomerGroups::delete()).
  */
 final class CustomerGroupsController extends ApiController
 {
@@ -57,7 +57,7 @@ final class CustomerGroupsController extends ApiController
     }
 
     /**
-     * DELETE /customer-groups/{id} — its customers just leave it
+     * DELETE /customer-groups/{id} — its customers leave it, and its cashback rules go with it
      *
      * @param array<string, string> $args
      * @throws ValidationException 422 a card is shown to it alone

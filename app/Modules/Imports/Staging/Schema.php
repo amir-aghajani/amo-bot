@@ -10,6 +10,12 @@ namespace App\Modules\Imports\Staging;
  */
 final class Schema
 {
+    /**
+     * The most tables a backup file's schema keeps: many times any bot's own (MirzaBot's line has a few dozen), past which
+     * the file is a whole host's databases or no bot's, and the import's row would only swell.
+     */
+    public const TABLES_MOST = 1000;
+
     /** @param array<string, list<string>> $tables */
     public function __construct(private readonly array $tables) {}
 

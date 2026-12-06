@@ -132,6 +132,8 @@ final class Links
 
     /**
      * The row of `$model` the thing became, while it is still there; null once deleted (or never brought) — the link kept.
+     * Looked for in the shop the import writes to (the model's shop scope; CurrentBot is its shop while it runs): an id
+     * MySQL hands out again after a restart may be another shop's row since.
      *
      * @param class-string<Model> $model
      */
@@ -139,13 +141,14 @@ final class Links
     {
         $target = $this->target($import, $kind, $key);
 
-        return $target !== null && $model::query()->withoutGlobalScopes()->whereKey($target)->exists() ? $target : null;
+        return $target !== null && $model::query()->whereKey($target)->exists() ? $target : null;
     }
 
     /**
      * The row of `$model` the thing became, while it is still there — or, deleted since, its link dropped and null: made
      * again. Only for what the owner asks this import for again (a panel chosen to be added as a server) or what a thing
-     * brought now cannot be without (a new plan's category); everything else is brought() once.
+     * brought now cannot be without (a new plan's category); everything else is brought() once. In the import's shop, as
+     * row() looks.
      *
      * @param class-string<Model> $model
      */
@@ -155,7 +158,7 @@ final class Links
         if ($link === null) {
             return null;
         }
-        if ($link->target_id !== null && $model::query()->withoutGlobalScopes()->whereKey($link->target_id)->exists()) {
+        if ($link->target_id !== null && $model::query()->whereKey($link->target_id)->exists()) {
             return $link->target_id;
         }
         $link->delete();

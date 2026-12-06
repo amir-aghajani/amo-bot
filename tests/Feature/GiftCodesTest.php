@@ -13,6 +13,7 @@ use App\Modules\Bots\Models\Bot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Orders\Enums\OrderPricing;
 use App\Modules\Orders\Enums\OrderStatus;
+use App\Modules\Orders\Models\Order;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Rewards\DTO\Reward;
 use App\Modules\Rewards\Enums\GiftCodeKind;
@@ -275,6 +276,56 @@ final class GiftCodesTest extends DatabaseTestCase
                 self::assertSame([GiftCodeRefusal::Unavailable, RewardUnavailableException::SUSPENDED], [$e->reason, $e->getMessage()]);
             }
         });
+    }
+
+    /**
+     * The other way round: a shop let sell again since its copy was read gives the plan — the gift, the server choice and
+     * the traffic it covers all read the shop afresh, so no «no server» refusal for a shop that sells.
+     */
+    public function testASellingShopLetSellAgainGivesAPlanThoughTheShopWasReadBeforeIt(): void
+    {
+        $server = $this->sellingServer();
+        $bot = $this->agentBot();
+        CurrentBot::run($bot, function () use ($server): void {
+            $this->giftCodesOn();
+            $this->giftCode('PLANGIFT2345', ['kind' => GiftCodeKind::Plan, 'amount' => null, 'plan_id' => $this->plan([], $server)->id]);
+        });
+        $standing = $this->service(AgencyStanding::class);
+        $standing->suspendByHand($bot, null);
+        // The bot's poller holds this copy of the shop, suspended; the main shop lets it sell again meanwhile.
+        $kept = Bot::query()->findOrFail($bot->id);
+        $standing->resume($bot->refresh());
+
+        CurrentBot::run($kept, function (): void {
+            self::assertFalse(CurrentBot::get()->sells(), 'the copy still says it is suspended');
+            $reza = $this->customer(['telegram_id' => 7003]);
+
+            $this->codes()->redeem($reza, 'PLANGIFT2345');
+
+            self::assertSame($reza->id, GiftCode::query()->where('code', 'PLANGIFT2345')->sole()->redeemed_by, 'the service given');
+        });
+    }
+
+    public function testAServiceWhoseOrderCannotBeMadeGivesTheCodeBack(): void
+    {
+        $plan = $this->plan([], $this->sellingServer());
+        $this->giftCode('PLANGIFT2345', ['kind' => GiftCodeKind::Plan, 'amount' => null, 'plan_id' => $plan->id]);
+
+        // The gift's order is refused as it is written (the database went away): no service, nothing given.
+        $failed = $this->whileListening('eloquent.creating: ' . Order::class, static fn() => throw new \RuntimeException('The order broke.'), function (): ?\RuntimeException {
+            try {
+                $this->codes()->redeem($this->ali, 'PLANGIFT2345');
+            } catch (\RuntimeException $e) {
+                return $e;
+            }
+
+            return null;
+        });
+
+        self::assertSame('The order broke.', $failed?->getMessage());
+        $code = GiftCode::query()->sole();
+        self::assertSame([null, null], [$code->redeemed_at, $code->redeemed_by], "still the customer's to try again");
+        self::assertSame([], FakeProvider::$created);
     }
 
     public function testExpiredUnknownAndOffAreRefused(): void

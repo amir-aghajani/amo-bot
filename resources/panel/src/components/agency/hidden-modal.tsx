@@ -33,7 +33,7 @@ function HiddenRead({ agent, onClose, onSaved }: { agent: AgentRow; onClose: () 
   const failed = failure.error && <ErrorState what="سرورها و پلن‌ها" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
 
   // A later read that fails is said over the form, which keeps what was ticked.
-  if (!read.data) return failed || <Skeleton className="h-48 w-full rounded-xl" />
+  if (!read.data) return failed || <Skeleton className="h-48 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری سرورها و پلن‌ها" />
 
   return (
     <>

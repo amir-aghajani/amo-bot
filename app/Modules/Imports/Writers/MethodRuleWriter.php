@@ -59,7 +59,13 @@ final class MethodRuleWriter
         }
         $customer = $this->links->customer($run->import, $rule->customerKey);
         if ($customer === null) {
-            $run->skipped(self::KIND, $rule->key, $rule->reseller !== null && !$run->choices->on('resellers') ? ProblemReason::Reseller : ProblemReason::NoCustomer);
+            // A customer brought and deleted by the owner since takes their rules with them (brought once); a reseller
+            // bot's, not chosen, theirs.
+            $run->skipped(self::KIND, $rule->key, match (true) {
+                $this->links->brought($run->import, Links::CUSTOMER, $rule->customerKey) => ProblemReason::Removed,
+                $rule->reseller !== null && !$run->choices->on('resellers') => ProblemReason::Reseller,
+                default => ProblemReason::NoCustomer,
+            });
 
             return;
         }
