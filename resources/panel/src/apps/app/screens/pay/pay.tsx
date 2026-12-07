@@ -109,7 +109,7 @@ function useEndNews(status: OrderStatus | undefined): void {
 function Payment({ order, remembered }: { order: StoreOrder; remembered: StoreCheckout | null }) {
   switch (order.status) {
     case 'fulfilled':
-      return <Delivered order={order} link={remembered?.subscription?.link ?? null} />
+      return <Delivered order={order} delivered={remembered?.subscription ?? null} />
     case 'paid':
     case 'processing':
       return <Underway order={order} />

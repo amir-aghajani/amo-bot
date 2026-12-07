@@ -32,7 +32,7 @@ final class MarzbanDriverTest extends TestCase
         self::assertSame(['marzban', 'Marzban'], [$card['key'], $card['label']]);
         self::assertNotEmpty(array_filter($card['notes'], static fn(string $note): bool => str_contains($note, '0.8')), 'the versions it needs');
         self::assertNotEmpty(array_filter($card['notes'], static fn(string $note): bool => str_contains($note, 'sudo')), 'whose users a non-sudo admin sees');
-        self::assertEquals((object) ['mark' => 'MZ', 'vendor' => 'Gozargah', 'docs_url' => 'https://github.com/Gozargah/Marzban', 'inbounds' => true, 'link_rotation' => true], $card['traits']);
+        self::assertEquals((object) ['mark' => 'MZ', 'vendor' => 'Gozargah', 'docs_url' => 'https://github.com/Gozargah/Marzban', 'inbounds' => true, 'link_rotation' => true, 'configs' => true], $card['traits']);
         self::assertSame(['base_url', 'auth_mode', 'username', 'password', 'verify_tls', 'timeout', 'subscription_url', 'proxy_enabled', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'], array_column($card['fields'], 'name'), 'no API token: Marzban has none');
         $mode = array_column($card['fields'], null, 'name')['auth_mode'];
         self::assertSame(['password' => 'نام کاربری و رمز'], array_column($mode['options'], 'label', 'value'), 'the password way, alone');

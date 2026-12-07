@@ -18,16 +18,21 @@ use App\Modules\Payments\Contracts\GatewayInterface;
 use App\Modules\Payments\Drivers\Aban\AbanGateway;
 use App\Modules\Payments\Drivers\AqayePardakht\AqayePardakhtGateway;
 use App\Modules\Payments\Drivers\AtlasPay\AtlasPayGateway;
+use App\Modules\Payments\Drivers\BitPayIr\BitPayIrGateway;
 use App\Modules\Payments\Drivers\Bluepal\BluepalGateway;
 use App\Modules\Payments\Drivers\CubePay\CubePayGateway;
 use App\Modules\Payments\Drivers\Manual\ManualGateway;
+use App\Modules\Payments\Drivers\NextPay\NextPayGateway;
 use App\Modules\Payments\Drivers\NowPayments\NowPaymentsGateway;
 use App\Modules\Payments\Drivers\Outside\OutsideGateway;
+use App\Modules\Payments\Drivers\PayPing\PayPingGateway;
 use App\Modules\Payments\Drivers\Rialit\RialitGateway;
 use App\Modules\Payments\Drivers\Rikhtam\RikhtamGateway;
+use App\Modules\Payments\Drivers\Vandar\VandarGateway;
 use App\Modules\Payments\Drivers\Variza\VarizaGateway;
 use App\Modules\Payments\Drivers\Wallet\WalletGateway;
 use App\Modules\Payments\Drivers\Zarinpal\ZarinpalGateway;
+use App\Modules\Payments\Drivers\Zibal\ZibalGateway;
 use App\Modules\Payments\Enums\MethodRule;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Exceptions\BuiltinMethodException;
@@ -46,11 +51,16 @@ use Tests\HttpTestCase;
 use Tests\Support\FakeAban;
 use Tests\Support\FakeAqayePardakht;
 use Tests\Support\FakeAtlasPay;
+use Tests\Support\FakeBitPayIr;
 use Tests\Support\FakeCubePay;
+use Tests\Support\FakeNextPay;
 use Tests\Support\FakeNowPayments;
+use Tests\Support\FakePayPing;
 use Tests\Support\FakeRikhtam;
+use Tests\Support\FakeVandar;
 use Tests\Support\FakeVariza;
 use Tests\Support\FakeZarinpal;
+use Tests\Support\FakeZibal;
 
 /**
  * The payment methods screen: the built-in wallet row, card methods added from the driver picker with their cards (each
@@ -80,7 +90,7 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
         self::assertSame([WalletGateway::key(), WalletGateway::label(), true, true, 'instant', null, null], [$methods[0]['driver'], $methods[0]['label'], $methods[0]['builtin'], $methods[0]['enabled'], $methods[0]['kind'], $methods[0]['min_amount'], $methods[0]['max_amount']]);
 
         $drivers = array_column($this->decode($this->get('/api/admin/payment-methods/drivers'))['drivers'], null, 'key');
-        self::assertSame([WalletGateway::key(), ManualGateway::key(), CubePayGateway::key(), ZarinpalGateway::key(), AtlasPayGateway::key(), AbanGateway::key(), AqayePardakhtGateway::key(), VarizaGateway::key(), BluepalGateway::key(), RialitGateway::key(), RikhtamGateway::key(), NowPaymentsGateway::key()], array_keys($drivers), 'in the order they are registered');
+        self::assertSame([WalletGateway::key(), ManualGateway::key(), CubePayGateway::key(), ZarinpalGateway::key(), AtlasPayGateway::key(), AbanGateway::key(), AqayePardakhtGateway::key(), VarizaGateway::key(), BluepalGateway::key(), RialitGateway::key(), RikhtamGateway::key(), NowPaymentsGateway::key(), NextPayGateway::key(), VandarGateway::key(), PayPingGateway::key(), BitPayIrGateway::key(), ZibalGateway::key()], array_keys($drivers), 'in the order they are registered');
         self::assertSame([WalletGateway::label(), [], ['kind' => 'instant', 'builtin' => true]], [$drivers['wallet']['label'], $drivers['wallet']['fields'], $drivers['wallet']['traits']], 'the wallet: nothing to set');
         self::assertSame(['کارت به کارت', ['kind' => 'manual', 'builtin' => false]], [$drivers['manual']['label'], $drivers['manual']['traits']]);
         self::assertSame(['instructions', 'auto_approve_after'], array_column($drivers['manual']['fields'], 'name'), "a card method's settings are its driver's form; its cards a list of their own");
@@ -619,6 +629,136 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
         $response = $this->putJson("/api/admin/payment-methods/{$method->id}", ['label' => 'آقای پرداخت', 'enabled' => true, 'min_amount' => '', 'max_amount' => '', 'pin' => 'sandbox', 'clear_pin' => false]);
         self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
         self::assertSame('حالت آزمایشی: پولی جابه‌جا نمی‌شود', $this->decode($response)['method']['summary']);
+    }
+
+    /**
+     * Zibal through the panels' API: its test switch on needs no merchant code; off, one is required, kept encrypted and
+     * never shown — and kept while the switch is on again (the field then neither sent nor read); the test account's code
+     * is the test mode too.
+     */
+    public function testAZibalMethodAsksItsMerchantCodeOnlyWhileLiveAndKeepsItEncrypted(): void
+    {
+        $missing = 'کد مرچنت درگاه زیبال را وارد کنید، یا برای آزمودن حالت آزمایشی را روشن کنید.';
+        $add = fn(array $form) => $this->postJson('/api/admin/payment-methods', $form + ['driver' => 'zibal', 'label' => 'زیبال']);
+        self::assertSame(['merchant' => [$missing]], $this->decode($add(['test_mode' => false, 'clear_merchant' => false]))['errors']);
+        self::assertSame(['merchant'], array_keys($this->decode($add(['test_mode' => false, 'merchant' => 'مرچنت من', 'clear_merchant' => false]))['errors']));
+
+        // The test account: nothing to type.
+        $response = $add(['test_mode' => true]);
+        self::assertSame(201, $response->getStatusCode(), (string) $response->getBody());
+        $row = $this->decode($response)['method'];
+        self::assertSame(['zibal', 'online', 'حالت آزمایشی: پولی جابه‌جا نمی‌شود'], [$row['driver'], $row['kind'], $row['summary']]);
+        self::assertSame(['test_mode' => true, 'merchant' => ['set' => false, 'hint' => '']], $row['config']);
+        $method = PaymentMethod::query()->findOrFail($row['id']);
+        $save = fn(array $form) => $this->putJson("/api/admin/payment-methods/{$method->id}", $form + ['label' => 'زیبال', 'enabled' => true, 'min_amount' => '', 'max_amount' => '']);
+
+        // Live: a code is required now.
+        self::assertSame(['merchant' => [$missing]], $this->decode($save(['test_mode' => false, 'clear_merchant' => false]))['errors']);
+        $response = $save(['test_mode' => false, 'merchant' => FakeZibal::MERCHANT, 'clear_merchant' => false]);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        $row = $this->decode($response)['method'];
+        self::assertSame([null, ['test_mode' => false, 'merchant' => ['set' => true, 'hint' => '••••••93a4']]], [$row['summary'], $row['config']]);
+        self::assertStringNotContainsString(FakeZibal::MERCHANT, json_encode($method->refresh()->config, JSON_THROW_ON_ERROR), 'kept encrypted');
+
+        // The switch on again, as the panel sends it (the code's field hidden): the live code stays kept.
+        $response = $save(['test_mode' => true]);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        $row = $this->decode($response)['method'];
+        self::assertSame(['حالت آزمایشی: پولی جابه‌جا نمی‌شود', ['test_mode' => true, 'merchant' => ['set' => true, 'hint' => '••••••93a4']]], [$row['summary'], $row['config']]);
+
+        // The test account's code typed in, the switch off: the test mode all the same.
+        $response = $save(['test_mode' => false, 'merchant' => ZibalGateway::TEST_MERCHANT, 'clear_merchant' => false]);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        self::assertSame('حالت آزمایشی: پولی جابه‌جا نمی‌شود', $this->decode($response)['method']['summary']);
+    }
+
+    /** BitPay.ir through the panels' API: its 52-character key kept encrypted and never shown; its test key said on its row. */
+    public function testABitPayIrMethodKeepsItsKeyEncryptedAndSaysWhenItIsTheTestKey(): void
+    {
+        $add = fn(array $form) => $this->postJson('/api/admin/payment-methods', $form + ['driver' => 'bitpayir', 'label' => 'بیت‌پی', 'clear_api' => false]);
+
+        self::assertSame(['api' => ["کلید \u{2068}API\u{2069} درگاه بیت‌پی را وارد کنید."]], $this->decode($add([]))['errors']);
+        self::assertSame(['api' => ["کلید \u{2068}API\u{2069} بیت‌پی ۵۲ کاراکتر است؛ آن را همان‌طور که پنل بیت‌پی نشان می‌دهد کپی کنید."]], $this->decode($add(['api' => substr(FakeBitPayIr::API, 0, 51)]))['errors'], 'one short');
+        self::assertSame(['api'], array_keys($this->decode($add(['api' => str_repeat('ک', 52)]))['errors']));
+
+        $response = $add(['api' => ' ' . FakeBitPayIr::API . ' ']);
+        self::assertSame(201, $response->getStatusCode(), (string) $response->getBody());
+        $row = $this->decode($response)['method'];
+        self::assertSame(['bitpayir', 'online', null], [$row['driver'], $row['kind'], $row['summary']]);
+        self::assertSame(['api' => ['set' => true, 'hint' => '••••••' . substr(FakeBitPayIr::API, -4)]], $row['config']);
+        $method = PaymentMethod::query()->findOrFail($row['id']);
+        self::assertStringNotContainsString(FakeBitPayIr::API, json_encode($method->config, JSON_THROW_ON_ERROR), 'kept encrypted');
+
+        $response = $this->putJson("/api/admin/payment-methods/{$method->id}", ['label' => 'بیت‌پی', 'enabled' => true, 'min_amount' => '', 'max_amount' => '', 'api' => BitPayIrGateway::TEST_API, 'clear_api' => false]);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        self::assertSame('حالت آزمایشی: پولی جابه‌جا نمی‌شود', $this->decode($response)['method']['summary']);
+    }
+
+    /** Vandar through the panels' API: its API key required, kept encrypted and never shown; no summary — a test key is like any other. */
+    public function testAVandarMethodKeepsItsKeyEncrypted(): void
+    {
+        $add = fn(array $form) => $this->postJson('/api/admin/payment-methods', $form + ['driver' => 'vandar', 'label' => 'وندار', 'clear_api_key' => false]);
+
+        self::assertSame(['api_key' => ["کلید \u{2068}API\u{2069} درگاه وندار را وارد کنید."]], $this->decode($add([]))['errors']);
+        self::assertSame(['api_key'], array_keys($this->decode($add(['api_key' => 'کلید من']))['errors']));
+        self::assertSame(['api_key'], array_keys($this->decode($add(['api_key' => 'short']))['errors']));
+
+        $response = $add(['api_key' => FakeVandar::KEY]);
+        self::assertSame(201, $response->getStatusCode(), (string) $response->getBody());
+        $row = $this->decode($response)['method'];
+        self::assertSame(['vandar', 'online', null], [$row['driver'], $row['kind'], $row['summary']]);
+        self::assertSame(['api_key' => ['set' => true, 'hint' => '••••••d0e1']], $row['config']);
+        $method = PaymentMethod::query()->findOrFail($row['id']);
+        self::assertStringNotContainsString(FakeVandar::KEY, json_encode($method->config, JSON_THROW_ON_ERROR), 'kept encrypted');
+
+        // Saved again with the key left blank: the kept one stays.
+        $response = $this->putJson("/api/admin/payment-methods/{$method->id}", ['label' => 'وندار', 'enabled' => true, 'min_amount' => '', 'max_amount' => '', 'api_key' => '', 'clear_api_key' => false]);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        self::assertSame(['set' => true, 'hint' => '••••••d0e1'], $this->decode($response)['method']['config']['api_key']);
+    }
+
+    /** NextPay through the panels' API: its key required in its 36-character shape, kept encrypted and never shown. */
+    public function testANextPayMethodKeepsItsKeyEncrypted(): void
+    {
+        $add = fn(array $form) => $this->postJson('/api/admin/payment-methods', $form + ['driver' => 'nextpay', 'label' => 'نکست‌پی', 'clear_api_key' => false]);
+
+        self::assertSame(['api_key' => ['کلید مجوزدهی درگاه نکست‌پی را وارد کنید.']], $this->decode($add([]))['errors']);
+        self::assertSame(['api_key'], array_keys($this->decode($add(['api_key' => 'b11ee9c3d23d414e8b6ef2370baac97b']))['errors']), 'its dashes are part of it');
+
+        $response = $add(['api_key' => FakeNextPay::KEY]);
+        self::assertSame(201, $response->getStatusCode(), (string) $response->getBody());
+        $row = $this->decode($response)['method'];
+        self::assertSame(['nextpay', 'online', null], [$row['driver'], $row['kind'], $row['summary']]);
+        self::assertSame(['api_key' => ['set' => true, 'hint' => '••••••9b0c']], $row['config']);
+        $method = PaymentMethod::query()->findOrFail($row['id']);
+        self::assertStringNotContainsString(FakeNextPay::KEY, json_encode($method->config, JSON_THROW_ON_ERROR), 'kept encrypted');
+
+        // Saved again with the key blank: the kept one stays.
+        $response = $this->putJson("/api/admin/payment-methods/{$method->id}", ['label' => 'نکست‌پی', 'enabled' => true, 'min_amount' => '', 'max_amount' => '', 'api_key' => '', 'clear_api_key' => false]);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        self::assertSame(['set' => true, 'hint' => '••••••9b0c'], $this->decode($response)['method']['config']['api_key']);
+    }
+
+    /** PayPing through the panels' API: its token required, kept encrypted and never shown; its server abroad a switch of its own. */
+    public function testAPayPingMethodKeepsItsTokenEncryptedAndItsServerSwitch(): void
+    {
+        $add = fn(array $form) => $this->postJson('/api/admin/payment-methods', $form + ['driver' => 'payping', 'label' => 'پی‌پینگ', 'clear_token' => false]);
+
+        self::assertSame(['token' => ['توکن پی‌پینگ را وارد کنید.']], $this->decode($add(['foreign_server' => false]))['errors']);
+        self::assertSame(['token'], array_keys($this->decode($add(['token' => 'Bearer ' . FakePayPing::TOKEN, 'foreign_server' => false]))['errors']), 'the token alone, no «Bearer» before it');
+
+        $response = $add(['token' => FakePayPing::TOKEN, 'foreign_server' => false]);
+        self::assertSame(201, $response->getStatusCode(), (string) $response->getBody());
+        $row = $this->decode($response)['method'];
+        self::assertSame(['payping', 'online', null], [$row['driver'], $row['kind'], $row['summary']]);
+        self::assertSame(['token' => ['set' => true, 'hint' => '••••••e1f0'], 'foreign_server' => false], $row['config']);
+        $method = PaymentMethod::query()->findOrFail($row['id']);
+        self::assertStringNotContainsString(FakePayPing::TOKEN, json_encode($method->config, JSON_THROW_ON_ERROR), 'kept encrypted');
+
+        // Switched to PayPing's server abroad, the token left blank: the kept one stays.
+        $response = $this->putJson("/api/admin/payment-methods/{$method->id}", ['label' => 'پی‌پینگ', 'enabled' => true, 'min_amount' => '', 'max_amount' => '', 'token' => '', 'clear_token' => false, 'foreign_server' => true]);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        self::assertSame(['token' => ['set' => true, 'hint' => '••••••e1f0'], 'foreign_server' => true], $this->decode($response)['method']['config']);
     }
 
     /** Variza through the panels' API: its key and webhook secret kept encrypted and never shown; its card said on its row. */

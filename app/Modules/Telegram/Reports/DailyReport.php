@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Reports;
 
+use App\Core\Scheduling\Intervals;
+use App\Core\Scheduling\Scheduler;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Catalog\Models\Plan;
@@ -21,6 +23,7 @@ use App\Modules\Subscriptions\Models\TestAccount;
 use App\Modules\Support\Enums\TicketStatus;
 use App\Modules\Support\Models\Ticket;
 use App\Modules\Telegram\Models\ReportMessage;
+use App\Modules\Telegram\Tasks\DailyReportTask;
 use App\Modules\Users\Models\User;
 use App\Support\LocalTime;
 use App\Support\Money;
@@ -28,12 +31,13 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 
 /**
- * «گزارش روزانه»: once a day, from the hour the shop set (ReportSettings::dailyHour()), the figures of its day before —
- * one whole calendar day of its clock, midnight to midnight even on a day the clock moves (the dashboard's chart, by
- * the zone's offset now, may put that day's hour around the change on the next) — queued to its report group's topic
- * (ShopReports::daily()). Sent once: the report's row carries the day (`ref` daily:<Y-m-d>), so a day with a report is
- * never read again, and one whose report could not be queued is read again at the next run. Nothing is read while the
- * shop has no group or the topic is off.
+ * «گزارش روزانه»: once a day, from the time the shop set (ReportSettings::dailyMinute()) to the end of that day — a time
+ * late in it a while past midnight too (sendIfDue()) —, the figures of the day before — one whole calendar day of its
+ * clock, midnight to midnight even on a day the clock moves (the dashboard's chart, by the zone's offset now, may put
+ * that day's hour around the change on the next) — queued to its report group's topic (ShopReports::daily()). Sent
+ * once: the report's row carries the day (`ref` daily:<Y-m-d>), so a day with a report is never read again, and one
+ * whose report could not be queued is read again at the next run. Nothing is read while the shop has no group or the
+ * topic is off.
  *
  * Income is money that came in (Payment::moneyIn(), the dashboard's revenue). A sale is an order whose payment was
  * accepted that day — a receipt approved the next morning counts on that morning — and is still kept (Order::KEPT): a
@@ -67,29 +71,40 @@ final class DailyReport
     /** What a sale of no plan — a service the customer built, or one whose plan was deleted since — is called. */
     private const NO_PLAN = 'سرویس دلخواه یا پلن حذف‌شده';
 
+    /** How often DailyReportTask looks by default, in minutes (bootstrap/schedule.php): the owner may set another. */
+    public const CHECK_MINUTES = 10;
+
     public function __construct(
         private readonly ReportGroupState $group,
         private readonly ReportSettings $settings,
         private readonly ShopReports $reports,
+        private readonly Intervals $intervals,
     ) {}
 
-    /** Queue the current shop's report of its day before, when it is due and not queued yet; whether one was. */
+    /**
+     * Queue the current shop's report of its day before, when it is due and not queued yet; whether one was. Due from
+     * the shop's time (Scheduler::dailyDue()): today's for the rest of the day; before it, yesterday's — a time late in
+     * the day caught by the first run after midnight — while no older than the task's interval or an hour, the larger,
+     * and a few minutes' slack (a fall-back's repeated hour not counted). The report is of the day before that time's day.
+     */
     public function sendIfDue(): bool
     {
         if ($this->group->chatId() === null || !$this->settings->enabled(Topic::Daily)) {
             return false;
         }
-        $now = Carbon::instance(LocalTime::of(now()));
-        if ($now->hour < $this->settings->dailyHour()) {
+        $interval = $this->intervals->minutes(Scheduler::key(DailyReportTask::class), self::CHECK_MINUTES);
+        $due = Scheduler::dailyDue(now()->getTimestamp(), $this->settings->dailyMinute(), $interval, LocalTime::zone());
+        if ($due === null) {
             return false;
         }
-        $day = $now->copy()->startOfDay()->subDay();
-        $ref = self::REF . $day->format('Y-m-d');
+        $date = (new \DateTimeImmutable($due['day'], new \DateTimeZone('UTC')))->modify('-1 day')->format('Y-m-d');
+        $ref = self::REF . $date;
         if (ReportMessage::query()->where('ref', $ref)->exists()) {
             return false;
         }
 
-        $this->reports->daily($this->figures($day), $ref);
+        // Its noon: a time every day has, whatever its clock does at midnight.
+        $this->reports->daily($this->figures(Carbon::parse($date . ' 12:00:00', LocalTime::zone())), $ref);
 
         return true;
     }

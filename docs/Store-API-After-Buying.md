@@ -27,6 +27,8 @@ every 15 minutes by default — the owner's [«زمان‌بندی کارها»]
     "plan": { "id": 3, "name": "یک ماهه ۵۰ گیگ" },
     "server": { "id": 2, "name": "هلند" },
     "link": "https://sub.example.net/sub/3d9e6b1f0a72",
+    "configs": null,
+    "delivery": "subscription",
     "traffic": { "limit_bytes": 107374182400, "used_bytes": 42949672960, "remaining_bytes": 64424509440 },
     "term": { "duration_days": 60, "duration_hours": 1440, "starts_at": "2026-09-20T10:00:00+00:00", "expires_at": "2026-11-19T10:00:00+00:00", "awaits_first_use": false },
     "ended_at": null,
@@ -56,7 +58,9 @@ every 15 minutes by default — the owner's [«زمان‌بندی کارها»]
 | `claimed_at` | when the customer added it to their account by its link ([adding a service by its link](#adding-a-service-by-its-link)): a service support made on its server by hand. `null` for every other service |
 | `plan` | the plan it was sold or last renewed on; `null` for a free test, for one added by its link or built by the customer until it is renewed on a plan |
 | `server` | where it is («لوکیشن») |
-| `link` | the one subscription link the customer adds to their app — show it with a copy button and a QR code, the site's own or the shop's card ([the QR card](#the-qr-card)); `null` once `deleted` |
+| `link` | the subscription link the customer adds to their app — show it with a copy button and a QR code, the site's own or the shop's card ([the QR card](#the-qr-card)); `null` when its server hands over no link (`delivery` `configs`), none is known, or once `deleted` — show no link section then |
+| `configs` | the client's configs, each a link of its own (`vless://…`, `vmess://…`, `trojan://…` …) as its server's panel gave them when last read — show each with a copy button, its name (the decoded `#…` after it, or a vmess config's `ps`) over it, and its QR card ([the QR card](#the-qr-card)); `null` when its server delivers none (`delivery` `subscription`), when they were never read, or once `deleted` — say they are not available now, and read the service again ([reading a service now](#reading-a-service-now)); `[]` when the panel gave none |
+| `delivery` | what its server hands its customers ([what customers get](Servers.md#what-customers-get)): `subscription` the link, `configs` the configs alone, `both` the link and the configs |
 | `traffic` | `limit_bytes` (`0` unlimited), `used_bytes`, `remaining_bytes` (`null` when unlimited) |
 | `term` | `duration_hours` the term exactly, in hours (`0` never ends — a one-hour test says `1`, a month `720`), `duration_days` the same in whole days, rounded up (kept for the sites made before `duration_hours`), `starts_at` (the first connection), `expires_at`, `awaits_first_use` |
 | `ended_at` | when it ended — the deadline it passed, else when its server said its traffic was used up or it was gone; `null` while it runs (a renewal or an extra that brings it back clears it) |
@@ -66,7 +70,7 @@ every 15 minutes by default — the owner's [«زمان‌بندی کارها»]
 | `picks_plan` | it may be renewed now on what the customer picks: it has no plan (added by its link, or built; never a free test), it is active or ended, and a plan on sale is sold on its server or the shop's builder is offered — list the choices with `GET …/renewal-plans`, send the plan picked as `plan_id` ([a renewal](Store-API-Buying.md#a-renewal)), or a package built as `gb` and `days` ([renewing with a package built](Store-API-Buying.md#renewing-with-a-package-built)). Renewed on a plan it has that plan, and `renewable` holds instead; renewed with a package it still picks |
 | `renewal_window` | whether the shop lets it be renewed yet («آستانه مجاز تمدید»): `open`, and while it is not, what opens it — `opens_at`, `days_before` (a service whose clock waits for its first connection), `traffic_percent` — whichever comes first; none of them, its end. Keep the renewal button and say from when ([a renewal](Store-API-Buying.md#a-renewal)) |
 | `devices` | how many devices may use it at once (its IP limit); `0` no limit. Extra devices raise it until the period in use ends; a renewal brings its plan's limit — once that period ends, for a running service renewed by `extend` or `reset_traffic`, else at once ([the renewal's `devices`](Store-API-Buying.md#a-renewal)) |
-| `extras` | `traffic`, `time` and `devices`: whether extra traffic, extra time, and extra devices may be bought for it now ([extra traffic, time and devices](Store-API-Buying.md#extra-traffic-time-and-devices)) — the shop sells it, and the service can take it: traffic while it has a quota and its time has not run out, time while it has a term and its traffic has not run out, devices while it has a device limit, neither its time nor its traffic has run out and its server enforces the limit (not on Marzban, PasarGuard, Hiddify Manager or S-UI) |
+| `extras` | `traffic`, `time` and `devices`: whether extra traffic, extra time, and extra devices may be bought for it now ([extra traffic, time and devices](Store-API-Buying.md#extra-traffic-time-and-devices)) — the shop sells it, and the service can take it: traffic while it has a quota and its time has not run out, time while it has a term and its traffic has not run out, devices while it has a device limit, neither its time nor its traffic has run out and its server enforces the limit (not on Marzban, PasarGuard, Hiddify Manager, S-UI or Guard) |
 | `link_rotation` | its link may be changed now ([a new link](#a-new-link)): it runs, and its server can give it a new one |
 | `next_period` | a renewal's traffic queued behind the period in use: when that period ends, and the most that is left then ([a renewal](Store-API-Buying.md#a-renewal)); `null` for none — a renewal whose traffic counted at once (the shop carries unused traffic over, `reset_traffic`) queues none |
 | `next_devices` | a renewal's device limit queued behind the period in use: `from` when (that period's end) and how many `devices` then (`0` no limit) — say "from … N devices" beside `devices`; `null` while the limit stays as it is |
@@ -80,7 +84,9 @@ every 15 minutes by default — the owner's [«زمان‌بندی کارها»]
 
 `POST /subscriptions/{id}/refresh` reads the service from its server now (no body) and answers it with `presence`, e.g.
 `"presence": { "online": true, "last_online_at": "2026-10-08T09:41:02+00:00" }` (`online` is `null` when the server
-cannot tell). A service the server no longer has comes back `deleted`, its `link` `null`. `502` `اطلاعات این سرویس الان
+cannot tell). Where its server delivers configs, they are read again too — a panel that fails them leaves the ones
+kept, the answer still `200`. A service the server no longer has comes back `deleted`, its `link` and `configs`
+`null`. `502` `اطلاعات این سرویس الان
 از سرور خوانده نشد؛ کمی بعد دوباره تلاش کنید.` means the server cannot be read right now — out of reach, or left alone
 for a few minutes after it failed: keep showing the copy you have with its `synced_at`. Call it when the service's page
 opens or on a button — not in a loop: a customer makes 10 such requests a minute at most, a refused or failed one
@@ -127,7 +133,10 @@ link is cut off — ask the customer to confirm first. Offer it while `link_rota
 تغییر است؛ چند لحظه بعد دوباره تلاش کنید.` — try again in a moment; `502` (`لینک این سرویس عوض نشد: …`, under
 `errors.panel` too) when its server failed it — read the service again before showing a link; `429` past 5 requests an
 hour, the refused and the failed ones counted too (`لینک سرویس را زیاد عوض کرده‌اید؛ …`). The bot does not announce a
-new link.
+new link. Where its server delivers configs, the old ones stop working too, and the answer carries the new ones —
+`configs` `null` when they could not be read at once (the new link stands all the same): say so, and read the service
+again a little later ([reading a service now](#reading-a-service-now)). A service whose server hands over configs alone
+may have `link` `null` before and after.
 
 ## The QR card
 
@@ -135,10 +144,18 @@ new link.
 card the bot sends with a delivery — as a JPEG, with `Cache-Control: private, no-cache` (a new link draws a new card),
 whether or not the bot sends cards (that switch is the bot's alone).
 It needs the bearer token, which an `<img src>` cannot send: fetch it and show an object URL, as a ticket's picture
-([the conversation](Store-API-Support-Tickets.md#the-conversation)). A `404` for a service without a link (`deleted`);
-a `503` (`تصویر QR این سرویس الان ساخته نشد؛ لینک اشتراک را کپی کنید.`) when the server cannot draw it — no GD, or a
-background it cannot read —: show the link to copy instead. A customer draws 30 cards a minute at most, then a `429`
-(`تصویر QR سرویس را زیاد خواسته‌اید؛ …`).
+([the conversation](Store-API-Support-Tickets.md#the-conversation)). A `404` for a service without a link (`deleted`,
+or `link` `null`); a `503` (`تصویر QR این سرویس الان ساخته نشد؛ لینک اشتراک را کپی کنید.`) when the server cannot draw
+it — no GD, or a background it cannot read —: show the link to copy instead.
+
+`GET /subscriptions/{id}/qr?config=N` draws the card of the service's config at `N` — its place in `configs`, counted
+from 0 — in place of the link's: a card per config, drawn only when asked. A `503`
+(`تصویر QR این کانفیگ ساخته نشد؛ خود کانفیگ را کپی کنید.`) when there is no config at `N` now (`configs` changed since
+it was read, or `N` is no whole number) or it is too long for a QR code: show the config to copy instead; a `404` once
+the service is `deleted`.
+
+A customer draws 30 cards a minute at most, the links' and the configs' together — a config asked for that is not
+there counted too —, then a `429` (`تصویر QR سرویس را زیاد خواسته‌اید؛ …`).
 
 ## Handing a service to another customer
 
@@ -154,14 +171,14 @@ any shop. The recipient must have started the bot once.
    Persian digits are read too), with a recent sign-in
    ([a recent sign-in](Store-API-Account.md#a-recent-sign-in): a token that leaked gives no service away; a `403` asks
    for `POST /me/reauthenticate` first) → `200` with the same `recipient`. The service is theirs from now on: the customer's
-   `GET /subscriptions/{id}` is a `404` after it, so drop it from the page. It keeps its link, end and traffic, and its
+   `GET /subscriptions/{id}` is a `404` after it, so drop it from the page. It keeps its link or configs, end and traffic, and its
    `name` on the server — by the shop's default pattern the giver's Telegram username and a number (`ali_1`), with
    `{tg_id}` the giver's id ([service usernames](Bot-Settings.md#service-usernames)): a client is not renamed on its
    server. Its «تمدید خودکار» goes off, and the giver's own name for it (`label`) goes. The recipient is told in the bot
    and among their notices (`service_received`); the customer is not — the answer is theirs. The report group hears of
    every one.
 
-The link goes with the service, so the giver's devices stay connected until the recipient changes it
+The link and configs go with the service, so the giver's devices stay connected until the recipient changes them
 ([a new link](#a-new-link)): tell the giver so before they confirm. Where its server can change a link
 (`link_rotation`), the recipient's notice says it.
 
@@ -193,14 +210,15 @@ or one of the service's configs (`vless://`, `vmess://`, `trojan://`, `ss://`, `
 `tuic://`), alone or among other words. Its links are read together, five at most.
 
 The answer is `201` with `{ "subscription": … }`, the service as [services](#services) shows it: `claimed_at` set,
-`plan` `null`. The first customer to send it gets it; the report group hears of every one. It takes no
+`plan` `null`, and on a server that delivers configs, the configs read as it was added. The first customer to send it
+gets it; the report group hears of every one. It takes no
 `Idempotency-Key`: sent again, it is refused as theirs already.
 
 Every refusal is under `errors.link`, in words to show as they are:
 
 | Status | When |
 |---|---|
-| `422` | the shop takes none now (`افزودن سرویس با لینک فعلا فعال نیست.`); no link in the text, or the text is too long; none of the servers has it; it is the customer's own already; its server serves it no subscription link |
+| `422` | the shop takes none now (`افزودن سرویس با لینک فعلا فعال نیست.`); no link in the text, or the text is too long; none of the servers has it; it is the customer's own already; its server hands over the link and serves it none (one delivering configs alone takes it all the same) |
 | `409` | it is in another customer's account (`… اگر سرویس شماست با پشتیبانی تماس بگیرید.`) |
 | `502` | a server that might have it did not answer — try again a little later |
 | `429` | past 10 links in 10 minutes, with `Retry-After`: each link asks every server |
@@ -532,7 +550,7 @@ reach them now; the wallet short of the cost (what a spin costs, and how much is
 
 ## The nightly draw
 
-The nightly draw («قرعه‌کشی شبانه») picks its winners once a day, at the shop's hour, among those who paid since the
+The nightly draw («قرعه‌کشی شبانه») picks its winners once a day, at the shop's draw time, among those who paid since the
 last draw ([nightly draws](Loyalty-Cashback-And-Draws.md#the-nightly-draw)). `GET /lottery` is the customer's view of it,
 while `shop.programs.lottery` is true (else a `404`, `این فروشگاه فعلا قرعه‌کشی شبانه ندارد.`):
 
@@ -551,8 +569,10 @@ while `shop.programs.lottery` is true (else a `404`, `این فروشگاه فع
 }
 ```
 
-`next_draw_at` is the shop's hour today, or tomorrow once today's is drawn; `winners` how many each draw picks; `prize`
-each winner's, in words (`null` while none is set); `entries` the customer's entries in the next draw so far, counted
-as the draw will count them — one per paid order, or one in all with `per_buyer` (none for a shop admin, or an agent
-while the draw leaves agents out); `last_draw` the last draw's winners — a first name and the next name's first letter,
-the rest hidden, `me` the customer themselves — `null` before the first.
+`next_draw_at` is when the next draw is: the time a draw came due while it is not made yet — today's, or just after
+midnight the day before's, so it may be a moment just past —, else the draw time of the next day to come (today's while
+it is ahead, tomorrow's once today's is drawn); `winners` how many each draw picks; `prize` each winner's, in words
+(`null` while none is set); `entries` the customer's entries in the next draw so far, counted as the draw will count
+them — one per paid order, or one in all with `per_buyer` (none for a shop admin, or an agent while the draw leaves
+agents out); `last_draw` the last draw's winners — a first name and the next name's first letter, the rest hidden, `me`
+the customer themselves — `null` before the first.

@@ -67,6 +67,20 @@ final class BotCustomTextsTest extends BotTestCase
         self::assertSame("🎉 سرویس ali_1 روی آلمان آماده است\n<code>https://fake.test/sub/ali_1</code>", $this->params(0)['text']);
     }
 
+    public function testAConfigsDeliveryCarriesTheAdminsWordingWithTheConfigsWhereverTheyPutThem(): void
+    {
+        $this->withoutQr();
+        $server = $this->fakeServer('آلمان', ['meta' => ['delivery' => 'configs']]);
+        $config = 'vless://8f1c2a7e-4b3d-4e6f-9a10-2c5d7e9f1b3a@de.example.com:443?type=tcp&security=none#DE-1';
+        $subscription = $this->subscription($this->customer(), $this->plan(), $server, 'ali_1', ['configs' => [$config], 'subscription_url' => null]);
+        $this->texts->save(BotText::PaySuccessConfigs, "%configs%\n\n🎉 سرویس %client% روی %server% آماده است");
+
+        $this->service(ServiceCard::class)->deliver(self::CHAT, $subscription, BotText::PaySuccess);
+
+        self::assertSame(['sendMessage'], $this->calls());
+        self::assertSame("DE-1\n<code>" . htmlspecialchars($config) . "</code>\n\n🎉 سرویس ali_1 روی آلمان آماده است", $this->params(0)['text']);
+    }
+
     #[RequiresPhpExtension('gd')]
     public function testACaptionTooLongForTelegramGoesAsAMessage(): void
     {

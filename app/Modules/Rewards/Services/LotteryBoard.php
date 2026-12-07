@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Rewards\Services;
 
+use App\Core\Scheduling\Scheduler;
 use App\Modules\Rewards\Models\LotteryDraw;
 use App\Modules\Rewards\Models\LotteryWinner;
 use App\Modules\Users\Models\User;
@@ -57,19 +58,25 @@ final class LotteryBoard
     }
 
     /**
-     * When the next draw is due: the shop's hour today on its clock (Lottery::drawIfDue()), until today's is drawn — its
-     * day's row, one a day, is the newest draw then —, the hour tomorrow after that.
+     * When the next draw is due, by the rule that makes it (Lottery::drawIfDue()): the time a draw came due while neither
+     * its day nor a later one is drawn — the newest draw, `$last`, is of an earlier day —; else the draw time of the day
+     * after the latest that came (today's while it is to come), a day drawn already passed over.
      */
     private function nextDrawAt(?LotteryDraw $last): Carbon
     {
-        $today = LocalTime::of(now());
-        $day = $last?->day === $today->format('Y-m-d') ? $today->modify('+1 day') : $today;
+        $due = $this->lottery->due();
+        if ($due !== null && $due['day'] > ($last->day ?? '')) {
+            return Carbon::createFromTimestampUTC($due['at']);
+        }
+        [$day] = Scheduler::lastTimeOfDay(now()->getTimestamp(), $this->settings->minute(), LocalTime::zone());
+        $next = self::dayAfter($day);
 
-        return Carbon::instance($day->setTime($this->settings->hour(), 0))->utc();
+        // Drawn already: the hour a fall-back repeats may bring that day's time round again.
+        return $this->atDrawTime($next === $last?->day ? self::dayAfter($next) : $next);
     }
 
     /**
-     * When `$draw` was drawn, UTC: its time — or, for a row written outside AmoBot that has none, the shop's hour on its
+     * When `$draw` was drawn, UTC: its time — or, for a row written outside AmoBot that has none, the draw time on its
      * day (a day that reads as none: now), so the board always says one.
      */
     private function drawnAt(LotteryDraw $draw): Carbon
@@ -77,9 +84,21 @@ final class LotteryBoard
         if ($draw->created_at !== null) {
             return $draw->created_at;
         }
-        $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $draw->day, LocalTime::zone());
+        $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $draw->day, new \DateTimeZone('UTC'));
 
-        return $day === false ? now() : Carbon::instance($day->setTime($this->settings->hour(), 0))->utc();
+        return $day === false ? now() : $this->atDrawTime($day->format('Y-m-d'));
+    }
+
+    /** The draw's time on `$day` ("Y-m-d" on the shop's clock), UTC. */
+    private function atDrawTime(string $day): Carbon
+    {
+        return Carbon::createFromTimestampUTC(Scheduler::timeOfDay($day, $this->settings->minute(), LocalTime::zone()));
+    }
+
+    /** The day after `$day` ("Y-m-d"). */
+    private static function dayAfter(string $day): string
+    {
+        return (new \DateTimeImmutable($day, new \DateTimeZone('UTC')))->modify('+1 day')->format('Y-m-d');
     }
 
     /**

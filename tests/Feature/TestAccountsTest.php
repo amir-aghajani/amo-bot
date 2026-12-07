@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Catalog\Exceptions\NoServerAvailableException;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\DTO\Expiry;
 use App\Modules\Providers\Enums\ConnectionFailure;
@@ -13,6 +14,7 @@ use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Enums\TestRefusal;
 use App\Modules\Subscriptions\Exceptions\TestAccountRefusedException;
 use App\Modules\Subscriptions\Models\TestAccount;
+use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Services\TestAccounts;
 use App\Modules\Users\Models\User;
 use App\Support\LocalTime;
@@ -216,6 +218,30 @@ final class TestAccountsTest extends DatabaseTestCase
         $this->server->forceFill(['last_error' => null])->save();
         $this->tests()->issue($this->ali, $this->server->id);
         self::assertSame(1, TestAccount::query()->count(), 'the quota was given back');
+    }
+
+    public function testATestOnAServerDeliveringConfigsGetsThemAndOneWhosePanelGivesNoneIsNotGiven(): void
+    {
+        // Configs alone, the panel's subscription server off: the same gates as a sale.
+        FakeProvider::$subscriptionBase = null;
+        $this->server->forceFill(['meta' => ['delivery' => 'configs'], 'serves_subscriptions' => false])->save();
+        $vless = 'vless://b1c0e3f4-1234-4abc-8def-0123456789ab@de.example.com:443#Test';
+        FakeProvider::$configs[$this->server->id]['test_ali_1'] = [$vless];
+
+        $test = $this->tests()->issue($this->ali, $this->server->id)->refresh();
+
+        self::assertSame([null, [$vless]], [$test->subscription_url, $test->configs]);
+
+        $sara = $this->customer(['telegram_id' => 1002, 'username' => 'sara']);
+        FakeProvider::$configs[$this->server->id]['test_sara_1'] = [];
+        try {
+            $this->tests()->issue($sara, $this->server->id);
+            self::fail('A test was given without configs.');
+        } catch (NoServerAvailableException $e) {
+            self::assertSame('پنل «آلمان» ' . ProvisioningService::NO_CONFIGS, $e->getMessage());
+        }
+        self::assertContains(['server' => $this->server->id, 'name' => 'test_sara_1'], FakeProvider::$deleted, 'its client taken back');
+        self::assertSame(1, TestAccount::query()->count(), 'her quota given back');
     }
 
     public function testATestThePanelMadeThoughItsAnswerNeverCameIsGivenRatherThanMadeTwice(): void

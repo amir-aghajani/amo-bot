@@ -1,15 +1,21 @@
+import { Component, Suspense, type ErrorInfo, type ReactNode } from 'react'
 import { NameEmoji } from '@/components/bot-texts/name-emoji'
 import { Disclosure } from '@/components/disclosure'
-import { isSecretState, leftBehind, NOTHING_KEPT, shownFields, type DriverDraft } from '@/components/driver-form/draft'
+import { isRecipeField, isSecretState, leftBehind, NOTHING_KEPT, shownFields, type DriverDraft } from '@/components/driver-form/draft'
+import { reportFailure } from '@/components/error-boundary'
+import { ErrorState } from '@/components/error-state'
 import { Field, FieldGroup } from '@/components/field'
 import { PageTabs } from '@/components/page-tabs'
 import { SecretField } from '@/components/secret-field'
+import type { RecipeHost } from '@/components/servers/custom-recipe/host'
 import { SwitchRow } from '@/components/switch-row'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import type { DriverDescription, DriverValues, FieldDescription, FieldType } from '@/lib/api-types'
 import { digitsOnly, formatCardNumber } from '@/lib/format'
+import { lazyPage } from '@/lib/lazy-page'
 
 /** The kinds whose content is Latin whatever the field says: drawn left to right. */
 const LTR: ReadonlySet<FieldType> = new Set(['number', 'amount', 'list', 'email', 'url', 'path'])
@@ -23,6 +29,12 @@ const SIDE_BY_SIDE = 3
 /** A bank card's digits: what a card field holds at most. */
 const CARD_DIGITS = 16
 
+/** «پنل سفارشی»'s recipe editor, in a chunk of its own: only a custom server's form loads it. */
+const CustomRecipeEditor = lazyPage(
+  () => import('@/components/servers/custom-recipe/custom-recipe-editor'),
+  (module) => module.CustomRecipeEditor,
+)
+
 interface DriverFieldsProps {
   driver: DriverDescription
   /**
@@ -35,6 +47,8 @@ interface DriverFieldsProps {
   error: (name: string) => string | undefined
   /** What the fields' ids begin with: unique on the page (`db`, `mail`). */
   idPrefix: string
+  /** For «پنل سفارشی»'s recipe field: the server form around it (its draft, its test run and tries). */
+  recipeHost?: RecipeHost
 }
 
 /**
@@ -42,9 +56,9 @@ interface DriverFieldsProps {
  * side, more in a list; a secret kept unless typed again or cleared; a card number in groups of four; a premium emoji
  * picked for the name it is bound to, its plain emoji put at that name's start), Latin content
  * left to right, the `advanced` fields under «تنظیمات پیشرفته». A kept secret whose bound field moved shows the server's
- * `moved` words before the save would be refused.
+ * `moved` words before the save would be refused. «پنل سفارشی»'s recipe is drawn by its own editor, the whole row wide.
  */
-export function DriverFields({ driver, stored, draft, set, error, idPrefix }: DriverFieldsProps) {
+export function DriverFields({ driver, stored, draft, set, error, idPrefix, recipeHost }: DriverFieldsProps) {
   const shown = shownFields(driver, draft)
   const control = (field: FieldDescription) => (
     <DriverField
@@ -56,6 +70,7 @@ export function DriverFields({ driver, stored, draft, set, error, idPrefix }: Dr
       error={error(field.name)}
       stored={stored}
       movedHint={leftBehind(driver, field, draft, stored)}
+      recipeHost={recipeHost}
     />
   )
   const basic = shown.filter((field) => !field.advanced)
@@ -82,13 +97,24 @@ interface DriverFieldProps {
   stored: DriverValues | undefined
   /** A secret kept for an address that moved: its `moved` words in place of its hint, and a value asked. */
   movedHint: boolean
+  recipeHost: RecipeHost | undefined
 }
 
-function DriverField({ id, field, draft, set, error, stored, movedHint }: DriverFieldProps) {
+function DriverField({ id, field, draft, set, error, stored, movedHint, recipeHost }: DriverFieldProps) {
   const value = draft[field.name]
   const text = typeof value === 'string' ? value : ''
   const label = field.unit === null ? field.label : `${field.label} (${field.unit})`
   const hint = field.hint ?? undefined
+
+  if (isRecipeField(field)) {
+    return (
+      <EditorBoundary label={label}>
+        <Suspense fallback={<Skeleton className="h-64 w-full rounded-xl sm:col-span-2" aria-busy="true" aria-label={`در حال بارگذاری ${label}`} />}>
+          <CustomRecipeEditor id={id} label={label} hint={hint} value={text} onChange={(next) => set(field.name, next)} error={error} host={recipeHost} />
+        </Suspense>
+      </EditorBoundary>
+    )
+  }
 
   switch (field.type) {
     case 'toggle':
@@ -188,6 +214,33 @@ function DriverField({ id, field, draft, set, error, stored, movedHint }: Driver
           />
         </Field>
       )
+  }
+}
+
+/**
+ * The recipe editor's own net: its file that did not load (offline, a build gone) or an editor that failed to draw is
+ * said in its place, the rest of the form and its draft kept — «تلاش دوباره» asks for the file again (a stale build
+ * reloads first, lib/lazy-page) and draws the editor afresh. A failure is reported as a page's is.
+ */
+class EditorBoundary extends Component<{ label: string; children: ReactNode }, { error: unknown; failed: boolean }> {
+  state = { error: null as unknown, failed: false }
+
+  static getDerivedStateFromError(error: unknown): { error: unknown; failed: boolean } {
+    return { error, failed: true }
+  }
+
+  componentDidCatch(error: unknown, info: ErrorInfo): void {
+    CustomRecipeEditor.preload()
+    reportFailure(error, info)
+  }
+
+  private retry = (): void => {
+    this.setState({ error: null, failed: false })
+  }
+
+  render(): ReactNode {
+    if (!this.state.failed) return this.props.children
+    return <ErrorState error={this.state.error ?? new Error(String(this.state.error))} what={this.props.label} onRetry={this.retry} className="sm:col-span-2" />
   }
 }
 

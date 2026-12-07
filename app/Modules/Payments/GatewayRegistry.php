@@ -7,11 +7,14 @@ namespace App\Modules\Payments;
 use App\Core\Drivers\Registry;
 use App\Core\Drivers\UnknownDriverException;
 use App\Core\Forms\Fields\Field;
+use App\Modules\Payments\Contracts\CredentialBound;
 use App\Modules\Payments\Contracts\GatewayDriver;
 use App\Modules\Payments\Contracts\GatewayInterface;
+use App\Modules\Payments\Contracts\NamingByHand;
 use App\Modules\Payments\Contracts\OnlineGateway;
 use App\Modules\Payments\Contracts\RegistersWebhook;
 use App\Modules\Payments\Contracts\TelegramPayer;
+use App\Modules\Payments\Drivers\GatewayHttp;
 use App\Modules\Payments\Enums\GatewayKind;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
@@ -81,6 +84,15 @@ final class GatewayRegistry
         return $this->onlineGatewayIs($driver, RegistersWebhook::class);
     }
 
+    /**
+     * Whether support may give the driver's gateway a return's word by hand (Contracts\NamingByHand: BitPay.ir's
+     * transaction id, «ثبت شماره تراکنش»).
+     */
+    public function namedByHand(string $driver): bool
+    {
+        return $this->onlineGatewayIs($driver, NamingByHand::class);
+    }
+
     /** Whether the driver's gateway takes only a payer with a Telegram account (Contracts\TelegramPayer: Rialit). */
     public function paidByTelegram(string $driver): bool
     {
@@ -96,6 +108,60 @@ final class GatewayRegistry
         $driver = $this->find($method->driver);
 
         return $driver === null ? null : $driver->summary($this->settings($driver, $method));
+    }
+
+    /** Whether the method is in its gateway's test mode now, as its driver's summary says (GatewayDriver::TEST_MODE). */
+    public function inTestMode(PaymentMethod $method): bool
+    {
+        return $this->summary($method) === GatewayDriver::TEST_MODE;
+    }
+
+    /**
+     * Whether an online payment was opened in its gateway's test mode, as its gateway keeps it on the invoice: Zarinpal's,
+     * AqayePardakht's, Zibal's (its test account) and BitPay.ir's (its test key) `sandbox`, AbanGateway's `test` (a test
+     * key's invoice). Null for a gateway that keeps no mode.
+     */
+    public static function openedInTest(Payment $payment): ?bool
+    {
+        $mode = $payment->invoice['sandbox'] ?? $payment->invoice['test'] ?? null;
+
+        return is_bool($mode) ? $mode : null;
+    }
+
+    /**
+     * Whether the payment was opened under another credential than its method has now (Contracts\CredentialBound): the
+     * fingerprint its open() kept is not the one its gateway makes now (Drivers\GatewayHttp::otherCredential()). False for
+     * a gateway that keeps none or is no longer installed, a payment kept without one, or none to make now.
+     */
+    public function credentialMoved(Payment $payment): bool
+    {
+        return GatewayHttp::otherCredential($payment, $this->credentialPrint($payment->method));
+    }
+
+    /**
+     * The fingerprint of the credential the method has now (Contracts\CredentialBound::credentialPrint()): what a payment
+     * opened now would keep. Null for a gateway that keeps none or is no longer installed, or none to make now.
+     */
+    public function credentialPrint(PaymentMethod $method): ?string
+    {
+        if (!$this->onlineGatewayIs($method->driver, CredentialBound::class)) {
+            return null;
+        }
+        $gateway = $this->forMethod($method);
+
+        return $gateway instanceof CredentialBound ? $gateway->credentialPrint() : null;
+    }
+
+    /**
+     * Whether a checkout may show the payment's page again (Services\PaymentService::openOnline(), the website's order):
+     * opened in the mode its method is in now, test or live (openedInTest(); a gateway that keeps no mode, as before),
+     * and under the credential it has now (credentialMoved()).
+     */
+    public function offersAgain(Payment $payment): bool
+    {
+        $testing = $this->inTestMode($payment->method);
+
+        return (self::openedInTest($payment) ?? $testing) === $testing && !$this->credentialMoved($payment);
     }
 
     /** @throws UnknownDriverException for a row whose driver is no longer installed */

@@ -320,6 +320,50 @@ final class PasarGuardClientTest extends TestCase
         self::assertSame(502, $failure->httpStatus);
     }
 
+    /** A user's subscription as lines (text/plain): its body as it came, with the API's credentials, its refusals as any call's. */
+    public function testATextRouteIsReadWithTheApisCredentialsAndRefusesAsAnyCall(): void
+    {
+        $body = "#profile-title: base64:QW1vQm90\nvless://b1c0e3f4-0000-4000-8000-000000000000@pg.test:443?security=reality#Germany\n";
+        $this->panel->raw(new Response(200, ['Content-Type' => 'text/plain; charset=utf-8'], $body));
+
+        self::assertSame($body, $this->keyClient()->text('/api/user/7/subscription/links'));
+        self::assertSame(['GET /api/user/7/subscription/links'], $this->panel->calls());
+        self::assertSame(self::KEY, $this->panel->request(0)->getHeaderLine('X-Api-Key'));
+
+        // An admin's kept token the panel no longer takes is renewed once, as for any call.
+        $this->panel->raw(self::token('old'), self::json(200, []), self::json(401, ['detail' => 'Could not validate credentials']), self::token('new'), new Response(200, ['Content-Type' => 'text/plain'], $body));
+        $this->panel->reset();
+        $client = $this->passwordClient();
+        $client->get('/api/system');
+        self::assertSame($body, $client->text('/api/user/7/subscription/links'));
+        self::assertSame('Bearer new', $this->panel->request(4)->getHeaderLine('Authorization'));
+
+        $this->panel->raw(self::json(404, ['detail' => 'User not found']));
+        self::assertInstanceOf(NotFoundException::class, self::failure(fn() => $this->keyClient()->text('/api/user/7/subscription/links')));
+
+        $this->panel->raw(self::json(403, ['detail' => 'Permission denied: users.read']));
+        $failure = self::failure(fn() => $this->keyClient()->text('/api/user/7/subscription/links'));
+        self::assertInstanceOf(AuthenticationException::class, $failure);
+        self::assertSame(AuthenticationFailure::Scope, $failure->failure);
+
+        $this->panel->raw(self::json(406, ['detail' => 'Client not supported']));
+        $failure = self::failure(fn() => $this->keyClient()->text('/api/user/7/subscription/block'));
+        self::assertInstanceOf(PasarGuardApiException::class, $failure);
+        self::assertSame('Client not supported', $failure->panelMessage);
+
+        $this->panel->raw(new Response(307, ['Location' => 'https://pg.test:8000/']));
+        $failure = self::failure(fn() => $this->keyClient()->text('/api/user/7/subscription/links'));
+        self::assertInstanceOf(UnexpectedResponseException::class, $failure);
+        self::assertTrue($failure->isRedirect());
+
+        // The dashboard's page where the lines were expected: no answer of the API, and nothing of its body quoted.
+        $this->panel->raw(new Response(200, ['Content-Type' => 'text/html'], '<html><body><div id="root">PasarGuard</div></body></html>'));
+        $failure = self::failure(fn() => $this->keyClient()->text('/api/user/7/subscription/links'));
+        self::assertInstanceOf(UnexpectedResponseException::class, $failure);
+        self::assertSame('', $failure->excerpt);
+        self::assertNotSame('', $failure->hint);
+    }
+
     public function testNothingAnsweringIsAConnectionFailure(): void
     {
         $this->panel->refuse(new ConnectException('cURL error 7: Failed to connect to pg.test port 8000: Connection refused', new Request('GET', 'x')));

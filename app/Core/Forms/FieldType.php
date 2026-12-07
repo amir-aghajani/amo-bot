@@ -7,7 +7,8 @@ namespace App\Core\Forms;
 /**
  * What a field holds, which decides how a generic form draws it. `List` is numbers typed as text; `Card` is a bank
  * card's number, drawn in groups of four and typed on a phone's number pad; `PremiumEmoji` is a premium emoji picked
- * from the bot's list for a name of the form (Telegram\Emoji\PremiumEmojiField).
+ * from the bot's list for a name of the form (Telegram\Emoji\PremiumEmojiField); `Recipe` is «پنل سفارشی»'s recipe, an
+ * object its own editor draws (Providers\Drivers\Custom\RecipeField) — the bot draws none.
  */
 enum FieldType: string
 {
@@ -24,4 +25,5 @@ enum FieldType: string
     case Textarea = 'textarea';
     case Card = 'card';
     case PremiumEmoji = 'premium_emoji';
+    case Recipe = 'panel_recipe';
 }

@@ -71,12 +71,12 @@ final class RebeccaDriver implements PanelDriver
 
     /**
      * Its services are what a plan picks from (inbounds); revoking a subscription gives a new credential key and link
-     * (rotation); its nodes hold a user to its device limit (IP limit). Rebecca takes a username of 3 to 32 letters,
-     * digits and `_ . @ -`, matched whatever its case.
+     * (rotation); its nodes hold a user to its device limit (IP limit); a user's detail carries its config links
+     * (configs). Rebecca takes a username of 3 to 32 letters, digits and `_ . @ -`, matched whatever its case.
      */
     public function capabilities(): Capabilities
     {
-        return new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, names: new ClientNameRule(min: 3, max: 32, characters: 'A-Za-z0-9_.@-'), oneInbound: true);
+        return new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, names: new ClientNameRule(min: 3, max: 32, characters: 'A-Za-z0-9_.@-'), oneInbound: true, configs: true);
     }
 
     public function connect(Server $server, PanelHttp $http): ProviderInterface

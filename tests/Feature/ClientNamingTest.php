@@ -316,6 +316,29 @@ final class ClientNamingTest extends DatabaseTestCase
         self::assertSame('my-vpn', $naming->requested(ClientNameMode::Custom, 'my-vpn', $this->berlin));
     }
 
+    /** A panel of lower-case names alone (Guard's): a name typed in capitals is lowered, never refused for them; other panels keep it as typed. */
+    public function testATypedNameIsLoweredForAPanelOfLowerCaseAlone(): void
+    {
+        FakeProvider::$capabilities = new Capabilities(inbounds: true, names: new ClientNameRule(min: 3, max: 30, characters: 'a-z0-9_', lowercase: true));
+        $this->botSettings('client_names', ['name_custom' => true]);
+        $naming = $this->naming();
+
+        $asked = $naming->requested(ClientNameMode::Custom, 'Amir', $this->berlin);
+        self::assertSame('amir', $asked);
+        self::assertSame('amir_1', $naming->chosen(' AMIR_1 ', $this->berlin), 'support\'s typed name too');
+        self::assertSame(['client_name' => [ClientNaming::PANEL_REFUSES]], $this->refusedWith(fn() => $naming->requested(ClientNameMode::Custom, 'Amir-1', $this->berlin)), 'lowered, a character the panel does not take is still refused');
+        $this->buyNamed($asked);
+        self::assertSame(['amir'], $this->created(), 'delivered under the name the order keeps');
+        self::assertSame(['client_name' => [ClientNaming::TAKEN]], $this->refusedWith(fn() => $naming->requested(ClientNameMode::Custom, 'AMIR', $this->berlin)), 'lowered, it is the name a service carries');
+        self::assertSame('émile', $naming->asTyped('ÉMILE', $this->berlin), 'lowered as the panel\'s rule lowers it (ClientNameRule::fit()), letters beyond ASCII too');
+
+        // A panel of the same characters that lowers nothing refuses capitals as before; one taking any name keeps them.
+        FakeProvider::$capabilities = new Capabilities(inbounds: true, names: new ClientNameRule(min: 3, max: 30, characters: 'a-z0-9_'));
+        self::assertSame(['client_name' => [ClientNaming::PANEL_REFUSES]], $this->refusedWith(fn() => $naming->requested(ClientNameMode::Custom, 'Amir', $this->berlin)));
+        FakeProvider::$capabilities = new Capabilities(inbounds: true);
+        self::assertSame('Amir', $naming->requested(ClientNameMode::Custom, 'Amir', $this->berlin));
+    }
+
     public function testAServiceKeepsItsNameOnTheServerItMovesToOnlyWhereThatPanelTakesIt(): void
     {
         $pasarGuard = $this->fakeServer('PasarGuard', ['driver' => 'pasarguard']);

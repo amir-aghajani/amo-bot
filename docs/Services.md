@@ -2,10 +2,11 @@
 
 # Services
 
-«فروش › اشتراک‌ها», in both panels: the customers' services. A service is one client on a server's panel, with the one
-subscription link the customer adds to their app. The shop keeps a copy of each service's numbers, and the panel is the
+«فروش › اشتراک‌ها», in both panels: the customers' services. A service is one client on a server's panel; the customer
+adds its subscription link to their app, or its configs, each on its own — whichever its server delivers ([what
+customers get](Servers.md#what-customers-get)). The shop keeps a copy of each service's numbers, and the panel is the
 truth: about every 15 minutes by default the running services are read from their panels — counters, quota, end,
-link —, and a service whose time or traffic ran out there ends here too.
+link; the configs only when the service is opened —, and a service whose time or traffic ran out there ends here too.
 
 **The term starts at the first connection**: a new service waits for it — «در انتظار اولین اتصال (n روز)», an hourly
 plan's «(n ساعت)» — and its end is set then. A term is kept in hours (an hourly plan's hours, a daily one's days × 24);
@@ -22,11 +23,14 @@ less than a day before its end the bot and the panels give its hour too, and the
 | «غیرفعال» | Switched off by support |
 | «حذف‌شده» | Gone from their panel, found so by a sync or a read — nothing but delete is offered here, and in the bot its screen has only the way back to the list |
 
-- **Filters**: «سرور» (a server's page links here, with its active services), «نوع» — «همه», «اکانت تست» for the
-  free tests ([below](#test-services)), «سرویس عادی» for the services sold or given, neither a test nor added by their
-  link, and in the main shop alone «افزوده‌شده با لینک» for the services customers added by their link
+- **Filters**: «سرور» (a server's page links here, with its active services), «نوع» — «همه», «اکانت تست» for the free
+  tests ([below](#test-services)), «سرویس عادی» for the services sold or given, neither a test nor added by their link,
+  and in the main shop alone «افزوده‌شده با لینک» for the services customers added by their link
   ([below](#services-added-by-their-link)) —, and a customer, from their page. Search by a service's number (`#12` is
-  service 12 alone), its name on the panel, a piece of its link, or the customer.
+  service 12 alone), its name on the panel, a piece of its link, a config of its, pasted alone or in a sentence
+  (up to 1024 characters are read, in the bot's «📡 اشتراک‌ها» and «🔎 جستجو» as well; found by
+  the id or password in it, an id in whatever case; a vmess or Shadowsocks config carries them inside its base64 and is
+  not found so), or the customer.
 - **Sorting**: newest first, or by «پایان» (soonest first; the ones that never end, or have not started, last) or
   «مصرف» from their headers.
 - **A row**: the service's name with its plan (a free test's «تست» badge, or a «با لینک» badge beside the plan of one
@@ -40,19 +44,23 @@ by another tab, server, «نوع», customer or search.
 ## A service's dialog
 
 The link, with «کپی» (a link that no longer works — the client gone from its panel — is shown for what it was, said
-dead); the customer, the plan, the server, the traffic, the end and the term, the devices (and the limit a renewal
-queued, from when it holds), when it was first used and bought, whether «تمدید خودکار» is on, the next period when a
-renewal is queued («دوره بعدی»), and when the panel was last asked. While the shop is to remove it by itself — an ended service while [the automatic removal](#what-runs-by-itself)
-is on, a free test by its rules —, «حذف خودکار» says when, with the time left; «در نوبت حذف» once that moment passed,
-until the next run takes it. Then what may be done with it now:
+dead; one its server does not hand over, delivering configs alone, is said to be the panel's alone; none kept on a
+server that hands it — its panel gave none yet — is said so, «به‌روزرسانی از پنل» reading it); on a server that delivers
+configs, «کانفیگ‌ها» as last read, each under its name and protocol with its «کپی», and «کپی همه» (none read yet:
+«به‌روزرسانی از پنل» reads them; a deleted service's say they were never read); the customer, the plan, the server, the
+traffic, the end and the term, the devices (and the limit a renewal queued, from when it holds), when it was first used
+and bought, whether «تمدید خودکار» is on, the next period when a renewal is queued («دوره بعدی»), and when the panel was
+last asked. While the shop is to remove it by itself — an ended service while [the automatic
+removal](#what-runs-by-itself) is on, a free test by its rules —, «حذف خودکار» says when, with the time left; «در نوبت
+حذف» once that moment passed, until the next run takes it. Then what may be done with it now:
 
 | Operation | Offered | What it does | The customer |
 |---|---|---|---|
-| «به‌روزرسانی از پنل» | Anything not gone from its panel | Reads it from the panel now and puts the copy right — an ended service the panel extended runs again; a client the panel no longer has marks it «حذف‌شده» | Not told |
+| «به‌روزرسانی از پنل» | Anything not gone from its panel | Reads it from the panel now and puts the copy right — its configs too, where its server delivers them; an ended service the panel extended runs again; a client the panel no longer has marks it «حذف‌شده» | Not told |
 | «افزایش زمان و حجم» | An active service that ends some day or has a quota | [Below](#adding-days-and-traffic) | Told, unless you untick it |
 | «غیرفعال کردن» | An active service | Asks for an optional note; the client is switched off on its panel | Told, with your note |
 | «فعال کردن دوباره» | A service switched off here (an ended one needs a renewal) | The client switched on again | Told |
-| «انتقال به سرور دیگر» | An active service | [Below](#moving-services) | Gets the new link |
+| «انتقال به سرور دیگر» | An active service | [Below](#moving-services) | Gets the new link or configs |
 | «انتقال به مشتری دیگر» | Anything but a free test or a service gone from its panel | [Below](#handing-a-service-to-another-customer) | Both told: it left the one, it is the other's |
 | «حذف سرویس» | While no order of it is open | Asks for an optional note, and offers part of what was paid back to the wallet ([below](#money-back-with-a-delete)); the client off its panel and the service off the shop — no trace but the report group's «حذف سرویس‌ها», which names who deleted it; the orders that sold it keep their record | Told when it was still active, or money went back to their wallet; otherwise an ended or switched-off one goes quietly |
 
@@ -85,14 +93,17 @@ the [mass gift](Broadcasts.md#the-mass-gift).
 
 «انتقال به سرور دیگر» — from a service's dialog, or the bar under the list for the services ticked — moves active
 services to another server. Pick «سرور مقصد»: a server that cannot take a service is shown with why (switched off, full,
-not checked, no subscription links, its connector missing), and a server whose inbounds offer nothing to sell for a
-service's plan refuses it («اینباند قابل فروشی ندارد؛ …»). «انتقال n سرویس» then moves them one at a time, a line of progress each; services not active, or on that server
+not checked, no subscription links, no configs from its connector, its connector missing), and a server whose inbounds
+offer nothing to sell for a service's plan refuses it («اینباند قابل فروشی ندارد؛ …»). «انتقال n سرویس» then moves
+them one at a time, a line of progress each; services not active, or on that server
 already, are left as they are.
 
 For each: the old panel is read, one client is made on the target — the same name unless the target has it, the traffic
 left as its quota, the same end (or the same term still waiting for its first connection) —, then the old client is
-deleted, and the customer gets the new link (a QR card, or text). If the target gives no link, or the old panel refuses
-the delete and still has the old client as it was, the new client is taken back and the service stays where it was. An
+deleted, and the customer gets what the target delivers — the new link (a QR card, or text), its configs, or both. If
+the target gives no link where it hands one over, or no configs where it hands those over, or the old panel refuses
+the delete and still has the old client as it was, the new client is taken back and the service stays where it was.
+A service moved switched off has its configs read once it runs again. An
 old client the panel switched off yet would not delete leaves the service moved: taking the new one back would leave
 the customer no working service, so the old one is left behind like the ones below. A panel that stops answering half-way is
 asked again before anything is undone; a client it may still have — the old one, or one the target may have made — is
@@ -120,8 +131,8 @@ with it on, customers do it themselves in the bot and on the website).
 - **The service stays as it is** — its link, end, traffic, plan and server — and is the new customer's from then on: in
   their «سرویس‌های من», renewed and reminded for them. Its «تمدید خودکار» goes off: the new customer switches it on if
   their wallet should pay.
-- **The link goes with it**, so the previous customer's devices stay connected until the new one taps «تغییر لینک» on
-  its screen: the new customer's message says so, where its server can change a link. The previous customer can no
+- **The link and configs go with it**, so the previous customer's devices stay connected until the new one taps
+  «تغییر لینک» on its screen: the new customer's message says so, where its server can change a link. The previous customer can no
   longer change the link or the «تمدید خودکار» switch — a press made just as the service changes hands is refused too
   («این سرویس همین حالا به حساب دیگری منتقل شد.»).
 - **Both customers are told** in the bot: the previous one that support moved it to another account (and which of their
@@ -375,8 +386,8 @@ How often each of these runs is a default: you set it in
   purchase gets a new link to add to their app. Set «فاصله حذف» with that in mind — long enough for a customer to come
   back and renew.
 - **A client left on its panel keeps working** until you remove it there.
-- **A service handed on keeps its link**: devices the previous customer added it to still connect. The new customer
-  cuts them off with «تغییر لینک» on the service's screen in the bot, where its panel can.
+- **A service handed on keeps its link and configs**: devices the previous customer added them to still connect. The
+  new customer cuts them off with «تغییر لینک» on the service's screen in the bot, where its panel can.
 - **«غیرفعال» is yours, «منقضی‌شده» the panel's**: a switched-off service is switched on here; an ended one is renewed.
 - **The subscriptions list shows the open shop's services**: an agent's customers' services on your servers are in their
   shop.

@@ -150,6 +150,40 @@ final class StoreLotteryTest extends HttpTestCase
         self::assertSame('2026-10-11T18:30:00+00:00', $this->board()['next_draw_at'], 'half past midnight in Tehran: a new day, its draw to come');
     }
 
+    public function testTheNextDrawIsAtTheMinuteSet(): void
+    {
+        LocalTime::use('Asia/Tehran');
+        $this->lotteryOn(['lottery_time' => '21:45']);
+        Carbon::setTestNow('2026-10-10 17:00:00');
+        self::assertSame('2026-10-10T18:15:00+00:00', $this->board()['next_draw_at'], '21:45 in Tehran');
+
+        $draw = LotteryDraw::query()->create(['day' => '2026-10-09', 'entries' => 0, 'prize_kind' => RewardKind::Wallet, 'prize_amount' => '50000']);
+        LotteryDraw::query()->whereKey($draw->id)->update(['created_at' => null]);
+        self::assertSame('2026-10-09T18:15:00+00:00', $this->board()['last_draw']['drawn_at'] ?? null, 'a draw without a time: at the minute set, on its day');
+    }
+
+    public function testTheNextDrawFollowsTheRuleThatMakesItPastMidnightAndAfterATimeMissed(): void
+    {
+        $this->lotteryOn(['lottery_time' => '23:55']);
+        Carbon::setTestNow('2026-10-11 00:00:00');
+        self::assertSame('2026-10-10T23:55:00+00:00', $this->board()['next_draw_at'], "the 10th's, still due past midnight");
+        $this->service(Lottery::class)->drawIfDue() ?? self::fail('the draw was due');
+        self::assertSame('2026-10-11T23:55:00+00:00', $this->board()['next_draw_at'], "drawn: the 11th's");
+
+        // Not drawn: still due an hour after it and five minutes' slack, to the minute — and the 12th's once past that.
+        Carbon::setTestNow('2026-10-12 01:00:59');
+        self::assertSame('2026-10-11T23:55:00+00:00', $this->board()['next_draw_at'], "the 11th's, an hour and five minutes after it: still due");
+        Carbon::setTestNow('2026-10-12 01:01:00');
+        self::assertSame('2026-10-12T23:55:00+00:00', $this->board()['next_draw_at'], "the 11th's missed by more than an hour and five minutes: the 12th's");
+
+        // Switched on long after today's time: today's is still due.
+        $this->lotteryOn(['lottery_time' => '09:00']);
+        Carbon::setTestNow('2026-10-12 15:00:00');
+        self::assertSame('2026-10-12T09:00:00+00:00', $this->board()['next_draw_at'], "today's, hours late: due at the next run");
+        $this->service(Lottery::class)->drawIfDue() ?? self::fail('the draw was due');
+        self::assertSame('2026-10-13T09:00:00+00:00', $this->board()['next_draw_at']);
+    }
+
     public function testADrawWithoutATimeWasDrawnAtTheShopsHourOnItsDay(): void
     {
         LocalTime::use('Asia/Tehran');

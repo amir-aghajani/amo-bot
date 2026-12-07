@@ -4,7 +4,7 @@ import { Headset, Hourglass, RefreshCw, Timer, TimerOff } from 'lucide-react'
 import { keys, queryClient } from '@/apps/app/lib/query'
 import { useShop } from '@/apps/app/lib/session'
 import { problemOf, store } from '@/apps/app/lib/store'
-import { openContact } from '@/apps/app/screens/pay/parts/order-words'
+import { openContact, orderAgain } from '@/apps/app/screens/pay/parts/order-words'
 import { OrderFacts, Outcome, PayAgain } from '@/apps/app/screens/pay/parts/outcome'
 import { BankCard, TransferAmount } from '@/apps/app/screens/pay/parts/transfer'
 import { useAppActive } from '@/apps/app/telegram/active'
@@ -26,13 +26,21 @@ import { formatMoney } from '@/lib/format'
  * screen above), the gateway is asked as the customer comes back, and «بررسی پرداخت» asks it now
  * (`POST /payments/{id}/check`, held for its Retry-After when asked too often). A gateway that gave a card may be paid
  * card to card instead, the exact sum, no receipt. A page whose time is up is opened no more: the gateway is asked what
- * came of it, or the order paid again. A page closed unpaid is paid again as a new attempt. A payment held
- * for support (its `held`, as the order says it) is paid no more and asked about no more: it says so in the shop's words,
- * with its tracking code to quote and support's door — as does a check that finds it held meanwhile.
+ * came of it, or the order paid again — as is one the shop does not show (`link` null: closed, or one its checkout would
+ * not offer again). A page closed unpaid is paid again as a new attempt. A gateway the shop could
+ * not ask at all (`asked` false — or the payment's `unasked`, its page closed so —: it answers only with what the
+ * customer's return from its page names, and none came) is never taken for its word: the customer is told so, and sent
+ * to support should they have paid — «پرداخت دوباره» said to be only for one who has not. A payment held for support
+ * (its `held`, as the order says it) is paid no more and asked about no more: it says so in the shop's words, with its
+ * tracking code to quote and support's door — as does a check that finds it held meanwhile.
  */
 
 /** What the customer is told while the gateway has nothing yet (the bot's words). */
 const NOT_YET = 'هنوز پرداختی ثبت نشده است. اگر پرداخت کرده‌اید، چند لحظه بعد دوباره «بررسی پرداخت» را بزنید.'
+
+/** What the customer is told when the gateway could not be asked at all (`asked` false): never its word of no money. */
+const UNASKED =
+  'از درگاه پرسیده نشد: این درگاه فقط وقتی جواب می‌دهد که پس از پرداخت از صفحه آن به فروشگاه برگردید، و بازگشتی نرسید. اگر پرداخت کرده‌اید، دوباره پرداخت نکنید و به پشتیبانی پیام بدهید تا آن را در پنل درگاه بررسی کند.'
 
 interface Said {
   tone: 'info' | 'warning' | 'danger'
@@ -47,6 +55,8 @@ export function OnlinePayment({ order, payment }: { order: StoreOrder; payment: 
   const link = payment.link
   const [opened, setOpened] = useState(false)
   const [closed, setClosed] = useState(false)
+  // The gateway was not asked at all: its page's end is no word that nothing was paid.
+  const [unasked, setUnasked] = useState(false)
   const [said, setSaid] = useState<Said | null>(null)
   const [hold, setHold] = useState<{ seconds: number } | null>(null)
   // The page's time up: it takes no money now, and is opened no more.
@@ -64,9 +74,14 @@ export function OnlinePayment({ order, payment }: { order: StoreOrder; payment: 
     meta: { quiet: true },
     onSuccess: ({ check: answer }) => {
       queryClient.setQueryData(keys.order(order.id), { order: answer.order })
+      setUnasked(!answer.asked && answer.state !== 'paid')
       if (answer.state === 'paid') {
         result('success')
         setSaid(null)
+      } else if (!answer.asked) {
+        result('warning')
+        if (answer.state === 'closed') setClosed(true)
+        setSaid({ tone: 'warning', text: UNASKED, support: true })
       } else if (answer.state === 'closed') {
         result('warning')
         setClosed(true)
@@ -97,43 +112,56 @@ export function OnlinePayment({ order, payment }: { order: StoreOrder; payment: 
     if (opened && back && !inPreview()) ask()
   }, [opened, active, ask])
 
-  const heard =
-    said === null ? null : (
+  const hear = (words: Said | null) =>
+    words === null ? null : (
       <div role="alert" className="animate-rise flex flex-col gap-2">
-        <Notice tone={said.tone}>{said.text}</Notice>
-        {said.support && support !== null && (
+        <Notice tone={words.tone}>{words.text}</Notice>
+        {words.support && support !== null && (
           <Button variant="secondary" block onClick={() => openContact(support)}>
             پیام به پشتیبانی
           </Button>
         )}
       </div>
     )
+  const heard = hear(said)
 
   if (payment.held) return <HeldForSupport order={order} payment={payment} support={support} />
 
   if (payment.status !== 'pending' || closed) {
+    // Closed with its gateway never asked — as the payment says (closed by the shop's own ask, or read again later),
+    // or as this screen's check said: never that nothing came, only that the gateway was not asked.
+    const neverAsked = payment.status === 'pending' ? unasked : payment.unasked
     return (
       <>
-        <Outcome tone="warning" icon={TimerOff} title="پرداخت انجام نشد" text="پرداختی در درگاه ثبت نشد. اگر هنوز می‌خواهید، دوباره پرداخت کنید." />
-        {payment.note !== null && <Notice tone="warning">{payment.note}</Notice>}
-        {heard}
+        {neverAsked ? (
+          <Outcome tone="warning" icon={TimerOff} title="مهلت پرداخت تمام شد" text="مهلت صفحه درگاه تمام شد، ولی نتیجه پرداخت از درگاه پرسیده نشد." />
+        ) : (
+          <Outcome tone="warning" icon={TimerOff} title="پرداخت انجام نشد" text="پرداختی در درگاه ثبت نشد. اگر هنوز می‌خواهید، دوباره پرداخت کنید." />
+        )}
+        {!neverAsked && payment.note !== null && <Notice tone="warning">{payment.note}</Notice>}
+        {neverAsked ? hear({ tone: 'warning', text: UNASKED, support: true }) : said?.text !== UNASKED && heard}
+        {/* Paying again stays — the payment may never have been made —, said to be for that alone. */}
+        {neverAsked && orderAgain(order) !== null && <p className="text-hint text-center text-footnote">«پرداخت دوباره» فقط برای وقتی است که پرداخت نکرده‌اید.</p>}
         <PayAgain order={order} />
       </>
     )
   }
 
   if (link === null || expired) {
-    // Its page closed, or its time up: what came of it is the gateway's to say — or, its time up, paid again.
+    // Its page closed, its time up, or one its checkout would not show again (opened in the other mode, or under the
+    // gateway's old code or key): what came of it is the gateway's to say — or the order paid again, on a new page.
     return (
       <>
         {expired ? (
           <Outcome tone="warning" icon={TimerOff} title="مهلت پرداخت تمام شد" text="اگر پیش از پایان مهلت پرداخت کرده‌اید، «بررسی پرداخت» را بزنید؛ وگرنه دوباره پرداخت کنید." />
         ) : (
-          <Outcome tone="accent" icon={Hourglass} title="در انتظار نتیجه پرداخت" text="اگر در درگاه پرداخت کرده‌اید، «بررسی پرداخت» را بزنید." />
+          <Outcome tone="accent" icon={Hourglass} title="در انتظار نتیجه پرداخت" text="اگر در درگاه پرداخت کرده‌اید، «بررسی پرداخت» را بزنید؛ وگرنه دوباره پرداخت کنید." />
         )}
         {payment.note !== null && <Notice tone="warning">{payment.note}</Notice>}
         {heard}
-        {expired && <PayAgain order={order} inline className="self-center" />}
+        {/* Its page withheld, it may have been paid: paying again said to be for one who has not. */}
+        {!expired && orderAgain(order) !== null && <p className="text-hint text-center text-footnote">«پرداخت دوباره» فقط برای وقتی است که پرداخت نکرده‌اید.</p>}
+        <PayAgain order={order} inline className="self-center" />
         <MainAction text="بررسی پرداخت" enabled={hold === null} busy={check.isPending} onClick={() => ask()} />
       </>
     )

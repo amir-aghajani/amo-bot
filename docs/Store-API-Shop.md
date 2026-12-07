@@ -355,7 +355,9 @@ guide switched on, in the shop's order —, each with its guides switched on and
   remote logins, mail, texts and calls, a proxy's own config (`vless`, `vmess`, `trojan`…; the full list:
   [Tutorials](Tutorials.md#quick-connect-addresses)), or any that starts with `ms-` or `x-apple` —, or is a web address;
   its own words hold no other address (`://`) than the link it is filled with. Check it again on your side, and open it only at the visitor's tap: a browser hands an app's scheme to the
-  device itself. `null`: the app takes no such address, and the link is added in it by hand.
+  device itself. `null`: the app takes no such address, and the link is added in it by hand. It is for the link alone:
+  offer it only for a service with a `link` — never filled with one of its `configs`, which the customer copies or
+  scans ([services](Store-API-After-Buying.md#services)).
 
 `GET /tutorial/media/{id}` — a media item's file, public under the store key, so `<img>` and `<video>` take it without
 a header. A picture, a video or a GIF comes inline as its own type; any other file as `application/octet-stream` with
@@ -392,7 +394,7 @@ nowhere, or an agent's traffic does not cover it) still brings its servers here.
 }
 ```
 
-`available` — the server itself takes a new customer now (switched on, checked and serving subscription links, with
-room); a server whose last contact failed is still available, as the bot still sells on it. It says nothing of a plan:
-whether a plan can be bought on a server is its `locations` in `GET /plans`, the one word on that. `checked_at` — when
+`available` — the server itself takes a new customer now (switched on, able to hand over what it delivers — checked
+and serving subscription links, or giving configs —, with room); a server whose last contact failed is still
+available, as the bot still sells on it. It says nothing of a plan: whether a plan can be bought on a server is its `locations` in `GET /plans`, the one word on that. `checked_at` — when
 the shop last talked to it, `null` for never.

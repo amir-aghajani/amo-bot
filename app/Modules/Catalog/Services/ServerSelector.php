@@ -328,7 +328,7 @@ final class ServerSelector
      */
     private function inbounds(Server $server, ?PlanServer $entry): ?Collection
     {
-        if (!$this->providers->capabilities($server->driver)->inbounds) {
+        if (!$this->providers->capabilities($server)->inbounds) {
             return new Collection();
         }
         $inbounds = $entry?->sellableInbounds() ?? $server->sellableInbounds();

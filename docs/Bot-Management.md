@@ -368,7 +368,10 @@ the account as it stands. The warning said first, for an end passed or near, poi
   month or last, or «📅 بازه دلخواه»), all at once with «✔️ دیدن نتیجه»; «✖️ حذف فیلترها» drops them. A payment's receipt
   is the screen: the picture, its facts under it (one sent as a file comes with «📄 فایل رسید»). Then what its state
   allows, each under its icon: «✅» approve, «❌ رد کردن» with or
-  without a reason, «🚫 لغو پرداخت», «🔍 استعلام از درگاه», «📨 یادآوری به مشتری», «🔁 تلاش دوباره برای تحویل», «↩️»
+  without a reason, «🚫 لغو پرداخت», «🔍 استعلام از درگاه» — and, for a gateway that takes a transaction id by hand
+  (BitPay.ir), **«🔢 ثبت شماره تراکنش»**: the transaction id its panel shows for the payment of that invoice number is
+  asked for and the gateway asked with it, answered as the check is
+  ([Payment methods](Payment-Methods.md#bitpayir)) —, «📨 یادآوری به مشتری», «🔁 تلاش دوباره برای تحویل», «↩️»
   refund — and, while the shop's Rikhtam is connected, **«📎 پیوست واریز ریختم»**: the deposits Rikhtam holds that no
   payment took, the closest sum first — «🎯» marks the payment's exact sum, «⚠️» one short of the order's own price,
   which is not attached (picking it says why) —, one picked and confirmed, which approves the payment
@@ -414,7 +417,9 @@ the account as it stands. The warning said first, for an end passed or near, poi
   service added by its link) and six orders — newest, oldest, ending soonest or latest, used most or least. A service: a
   card of its customer, plan, server and devices, its traffic and its time as bars («▰▰▱▱▱▱▱▱▱▱ ۲۰٪») — its end
   «(حجم تمام شده)» in place of the days left once its traffic ran out before its date —, its link with
-  «📋 کپی لینک»; «🎁 افزایش زمان و حجم» (blue: days and GB — «۷ روز», «۳۰ روز», «۱۰ گیگ», «۵۰ گیگ» or typed —, a note
+  «📋 کپی لینک», and on a server that delivers configs «📄 کانفیگ‌ها» as last read, each a tap to copy (as many as fit,
+  then «و n کانفیگ دیگر؛ همه در پنل مدیریت دیده می‌شوند.»; none read yet, «📥 به‌روزرسانی از پنل» reads them);
+  «🎁 افزایش زمان و حجم» (blue: days and GB — «۷ روز», «۳۰ روز», «۱۰ گیگ», «۵۰ گیگ» or typed —, a note
   for the customer and whether they are told, as one card within the server's limits, «✔️ بله، اضافه شود»), «🔀 انتقال
   به سرور دیگر», «📥 به‌روزرسانی از پنل», «📤 انتقال به مشتری دیگر», «▶️ فعال کردن» (green), and in red «⏸ غیرفعال
   کردن» and «🗑 حذف سرویس» (asked). «🔀 انتقال چند سرویس به سرور دیگر» moves several at once ([Services](Services.md)).
@@ -608,20 +613,26 @@ A start or an end is typed as a Jalali day, an hour after it if you like, in the
   «🔍 بررسی دوباره», «📋 کپی لینک», moved, deleted.
 - **«📋 گروه گزارش‌ها»** — «🔗 ساخت لینک اتصال» and its steps, «📋 کپی پیام اتصال»; connected: a card of its state, its
   topics by their state, «📨 پیام تست», «🔍 بررسی دوباره», «🧵 بخش‌های گزارش» (each topic a chip, switched at a tap;
-  while «گزارش روزانه» is on, «ساعت گزارش روزانه» too, asked «از ۰ تا ۲۳» with «↩️ پیش‌فرض»), «🔗 اتصال گروه دیگر»,
+  while «گزارش روزانه» is on, «ساعت گزارش روزانه» too, asked as a time of day — «۹:۳۰», «۲۱» —, «از ۰۰:۰۰ تا ۲۳:۵۹»,
+  with «↩️ پیش‌فرض»), «🔗 اتصال گروه دیگر»,
   «✂️ قطع اتصال» (asked) ([Report group](Telegram-Group.md)).
 
 ### Servers and agents
 
 - **«🖥 سرورها»** (the owner's) — a row a server: its state, its services and its inbounds for sale («🟢 آلمان · ۵
-  سرویس · ۲/۲ اینباند»). A server's card — its state, connector, panel address, inbounds, services —: «🔌 بررسی اتصال»
+  سرویس · ۲/۲ اینباند»). A server's card — its state, connector, panel address, inbounds, services, what its customers
+  get («تحویل سرویس») —: «🔌 بررسی اتصال»
   (blue), «🔄 خواندن اینباندها از پنل», «📡 اینباندها» (each a button «🟢» for sale or «⏸» not, a tap the other),
   «✏️ تنظیمات اتصال» (its connector's own form), «🧪 اکانت تست», «🎁 افزودن زمان و حجم» to its services, «🔀 انتقال
   سرویس‌ها» to another server, «📋 کپی آدرس پنل», and «🗑 حذف سرور» in red. A server whose panel has no inbounds
-  (Hiddify Manager) is sold whole: its row says «کل سرور», and its card says so in place of the inbounds' count, without
+  (Hiddify Manager, «پنل سفارشی») is sold whole: its row says «کل سرور», and its card says so in place of the inbounds' count, without
   «🔄 خواندن اینباندها از پنل» or «📡 اینباندها». A panel serving no subscription links is told what to do in its
-  connector's words. **«➕ افزودن سرور»**: the connector, its form
+  connector's words; a server delivering configs alone needs none, and says so. «تحویل سرویس» is among the form's
+  advanced fields ([what customers get](Servers.md#what-customers-get)). **«➕ افزودن سرور»**: the connector, its form
   a field at a time — a secret typed is never shown back —, «🧪 تست اتصال», «✔️ افزودن سرور» ([Servers](Servers.md)).
+  «پنل سفارشی» says «از پنل وب اضافه می‌شود»: its recipe is written and tested in the web panel alone, so it is added
+  there; a custom server's «✏️ تنظیمات اتصال» here edit everything but the recipe, and its card says so
+  ([Custom panel](Custom-Panel.md#in-the-bot)).
 - **«🤝 نمایندگان»** (the owner's) — a card of the program, its «درخواست‌های در انتظار» saying how many are renewals
   («۳ (۱ تمدید)»); «📥 درخواست‌ها» (by state, by kind — «هر دو نوع», «🤝 نمایندگی», «🔄 تمدید» —, «↕️ تازه‌ترین اول»
   or «قدیمی‌ترین اول»; a request to become an agent approved with a level, credit, end and monthly minimum — «✔️ تایید

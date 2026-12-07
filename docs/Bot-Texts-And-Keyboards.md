@@ -34,7 +34,10 @@ A text's title opens its editor:
   [keyboards](#the-menu) —, in place of the label's own emoji; «برداشتن» puts that plain emoji back. A popup's editor
   has «ایموجی پرمیوم» instead, at the caret ([below](#premium-emoji)).
 - **«متغیرها»**: a tap puts `%name%`, `%plan%`, `%subscription%`… at the caret; the bot fills them as it sends. One
-  marked «لازم» cannot be left out — a delivery without its link would be no delivery.
+  marked «لازم» cannot be left out — a delivery without its link would be no delivery. The configs of a server that
+  delivers them ([what customers get](Servers.md#what-customers-get)) go in texts of their own, by `%configs%`: each
+  config a tap copies, its name above it, a long list going on in further messages — never in a picture's caption. On a
+  server delivering configs alone, `%subscription%` is empty.
 - **The counter** counts as Telegram does — what the customer sees: tags cost nothing, `&lt;` is one character, and an
   emoji may count two. It counts the wording as it will be saved, without spaces at its ends (a part keeps its leading
   empty lines), and turns red past the limit. A wording the customer would see nothing of counts 0.
@@ -82,8 +85,9 @@ order, and the first that fails is the one said:
    - **a tag Telegram does not know** — only `b`, `i`, `u`, `s`, `code`, `pre`, `a`, `blockquote`, `tg-spoiler`,
      `tg-emoji`, `tg-time` and their other names (`strong`, `em`, `ins`, `strike`, `del`, `<span class="tg-spoiler">`)
      are read; `<br>` is none: press Enter for a new line;
-   - **a tag left open, or closed out of order**; a tag inside `<code>` or `<pre>`; anything but formatting inside a link
-     or a date — a link, code, a quote, a premium emoji or a date in it; a quote inside a quote;
+   - **a tag left open, or closed out of order**; a tag inside `<code>` or `<pre>` — or a variable there whose value
+     carries tags of its own (`%configs%`, `%status%`, `%note%` and the like: «متغیر %…% خودش تگ دارد …»); anything but
+     formatting inside a link or a date — a link, code, a quote, a premium emoji or a date in it; a quote inside a quote;
    - **an attribute name in capitals**: Telegram reads `href`, `class`, `emoji-id`, `expandable`, `unix` and `format`
      only in lowercase (a tag's own name may be in any case);
    - **a date that will not show** — a date and time is

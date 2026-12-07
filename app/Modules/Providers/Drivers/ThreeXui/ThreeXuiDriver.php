@@ -76,6 +76,7 @@ final class ThreeXuiDriver implements PanelDriver
                 'فقط نسخه 3 و بالاتر پشتیبانی می‌شود؛ نسخه‌های قدیمی‌تر API متفاوتی دارند.',
                 'توکن API را از مسیر Settings → Security → API Token در پنل بسازید (پیشنهادی).',
                 'آدرس پنل باید شامل مسیر پایه وب (web base path) باشد، مثل https://host:2053/AbCdEf',
+                'برای تحویل کانفیگ: 3X-UI در کانفیگ اینباندی که آدرس خودش را ندارد، نام هاستی را می‌گذارد که فروشگاه با آن به پنل وصل می‌شود؛ برای اینباندها آدرس یا External Proxy تعیین کنید، یا آدرس پنل را با دامنه‌ای بدهید که کاربرها هم به آن وصل می‌شوند.',
             ],
             traits: [self::MARK => '3X', self::VENDOR => 'MHSanaei', self::DOCS => 'https://github.com/MHSanaei/3x-ui'] + $this->capabilities()->traits(),
         );
@@ -84,7 +85,8 @@ final class ThreeXuiDriver implements PanelDriver
     public function capabilities(): Capabilities
     {
         // Its links are served only while the panel's subscription service is on (`subEnable`): «آدرس اشتراک» changes where they point, not whether there are any.
-        return new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, noLinks: "سرور اشتراک (\u{2068}Subscription\u{2069}) پنل خاموش است: آن را در تنظیمات پنل روشن کنید و سرور را دوباره بررسی کنید.");
+        // Its config links are read with that service off too (ThreeXuiProvider::configsOf()).
+        return new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, noLinks: "سرور اشتراک (\u{2068}Subscription\u{2069}) پنل خاموش است: آن را در تنظیمات پنل روشن کنید و سرور را دوباره بررسی کنید.", configs: true);
     }
 
     public function connect(Server $server, PanelHttp $http): ProviderInterface

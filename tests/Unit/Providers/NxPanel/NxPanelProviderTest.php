@@ -999,6 +999,121 @@ final class NxPanelProviderTest extends TestCase
     }
 
     /**
+     * GET /api/v1/users/{id}/links: the share links its plain subscription carries, by the id the connector keeps — read
+     * and held to the name first —, cleaned: an empty line, a web address, a pseudo-config (0.0.0.0, port 1) and a
+     * duplicate left out, every other scheme (WireGuard's, Hysteria's) kept as the panel wrote it.
+     */
+    public function testConfigsAreTheUsersShareLinksByItsId(): void
+    {
+        $links = [
+            'vless://' . self::UUID . '@de1.example.com:443?security=reality&type=tcp&flow=xtls-rprx-vision&sni=www.example.org#DE-Reality',
+            'trojan://Tr0jan-Pass-0123456789@de1.example.com:8443?security=tls&type=ws&host=cdn.example.com#DE-Trojan',
+            'hysteria2://Tr0jan-Pass-0123456789@de2.example.com:8444/?sni=de2.example.com#DE-Hysteria',
+            'wireguard://cHJpdmF0ZS1rZXk=@de3.example.com:51820?publickey=cHVibGljLWtleQ%3D%3D&address=10.7.0.2%2F32#DE-WireGuard',
+        ];
+        $provider = $this->provider([
+            self::json(200, self::page([self::user()])),
+            self::json(200, ['links' => [$links[0], '', 'https://sub.example.com/sub/' . self::SUB_ID, $links[1], $links[0], 'vless://' . self::UUID . '@0.0.0.0:1?encryption=none#No%20node', $links[2], $links[3]]]),
+        ]);
+
+        self::assertSame($links, $provider->configsOf('amir_1'));
+        self::assertSame(['GET /api/v1/users', 'GET /api/v1/users/7/links'], $this->sent(), 'the name looked up once, then the links by its id');
+        self::assertSame('Bearer ' . self::TOKEN, $this->panel->request(1)->getHeaderLine('Authorization'));
+
+        // The id kept: read and held to the name, then its links. None where its templates reach no node.
+        $this->panel->raw(self::json(200, self::user()), self::json(200, ['links' => []]));
+        $this->panel->reset();
+        self::assertSame([], $provider->configsOf('amir_1'));
+        self::assertSame(['GET /api/v1/users/7', 'GET /api/v1/users/7/links'], $this->sent());
+    }
+
+    /**
+     * A release without the route answers it with Go's own plain-text 404 right after the user was read — or with a 404
+     * in JSON while the user, read again by its id, is still there —: that panel gives no configs — said so, with a word
+     * to update it, and nothing against the server; the user's id is kept.
+     */
+    public function testAReleaseWithoutTheLinksRouteGivesNoConfigs(): void
+    {
+        $answers = [
+            'Go\'s own 404' => [[new Response(404, ['Content-Type' => 'text/plain; charset=utf-8'], '404 page not found')], ['GET /api/v1/users', 'GET /api/v1/users/7/links']],
+            'a 404 in JSON, the user there' => [[self::json(404, ['error' => 'not found']), self::json(200, self::user())], ['GET /api/v1/users', 'GET /api/v1/users/7/links', 'GET /api/v1/users/7']],
+        ];
+        foreach ($answers as $case => [$after, $sent]) {
+            $provider = $this->provider([self::json(200, self::page([self::user()])), ...$after]);
+
+            try {
+                $provider->configsOf('amir_1');
+                self::fail("{$case}: no such route");
+            } catch (UnsupportedOperationException $e) {
+                self::assertStringContainsString('Update NX-Panel', $e->getMessage(), $case);
+                self::assertFalse($e->unavailable(), $case);
+                self::assertSame($sent, $this->sent(), $case);
+            }
+
+            // The id kept: the next read goes by it.
+            $this->panel->raw(self::json(200, self::user()), self::json(200, ['links' => []]));
+            $this->panel->reset();
+            self::assertSame([], $provider->configsOf('amir_1'), $case);
+            self::assertSame(['GET /api/v1/users/7', 'GET /api/v1/users/7/links'], $this->sent(), $case);
+        }
+    }
+
+    /** Go may write no links as null: none. An answer without the field is no answer of the panel's. */
+    public function testConfigsOfNoneAndAnAnswerWithoutTheLinks(): void
+    {
+        $provider = $this->provider([self::json(200, self::page([self::user()])), self::json(200, ['links' => null])]);
+        self::assertSame([], $provider->configsOf('amir_1'));
+
+        $provider = $this->provider([self::json(200, self::page([self::user()])), self::json(200, ['items' => []])]);
+        $this->expectException(UnexpectedResponseException::class);
+        $provider->configsOf('amir_1');
+    }
+
+    /**
+     * A user the panel does not have is not found, and one deleted between its read and its links (404 on the links,
+     * a user's own route, and on the user read again by its id) too — its id dropped, so the next call looks its name up
+     * afresh. A kept id that is another user's now never hands that one's configs over.
+     */
+    public function testConfigsOfAUserThePanelDoesNotHaveAreNotFound(): void
+    {
+        $provider = $this->provider([self::json(200, self::page([]))]);
+        try {
+            $provider->configsOf('amir_1');
+            self::fail('no such user');
+        } catch (NotFoundException) {
+            self::assertSame(['GET /api/v1/users'], $this->sent());
+        }
+
+        $provider = $this->provider([self::json(200, self::page([self::user()])), self::json(404, ['error' => 'user not found']), self::json(404, ['error' => 'user not found'])]);
+        try {
+            $provider->configsOf('amir_1');
+            self::fail('deleted meanwhile');
+        } catch (NotFoundException) {
+            self::assertSame(['GET /api/v1/users', 'GET /api/v1/users/7/links', 'GET /api/v1/users/7'], $this->sent());
+        }
+        $this->panel->raw(self::json(200, self::page([])));
+        $this->panel->reset();
+        try {
+            $provider->configsOf('amir_1');
+            self::fail('gone');
+        } catch (NotFoundException) {
+            self::assertSame(['GET /api/v1/users'], $this->sent(), 'its id dropped: looked up by its name again');
+        }
+
+        // Its id given to another user since: that user's links are never asked.
+        $provider = $this->provider([self::json(200, self::page([self::user()])), self::json(200, ['links' => []])]);
+        $provider->configsOf('amir_1');
+        $this->panel->raw(self::json(200, self::user(['name' => 'sara_2'])), self::json(200, self::page([])));
+        $this->panel->reset();
+        try {
+            $provider->configsOf('amir_1');
+            self::fail('another user\'s id');
+        } catch (NotFoundException) {
+            self::assertSame(['GET /api/v1/users/7', 'GET /api/v1/users'], $this->sent());
+        }
+    }
+
+    /**
      * The client of a panel answering `$responses` in order — NEW_SUB_ID in them standing for the last subscription id
      * sent, which a rotation draws at random.
      *

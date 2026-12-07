@@ -107,16 +107,19 @@ final class SubscriptionsController extends ApiController
     }
 
     /**
-     * GET /subscriptions/{id}/qr — its QR card, as the bot sends it with a delivery; never cached, as its link may change.
+     * GET /subscriptions/{id}/qr?config= — its QR card, as the bot sends it with a delivery, or (`config`, a 0-based
+     * index) one of its configs'; never cached, as its link and configs may change.
      *
      * @param array<string, string> $args
-     * @throws ModelNotFoundException 404: another's, or one without a link
+     * @throws ModelNotFoundException 404: another's, gone from its panel, or the link's card of one without a link
      * @throws TooManyAttemptsException 429
-     * @throws QrCardUnavailableException 503
+     * @throws QrCardUnavailableException 503: not drawn; no such config
      */
     public function qr(Request $request, Response $response, array $args): Response
     {
-        return $this->bytes($response, $this->subscriptions->qrCard($this->own($request, $args)), 'image/jpeg', 'private, no-cache');
+        $card = $this->subscriptions->qrCard($this->own($request, $args), $request->getQueryParams()['config'] ?? null);
+
+        return $this->bytes($response, $card, 'image/jpeg', 'private, no-cache');
     }
 
     /**

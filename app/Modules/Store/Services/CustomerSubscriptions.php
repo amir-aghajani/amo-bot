@@ -198,20 +198,31 @@ final class CustomerSubscriptions
 
     /**
      * The service's QR card, as the bot sends it with a delivery (QrCard::render()): its link as a code on the shop's
-     * background, a JPEG.
+     * background, a JPEG — or, asked for `$config` (the `config` query parameter as sent: a config's 0-based index among
+     * those the customer is handed), that config's. Either while its server delivers it (Subscription::deliverable()).
      *
-     * @throws ModelNotFoundException 404: it has no link (gone from its panel)
+     * @throws ModelNotFoundException 404: gone from its panel; the link's card of one handed no link
      * @throws TooManyAttemptsException 429 its customer asked for QR_CARDS in the window
-     * @throws QrCardUnavailableException 503: the server cannot draw it
+     * @throws QrCardUnavailableException 503: the server cannot draw it — a config too long for a code —; a config's card
+     *                                    also when no config is at that index now (or the index is no whole number)
      */
-    public function qrCard(Subscription $subscription): string
+    public function qrCard(Subscription $subscription, mixed $config = null): string
     {
-        if ($subscription->status === SubscriptionStatus::Deleted || $subscription->subscription_url === '') {
+        $deliverable = $subscription->deliverable();
+        $link = $deliverable->link;
+        $ofLink = $config === null || $config === '';
+        if ($subscription->status === SubscriptionStatus::Deleted || ($ofLink && $link === null)) {
             throw (new ModelNotFoundException())->setModel(Subscription::class, [$subscription->id]);
         }
+        // Every card asked counts, a config the service has not among them: the window bounds what is drawn and probed.
         $this->limiter->enforce([['subscriptions|qr|' . $subscription->user_id, self::QR_CARDS, self::QR_WINDOW]], 'تصویر QR سرویس را زیاد خواسته‌اید');
+        if ($ofLink) {
+            return ($link === null ? null : $this->qr->render($link)) ?? throw new QrCardUnavailableException();
+        }
+        $index = Input::integerOf($config);
+        $chosen = $index === null ? null : $deliverable->configs[$index] ?? null;
 
-        return $this->qr->render($subscription->subscription_url) ?? throw new QrCardUnavailableException();
+        return ($chosen === null ? null : $this->qr->render($chosen)) ?? throw QrCardUnavailableException::config();
     }
 
     /**

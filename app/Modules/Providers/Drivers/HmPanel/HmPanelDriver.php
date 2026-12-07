@@ -70,12 +70,12 @@ final class HmPanelDriver implements PanelDriver
 
     /**
      * The 3x-ui inbounds beneath it are what a plan picks from (inbounds); a client's device limit is 3x-ui's (IP limit).
-     * Its key API renews no credentials (no rotation). A name is 2 to 64 letters, digits and `@ . _ + -` — the panel
-     * refuses any other.
+     * Its key API renews no credentials (no rotation); it lists a client's configs for its subscription (configs). A
+     * name is 2 to 64 letters, digits and `@ . _ + -` — the panel refuses any other.
      */
     public function capabilities(): Capabilities
     {
-        return new Capabilities(inbounds: true, ipLimit: true, names: new ClientNameRule(min: 2, max: 64, characters: 'A-Za-z0-9@._+-'));
+        return new Capabilities(inbounds: true, ipLimit: true, names: new ClientNameRule(min: 2, max: 64, characters: 'A-Za-z0-9@._+-'), configs: true);
     }
 
     public function connect(Server $server, PanelHttp $http): ProviderInterface

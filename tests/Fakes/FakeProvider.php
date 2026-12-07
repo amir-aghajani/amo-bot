@@ -104,6 +104,15 @@ final class FakeProvider implements ProviderInterface
     /** @var list<string> */
     public static array $trafficReset = [];
 
+    /**
+     * @var array<int, array<string, list<string>>> A client's config links as its panel gives them, per server and name; a
+     *                                              client without an entry gets one config drawn from its subscription id
+     */
+    public static array $configs = [];
+
+    /** @var list<string> Clients whose config links were asked for, in order */
+    public static array $configsAsked = [];
+
     /** @var array<int, array<string, string>> The subscription id minted per server and client name */
     private static array $subIds = [];
 
@@ -117,7 +126,7 @@ final class FakeProvider implements ProviderInterface
 
     public static function reset(): void
     {
-        self::$capabilities = new Capabilities(inbounds: true, linkRotation: true, ipLimit: true);
+        self::$capabilities = new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, configs: true);
         self::$subscriptionBase = 'https://fake.test/sub/';
         self::$mintsSubId = true;
         self::$defersClock = true;
@@ -139,6 +148,8 @@ final class FakeProvider implements ProviderInterface
         self::$enabled = [];
         self::$deleted = [];
         self::$trafficReset = [];
+        self::$configs = [];
+        self::$configsAsked = [];
         self::$subIds = [];
     }
 
@@ -331,6 +342,30 @@ final class FakeProvider implements ProviderInterface
         self::$trafficReset[] = $name;
 
         self::$clients[$this->server->id][$name] = self::changed($client, ['uploadBytes' => 0, 'downloadBytes' => 0]);
+    }
+
+    /**
+     * Like a panel's admin route for a client's configs: `$configs` when a test set them, else one VLESS config whose id
+     * follows the client's subscription id — so a rotation gives a new one.
+     */
+    public function configsOf(string $name): array
+    {
+        $this->answer(__FUNCTION__);
+        if (!self::$capabilities->configs) {
+            throw new UnsupportedOperationException('The fake panel gives no config links.');
+        }
+        $this->existing($name);
+        self::$configsAsked[] = $name;
+
+        return self::$configs[$this->server->id][$name] ?? [self::configOf($name, self::$subIds[$this->server->id][$name] ?? $name)];
+    }
+
+    /** The VLESS config the fake panels give a client without one set: an id drawn from `$seed`, named after the client. */
+    public static function configOf(string $name, string $seed): string
+    {
+        $id = md5($seed);
+
+        return sprintf('vless://%s-%s-%s-%s-%s@fake.test:443?type=tcp&security=none#%s', substr($id, 0, 8), substr($id, 8, 4), substr($id, 12, 4), substr($id, 16, 4), substr($id, 20, 12), rawurlencode($name));
     }
 
     /**

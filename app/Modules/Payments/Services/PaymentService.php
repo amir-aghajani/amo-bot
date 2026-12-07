@@ -14,7 +14,6 @@ use App\Modules\Orders\Exceptions\OrderNotPayableException;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
 use App\Modules\Orders\Tasks\ExpireOrdersTask;
-use App\Modules\Payments\Contracts\GatewayDriver;
 use App\Modules\Payments\Contracts\GatewayInterface;
 use App\Modules\Payments\Contracts\OnlineGateway;
 use App\Modules\Payments\DTO\CardSum;
@@ -65,10 +64,34 @@ final class PaymentService
     /** The note on an online payment whose page closed with nothing paid (OnlinePayments). */
     public const NOTE_LINK_CLOSED = 'مهلت پرداخت در درگاه تمام شد';
 
+    /**
+     * The note on an online payment whose page closed without its gateway ever asked: one only the customer's return names
+     * what to ask about (Contracts\NamingReturn), and none came (OnlineVerdict::$unasked) — never its word of no money.
+     * The customer reads it too.
+     */
+    public const NOTE_UNASKED = 'مهلت پرداخت در درگاه تمام شد و بازگشتی از صفحه درگاه به فروشگاه نرسید؛ این درگاه بدون شماره تراکنشی که در بازگشت می‌دهد استعلام نمی‌شود. اگر پرداخت انجام شده است، پشتیبانی آن را در پنل درگاه بررسی و ثبت می‌کند';
+
+    /**
+     * The note on an online payment opened in its gateway's test mode, closed unasked once its method is live (Services\
+     * OnlinePayments): no money moved on it.
+     */
+    public const NOTE_OPENED_IN_TEST = 'در حالت آزمایشی باز شده بود';
+
+    /**
+     * The note on an online payment whose page opens once (Contracts\SingleUsePage), its customer led on to it, closed as
+     * the order's next checkout opened a new one (openOnline()): its gateway is still asked about it a while — settled, if
+     * it confirms money paid on it; a gateway of such pages (Vandar) gives money it never confirmed back. Worded to hold
+     * after the asking ends, as the note stays.
+     */
+    public const NOTE_REPLACED = 'صفحه تازه‌ای برای این سفارش باز شد؛ اگر با این صفحه پرداخت شده باشد، با تایید درگاه ثبت می‌شود و اگر تایید نشود، درگاه مبلغ را برمی‌گرداند';
+
     /** The note on an online payment the gateway took after its order had closed: its money went to the wallet. */
     public const NOTE_TO_WALLET = 'سفارش پیش از رسیدن این پرداخت بسته شده بود؛ مبلغ به کیف پول مشتری رفت';
 
-    /** The note on an online payment held for support: its gateway answered what does not fit it (OnlinePayments). */
+    /**
+     * The note on an online payment held for support: its gateway confirmed it, for what does not fit it (OnlinePayments).
+     * One the shop never verified has its own (NOTE_HELD_MONEY_BACK, NOTE_HELD_UNCONFIRMED).
+     */
     public const NOTE_HELD = 'درگاه این پرداخت را با سفارش یا مبلغ دیگری تایید کرد؛ پشتیبانی باید آن را در درگاه بررسی کند';
 
     /**
@@ -96,8 +119,35 @@ final class PaymentService
      */
     public const NOTE_UNFOLLOWED = 'درگاه برای این پرداخت از پرداخت‌هایی خبر داد که فروشگاه نتوانست نتیجه‌شان را از آن بگیرد؛ پشتیبانی باید آن را در درگاه بررسی کند';
 
+    /**
+     * NOTE_UNFOLLOWED of a gateway whose customer's returns name what to ask about (Contracts\NamingReturn): what they
+     * named, the gateway could not say what came of by the time the shop gives up (OnlinePayments).
+     */
+    public const NOTE_UNFOLLOWED_RETURNS = 'مشتری با شماره تراکنشی از درگاه به فروشگاه برگشت که فروشگاه نتوانست نتیجه‌اش را از درگاه بگیرد؛ پشتیبانی باید آن را در درگاه بررسی کند';
+
+    /**
+     * NOTE_HELD of a payment the shop never verified, whose gateway gives the money back to the payer (Enums\
+     * UnverifiedHold::MoneyBack: an amount refused before or at verify, money given back after verify said it was being
+     * confirmed): none of it is the shop's to approve by hand.
+     */
+    public const NOTE_HELD_MONEY_BACK = 'درگاه این پرداخت را تایید نکرد و پولش را به مشتری برمی‌گرداند؛ پشتیبانی نباید آن را دستی تایید کند';
+
+    /**
+     * NOTE_HELD of a payment the shop never verified, or whose gateway would not say whether it was (Enums\UnverifiedHold::
+     * Unknown): what came of its money only the gateway's panel shows.
+     */
+    public const NOTE_HELD_UNCONFIRMED = 'درگاه این پرداخت را تایید نکرد یا روشن نگفت که تایید کرده است؛ پشتیبانی تا پولش را در پنل درگاه نبیند نباید آن را دستی تایید کند';
+
+    /**
+     * The notes of an online payment closed knowing nothing was paid on it: its gateway said so under the credential it
+     * was opened with (NOTE_LINK_CLOSED, askedAfterAll()'s included), or it was opened in test mode (NOTE_OPENED_IN_TEST)
+     * — kept when it is cancelled after (expire(), settle()): Services\OnlinePayments never holds one for a credential
+     * changed since.
+     */
+    public const CLOSED_KNOWN_UNPAID = [self::NOTE_LINK_CLOSED, self::NOTE_OPENED_IN_TEST];
+
     /** The notes a hold for support writes — support's words, never the customer's to read; an earlier version's too. */
-    public const HELD_NOTES = [self::NOTE_HELD, self::NOTE_UNSETTLED, self::NOTE_UNSETTLED_TWO_DAYS, self::NOTE_CLOSED_WITH_MONEY, self::NOTE_GATEWAY_GONE, self::NOTE_UNFOLLOWED];
+    public const HELD_NOTES = [self::NOTE_HELD, self::NOTE_HELD_MONEY_BACK, self::NOTE_HELD_UNCONFIRMED, self::NOTE_UNSETTLED, self::NOTE_UNSETTLED_TWO_DAYS, self::NOTE_CLOSED_WITH_MONEY, self::NOTE_GATEWAY_GONE, self::NOTE_UNFOLLOWED, self::NOTE_UNFOLLOWED_RETURNS];
 
     /**
      * Minutes an online payment's page must still take money for a checkout to show it again; one closing sooner is left
@@ -211,9 +261,10 @@ final class PaymentService
      * an order closed meanwhile — paid another way, cancelled, expired — leaves the money the customer's: the payment is
      * paid with NOTE_TO_WALLET and its amount goes to their wallet, the report group told. A payment the shop had given
      * up on (its page closed, failed; cancelled with its order) is settled all the same: the gateway took the money.
-     * `$reference` is the gateway's latest id of it, if it gave one.
+     * `$reference` is the gateway's latest id of it, if it gave one; `$reviewer`, who of support gave the word it was paid
+     * by (Services\OnlinePayments::heardReturn()) — none when the gateway's word came any other way.
      */
-    public function settleOnline(Payment $payment, ?string $reference): OnlineSettlement
+    public function settleOnline(Payment $payment, ?string $reference, ?string $reviewer = null): OnlineSettlement
     {
         $gateway = $this->gateways->forPayment($payment);
         $from = [PaymentStatus::Pending, PaymentStatus::Failed, PaymentStatus::Cancelled];
@@ -223,7 +274,7 @@ final class PaymentService
         }
 
         try {
-            $outcome = $this->db->transaction(function () use ($payment, $gateway, $from): OnlineSettlement {
+            $outcome = $this->db->transaction(function () use ($payment, $gateway, $from, $reviewer): OnlineSettlement {
                 $orderStatus = Order::query()->whereKey($payment->order_id)->lockForUpdate()->value('status');
                 // Held for support in the meantime: what any gateway says of it from then on is support's to weigh. Read
                 // under the payment's lock — a hold written at this moment (OnlinePayments' marks) waits for this
@@ -233,13 +284,13 @@ final class PaymentService
                     throw new PaymentSettledException($payment);
                 }
                 if ($orderStatus === OrderStatus::Pending) {
-                    $this->settle($payment, $gateway, null, $from);
+                    $this->settle($payment, $gateway, $reviewer, $from);
 
                     return OnlineSettlement::Settled;
                 }
                 // Marked in its invoice — not by its note's words — as having paid nothing of the order (Payment::wentToWallet()).
                 $marked = ['to_wallet' => true] + ($row->invoice ?? []);
-                if (!Transitions::move($payment, 'status', $from, PaymentStatus::Paid, ['reference' => $payment->reference, 'note' => self::NOTE_TO_WALLET, 'invoice' => $marked, 'paid_at' => now()])) {
+                if (!Transitions::move($payment, 'status', $from, PaymentStatus::Paid, ['reference' => $payment->reference, 'reviewer' => $reviewer, 'note' => self::NOTE_TO_WALLET, 'invoice' => $marked, 'paid_at' => now()])) {
                     throw new PaymentSettledException($payment);
                 }
                 $this->wallet->credit($payment->order->user, $payment->amount, WalletService::describeLatePayment($payment));
@@ -259,10 +310,35 @@ final class PaymentService
         return $outcome;
     }
 
-    /** An online payment whose page closed with nothing paid: pending → failed (NOTE_LINK_CLOSED). True when this call moved it. */
-    public function closeOnline(Payment $payment): bool
+    /**
+     * An online payment closed with nothing paid: pending → failed, `$note` saying why — its page closed (NOTE_LINK_CLOSED,
+     * or NOTE_UNASKED when its gateway was never asked), opened in its gateway's test mode while its method is live now
+     * (NOTE_OPENED_IN_TEST), or a page that opens once replaced by the order's next checkout (NOTE_REPLACED). True when
+     * this call moved it.
+     */
+    public function closeOnline(Payment $payment, string $note = self::NOTE_LINK_CLOSED): bool
     {
-        return Transitions::move($payment, 'status', [PaymentStatus::Pending], PaymentStatus::Failed, ['note' => self::NOTE_LINK_CLOSED]);
+        return Transitions::move($payment, 'status', [PaymentStatus::Pending], PaymentStatus::Failed, ['note' => $note]);
+    }
+
+    /**
+     * A payment closed as never asked (NOTE_UNASKED) whose gateway was asked since and said it was not paid: noted closed
+     * as asked (NOTE_LINK_CLOSED), so neither its customer nor support reads that it was never asked. Only while it is
+     * still failed with that note — or cancelled with it since, its order paid another way or dropped (expire(), settle()
+     * keep a payment's note) —: no news of it, its updated_at as it was. True when this call wrote it.
+     */
+    public function askedAfterAll(Payment $payment): bool
+    {
+        $written = Payment::query()->whereKey($payment->id)
+            ->whereIn('status', [PaymentStatus::Failed->value, PaymentStatus::Cancelled->value])
+            ->where('note', self::NOTE_UNASKED)
+            ->toBase()
+            ->update(['note' => self::NOTE_LINK_CLOSED]) === 1;
+        if ($written) {
+            $payment->setAttribute('note', self::NOTE_LINK_CLOSED)->syncOriginalAttribute('note');
+        }
+
+        return $written;
     }
 
     /**
@@ -447,9 +523,10 @@ final class PaymentService
      * its unpaid payments (ExpireOrdersTask; a service's previous owner at once, ServiceTransfers); never while one of its
      * payments may still settle (Payment::keepsOrder(): its money with support, money in at its gateway, an online page
      * the shop still asks its gateway about — open, closed within the owner's late hours, or still pending with its last
-     * ask due): settled, it pays this order. An order for a service that changed hands can never be paid (Order::
-     * serviceChangedHands()): only its open page keeps it, as before — money that comes once the page closed goes to the
-     * wallet (settleOnline()) rather than to an order that cannot be delivered.
+     * ask due) — each counted from where the shop's late asks start (Tasks\OnlinePaymentsTask::askedUntil(): its page's
+     * end, or its gateway's verify window after it): settled, it pays this order. An order for a service that changed
+     * hands can never be paid (Order::serviceChangedHands()): only its open page — and that window — keeps it, as
+     * before; money that comes after goes to the wallet (settleOnline()) rather than to an order that cannot be delivered.
      * Under locks on the order and its payments, so a receipt arriving at the same moment either comes first or finds it
      * cancelled. A refused receipt's uploaded picture stays — what support refused, and maybe why they blocked its
      * customer — until ExpireOrdersTask prunes it. `$note` says why (an expired code hold, unpaid in time, the service
@@ -659,9 +736,12 @@ final class PaymentService
      * The order's online payment with that method whose page takes money a while yet (LINK_SPARE_MINUTES) — or is being
      * opened right now —, touched; else a new one. Under a lock on the order: two taps make one payment (and its page one,
      * OnlineInvoices::open()). One whose page closes sooner stays as it is, for the gateway to say what came of it
-     * (OnlinePayments), and the customer gets a new one; so does one opened in the gateway's test mode while the method is
-     * live now, or the other way round (openedInTest(), against the method's GatewayDriver::TEST_MODE); one held for
-     * support is never shown again.
+     * (OnlinePayments), and the customer gets a new one; so does one its method would not show again — opened in the
+     * gateway's test mode while the method is live now, or the other way round, or under another credential than the
+     * method has now (GatewayRegistry::offersAgain()); one held for support is never shown again. One whose gateway's page
+     * opens once (Contracts\SingleUsePage) and whose customer was led on to it (`led`, CallbackController::gatewayPage())
+     * is closed (closeOnline(), NOTE_REPLACED) — still asked of its gateway, which settles money paid on it
+     * (OnlinePayments, which asked it just now: paidBefore()) — and a new one opened.
      *
      * @throws OrderNotPayableException
      */
@@ -672,18 +752,22 @@ final class PaymentService
                 throw new OrderNotPayableException($order);
             }
 
-            $testing = $this->gateways->summary($method) === GatewayDriver::TEST_MODE;
-            $open = $order->payments()
+            $pending = static fn() => $order->payments()
                 ->where('payment_method_id', $method->id)
                 ->where('status', PaymentStatus::Pending->value)
-                ->whereNull('invoice->held')
+                ->whereNull('invoice->held');
+            // A page that opens once, its customer led on to it already: closed — so never shown again below.
+            foreach ($pending()->whereNotNull('invoice->led')->get() as $used) {
+                $this->closeOnline($used, self::NOTE_REPLACED);
+            }
+            $open = $pending()
                 ->where(static fn(Builder $page) => $page
                     ->whereNull('link')
                     ->orWhere('link_expires_at', '>', now()->addMinutes(self::LINK_SPARE_MINUTES)))
                 ->latest('id')
+                ->with('method')
                 ->get()
-                // A gateway that keeps no mode (most) is shown again as before.
-                ->first(static fn(Payment $page): bool => (self::openedInTest($page) ?? $testing) === $testing);
+                ->first(fn(Payment $page): bool => $this->gateways->offersAgain($page));
             if ($open !== null) {
                 $open->touch();
 
@@ -692,17 +776,6 @@ final class PaymentService
 
             return $this->newPayment($order, $method);
         });
-    }
-
-    /**
-     * Whether an online page was opened in its gateway's test mode, as its gateway keeps it on the invoice: Zarinpal's and
-     * AqayePardakht's `sandbox`, AbanGateway's `test` (a test key's invoice). Null for a gateway that keeps no mode.
-     */
-    private static function openedInTest(Payment $page): ?bool
-    {
-        $mode = $page->invoice['sandbox'] ?? $page->invoice['test'] ?? null;
-
-        return is_bool($mode) ? $mode : null;
     }
 
     /**

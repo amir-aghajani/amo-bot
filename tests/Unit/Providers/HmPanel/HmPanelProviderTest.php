@@ -364,6 +364,54 @@ final class HmPanelProviderTest extends TestCase
         self::assertNull($provider->findClient('amir_1'));
     }
 
+    /**
+     * The configs are the nodes HMPanel lists for the client's subscription (subscriptions.service.ts
+     * getSubscriptionNodes): read by name first for its token, then asked by it; the info nodes its 3x-ui panel adds — a
+     * loopback or documentation address — left out.
+     */
+    public function testTheConfigsAreTheNodesItListsForTheClientsToken(): void
+    {
+        $vless = 'vless://' . self::UUID . '@de.example.com:443?type=tcp&security=reality&pbk=pKey&fp=chrome&sni=www.speedtest.net&sid=6ba85179&spx=%2F#Germany-amir_1';
+        $trojan = 'trojan://Tr0jan-Pass-1@de.example.com:8443?type=ws&path=%2Ftr&security=tls&sni=de.example.com#Germany-WS-amir_1';
+        $provider = $this->provider([
+            self::json(200, self::client()),
+            self::json(200, [
+                ['link' => 'socks://127.0.0.1:1080#%E2%8F%B3%2030%20Days%20Left', 'protocol' => 'SOCKS', 'tag' => '30 Days Left'],
+                ['link' => $vless, 'protocol' => 'VLESS', 'tag' => 'Germany-amir_1'],
+                ['link' => $trojan, 'protocol' => 'TROJAN', 'tag' => 'Germany-WS-amir_1'],
+                ['link' => 'socks://192.0.2.1:1#%F0%9F%93%8A%2030GB', 'protocol' => 'SOCKS', 'tag' => '30GB'],
+            ]),
+        ]);
+
+        self::assertSame([$vless, $trojan], $provider->configsOf('amir_1'));
+        self::assertSame(['GET /api/v1/clients/lookup', 'GET /api/subscriptions/9f8e7d6c5b/nodes'], $this->panel->calls(), 'its token as its link carries it, never the customer\'s link itself');
+        self::assertSame('key=amir_1', $this->panel->request(0)->getUri()->getQuery());
+    }
+
+    public function testWithoutAnHmPanelTokenItsSubscriptionIdIsAskedAndWithoutEitherHmPanelsOwnId(): void
+    {
+        $provider = $this->provider([self::json(200, self::client(['subToken' => null])), self::json(200, []), self::json(200, self::client(['subToken' => '', 'subId' => ''])), self::json(200, [])]);
+
+        self::assertSame([], $provider->configsOf('amir_1'), 'no nodes, no configs');
+        self::assertSame([], $provider->configsOf('amir_1'));
+        self::assertSame(['GET /api/v1/clients/lookup', 'GET /api/subscriptions/a1b2c3d4e5f60718/nodes', 'GET /api/v1/clients/lookup', 'GET /api/subscriptions/c1/nodes'], $this->panel->calls());
+    }
+
+    public function testAClientThePanelDoesNotHaveOrWhoseTokenItNoLongerKnowsIsNotFound(): void
+    {
+        $provider = $this->provider([self::json(404, ['statusCode' => 404, 'message' => 'Client not found'])]);
+        try {
+            $provider->configsOf('gone_1');
+            self::fail('no such client');
+        } catch (NotFoundException) {
+            self::assertSame(['GET /api/v1/clients/lookup'], $this->panel->calls(), 'nothing more asked');
+        }
+
+        $provider = $this->provider([self::json(200, self::client()), self::json(404, ['statusCode' => 404, 'message' => 'Subscription not found', 'error' => 'Not Found'])]);
+        $this->expectException(NotFoundException::class);
+        $provider->configsOf('amir_1');
+    }
+
     public function testListClientsPagesThroughEveryClient200AtATime(): void
     {
         $page = static fn(int $from, int $count, int $total): Response => self::json(200, [

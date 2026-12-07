@@ -513,6 +513,87 @@ final class ThreeXuiProviderTest extends TestCase
         }
     }
 
+    public function testConfigsAreTheLinksTheClientsSubscriptionServesReadByItsSubscriptionId(): void
+    {
+        $vmess = 'vmess://' . base64_encode((string) json_encode(['v' => '2', 'ps' => 'DE-alice', 'add' => 'panel.test', 'port' => 8080, 'id' => 'e18c9a96-71bf-48d4-933f-8b9a46d4290c', 'aid' => 0, 'net' => 'ws', 'type' => 'none', 'host' => '', 'path' => '/ws', 'tls' => 'none']));
+        $reality = 'vless://e18c9a96-71bf-48d4-933f-8b9a46d4290c@panel.test:443?type=tcp&encryption=none&security=reality&pbk=Zx5Yc7Vb9Nm1Qw3Er5Ty7Ui9Op1As3Df5Gh7Jk9Lz1&fp=chrome&sni=www.speedtest.net&sid=6ba85179e30d4fc2&spx=%2F&flow=xtls-rprx-vision#DE-alice?serverDescription=R2VybWFueQ==';
+        $external = 'trojan://Ext-Pass-9@cdn.example.com:443?security=tls&sni=cdn.example.com&type=ws&path=%2Ft#CDN';
+        $provider = $this->provider([
+            self::ok(self::wrapped(self::record(['subId' => 'kq3xj8vr2mn9pl4w']), inboundIds: [3, 5])),
+            self::ok([$reality, $vmess, '', $external, $reality]),
+        ]);
+
+        $configs = $provider->configsOf('alice');
+
+        self::assertSame(['GET /panel/api/clients/get/alice', 'GET /panel/api/clients/subLinks/kq3xj8vr2mn9pl4w'], $this->panel->calls(), 'the row for its subscription id, then its links: no settings, no counters');
+        self::assertSame([$reality, $vmess, $external], $configs, 'as the panel gives them — a remark\'s description tail too —, each once, an admin\'s outside link kept');
+    }
+
+    public function testAClientWithoutASubscriptionIdHasTheLinksOfEveryInboundItIsOn(): void
+    {
+        $provider = $this->provider([
+            self::ok(self::wrapped(self::record(['email' => 'amir+1', 'subId' => '']), inboundIds: [3])),
+            self::ok(['vless://e18c9a96-71bf-48d4-933f-8b9a46d4290c@panel.test:443?type=tcp&security=none#amir%2B1']),
+        ]);
+
+        self::assertSame(['vless://e18c9a96-71bf-48d4-933f-8b9a46d4290c@panel.test:443?type=tcp&security=none#amir%2B1'], $provider->configsOf('amir+1'));
+        self::assertSame('/panel/api/clients/links/amir%2B1', $this->panel->request(1)->getUri()->getPath(), 'by its email, as one path part: no subscription id to ask by');
+        self::assertCount(2, $this->panel->calls());
+    }
+
+    public function testNoLinksAndPseudoConfigsAreNoConfigs(): void
+    {
+        // A subscription with nothing to serve answers null.
+        $provider = $this->provider([self::ok(self::wrapped(self::record(), inboundIds: [3])), self::ok(null)]);
+        self::assertSame([], $provider->configsOf('alice'));
+
+        // An inbound without an address of its own on a panel the shop reaches by a loopback name: «localhost».
+        $provider = $this->provider([
+            self::ok(self::wrapped(self::record(['subId' => '']), inboundIds: [3, 5])),
+            self::ok([
+                'vless://e18c9a96-71bf-48d4-933f-8b9a46d4290c@localhost:443?type=tcp&security=none#DE-alice',
+                'socks://dXNlcjpwYXNz@192.0.2.1:1#%E2%84%B9%EF%B8%8F%20info',
+                'hysteria2://Hy2-Auth-Secret@de.example.com:8443?sni=de.example.com#DE-hy2',
+                'https://sub.example.com/sub/kq3xj8vr2mn9pl4w',
+            ]),
+        ]);
+        self::assertSame(['hysteria2://Hy2-Auth-Secret@de.example.com:8443?sni=de.example.com#DE-hy2'], $provider->configsOf('alice'));
+    }
+
+    public function testConfigsOfAClientThePanelDoesNotHaveIsNotFound(): void
+    {
+        $provider = $this->provider([new Response(200, [], '{"success":false,"msg":"Client not found"}')]);
+        try {
+            $provider->configsOf('ghost');
+            self::fail('no such client');
+        } catch (NotFoundException) {
+            self::assertCount(1, $this->panel->calls(), 'no links asked for a client the panel has not');
+        }
+
+        // Deleted between the row and its links: the links' "record not found" is the client gone too.
+        $provider = $this->provider([
+            self::ok(self::wrapped(self::record(['subId' => '']), inboundIds: [3])),
+            new Response(200, [], '{"success":false,"msg":"Failed to obtain (record not found)","obj":null}'),
+        ]);
+        $this->expectException(NotFoundException::class);
+        $provider->configsOf('alice');
+    }
+
+    public function testALinksReadThePanelRefusesSurfaces(): void
+    {
+        $provider = $this->provider([
+            self::ok(self::wrapped(self::record(), inboundIds: [3])),
+            new Response(200, [], '{"success":false,"msg":"database is locked"}'),
+        ]);
+
+        try {
+            $provider->configsOf('alice');
+            self::fail('a refusal must surface');
+        } catch (PanelApiException $e) {
+            self::assertSame('database is locked', $e->panelMessage, 'no answer, rather than no configs or a client gone');
+        }
+    }
+
     public function testInboundsAreListedSlimWithTheirTransportAndClientCount(): void
     {
         $provider = $this->provider([self::ok([[

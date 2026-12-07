@@ -1,0 +1,1575 @@
+{
+    "openapi": "3.0.3",
+    "info": {
+        "title": "Management API",
+        "version": "1.0"
+    },
+    "x-trimmed-from": "Guard's own description (ErfJab; Swagger 2.0, \"Management API\" 1.0, served at /docs/doc.json of a Guard panel, read 2026-12-06), trimmed to the operations the connector calls and converted to OpenAPI 3.0: body parameters as requestBody, query parameters with a schema (page and limit bounded as their descriptions say: limit at most 100), the paged lists' allOf merged into one object, the create body an object or an array as its description says, definitions under components/schemas",
+    "paths": {
+        "/api/admins/current": {
+            "get": {
+                "tags": [
+                    "admins"
+                ],
+                "summary": "Get current admin profile",
+                "description": "Returns the profile of the currently authenticated admin.",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.AdminResponse"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.MessageResponse"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/admins/token": {
+            "post": {
+                "tags": [
+                    "admins"
+                ],
+                "summary": "Login & get token",
+                "description": "Authenticates an admin and returns a JWT token.",
+                "requestBody": {
+                    "description": "Login credentials",
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/apiModels.LoginAdminRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.AdminTokenResponse"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.ValidationErrorResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.MessageResponse"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/services": {
+            "get": {
+                "tags": [
+                    "services"
+                ],
+                "summary": "List all services",
+                "description": "Returns a paginated list of services. Role-aware: owners receive full details (nodes with link hashes, admin IDs, auto-node IDs); regular admins receive the same ServiceResponse shape for services assigned to them, but with sensitive fields (nodes, admin_ids, auto_node_ids) returned as empty arrays.",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "Page number (default 1)",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Items per page (default 10, max 100)",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100
+                        }
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Search term",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "names",
+                        "in": "query",
+                        "description": "Filter by names",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "sort_by",
+                        "in": "query",
+                        "description": "Sort field",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "sort_dir",
+                        "in": "query",
+                        "description": "Sort direction (asc/desc)",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "created_after",
+                        "in": "query",
+                        "description": "Created after (RFC3339)",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "created_before",
+                        "in": "query",
+                        "description": "Created before (RFC3339)",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "items": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/components/schemas/apiModels.ServiceResponse"
+                                            }
+                                        },
+                                        "limit": {
+                                            "type": "integer"
+                                        },
+                                        "page": {
+                                            "type": "integer"
+                                        },
+                                        "total": {
+                                            "type": "integer"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.MessageResponse"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/subscriptions": {
+            "get": {
+                "tags": [
+                    "subscriptions"
+                ],
+                "summary": "List all subscriptions",
+                "description": "Returns a paginated list of subscriptions. Sellers see only their own.",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "Page number (default 1)",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Items per page (default 10, max 100)",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100
+                        }
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Search term",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "usernames",
+                        "in": "query",
+                        "description": "Filter by usernames",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "owner_ids",
+                        "in": "query",
+                        "description": "Filter by owner ID (owner only)",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "enabled",
+                        "in": "query",
+                        "description": "Filter by enabled status",
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    },
+                    {
+                        "name": "activated",
+                        "in": "query",
+                        "description": "Filter by activated status",
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "description": "Filter by status (active|on_hold|expired|limited|disabled)",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "sort_by",
+                        "in": "query",
+                        "description": "Sort field",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "sort_dir",
+                        "in": "query",
+                        "description": "Sort direction (asc/desc)",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "created_after",
+                        "in": "query",
+                        "description": "Created after (RFC3339)",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "created_before",
+                        "in": "query",
+                        "description": "Created before (RFC3339)",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "first_online_after",
+                        "in": "query",
+                        "description": "First online after (RFC3339)",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "first_online_before",
+                        "in": "query",
+                        "description": "First online before (RFC3339)",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "last_online_after",
+                        "in": "query",
+                        "description": "Last online after (RFC3339)",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "last_online_before",
+                        "in": "query",
+                        "description": "Last online before (RFC3339)",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "items": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/components/schemas/apiModels.SubcriptionResponse"
+                                            }
+                                        },
+                                        "limit": {
+                                            "type": "integer"
+                                        },
+                                        "page": {
+                                            "type": "integer"
+                                        },
+                                        "total": {
+                                            "type": "integer"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.MessageResponse"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            },
+            "post": {
+                "tags": [
+                    "subscriptions"
+                ],
+                "summary": "Create subscription(s)",
+                "description": "Creates one or more (up to 10) subscriptions. Accepts a single object or an array.",
+                "requestBody": {
+                    "description": "Subscription data (single object or array)",
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "oneOf": [
+                                    {
+                                        "$ref": "#/components/schemas/apiModels.CreateSubcriptionRequest"
+                                    },
+                                    {
+                                        "type": "array",
+                                        "items": {
+                                            "$ref": "#/components/schemas/apiModels.CreateSubcriptionRequest"
+                                        },
+                                        "maxItems": 10
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/apiModels.SubcriptionResponse"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.ValidationErrorResponse"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.MessageResponse"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            },
+            "put": {
+                "tags": [
+                    "subscriptions"
+                ],
+                "summary": "Bulk update subscriptions",
+                "description": "Updates multiple subscriptions by usernames.",
+                "requestBody": {
+                    "description": "Usernames and fields to update",
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/apiModels.BulkUpdateSubcriptionsRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/apiModels.SubcriptionResponse"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.ValidationErrorResponse"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.MessageResponse"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            },
+            "delete": {
+                "tags": [
+                    "subscriptions"
+                ],
+                "summary": "Bulk delete subscriptions",
+                "description": "Deletes multiple subscriptions by usernames.",
+                "requestBody": {
+                    "description": "Usernames list",
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/apiModels.BulkSubscriptionsRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.MessageResponse"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.MessageResponse"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/subscriptions/disable": {
+            "post": {
+                "tags": [
+                    "subscriptions"
+                ],
+                "summary": "Bulk disable subscriptions",
+                "description": "Disables multiple subscriptions by usernames.",
+                "requestBody": {
+                    "description": "Usernames list",
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/apiModels.BulkSubscriptionsRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/apiModels.SubcriptionResponse"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.MessageResponse"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/subscriptions/enable": {
+            "post": {
+                "tags": [
+                    "subscriptions"
+                ],
+                "summary": "Bulk enable subscriptions",
+                "description": "Enables multiple subscriptions by usernames.",
+                "requestBody": {
+                    "description": "Usernames list",
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/apiModels.BulkSubscriptionsRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/apiModels.SubcriptionResponse"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.MessageResponse"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/subscriptions/reset": {
+            "post": {
+                "tags": [
+                    "subscriptions"
+                ],
+                "summary": "Bulk reset subscriptions",
+                "description": "Resets usage for multiple subscriptions by usernames.",
+                "requestBody": {
+                    "description": "Usernames list",
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/apiModels.BulkSubscriptionsRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/apiModels.SubcriptionResponse"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.MessageResponse"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/subscriptions/revoke": {
+            "post": {
+                "tags": [
+                    "subscriptions"
+                ],
+                "summary": "Bulk revoke subscriptions",
+                "description": "Revokes access keys for multiple subscriptions by usernames.",
+                "requestBody": {
+                    "description": "Usernames list",
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/apiModels.BulkSubscriptionsRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/apiModels.SubcriptionResponse"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.MessageResponse"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/subscriptions/{username}/links": {
+            "get": {
+                "tags": [
+                    "subscriptions"
+                ],
+                "summary": "Get subscription links by username",
+                "description": "Returns personalized config links for a subscription.",
+                "parameters": [
+                    {
+                        "name": "username",
+                        "in": "path",
+                        "description": "Subscription username",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.SubcriptionLinksResponse"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.MessageResponse"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apiModels.MessageResponse"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        }
+    },
+    "components": {
+        "securitySchemes": {
+            "BearerAuth": {
+                "description": "Enter your API key",
+                "type": "apiKey",
+                "name": "X-API-Key",
+                "in": "header"
+            }
+        },
+        "schemas": {
+            "apiModels.AdminResponse": {
+                "type": "object",
+                "properties": {
+                    "access_template": {
+                        "type": "string"
+                    },
+                    "access_template_enabled": {
+                        "type": "boolean"
+                    },
+                    "access_title": {
+                        "type": "string"
+                    },
+                    "all_services": {
+                        "description": "AllServices means every service (current and future) is available.",
+                        "type": "boolean"
+                    },
+                    "announce": {
+                        "type": "string"
+                    },
+                    "announce_url": {
+                        "type": "string"
+                    },
+                    "api_key": {
+                        "type": "string"
+                    },
+                    "blocked_agents": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "current_usage": {
+                        "type": "integer"
+                    },
+                    "default_expiry_grace_days": {
+                        "type": "integer"
+                    },
+                    "default_limited_grace_days": {
+                        "type": "integer"
+                    },
+                    "default_on_hold_timeout_days": {
+                        "type": "integer"
+                    },
+                    "email": {
+                        "type": "string"
+                    },
+                    "emergency_hours": {
+                        "type": "integer"
+                    },
+                    "emergency_min_usage": {
+                        "type": "integer"
+                    },
+                    "emergency_usage": {
+                        "type": "integer"
+                    },
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "first_login_at": {
+                        "type": "string"
+                    },
+                    "first_online_at": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "integer"
+                    },
+                    "last_backup_at": {
+                        "type": "string"
+                    },
+                    "last_login_at": {
+                        "type": "string"
+                    },
+                    "last_online_at": {
+                        "type": "string"
+                    },
+                    "last_password_reset_at": {
+                        "type": "string"
+                    },
+                    "last_reset_at": {
+                        "type": "string"
+                    },
+                    "last_status_change_at": {
+                        "type": "string"
+                    },
+                    "link_username_suffix": {
+                        "type": "boolean"
+                    },
+                    "locked_display_conditions": {
+                        "description": "LockedDisplayConditions lists the statuses the owner locked for this\nadmin: configs carrying one are never delivered to their subscribers.",
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/types.DisplayCondition"
+                        }
+                    },
+                    "max_links": {
+                        "type": "integer"
+                    },
+                    "node_usages": {
+                        "description": "NodeUsages is the admin's traffic per node (deleted nodes/users included).",
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/types.AdminNodeUsage"
+                        }
+                    },
+                    "note": {
+                        "type": "string"
+                    },
+                    "notification_rules": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/types.NotifRule"
+                        }
+                    },
+                    "override_expiry_grace": {
+                        "type": "boolean"
+                    },
+                    "override_limited_grace": {
+                        "type": "boolean"
+                    },
+                    "override_on_hold_timeout": {
+                        "type": "boolean"
+                    },
+                    "password_legacy": {
+                        "description": "PasswordLegacy marks admins whose password hash still comes from the\nguardcore import (unsalted SHA-256). The dashboard asks them to change\ntheir password; the login flow upgrades the hash automatically.",
+                        "type": "boolean"
+                    },
+                    "permissions": {
+                        "type": "string"
+                    },
+                    "phone": {
+                        "type": "string"
+                    },
+                    "randomize_links": {
+                        "type": "boolean"
+                    },
+                    "reset_usage": {
+                        "type": "integer"
+                    },
+                    "role": {
+                        "$ref": "#/components/schemas/types.AdminRole"
+                    },
+                    "services": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/apiModels.ServiceBrief"
+                        }
+                    },
+                    "show_config_links": {
+                        "type": "boolean"
+                    },
+                    "statistic_configs": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/types.StatisticConfigItem"
+                        }
+                    },
+                    "subscription_prefix": {
+                        "type": "string"
+                    },
+                    "subscription_tag": {
+                        "type": "string"
+                    },
+                    "support_url": {
+                        "type": "string"
+                    },
+                    "telegram_id": {
+                        "type": "string"
+                    },
+                    "total_usage": {
+                        "type": "integer"
+                    },
+                    "update_interval": {
+                        "type": "string"
+                    },
+                    "updated_at": {
+                        "type": "string"
+                    },
+                    "usage_limit": {
+                        "type": "integer"
+                    },
+                    "user_count": {
+                        "type": "integer"
+                    },
+                    "user_limit": {
+                        "type": "integer"
+                    },
+                    "username": {
+                        "type": "string"
+                    }
+                }
+            },
+            "apiModels.AdminTokenResponse": {
+                "type": "object",
+                "properties": {
+                    "admin": {
+                        "$ref": "#/components/schemas/apiModels.AdminResponse"
+                    },
+                    "token": {
+                        "type": "string"
+                    },
+                    "type": {
+                        "type": "string"
+                    }
+                }
+            },
+            "apiModels.BulkSubscriptionsRequest": {
+                "type": "object",
+                "required": [
+                    "usernames"
+                ],
+                "properties": {
+                    "usernames": {
+                        "type": "array",
+                        "maxItems": 10,
+                        "minItems": 1,
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "apiModels.BulkUpdateSubcriptionsRequest": {
+                "type": "object",
+                "required": [
+                    "usernames"
+                ],
+                "properties": {
+                    "access_key": {
+                        "type": "string"
+                    },
+                    "email": {
+                        "type": "string"
+                    },
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "expiry_grace_days": {
+                        "type": "integer",
+                        "maximum": 365,
+                        "minimum": 0
+                    },
+                    "limit_expire": {
+                        "type": "integer"
+                    },
+                    "limit_usage": {
+                        "type": "integer"
+                    },
+                    "limited_grace_days": {
+                        "type": "integer",
+                        "maximum": 365,
+                        "minimum": 0
+                    },
+                    "note": {
+                        "type": "string"
+                    },
+                    "on_hold_timeout_days": {
+                        "type": "integer",
+                        "maximum": 365,
+                        "minimum": 1
+                    },
+                    "phone": {
+                        "type": "string"
+                    },
+                    "renewals": {
+                        "description": "Renewals replaces the pending auto-renewal queue when present.",
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/types.RenewalRule"
+                        }
+                    },
+                    "services": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        }
+                    },
+                    "telegram_id": {
+                        "type": "string"
+                    },
+                    "username": {
+                        "type": "string"
+                    },
+                    "usernames": {
+                        "type": "array",
+                        "maxItems": 10,
+                        "minItems": 1,
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "apiModels.CreateSubcriptionRequest": {
+                "type": "object",
+                "required": [
+                    "username"
+                ],
+                "properties": {
+                    "access_key": {
+                        "type": "string"
+                    },
+                    "email": {
+                        "type": "string"
+                    },
+                    "expiry_grace_days": {
+                        "type": "integer",
+                        "maximum": 365,
+                        "minimum": 0
+                    },
+                    "limit_expire": {
+                        "type": "integer"
+                    },
+                    "limit_usage": {
+                        "type": "integer"
+                    },
+                    "limited_grace_days": {
+                        "type": "integer",
+                        "maximum": 365,
+                        "minimum": 0
+                    },
+                    "note": {
+                        "type": "string"
+                    },
+                    "on_hold_timeout_days": {
+                        "type": "integer",
+                        "maximum": 365,
+                        "minimum": 1
+                    },
+                    "owner_id": {
+                        "type": "integer"
+                    },
+                    "phone": {
+                        "type": "string"
+                    },
+                    "services": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        }
+                    },
+                    "telegram_id": {
+                        "type": "string"
+                    },
+                    "username": {
+                        "type": "string"
+                    }
+                }
+            },
+            "apiModels.LoginAdminRequest": {
+                "type": "object",
+                "required": [
+                    "password",
+                    "username"
+                ],
+                "properties": {
+                    "password": {
+                        "type": "string",
+                        "maxLength": 30,
+                        "minLength": 3
+                    },
+                    "username": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "minLength": 3
+                    }
+                }
+            },
+            "apiModels.MessageResponse": {
+                "type": "object",
+                "properties": {
+                    "message": {
+                        "type": "string"
+                    }
+                }
+            },
+            "apiModels.ServiceBrief": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string"
+                    }
+                }
+            },
+            "apiModels.ServiceNodeResponse": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "link_hashes": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "name": {
+                        "type": "string"
+                    }
+                }
+            },
+            "apiModels.ServiceResponse": {
+                "type": "object",
+                "properties": {
+                    "admin_ids": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        }
+                    },
+                    "auto_node_ids": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        }
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "nodes": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/apiModels.ServiceNodeResponse"
+                        }
+                    },
+                    "updated_at": {
+                        "type": "string"
+                    }
+                }
+            },
+            "apiModels.SubcriptionLinkItem": {
+                "type": "object",
+                "properties": {
+                    "label": {
+                        "type": "string"
+                    },
+                    "link": {
+                        "type": "string"
+                    },
+                    "link_name": {
+                        "type": "string"
+                    }
+                }
+            },
+            "apiModels.SubcriptionLinksResponse": {
+                "type": "object",
+                "properties": {
+                    "links": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/apiModels.SubcriptionLinkItem"
+                        }
+                    },
+                    "username": {
+                        "type": "string"
+                    }
+                }
+            },
+            "apiModels.SubcriptionResponse": {
+                "type": "object",
+                "properties": {
+                    "access_key": {
+                        "type": "string"
+                    },
+                    "activated": {
+                        "type": "boolean"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "email": {
+                        "type": "string"
+                    },
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "expired_at": {
+                        "type": "string"
+                    },
+                    "expiry_grace_days": {
+                        "type": "integer"
+                    },
+                    "first_online_at": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "integer"
+                    },
+                    "last_client_agent": {
+                        "type": "string"
+                    },
+                    "last_online_at": {
+                        "type": "string"
+                    },
+                    "last_request_at": {
+                        "type": "string"
+                    },
+                    "last_reset_at": {
+                        "type": "string"
+                    },
+                    "last_revoke_at": {
+                        "type": "string"
+                    },
+                    "limit_expire": {
+                        "type": "integer"
+                    },
+                    "limit_usage": {
+                        "type": "integer"
+                    },
+                    "limited_at": {
+                        "type": "string"
+                    },
+                    "limited_grace_days": {
+                        "type": "integer"
+                    },
+                    "note": {
+                        "type": "string"
+                    },
+                    "on_hold_since": {
+                        "type": "string"
+                    },
+                    "on_hold_timeout_days": {
+                        "type": "integer"
+                    },
+                    "owner_id": {
+                        "type": "integer"
+                    },
+                    "owner_username": {
+                        "type": "string"
+                    },
+                    "phone": {
+                        "type": "string"
+                    },
+                    "renewals": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/types.RenewalRule"
+                        }
+                    },
+                    "reset_usage": {
+                        "type": "integer"
+                    },
+                    "server_key": {
+                        "type": "string"
+                    },
+                    "services": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        }
+                    },
+                    "subscription_link": {
+                        "type": "string"
+                    },
+                    "telegram_id": {
+                        "type": "string"
+                    },
+                    "total_usage": {
+                        "type": "integer"
+                    },
+                    "updated_at": {
+                        "type": "string"
+                    },
+                    "username": {
+                        "type": "string"
+                    }
+                }
+            },
+            "apiModels.ValidationErrorItem": {
+                "type": "object",
+                "properties": {
+                    "field": {
+                        "type": "string"
+                    },
+                    "message": {
+                        "type": "string"
+                    },
+                    "tag": {
+                        "type": "string"
+                    },
+                    "value": {
+                        "type": "string"
+                    }
+                }
+            },
+            "apiModels.ValidationErrorResponse": {
+                "type": "object",
+                "properties": {
+                    "errors": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/apiModels.ValidationErrorItem"
+                        }
+                    },
+                    "message": {
+                        "type": "string"
+                    }
+                }
+            },
+            "types.AdminNodeUsage": {
+                "type": "object",
+                "properties": {
+                    "node_id": {
+                        "type": "integer"
+                    },
+                    "node_name": {
+                        "type": "string"
+                    },
+                    "usage": {
+                        "type": "integer"
+                    }
+                }
+            },
+            "types.AdminRole": {
+                "type": "string",
+                "enum": [
+                    "owner",
+                    "seller"
+                ],
+                "x-enum-varnames": [
+                    "AdminRoleOwner",
+                    "AdminRoleSeller"
+                ]
+            },
+            "types.DisplayCondition": {
+                "type": "string",
+                "enum": [
+                    "always",
+                    "available",
+                    "unavailable",
+                    "expired",
+                    "traffic_exhausted"
+                ],
+                "x-enum-varnames": [
+                    "DisplayAlways",
+                    "DisplayAvailable",
+                    "DisplayUnavailable",
+                    "DisplayExpired",
+                    "DisplayTrafficExhausted"
+                ]
+            },
+            "types.NotifRule": {
+                "type": "object",
+                "properties": {
+                    "bot_token": {
+                        "type": "string"
+                    },
+                    "chat_id": {
+                        "type": "integer"
+                    },
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "notif_types": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "topic_id": {
+                        "type": "integer"
+                    }
+                }
+            },
+            "types.RenewalRule": {
+                "type": "object",
+                "properties": {
+                    "first_use": {
+                        "type": "boolean"
+                    },
+                    "id": {
+                        "type": "integer"
+                    },
+                    "position": {
+                        "type": "integer"
+                    },
+                    "reset_usage": {
+                        "type": "boolean"
+                    },
+                    "seconds": {
+                        "type": "integer"
+                    },
+                    "usage_bytes": {
+                        "type": "integer"
+                    }
+                }
+            },
+            "types.StatisticConfigItem": {
+                "type": "object",
+                "properties": {
+                    "address": {
+                        "type": "string"
+                    },
+                    "connectable": {
+                        "type": "boolean"
+                    },
+                    "display_condition": {
+                        "$ref": "#/components/schemas/types.DisplayCondition"
+                    },
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "port": {
+                        "type": "integer"
+                    },
+                    "remark": {
+                        "type": "string"
+                    },
+                    "uuid": {
+                        "type": "string"
+                    }
+                }
+            }
+        }
+    }
+}

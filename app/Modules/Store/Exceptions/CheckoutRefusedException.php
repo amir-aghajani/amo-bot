@@ -24,6 +24,7 @@ final class CheckoutRefusedException extends DomainRuleException
     public const REFUSED = 'پرداخت انجام نشد.';
     public const PAUSED = 'فروشگاه فعلا سفارش نمی‌گیرد؛ کمی بعد دوباره سر بزنید.';
     public const UNREACHABLE = 'الان نمی‌شود از درگاه پرسید؛ اگر پرداخت کرده‌اید کمی بعد دوباره بررسی کنید.';
+    public const MOVED = 'فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ اگر پرداخت کرده‌اید دوباره پرداخت نکنید و به پشتیبانی پیام بدهید.';
 
     private function __construct(
         string $message,
@@ -78,6 +79,16 @@ final class CheckoutRefusedException extends DomainRuleException
     public static function unreachable(): self
     {
         return new self(self::UNREACHABLE, 503, null);
+    }
+
+    /**
+     * A payment opened under a merchant code or key its method has changed since (GatewayRegistry::credentialMoved()): the
+     * shop cannot ask its gateway about it, now or later — MOVED: not to pay again, support checks it (the bot's
+     * BotText::PayOnlineCredentialMoved).
+     */
+    public static function moved(): self
+    {
+        return new self(self::MOVED, 503, null);
     }
 
     public function status(): int

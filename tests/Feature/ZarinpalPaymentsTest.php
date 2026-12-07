@@ -155,6 +155,8 @@ final class ZarinpalPaymentsTest extends HttpTestCase
         }
         self::assertTrue(OnlinePayments::isHeld($other->refresh()));
         self::assertSame(PaymentStatus::Pending, $other->status);
+        // Verify refused it (-50): never said to be confirmed.
+        $this->assertHeldUnder(PaymentService::NOTE_HELD_UNCONFIRMED, $other);
     }
 
     public function testTheSandboxIsZarinpalsTestAddress(): void
@@ -167,7 +169,7 @@ final class ZarinpalPaymentsTest extends HttpTestCase
         self::assertStringStartsWith(ZarinpalGateway::SANDBOX, $this->zarinpal->calls[0]['url']);
     }
 
-    public function testAPaymentIsAskedOfTheHostItWasOpenedOnWhateverTheSwitchSaysNow(): void
+    public function testAPaymentIsAskedOfTheHostItWasOpenedOnAndASandboxOneClosedOnceLive(): void
     {
         $online = $this->service(OnlinePayments::class);
         $live = $this->topUp('50000')->payment()->refresh();
@@ -180,12 +182,20 @@ final class ZarinpalPaymentsTest extends HttpTestCase
         self::assertSame(PaymentStatus::Paid, $live->refresh()->status);
         self::assertSame([ZarinpalGateway::LIVE], array_values(array_unique(array_map(static fn(array $call): string => substr($call['url'], 0, strlen(ZarinpalGateway::LIVE)), $this->zarinpal->calls))));
 
-        // And back: a page opened in the sandbox is asked of the sandbox, which knows it.
+        // And back: a page opened in the sandbox is asked of the sandbox, which knows it — while the method is on it.
         $tried = $this->topUp('30000')->payment()->refresh();
         self::assertTrue($tried->invoice['sandbox']);
-        $this->switchSandbox(false);
         self::assertSame(OnlineState::Waiting, $online->check($tried->refresh()->load('method')), 'never "no such authority" from the live host');
         self::assertSame(PaymentStatus::Pending, $tried->refresh()->status);
+
+        // The method live again: the sandbox page is closed unasked — its "payment" moved no money, and an old sandbox
+        // link paid now would deliver for nothing.
+        $this->zarinpal->pay((string) $tried->reference);
+        $this->switchSandbox(false);
+        $this->zarinpal->calls = [];
+        self::assertSame(OnlineState::Closed, $online->check($tried->refresh()->load('method')));
+        self::assertSame([PaymentStatus::Failed, PaymentService::NOTE_OPENED_IN_TEST], [$tried->refresh()->status, $tried->note], 'in its own words, not as a page whose time ran out');
+        self::assertSame([], $this->zarinpal->calls, 'not asked at all');
     }
 
     public function testAPageOpenedInTheSandboxIsNotShownAgainOnceTheMethodIsLive(): void

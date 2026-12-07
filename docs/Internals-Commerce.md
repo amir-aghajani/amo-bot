@@ -194,9 +194,12 @@ its customer blocked: `Payment::DEPOSIT_HELD`, written by `Deposits::held()`); o
 money of it not settled yet (`OnlinePayments::hasMoneyIn()`), or the shop still asks its gateway about its page
 (`OnlinePaymentsTask`) — open, or closed within `ScheduleSettings::lateHours()` («پرسیدن پس از بسته شدن صفحه»), or
 still pending: the task closes each at its first ask after the late hours, so one still pending has that last ask due —
-kept no longer than `reviewHours()` after its page closed. A renewal or an extra of a service that changed hands is
+kept no longer than `reviewHours()` after its page closed. Its page closes, for all of this, where the task's late pace
+starts (`OnlinePaymentsTask::askedUntil()`): at its gateway's `ask_until` when that is later — NextPay, PayPing and
+Vandar, whose verify window outlives the page —, so no order expires while its gateway may still verify a payment made
+on its page. A renewal or an extra of a service that changed hands is
 asked with no late hours (`Order::serviceChangedHands()`; `ExpireOrdersTask` lists them with `Order::expirable(0, 0)`):
-only its open page keeps it, and money after that goes to the wallet. Rikhtam moves a
+only its open page — and that window — keeps it, and money after that goes to the wallet. Rikhtam moves a
 crypto payment's `link_expires_at` later when the coin's address outlives the page (`RikhtamGateway::waiting()`), so the
 rule covers its own late window. `PaymentService::expire()` leaves a refused receipt's upload in place;
 `ExpireOrdersTask::pruneReceipts()` discards those of orders dropped unpaid once `Deposit::KEEP_DAYS` old. A reminder
@@ -205,7 +208,9 @@ rule covers its own late window. `PaymentService::expire()` leaves a refused rec
 
 A delivery that a panel or a rule refuses fails the order with two notes: `notes`, safe for anyone reading the shop (an
 agent, the website's admins), and `diagnosis`, the owner's detail of the panel (its address, its answer).
-`OrderDirectory::notes()` picks by who reads.
+`OrderDirectory::notes()` picks by who reads. A delivery handed over without configs (a `Both` server whose panel gave
+none) keeps why in `diagnosis` of the fulfilled order, its `notes` left null: the owner alone reads it, under «تحویل شد،
+ولی» in the order's dialog and on the main shop's purchase report (`ShopReports::purchaseText()`).
 
 ### Why a paid order failed
 
@@ -259,12 +264,14 @@ upgrade).
 ## Payments
 
 A payment method is a row: a gateway driver (`Payments\Drivers\*`, registered in `payment.drivers`) with its settings
-and a label. Thirteen drivers ship: the wallet (built in, one row per shop, settles at once), the outside row (built in
+and a label. Eighteen drivers ship: the wallet (built in, one row per shop, settles at once), the outside row (built in
 too, support's alone, above), card-to-card (a manual gateway: shows a card, waits for a receipt), and CubePay,
-Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza, Bluepal, Rialit, Rikhtam's crypto payments and NOWPayments
+Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza, Bluepal, Rialit, Rikhtam's crypto payments, NOWPayments, Zibal,
+NextPay, BitPay.ir, Vandar and PayPing
 (online gateways: the customer pays on their page, and they are asked what came of it — Variza, which answers no
 question, tells it by a signed webhook; NOWPayments' signed notice names the payment to ask about; Rialit's unsigned
-webhook and Rikhtam's crypto word only make the shop ask —
+webhook and Rikhtam's crypto word only make the shop ask; BitPay.ir is asked with what the customer's return names, or
+the transaction id support types from its panel (`Contracts\NamingByHand`, `PaymentActions::transaction()`) —
 [Drivers](Drivers.md#an-online-gateway)). Adding a gateway is a driver class, its registration and its request
 shapes — see [Drivers](Drivers.md#a-payment-gateway). A card payment may also be approved by a bank deposit
 («تایید خودکار واریز»: `Payments\Deposits`, its sources ForApp and Rikhtam —
@@ -425,21 +432,28 @@ no `%note%`. An order with `refunded_amount` is never counted again, and `Paymen
 API, the report group's buttons, the timer). Each checks its rule (`allowed()`), who decides (an `Auth\Actor`: nobody
 approves or refunds their own payment; the website's admins approve only a receipt in review), and tells the customer
 only when this call decided — the loser of two decisions at once is refused with `DECIDED_MEANWHILE`. An approval of a
-payment judged as a receipt in review (always so on the website and by the review window's timer) moves it only while
-it is still in review (`PaymentService::approve(receiptOnly: true)`): a rejection or a cancel made in the same moment
+payment judged as a receipt in review (always so on the website and by the review window's timer) moves it only while it
+is still in review (`PaymentService::approve(receiptOnly: true)`): a rejection or a cancel made in the same moment
 stands, and is never approved over. An online payment is never approved nor rejected: `check()` asks its gateway
 (`OnlinePayments::check()`, the gateway's word alone moves it), and one paid after its order closed
-(`Payment::wentToWallet()`: its money in the wallet) is neither retried nor
-refunded — it paid nothing of the order. One is held for support (`OnlinePayments::isHeld()`) when its gateway answers
-what does not fit it, keeps money on it unsettled past `ScheduleSettings::reviewHours()` after its page closed (the
-default of `ScheduleSettings::REVIEW_HOURS`, 48), or closes it after saying money had
-come in on it — the last at once —, each with its note (`PaymentService::HELD_NOTES`). A held one is asked about no
-more — only `cancel()` is allowed —, and while it still waits (pending, or failed with its page) its order neither
-expires (`PaymentService::expire()` keeps it) nor is paid another way (`Checkout::pay()` throws
-`PaymentHeldException`); cancelled, it holds nothing. A held answer may come on a payment already cancelled with its
-order — dropped unpaid, or paid another way, nobody's word on it (`OnlinePayments::awaitsDecision()`: held, cancelled,
-with its page, no reviewer): its customer is told unprompted (`CustomerNotifier::paymentHeld()`, `BotText::PaymentHeld`,
-`NoticeType::PaymentHeld`), and `cancel()` on it is support's word that they settled it (`PaymentService::cancel()`:
+(`Payment::wentToWallet()`: its money in the wallet) is neither retried nor refunded — it paid nothing of the order.
+`transaction()` asks a `Contracts\NamingByHand` gateway with an id support read in its panel, kept on the payment as a
+return's word (`OnlinePayments::hear()`), allowed wherever `check()` is; both answer whether the gateway was asked at
+all (`OnlinePayments::checkAsked()`: false for a gateway with nothing to ask with). One is held for support
+(`OnlinePayments::isHeld()`) when its gateway answers what does not fit it, keeps money on it unsettled past
+`ScheduleSettings::reviewHours()` after its page closed (the default of `ScheduleSettings::REVIEW_HOURS`, 48), or closes
+it after saying money had come in on it — the last at once —, each with its note (`PaymentService::HELD_NOTES`):
+`NOTE_HELD` for an answer the gateway confirmed, `NOTE_HELD_MONEY_BACK` and `NOTE_HELD_UNCONFIRMED` for one the shop
+never verified (`Enums\UnverifiedHold`, the exception's `unverified`), the money gone back to the payer or its fate the
+gateway's panel's to show. A held one is asked about no more — only `cancel()` is allowed —, and while it still waits
+(pending, or failed with its page) its order neither expires (`PaymentService::expire()` keeps it) nor is paid another
+way (`Checkout::pay()` throws `PaymentHeldException`); cancelled, it holds nothing. A held answer may come on a payment
+already cancelled with its order — dropped unpaid, or paid another way, nobody's word on it
+(`OnlinePayments::awaitsDecision()`: held, cancelled, with its page, no reviewer): its customer is told unprompted
+(`CustomerNotifier::paymentHeld()`, `BotText::PaymentHeld`, `NoticeType::PaymentHeld`) — unless the gateway hands the
+money back (`UnverifiedHold::money()`), when only the report group's line says so, or it was opened under a credential
+its method no longer has (`OnlinePayments::holdMoved()`: most never paid that page, and the report has support look in
+the old credential's panel) —, and `cancel()` on it is support's word that they settled it (`PaymentService::cancel()`:
 their name and note on it, nothing else moved). The payments screen lists the held ones still undecided under a tab of
 their own (`PaymentDirectory::HELD`, `Payment::whereHeld()`, the closed ones too), and the dashboard counts them among
 the admin's queues.
@@ -562,9 +576,10 @@ bound: `ServiceTerms::daysLeft()`), no server delivers the plan, the plan's term
 - **Cashback** — earned once per order (`cashbacks.order_id` unique) after the delivery's commit
   (`OrderRewards::delivered()`), so the wallet's lock never holds a delivery up and a failure there never undoes it. A
   refund takes it back by giving that much less.
-- **The nightly draw** — the day's row is inserted first (unique per shop and day), so two runs never draw twice.
+- **The nightly draw** — the day's row is inserted first (unique per shop and day), so two runs never draw twice, and
+  none is drawn for a day before one drawn already (`Lottery::drawIfDue()`: a time moved late just after midnight).
   Entries are the orders paid since the draw before it (`Lottery::window()`): from a minute before that draw to a
-  minute before this one, so a payment settling at that moment enters one draw, and a late run or a moved hour enters
+  minute before this one, so a payment settling at that moment enters one draw, and a late run or a moved time enters
   no order twice and skips none. A window reaches back 48 hours at most; a shop's first is the 24 hours before it.
 
 ## Referrals

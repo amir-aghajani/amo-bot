@@ -86,7 +86,8 @@ export function Modal({ open, onClose, title, description, children, size = 'md'
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="flex items-start gap-3 px-5 pt-5 pb-4">
                 <div className="grid min-w-0 flex-1 gap-1">
-                  <h2 id={titleId} className="text-subtitle font-semibold">
+                  {/* A title may be a name with no space to wrap at (a client's on its panel): it wraps anywhere. */}
+                  <h2 id={titleId} className="text-subtitle font-semibold wrap-anywhere">
                     {shown?.title}
                   </h2>
                   {!phone && described}
@@ -97,8 +98,10 @@ export function Modal({ open, onClose, title, description, children, size = 'md'
                 </IconButton>
               </div>
 
-              {/* Tall, a column: the content (a form's `grow`) fills what the description leaves. */}
-              <div className={cn('min-h-0 flex-1 scrollbar-thin overflow-y-auto px-5 pb-5', tall && 'flex flex-col')}>
+              {/* Tall, a column: the content (a form's `grow`) fills what the description leaves. Relative: a hidden
+                  native input or select inside (a switch's, a select's) is placed in the scrolling content, not past
+                  the dialog's end — where focusing it would scroll the whole dialog, head and actions, out of sight. */}
+              <div className={cn('relative min-h-0 flex-1 scrollbar-thin overflow-y-auto px-5 pb-5', tall && 'flex flex-col')}>
                 {phone && described}
                 {shown?.children}
               </div>

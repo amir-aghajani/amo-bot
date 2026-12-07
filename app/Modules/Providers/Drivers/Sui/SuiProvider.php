@@ -15,6 +15,7 @@ use App\Modules\Providers\Enums\CoreState;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\PanelApiException;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Support\ConfigLinks;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\Raw;
 use Psr\Log\LoggerInterface;
@@ -330,6 +331,41 @@ final class SuiProvider implements ProviderInterface
     public function resetClientTraffic(string $name): void
     {
         $this->edit($name, static fn(array $row): array => array_replace($row, ['up' => 0, 'down' => 0]));
+    }
+
+    /**
+     * The `links` of the client's full row (the list has none), as its subscription gives them: S-UI's own (`local`, one
+     * per address of each of its inbounds, its `remark` the inbound's tag) but those of an inbound switched off — S-UI
+     * keeps them on the row and leaves them out of the subscription; the inbounds are asked only when there are some —,
+     * then the links an admin added (`external`). An outside subscription's address (`sub`) is none of the client's
+     * configs. S-UI writes its local links at every save, on the host the shop reaches the panel by where an inbound has
+     * no address of its own (SuiDriver's notes); each is named by the inbound's tag, after the client's remark when the
+     * panel's remark prefix is on (the shop leaves the remark the admin's).
+     */
+    public function configsOf(string $name): array
+    {
+        $links = Raw::objectsOf(Raw::json($this->row($name) ?? throw self::missing($name), 'links'));
+        $local = array_filter($links, static fn(array $link): bool => Raw::string($link, 'type') === 'local');
+        $off = $local === [] ? [] : $this->disabledTags();
+
+        return ConfigLinks::clean([
+            ...array_map(static fn(array $link): string => Raw::string($link, 'uri'), array_filter($local, static fn(array $link): bool => !in_array(Raw::string($link, 'remark'), $off, true))),
+            ...array_map(static fn(array $link): string => Raw::string($link, 'uri'), array_filter($links, static fn(array $link): bool => Raw::string($link, 'type') === 'external')),
+        ]);
+    }
+
+    /**
+     * The tags of the panel's inbounds that are switched off — every inbound, those S-UI lists no users on too: S-UI leaves
+     * their links out of every subscription.
+     *
+     * @return list<string>
+     * @throws ProviderException
+     */
+    private function disabledTags(): array
+    {
+        $inbounds = Raw::objectsOf(Raw::objectOf($this->client->get('inbounds'))['inbounds'] ?? null);
+
+        return array_values(array_map(static fn(array $inbound): string => Raw::string($inbound, 'tag'), array_filter($inbounds, static fn(array $inbound): bool => !Raw::bool($inbound, 'enable', true))));
     }
 
     /**

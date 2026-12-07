@@ -247,6 +247,24 @@ final class NoticesTest extends HttpTestCase
         self::assertStringContainsString('<h1 style="margin:0 0 16px;font-size:18px;line-height:1.6;">' . NoticeType::PaymentReminder->subject() . '</h1>', (string) $email->getHtmlBody(), "in the look of the shop's every email");
     }
 
+    public function testAServiceHandedOverAsConfigsIsKeptAndEmailedWithItsConfigs(): void
+    {
+        $mail = $this->mail();
+        $sara = $this->webCustomer();
+        $this->server->update(['meta' => ['delivery' => 'configs']]);
+        $config = 'vless://8f1c2a7e-4b3d-4e6f-9a10-2c5d7e9f1b3a@de.example.com:443?type=tcp&security=none#DE-1';
+        $service = $this->subscription($sara, $this->plan, $this->server, 'sara_1', ['subscription_url' => null, 'configs' => [$config]]);
+
+        $this->service(CustomerNotifier::class)->serviceMoved($service);
+
+        self::assertSame([], $this->telegram()->calls(), 'no Telegram account');
+        $notice = $this->latest($sara);
+        self::assertStringContainsString('<code>' . htmlspecialchars($config) . '</code>', $notice->text, 'the configs, as the bot words them');
+        $email = $this->emailOf($mail, $sara);
+        self::assertStringContainsString(WebText::html($notice->text), (string) $email->getHtmlBody());
+        self::assertStringContainsString($config, (string) $email->getTextBody(), 'the config whole, to copy from the email');
+    }
+
     public function testANoticeEmailedCarriesItsFormattingSafelyAndTheShopsName(): void
     {
         $sara = $this->webCustomer();

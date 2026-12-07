@@ -11,8 +11,8 @@
 
 | خانواده | interface | رجیستری (`bootstrap/container.php`) | محل | امروز | کد پنل برای درایور تازه |
 |---|---|---|---|---|---|
-| پنل‌های VPN | `Providers\Contracts\PanelDriver` (و کلاینتش، `ProviderInterface`) | `panel.drivers` | <code dir="ltr">app/Modules/Providers/Drivers/&lt;Name&gt;/</code> | `3x-ui`، `pasarguard`، `hmpanel`، `marzban`، `rebecca`، `remnawave`، `nxpanel`، `hiddify`، `s-ui` | هیچ |
-| درگاه‌های پرداخت | `Payments\Contracts\GatewayDriver` (و درگاهش، `GatewayInterface`) | `payment.drivers` | <code dir="ltr">app/Modules/Payments/Drivers/&lt;Name&gt;/</code> | `wallet`، `outside` (پرداخت بیرون از فروشگاه)، `manual` (کارت به کارت)، `cubepay`، `zarinpal`، `atlaspay`، `abangateway`، `aqayepardakht`، `variza`، `bluepal`، `rialit`، `rikhtam`، `nowpayments` | یک آیکون |
+| پنل‌های VPN | `Providers\Contracts\PanelDriver` (و کلاینتش، `ProviderInterface`) | `panel.drivers` | <code dir="ltr">app/Modules/Providers/Drivers/&lt;Name&gt;/</code> | `3x-ui`، `pasarguard`، `hmpanel`، `marzban`، `rebecca`، `remnawave`، `nxpanel`، `hiddify`، `s-ui`، `guard`، `custom` | هیچ |
+| درگاه‌های پرداخت | `Payments\Contracts\GatewayDriver` (و درگاهش، `GatewayInterface`) | `payment.drivers` | <code dir="ltr">app/Modules/Payments/Drivers/&lt;Name&gt;/</code> | `wallet`، `outside` (پرداخت بیرون از فروشگاه)، `manual` (کارت به کارت)، `cubepay`، `zarinpal`، `atlaspay`، `abangateway`، `aqayepardakht`، `variza`، `bluepal`، `rialit`، `rikhtam`، `nowpayments`، `zibal`، `nextpay`، `bitpayir`، `vandar`، `payping` | یک آیکون |
 | دیتابیس‌ها | `Core\Database\Drivers\DatabaseDriver` | `database.drivers` | <code dir="ltr">app/Core/Database/Drivers/</code> | `mysql`، `sqlite` | هیچ |
 | ایمیل | `Core\Mail\MailDriver` | `mail.drivers` | <code dir="ltr">app/Core/Mail/Drivers/</code> | `smtp`، `native`، `resend` | هیچ |
 | پیامک | `Core\Sms\SmsDriver` | `sms.drivers` | <code dir="ltr">app/Core/Sms/Drivers/</code> | `ippanel` | هیچ |
@@ -46,7 +46,8 @@
 زیر «تنظیمات پیشرفته» قرار می‌گیرد یا نه، گزینه‌های یک انتخاب، و `when` — فقط تا وقتی فیلدی پیش از آن یکی از مقدارهای
 فهرست‌شده را دارد، نشان داده، خوانده و الزامی می‌شود. یک درایور می‌تواند فیلدی از آن خودش بیاورد — `CardNumber` درایور
 کارت به کارت — که نوعش یکی از نوع‌های `Core\Forms\FieldType` است، که پنل‌ها رسم هر کدامشان را بلدند (`card`: در
-گروه‌های چهارتایی، با صفحه‌کلید عددی گوشی). بعد:
+گروه‌های چهارتایی، با صفحه‌کلید عددی گوشی؛ `panel_recipe`: دستورهای «پنل سفارشی»، در ویرایشگر خودشان — ربات هیچ‌کدام را
+رسم نمی‌کند). بعد:
 
 - متد <code dir="ltr">Form::check()</code> یک ذخیره کامل را می‌خواند: هر فیلد بررسی می‌شود، و همه ردها یک‌جا، هر کدام
   زیر نام فیلد خودش و به زبان ادمین، پیش از اینکه چیزی نگه داشته شود؛ <code dir="ltr">checkSent()</code> همین کار را برای
@@ -103,8 +104,8 @@
      آدرسی دیگر برای لینک‌های اشتراک، و پراکسی SOCKS5 که ممکن است پنل از راه آن در دسترس باشد، زیر «تنظیمات
      پیشرفته»). هر فیلد زیر کلیدش نگه داشته می‌شود: یک ستون از `servers` (`api_token`، `username`، `password`،
      `totp_secret`، <code dir="ltr">proxy_\*</code> …)، یا <code dir="ltr">meta.&lt;name&gt;</code> برای فیلدی که ستونی
-     ندارد — کانکتور به هیچ ستونی از آن خودش نیاز ندارد. فیلدهای خود سرور (نام، ظرفیت، یادداشت‌ها و کلید روشن/خاموش آن)
-     مال `ServerService` هستند، دور فیلدهای شما؛
+     ندارد — کانکتور به هیچ ستونی از آن خودش نیاز ندارد. فیلدهای خود سرور (نام، آنچه مشتری‌هایش می‌گیرند — «تحویل
+     سرویس»، `meta.delivery` —، ظرفیت، یادداشت‌ها و کلید روشن/خاموش آن) مال `ServerService` هستند، دور فیلدهای شما؛
    - متد <code dir="ltr">capabilities()</code> — یک `DTO\Capabilities`: `inbounds` (کلاینت‌ها روی اینباندهایی قرار
      می‌گیرند که مالک فروشگاه انتخاب می‌کند؛ بدون آن، سرور یکجا فروخته می‌شود)، `linkRotation` (اطلاعات ورود یک
      کلاینت، و در نتیجه لینکش، می‌تواند عوض شود — وگرنه «تغییر لینک» در کار نیست) و `ipLimit` (پنل کلاینت را به
@@ -119,7 +120,19 @@
      فرستاده شده کمتر از یک روز دیرتر (<code dir="ltr">ProvisioningService::tookTerm()</code>). کانکتوری که
      <code dir="ltr">servesSubscriptions()</code> آن می‌تواند false بدهد `noLinks` را می‌گذارد: چرا پنلش لینکی نمی‌دهد و
      مالک آن وقت چه کند، یک جمله که فروشگاه هر جا این را بگوید می‌گوید — دلیل سرور، فروش ردشده، بررسی، ربات (مال 3X-UI و
-     Hiddify؛ ویژگی `no_links` توضیح کانکتور). آنچه یک کانکتور ادعا نکند، فروشگاه ارائه نمی‌دهد؛
+     Hiddify؛ ویژگی `no_links` توضیح کانکتور). `configs` می‌گوید کلاینت آن به <code dir="ltr">configsOf()</code> (پایین‌تر)
+     پاسخ می‌دهد: فقط آن‌وقت سروری روی آن می‌تواند کانفیگ تحویل دهد ([آنچه مشتری می‌گیرد](Servers.md#آنچه-مشتری-می‌گیرد))؛
+     سروری که روی کانکتوری بدون آن کانفیگ تحویل دهد رد می‌شود (`ServerReadiness::NO_CONFIGS`)، و ویژگی `configs` توضیح
+     کانکتور این را به پنل‌ها می‌گوید. آنچه یک کانکتور ادعا نکند، فروشگاه ارائه نمی‌دهد. کانکتوری که توانایی‌هایش به
+     تنظیمات خود سرور بستگی دارد، کنار `PanelDriver`، `Contracts\ShapedPerServer` را هم پیاده‌سازی می‌کند:
+     <code dir="ltr">capabilitiesOf(Server)</code> — آنچه پنل همان سرور می‌تواند، در حالی که <code dir="ltr">capabilities()</code>
+     بیشترین توانایی ممکن می‌ماند، برای انتخاب‌گر افزودن سرور — و <code dir="ltr">problemOf(Server)</code>، دلیلی به زبان مالک
+     که سرور هنوز نمی‌تواند بفروشد (که `ServerReadiness` اول از همه می‌پرسد)، یا null. سه کانکتور این‌طورند: Hiddify
+     Manager، که کانفیگ‌هایش از زیر جایی می‌آیند که لینک‌های کاربرانش شروع می‌شوند، پس سرور فقط وقتی فروشگاه آن جا را
+     بداند کانفیگ می‌دهد؛ Guard، که سرورهایش که کانفیگ تحویل می‌دهند تغییر لینک ندارند — باطل کردن آن لینک را تازه
+     می‌کند، نه کلیدی را که کانفیگ‌هایش دارند؛ و «پنل سفارشی»، که هر سرورش همان کاری را می‌تواند که دستورهایش می‌گویند. هر
+     جا سرور را دارید <code dir="ltr">ProviderRegistry::capabilities($server)</code> را بپرسید — یک کلید تنها
+     (<code dir="ltr">capabilities('3x-ui')</code>) بیشترین توانایی کانکتور را جواب می‌دهد؛
    - متد <code dir="ltr">connect(Server, PanelHttp)</code> — کلاینت پنل یک سرور، که روی
      <code dir="ltr">PanelConnection::of($server)</code> و <code dir="ltr">PanelCredentials::of($server)</code> ساخته
      می‌شود. <code dir="ltr">ProviderRegistry::forServer()</code> آن را تا وقتی اتصال سرور همان بماند پنج دقیقه نگه
@@ -130,7 +143,7 @@
    <code dir="ltr">updateClient()</code>، <code dir="ltr">rotateClientCredentials()</code>،
    <code dir="ltr">setClientEnabled()</code>، <code dir="ltr">deleteClient()</code>، <code dir="ltr">findClient()</code>،
    <code dir="ltr">listClients()</code>، <code dir="ltr">findClientByLink()</code>،
-   <code dir="ltr">resetClientTraffic()</code>. کلاینت‌ها به‌صورت یک `ClientSpec` وارد می‌شوند (نام، سقف حجم،
+   <code dir="ltr">resetClientTraffic()</code>، <code dir="ltr">configsOf()</code>. کلاینت‌ها به‌صورت یک `ClientSpec` وارد می‌شوند (نام، سقف حجم،
    یک `Expiry` — شمرده‌شده از اولین اتصال، ثابت، یا هرگز —، یک محدودیت IP، شناسه تلگرام یا هیچ، یک کامنت، و `enabled`: هم
    <code dir="ltr">createClient()</code> و هم <code dir="ltr">updateClient()</code> کلاینت را همان‌طور که این فیلد
    می‌گوید روشن یا خاموش می‌گذارند — سرویسی که در حالت خاموش منتقل شده روی سرور تازه‌اش خاموش ساخته می‌شود؛ پنلی که
@@ -142,10 +155,30 @@
    ([افزودن سرویس با لینک](Service-Claims.md)): هر چه لینک‌های پنل شما با خود دارند را تطبیق دهید، و هرگز به توکنی که
    خودتان نمی‌توانید تایید کنید اعتماد نکنید — PasarGuard توکن‌هایش را امضا می‌کند، پس کانکتور آن به جای خواندن توکن،
    از مسیر اشتراک خود پنل (<code dir="ltr">…/{token}/info</code>) می‌پرسد توکن مال کدام کاربر است؛ اینباندها
-   `InboundInfo` هستند با یک `key` مبهم (opaque) که کانکتور شما می‌فهمد. آنچه یک پنل نمی‌تواند پاسخ دهد یک `null` روی
+   `InboundInfo` هستند با یک `key` مبهم (opaque) که کانکتور شما می‌فهمد.
+   متد <code dir="ltr">configsOf(name)</code> لینک‌های کانفیگ کلاینت را (<code dir="ltr">list&lt;string&gt;</code>) همان‌طور
+   می‌دهد که پنلش الان می‌دهد — یکی برای هر اینباند یا هاستی که به آن می‌رسد، با هر scheme‌ی
+   (<code dir="ltr">vless://</code>، <code dir="ltr">vmess://</code>، <code dir="ltr">hysteria2://</code>،
+   <code dir="ltr">anytls://</code> …): فروشگاه خودش هیچ کانفیگی نمی‌سازد. از یک مسیر ادمین پنل بپرسید، هرگز از آدرس
+   اشتراک عمومی کاربر، که یک دستگاه می‌شمارد، خواندن را ثبت می‌کند یا پاسخش را با برنامه‌ای که می‌پرسد عوض می‌کند. آنچه
+   می‌دهد را از <code dir="ltr">Support\ConfigLinks::clean()</code> بگذرانید — <code dir="ltr">fromBody()</code> برای بدنه یک
+   اشتراک، base64 یا خط‌های ساده —، که آنچه کانفیگ نیست را کنار می‌گذارد (آدرس وب، لینکی که گزینه `url` آن، یا مسیرش بعد از <code dir="ltr">import/</code> یا <code dir="ltr">install-config/</code>، آدرس وب است — لینکی که فقط اشتراک
+   را در یک برنامه نصب می‌کند، <code dir="ltr">clash://install-config?url=…</code>،
+   <code dir="ltr">hiddify://import/https://…</code> —، خط <code dir="ltr">#…</code>، خطی که
+   متن UTF-8 نیست، کانفیگ جانشینی که فقط یک یادداشت دارد روی هاست `x`، loopback، `0.0.0.0` یا 192.0.2.x، پورت 0 یا 1،
+   تکراری)، فاصله‌های نام کانفیگ (remark) را percent-encode می‌کند، و `MOST` (۳۰) تا
+   از آن‌ها را نگه می‌دارد، هر کدام حداکثر `MAX_LENGTH` (۴۰۰۰) کاراکتر؛ <code dir="ltr">ConfigLinks::carrying()</code>
+   آن‌هایی را نگه می‌دارد که اطلاعات ورود خود کلاینت را دارند، برای پنلی که ممکن است کانفیگ‌های کهنه بدهد (کش PasarGuard بعد
+   از لینک تازه) یا کانفیگ‌هایی که مال هیچ کلاینتی نیستند (کانفیگ‌های اطلاع‌رسانی ادمین). به وضعیتی که پنل در آن به جای
+   کانفیگ‌های خود کلاینت کانفیگ جانشین می‌دهد (کاربر تمام‌شده یا محدودشده) فهرست خالی بدهید. پنل در هر خواندن بخش‌هایی را
+   تصادفی می‌کشد (sni و short id در Reality، استخر هاست‌ها): هرگز کل لینک‌ها را بین دو خواندن مقایسه نکنید. فروشگاه آن را
+   فقط از راه `Subscriptions\Services\ServiceConfigs` صدا می‌زند — برای سرویسی که فعال است، هرگز با همگام‌سازی. برای
+   کلاینتی که پنل ندارد `NotFoundException`، تا وقتی کانکتور کانفیگی نمی‌دهد `UnsupportedOperationException` (نسخه‌ای از
+   پنل بدون این مسیر، همان‌طور که NX-Panel و Guard می‌گویند)، و هر `ProviderException` دیگر به‌عنوان خواندنی ناموفق پرتاب
+   می‌کند. آنچه یک پنل نمی‌تواند پاسخ دهد یک `null` روی
    DTO است، یا یک `UnsupportedOperationException` (<code dir="ltr">status()</code>، <code dir="ltr">listClients()</code>
-   — آن‌وقت همگام‌سازی کلاینت به کلاینت می‌پرسد —، <code dir="ltr">rotateClientCredentials()</code>). با پنل از راه
-   `Support\PanelHttp` حرف بزنید، تنها کلاینت خروجی فروشگاه، با قاعده TLS اتصال، timeoutها و پراکسی SOCKS5، بدون دنبال
+   — آن‌وقت همگام‌سازی کلاینت به کلاینت می‌پرسد —، <code dir="ltr">rotateClientCredentials()</code>، و متد
+   <code dir="ltr">configsOf()</code>). با پنل فقط از راه `Support\PanelHttp` حرف بزنید، تنها کلاینت خروجی فروشگاه، با قاعده TLS اتصال، timeoutها و پراکسی SOCKS5، بدون دنبال
    کردن ریدایرکت‌ها، با پاسخی که تا ۶۴ مگابایت خوانده می‌شود (بیشتر از آن، `ResponseTooLargeException`) — هرگز کلاینت دیگری، که پراکسی سرور را دور می‌زند؛ این کلاینت پاسخی را هم که API نیست می‌خواند
    (<code dir="ltr">PanelHttp::redirected()</code>، <code dir="ltr">notTheApi()</code>)، و `Support\Raw` JSON پنل را که
    نوع‌هایش دقیق نیست می‌خواند.
@@ -196,14 +229,15 @@
      <code dir="ltr">calls()</code>، <code dir="ltr">request(i)</code>، <code dir="ltr">params(i)</code>،
      <code dir="ltr">options(i)</code> بخوانید) —، و وقتی پنل توصیفی از API خود منتشر می‌کند، یک تست قرارداد که هر
      درخواستی را که کلاینت شما به آن می‌فرستد با آن توصیف تطبیق می‌دهد (همان‌طور که `ThreeXuiContractTest` با
-     `tests/Fixtures/3x-ui-openapi.json` می‌کند)؛
+     `tests/Fixtures/3x-ui-openapi.json` می‌کند)، که مسیر <code dir="ltr">configsOf()</code> هم میانشان است، با یک کانفیگ
+     جانشین، یک پاسخ خالی و کلاینتی که پیدا نشود؛
    - یک تست feature از راه API سرورها و یک فروش (مثل `PasarGuardConnectorTest`)؛
    - و بعد `DriverFormsTest` خودش شکل‌های درخواست شما را با فرمتان تطبیق می‌دهد.
 8. **امتحانش کنید** روی یک پنل واقعی از یک شل:
    <code dir="ltr">php bin/console panel:probe &lt;key&gt; &lt;url&gt; -t &lt;token&gt;</code>
    ([دستورهای کنسول](Console-Commands.md)).
 
-نه کانکتوری که وجود دارند:
+یازده کانکتوری که وجود دارند:
 
 - کانکتور **3X-UI** (`Drivers/ThreeXui`) نسخه v3 از API پنل را هدف می‌گیرد: `ThreeXuiClient` (یک توکن API به‌صورت
   Bearer، یا ورود با کوکی — توکن CSRF دوباره فرستاده می‌شود، و وقتی رمزی نگه داشته شده یک کد TOTP هم —، که پس از یک رد
@@ -259,7 +293,8 @@
   چیزهایی است که توکن برایشان صادر شده — سرور ذخیره‌شده، آدرس پنل، پراکسی و بررسی TLS، نام کاربری و رمز —، تا فاصله‌ای پیش
   از `exp` که JWT آن نام می‌برد: ۱۰ دقیقه، یا یک‌دهم عمرش وقتی کوتاه‌تر باشد (عمر یک‌روزه، وقتی چیزی نام نمی‌برد)؛ پاسخ 401
   آن را کنار می‌گذارد و یک بار دیگر وارد می‌شود. پنل Marzban هر ورود را به ادمین‌های تلگرامش گزارش می‌دهد، پس فروشگاه کم
-  وارد می‌شود؛ سروری که پیش از ذخیره امتحان می‌شود، توکنش را فقط برای عمر همان کلاینت نگه می‌دارد. اینباندها مال تنظیمات
+  وارد می‌شود؛ سروری که پیش از ذخیره امتحان می‌شود، توکنش را فقط برای عمر همان کلاینت نگه می‌دارد. همین انبار ورودهای
+  Guard را هم نگه می‌دارد (پایین‌تر). اینباندها مال تنظیمات
   Xray هستند، با تگشان به‌عنوان کلید (<code dir="ltr">GET /api/inbounds</code> آن‌ها را بر اساس پروتکل فهرست می‌کند): کاربر
   با یک proxy از هر پروتکلی که اینباندهایش دارند ساخته می‌شود، تنظیماتش برای ساختن به پنل سپرده می‌شود، همراه تگ‌ها بر اساس
   پروتکل (که Marzban آن‌ها را به شکل اینباندهایی از همان پروتکل‌ها نگه می‌دارد که کاربر از آن‌ها کنار گذاشته شده، پس اینباندی
@@ -519,6 +554,87 @@
   با آن نام به همان می‌رسد (وگرنه لینک چیزی را ادعا نمی‌کند). حضور آنلاین از `onlines` پنل است؛ وضعیت CPU، حافظه، دیسک، آپتایم از زمان بوت و وضعیت و نسخه sing-box
   است. نام ۱ تا ۵۱ از <code dir="ltr">A-Za-z0-9._-</code> است (با دنباله‌اش، همان ۶۴ کاراکتر S-UI). تست قراردادش هر درخواست را با
   آنچه سورس S-UI 1.6.9 می‌پذیرد تطبیق می‌دهد.
+- کانکتور **Guard** (`Drivers/Guard`، بازنوشته GuardCore با Go از ErfJab — فقط همان Guard تازه): کلاینتش (Management API
+  زیر <code dir="ltr">/api</code>؛ کلید API یک ادمین در `X-API-Key`، یا نام کاربری و رمز همان ادمین در
+  <code dir="ltr">POST /api/admins/token</code>) و `GuardProvider`. ورود با رمز، کلید API ادمین را می‌دهد — یا اگر پاسخش
+  کلیدی نداشته باشد، توکنی که به‌عنوان Bearer فرستاده می‌شود —، که `GuardClient` آن را برای عمر خودش و، برای سرور
+  ذخیره‌شده، در انبار توکن Marzban (`MarzbanTokens`، `panel.tokens`؛ نوع پنل خود Guard هم جزو چیزهایی است که برایشان
+  صادر شده) نگه می‌دارد: کلید یک روز، JWT تا کمی پیش از پایانش؛ آنچه پنل رد کند کنار گذاشته می‌شود و ورود یک بار دیگر
+  انجام می‌شود. مسیرهای GuardCore قدیمی‌تر (<code dir="ltr">/api/subscriptions/{username}</code>، `service_ids`) مال این API
+  نیستند، و Guard به مسیری که ندارد با صفحه داشبوردش و کد 200 جواب می‌دهد: پاسخی که JSON نباشد داده نیست. ادمین‌هایش `owner` یا
+  `seller` هستند، و هر دو کار می‌کنند: فروشنده (seller) اشتراک‌های خودش و سرویس‌هایی را می‌بیند که به او داده شده. اینباندها
+  **سرویس‌هایش** هستند (<code dir="ltr">GET /api/services</code>، با شناسه‌شان)، چند تا برای هر کلاینت (`services` یک
+  اشتراک). کلاینت یک اشتراک (subscription) با `username` است، که با <code dir="ltr">GET /api/subscriptions?usernames=…</code>
+  خوانده و با همان نام دقیق سنجیده می‌شود — دو ردیف با آن نام، یا فیلتری که بیش از یک صفحه را بی‌آن جور کرد، همان
+  فراخوانی را به‌صورت `GuardApiException` ناموفق می‌کند، که هیچ سروری را قطع حساب نمی‌کند —؛ فهرست از قدیمی‌ترین خوانده
+  می‌شود (<code dir="ltr">sort_by=created_at</code>)، تا تعدادی که گزارش می‌دهد، و صفحه‌ای بدون ردیف آن را تمام می‌کند؛ با
+  <code dir="ltr">POST /api/subscriptions</code> ساخته می‌شود — ردی که نام کاربری را گرفته‌شده بگوید، با کلمه‌های Guard یا
+  روی فیلد آن، همان 409ای است که فروشگاه گرفته شدن نام حساب می‌کند، پس نام بعدی‌اش را امتحان می‌کند —، با یک
+  <code dir="ltr">PUT /api/subscriptions</code> از `usernames` آن و فقط فیلدهایی که عوض می‌کند تغییر می‌کند، با کارهای گروهی
+  خود Guard ریست و باطل (revoke) می‌شود، و با <code dir="ltr">DELETE /api/subscriptions</code> حذف می‌شود. مدت از اولین
+  اتصال همان on hold در Guard است (`limit_expire` منفی، ثانیه‌هایش از اولین استفاده شمرده می‌شود). تغییر لینک همان `revoke` است:
+  کلید دسترسی تازه، پس لینک تازه. محدودیت IP ندارد، و وضعیت هم ندارد (Guard مسیری برای آمار هاست ندارد). مصرف `total_usage` منهای
+  `reset_usage` است (Guard آپلود و دانلود را جدا نمی‌کند)؛ حضور آنلاین `last_online_at` در دو دقیقه گذشته است. نام ۳ تا ۳۰ از <code dir="ltr">a-z0-9_</code> است،
+  فقط با حروف کوچک (<code dir="ltr">ClientNameRule::$lowercase</code>: نام‌های فروشگاه پیش از جا افتادن کوچک می‌شوند، و
+  نام تایپ‌شده با <code dir="ltr">ClientNaming::asTyped()</code> پیش از سنجیده شدن). ادعای لینک، کلید دسترسی یک لینک یا
+  کلید سرور یک کانفیگ را با همه اشتراک‌ها تطبیق می‌دهد: جور شدن کلید دسترسی بر جور شدن کلید سرور مقدم است، و دو تا با یک
+  قوت هیچ چیزی را ادعا نمی‌کنند.
+- کانکتور **«پنل سفارشی»** (`Drivers/Custom`، کلید `custom`، آخر از همه ثبت شده): پنلی از آن خودش ندارد — API از نوع
+  HTTP پنل است همان‌طور که مالک در دستورها تعریفش می‌کند ([پنل سفارشی](Custom-Panel.md)). `CustomDriver` هم
+  `ShapedPerServer` است و هم `Contracts\KeepsBesideItsForm`. فرمش <code dir="ltr">PanelConnection::address()</code> است
+  بی‌آنکه صفحه‌ای را رد کند، `api_token`، `username` و `password` اختیاری (وابسته به اتصال؛ اینکه دستورها کدام را لازم
+  دارند کار <code dir="ltr">RecipeField::conflict()</code> است)، دستورها — `RecipeField`، از نوع `FieldType::Recipe`
+  (`panel_recipe`)، که زیر `meta.recipe` نگه داشته می‌شود، و ذخیره‌ای که آن را نفرستد (مال ربات) همانی را نگه می‌دارد که
+  بود —، بعد <code dir="ltr">PanelConnection::options()</code>؛ درخواست‌هایش `ServerCustomRequest` و
+  `ServerCustomTestRequest` هستند، با `recipe` و `recipe_pass`. <code dir="ltr">Recipe\Recipe::parse()</code> دستورها را
+  (`version: 1`، همان `CustomPanelRecipe` در API) سخت‌گیرانه به بخش‌های نوع‌دار می‌خواند — `Auth` و `Attach`، یک
+  `ClientNameRule`، `Values`، هر `Request` (که الگوهایش با <code dir="ltr">Templates::allowed()</code> سنجیده می‌شوند)،
+  `UserMap` و `Value`، `ListMap`، `ConfigsAnswer`، `Errors` و `AnswerMatch`، `Expect` —، و همه ایرادها را با هم به زبان
+  مالک رد می‌کند (`RecipeRefused`)؛ <code dir="ltr">canonical()</code> تنها شکلی است که دستورها با آن نگه داشته، مقایسه
+  و اثرانگشت‌گیری می‌شوند. <code dir="ltr">capabilitiesOf()</code> از دستورها می‌آید (تغییر لینک با درخواست `rotate`،
+  محدودیت IP وقتی `user.ip_limit` خوانده شود و ساخت و ویرایش و شکل‌های on hold آن‌ها `{{ip_limit}}` را بفرستند
+  (<code dir="ltr">CustomDriver::limitsDevices()</code>)، کانفیگ با `user.configs` یا درخواست `configs`، قاعده نامش،
+  `noLinks` بدون `user.link`، و `wholeDays` و `wholeDayTerms` برای دستورهایی که با روز کامل کار
+  می‌کنند)؛ <code dir="ltr">problemOf()</code> دستورهایی را که نمی‌پذیرد، یا سروری بدون مجوز را نام می‌برد.
+  `CustomClient` هر درخواست را با مقدارهای همان درخواست می‌نویسد (`Templates`، `Vars`: جای‌نمای تنهای بدنه JSON با نوعش،
+  مقدارهای مسیر URL-encode‌شده، «نامحدود» همان‌طور که `values` می‌گوید) و از راه `PanelHttp` فقط به همان آدرس می‌فرستد،
+  با ورودی که `auth` می‌گوید — توکن یا کوکی‌های ورود برای سرور ذخیره‌شده در `MarzbanTokens` نگه داشته می‌شود، و ۴۰۱ یا
+  ۴۰۳ به ورودی که نگه داشته شده — یا ریدایرکت، به نشست کوکی‌ای که نگه داشته شده — یک بار دیگر وارد می‌شود؛ درخواستی که
+  مقداری آن را خراب کند (`{{id}}`ی که get آن را نخوانده، مقداری که مسیر را خالی کند) هرگز فرستاده نمی‌شود، و رد شدنش
+  درخواست و بخش آن را نام می‌برد. صفحه وبی که به جای جواب بیاید (<code dir="ltr">AnswerMatch::isPage()</code>: بدنه‌ای
+  که با `<` شروع شود) با هیچ تطبیق `errors` جور نمی‌شود: اگر غیر 2xx باشد جواب غیرمنتظره است، هرگز کاربری که رفته.
+  `CustomProvider` قرارداد را روی آن پیاده می‌کند: کاربر پیش از هر تغییر با get خوانده می‌شود
+  (<code dir="ltr">readBefore()</code>)، و بعد از ساخت، ویرایش و تغییر لینک دوباره
+  (<code dir="ltr">afterWrite()</code>)، که جواب خودشان خوانده نمی‌شود؛ روشن و خاموش کردن بدون درخواست‌های enable و
+  disable همان ویرایش است، و ساخت یا ویرایشی که کاربر را جز آن‌طور که خواسته شده روشن یا خاموش بگذارد با همان روشن یا
+  خاموش کردن دنبال می‌شود؛ <code dir="ltr">listClients()</code> درخواست لیست لازم دارد (`list.total` بیشتر از خانه‌ها
+  یعنی همگام‌سازی کلاینت به کلاینت)؛ <code dir="ltr">status()</code> و آنچه دستورها ندارند
+  `UnsupportedOperationException` هستند، و <code dir="ltr">findClientByLink()</code> null جواب می‌دهد: لینک روی آن هیچ
+  کلاینتی پیدا نمی‌کند. `Reader` کاربر را با مسیرها و واحدهای `UserMap` می‌خواند، و عددی که برای ستونش بیش از حد بزرگ
+  است بی‌محدودیت یا هرگز خوانده می‌شود؛ `UnreadyProvider` جای سروری می‌نشیند که دستورهایش را نمی‌پذیرد. **آزمایش کامل**
+  — `Trial\CustomTrial`، <code dir="ltr">POST /servers/custom/trial</code> (`Admin\Api\CustomPanelsController`، مال
+  مالک، هر ادمین هر ۱۰ ثانیه یکی، با `LongRunning` تا کاربر آزمایشی حتی وقتی درخواست‌دهنده قطع می‌کند حذف شود) — یک
+  پیش‌نویس را مرحله به مرحله از متدهای عمومی تک‌درخواستی Provider می‌گذراند،
+  و <code dir="ltr">CustomClient::record()</code> هر درخواست و جواب را به‌صورت یک `Exchange` به `Trial\Steps` می‌دهد
+  (اطلاعات محرمانه پوشیده، جواب کوتاه‌شده تا ۱۶ کیلوبایت، جواب JSON همچنان JSON؛ همان `CustomPanelStep` در API). اگر همه
+  مرحله‌ها موفق شوند، <code dir="ltr">CustomPass::token()</code> اثرانگشت شکل canonical دستورها، آدرس و تحویل سرویس را
+  با `APP_KEY` امضا می‌کند (<code dir="ltr">Encrypter::mac()</code>)؛ ذخیره آن را به‌صورت `recipe_pass` می‌فرستد،
+  و <code dir="ltr">besideForm()</code> — که `ServerService` هنگام ذخیره از درایور `KeepsBesideItsForm` می‌پرسد —
+  اثرانگشت را زیر `meta.recipe_pass` نگه می‌دارد. `Trial\CustomTry`، <code dir="ltr">POST /servers/custom/try</code> (۳۰
+  تا در دقیقه)، یک درخواست فقط‌خواندنی از یک پیش‌نویس را — درخواست login، get، list، configs یا test — می‌فرستد تا
+  ویرایشگر از جوابش جای فیلدها را بگیرد.
+  **ویرایشگر** <code dir="ltr">resources/panel/src/components/servers/custom-recipe/</code> است (`CustomRecipeEditor`،
+  برای هر زبانه یک بخش)، که `DriverFields` آن را برای فیلد `panel_recipe` با بارگذاری تنبل رسم می‌کند؛ `ServerForm`
+  آزمایش و درخواست‌های آزمایشی را به آن می‌دهد (`RecipeHost`) و تا وقتی دستورها، آدرس و تحویل سرویس همان‌اند که آزمایش
+  داشت، مجوز را همراه ذخیره می‌فرستد. منطقش در <code dir="ltr">resources/panel/src/lib/custom-panel/</code> است، با
+  تست‌های vitest: شکل و پیش‌فرض‌های دستورها (`recipe.ts`)، راهنماهای زنده‌ای که بررسی سرور را تکرار می‌کنند
+  (`check.ts`)، جای‌نماهایی که هر درخواست می‌تواند داشته باشد (`placeholders.ts`،
+  مثل <code dir="ltr">Templates::allowed()</code>)، مسیرها، گزینه‌های درخت و پیش‌نمایش (`paths.ts`، `fields.ts`،
+  `preview.ts`)، فایل (`file.ts`) و اینکه مجوز برای چه چیزی است (`trial.ts`). ربات هیچ فیلد `panel_recipe` را رسم
+  نمی‌کند (`Telegram\Admin\Sections\Owner\Forms\DescribedForm`): سرور سفارشی در پنل وب اضافه می‌شود، و بقیه فیلدهایش در
+  ربات ویرایش می‌شوند. تست‌هایش <code dir="ltr">tests/Unit/Providers/Custom/</code> و
+  `tests/Feature/CustomPanelConnectorTest` هستند؛ <code dir="ltr">tests/Fixtures/custom-panel-marzban.json</code>
+  دستورهایی است که آزمایش را می‌گذرانند.
 
 ## درگاه پرداخت
 
@@ -537,7 +653,8 @@
    - متد <code dir="ltr">summary(settings)</code> — تنها خطی که لیست روش‌ها از روی تنظیماتش درباره آن نشان می‌دهد، یا
      `null` (کیف پول؛ کارت به کارت، که کارت‌هایش ردیف‌هایی جداگانه‌اند — لیست آن‌ها را نشان می‌دهد، و هر پرداخت کارتی را
      که به کاربر نشان داده شده). روشی که روی سرویس آزمایشی درگاهش تنظیم شده، جایی که هیچ پولی جابه‌جا نمی‌شود،
-     `GatewayDriver::TEST_MODE` را می‌گوید («حالت آزمایشی: پولی جابه‌جا نمی‌شود»)؛
+     `GatewayDriver::TEST_MODE` را می‌گوید («حالت آزمایشی: پولی جابه‌جا نمی‌شود») — پرداختی که این‌طور باز شده، وقتی روشش
+     واقعی شود، به دست فروشگاه بی‌پرسیدن بسته می‌شود ([پایین‌تر](#درگاه-آنلاین))؛
    - متد <code dir="ltr">gateway(settings)</code> — درگاه یک ردیف روش، که `GatewayInterface` را پیاده‌سازی می‌کند:
      <code dir="ltr">initiate($payment)</code> می‌گوید کاربر برای پرداخت آن پرداخت قدم بعد چه کند
      (<code dir="ltr">PaymentInitiation::instant()</code>، یا <code dir="ltr">transfer()</code> با کارتی که به او نشان
@@ -574,7 +691,9 @@
 کاربر در صفحه درگاه می‌پردازد — صفحه CubePay (`Drivers\CubePay`)، Zarinpal (`Drivers\Zarinpal`)، مینی‌اپ AtlasPay در
 تلگرام (`Drivers\AtlasPay`)، AbanGateway (`Drivers\Aban`)، AqayePardakht (`Drivers\AqayePardakht`)، Variza
 (`Drivers\Variza`)، Bluepal (`Drivers\Bluepal`)، Rialit (`Drivers\Rialit`)، فاکتور رمزارزی ریختم (`Drivers\Rikhtam`)،
-NOWPayments (`Drivers\NowPayments`)، ده درگاهی که همراه برنامه می‌آیند — و درگاه می‌گوید نتیجه چه شد.
+NOWPayments (`Drivers\NowPayments`)، زیبال (`Drivers\Zibal`)، نکست‌پی (`Drivers\NextPay`)، بیت‌پی
+(`Drivers\BitPayIr`)، وندار (`Drivers\Vandar`)، پی‌پینگ (`Drivers\PayPing`)، پانزده درگاهی که همراه برنامه می‌آیند — و
+درگاه می‌گوید نتیجه چه شد.
 درگاهش `Contracts\OnlineGateway` را پیاده‌سازی می‌کند (نوع `online`):
 
 - متد <code dir="ltr">open($payment, $request)</code> پرداخت را روی درگاه باز می‌کند — شناسه پرداخت آنجا
@@ -589,13 +708,26 @@ NOWPayments (`Drivers\NowPayments`)، ده درگاهی که همراه برنا
   <code dir="ltr">open()</code> هرگز لازم نیست یک صفحه را دو بار پاسخ دهد. اگر دوباره زده شود در حالی که صفحه‌اش هنوز چند
   دقیقه وقت دارد، همان صفحه نشان داده می‌شود، وگرنه یک پرداخت تازه باز می‌شود؛
 - متد <code dir="ltr">check($payment)</code> از درگاه می‌پرسد نتیجه چه شد — <code dir="ltr">OnlineVerdict::paid()</code>
-  (با شماره مرجعش)، <code dir="ltr">waiting()</code> یا <code dir="ltr">closed()</code> — و هرگز حرف یک Callback را
-  باور نمی‌کند. <code dir="ltr">waiting(moneyIn: true)</code> می‌گوید درگاه پولی بابت آن گرفته که هنوز تسویه نکرده است
-  (رسیدی در حال بررسی، مبلغی که بخشی از آن پرداخت شده): فروشگاه پرداخت را علامت می‌زند (`invoice.money_in`) و بعد از دو
-  ساعت معمول هم درباره‌اش می‌پرسد، تا ۴۸ ساعت پس از بسته شدن صفحه‌اش — بعد آن را برای پشتیبانی نگه می‌دارد (هر دو
-  پیش‌فرض‌اند و مالک فروشگاه آن‌ها را در [«زمان‌بندی کارها»](Running-In-Production.md#زمان‌بندی-کارها) تعیین می‌کند). پرداختی
-  که این علامت را دارد و درگاه بعد درباره‌اش <code dir="ltr">closed()</code> پاسخ می‌دهد، همان لحظه برای پشتیبانی نگه
-  داشته می‌شود؛
+  (با شماره مرجعش)، <code dir="ltr">waiting()</code> یا <code dir="ltr">closed()</code> — و هرگز حرف یک Callback را باور
+  نمی‌کند. <code dir="ltr">waiting(moneyIn: true)</code> می‌گوید درگاه پولی بابت آن گرفته که هنوز تسویه نکرده است (رسیدی
+  در حال بررسی، مبلغی که بخشی از آن پرداخت شده): فروشگاه پرداخت را علامت می‌زند (`invoice.money_in`) و بعد از دو ساعت
+  معمول هم درباره‌اش می‌پرسد، تا ۴۸ ساعت پس از بسته شدن صفحه‌اش — بعد آن را برای پشتیبانی نگه می‌دارد (هر دو پیش‌فرض‌اند
+  و مالک فروشگاه آن‌ها را در [«زمان‌بندی کارها»](Running-In-Production.md#زمان‌بندی-کارها) تعیین می‌کند). پرداختی که این
+  علامت را دارد و درگاه بعد درباره‌اش <code dir="ltr">closed()</code> پاسخ می‌دهد، همان لحظه برای پشتیبانی نگه داشته
+  می‌شود. <code dir="ltr">waiting(unasked: true)</code> و <code dir="ltr">closed(unasked: true)</code> می‌گویند اصلا از
+  درگاه پرسیده نشد — چیزی برای پرسیدن نبود (پایین‌تر: بازگشتی که هرگز نرسید) —، هرگز حرف درگاه که پرداختی نشده: صفحه‌ای
+  که این‌طور بسته شود با یادداشت خودش ناموفق می‌شود (`PaymentService::NOTE_UNASKED`)، و هر بررسی `asked` را false
+  می‌گوید (<code dir="ltr">OnlinePayments::checkAsked()</code>) —
+  <code dir="ltr">OnlinePayments::closedUnasked()</code>، یعنی همان یادداشت بی‌آنکه از آن پس چیزی که بازگشتی نام برده
+  نگه داشته شده باشد، همان چیزی است که ربات و `unasked` در Store API می‌خوانند؛ پرسیدنی که بعدا جوابی بگیرد آن را
+  بسته‌شده با پرسیدن می‌نویسد (<code dir="ltr">PaymentService::askedAfterAll()</code>، ناموفق یا از آن پس لغوشده).
+  درگاهی که پول تاییدنشده را پس از چند دقیقه برمی‌گرداند `ask_until`
+  (<code dir="ltr">Tasks\OnlinePaymentsTask::ASK_UNTIL</code>، یک زمان Unix) را میان جزئیات فاکتور نگه می‌دارد: کار
+  زمان‌بند تا آن موقع با فاصله صفحه باز درباره پرداخت می‌پرسد (نکست‌پی و پی‌پینگ: پایان صفحه و ۱۲ دقیقه؛ وندار: ۴۲ دقیقه
+  — ۲۰ دقیقه صفحه‌اش، ۲۰ دقیقه تاییدش و ۲ دقیقه حاشیه — از ارسال)، هر اجرا اول آن‌ها را برمی‌دارد و `LATE_SHARE` از
+  `BATCH` خودش را برای پرداخت‌های دیرتر نگه می‌دارد، و ساعت‌های پس از بسته شدن صفحه، مهلت پول تسویه‌نشده و نگه داشتن
+  سفارش (<code dir="ltr">Payment::keepsOrder()</code>، `PayDeadline`) از جایی شمرده می‌شوند که آن تمام می‌شود
+  (<code dir="ltr">OnlinePaymentsTask::askedUntil()</code>)؛
 - متدهای <code dir="ltr">initiate($payment)</code> و <code dir="ltr">settle()</code> برای همه درگاه‌های آنلاین یکسان‌اند،
   پس از یک trait می‌آیند، `Drivers\OnlinePage`: <code dir="ltr">initiate()</code> آنچه را <code dir="ltr">open()</code>
   نگه داشته می‌خواند و هیچ چیزی را صدا نمی‌زند — <code dir="ltr">PaymentInitiation::link()</code> با یک `PayLink`:
@@ -604,34 +736,89 @@ NOWPayments (`Drivers\NowPayments`)، ده درگاهی که همراه برنا
   <code dir="ltr">settle()</code> با شماره مرجع پرداخت پاسخ مثبت می‌دهد (درگاه پیش از اجرای آن گفته که پرداخت شده).
 
 متدهای <code dir="ltr">open()</code> و <code dir="ltr">check()</code> از راه
-<code dir="ltr">Drivers\GatewayHttp::call()</code> با درگاه حرف می‌زنند — بدون دنبال کردن ریدایرکت، با درخواست JSON، بی‌آنکه پاسخ بزرگ‌تر از ۱ مگابایت خوانده شود، و
-با برگرداندن وضعیت و شیء JSON آن — و وقتی درگاه در دسترس نیست یا رد می‌کند، `GatewayUnavailableException` را با آنچه
-گفته به‌عنوان جزئیات پرتاب می‌کنند (جزئیات مال لاگ است؛ کاربر متن خود exception را می‌خواند) — متن خود درگاه هم به
-همان شکل با <code dir="ltr">GatewayHttp::said()</code> کوتاه می‌شوند —، و وقتی پاسخش با پرداخت جور نیست (سفارش یا
-مبلغی غیر از آنچه خواسته شد) با `held: true`. آن‌وقت فروشگاه **پرداخت را برای پشتیبانی نگه می‌دارد**
+<code dir="ltr">Drivers\GatewayHttp::call()</code> با درگاه حرف می‌زنند — بدون دنبال کردن ریدایرکت، با درخواست JSON،
+بی‌آنکه پاسخ بزرگ‌تر از ۱ مگابایت خوانده شود، و با برگرداندن وضعیت و شیء JSON آن — و وقتی درگاه در دسترس نیست یا رد
+می‌کند، `GatewayUnavailableException` را با آنچه گفته به‌عنوان جزئیات پرتاب می‌کنند (جزئیات مال لاگ است؛ کاربر متن خود
+exception را می‌خواند) — متن خود درگاه هم به همان شکل با <code dir="ltr">GatewayHttp::said()</code> کوتاه می‌شوند —، و
+وقتی پاسخش با پرداخت جور نیست (سفارش یا مبلغی غیر از آنچه خواسته شد) با `held: true`. نگه داشتنی که فروشگاه هرگز تاییدش
+نکرده این را با `unverified` می‌گوید (`Enums\UnverifiedHold`): `MoneyBack` برای پرداختی که درگاه پولش را برمی‌گرداند
+(`PaymentService::NOTE_HELD_MONEY_BACK`: مبلغ وندار پیش از تایید یک‌باره‌اش، -24 نکست‌پی، 137 پی‌پینگ پیش از تایید،
+پی‌پینگی که آنچه را گفته بود در حال تایید است برمی‌گرداند — به کاربر سفارشی که در این میان بسته شده چیزی گفته نمی‌شود، و
+خط گروه گزارش‌ها می‌گوید آن را در درگاه بررسی و لغو کنید)، `Unknown` برای پرداختی که درگاه درباره‌اش چیزی نمی‌گوید
+(`NOTE_HELD_UNCONFIRMED`: -25 و -49 نکست‌پی، مبلغ زیبال پیش از تاییدش، -50 Zarinpal، -10 AqayePardakht)؛ بدون آن یادداشت
+`NOTE_HELD` است، یعنی تایید خود درگاه. آن‌وقت فروشگاه **پرداخت را برای پشتیبانی نگه می‌دارد**
 (<code dir="ltr">OnlinePayments::isHeld()</code>): دیگر درباره‌اش پرسیده نمی‌شود، به «خطاها»ی گروه گزارش‌ها یک بار خبر
 داده می‌شود، و — تا وقتی هنوز منتظر است، در انتظار یا شکست‌خورده با صفحه‌اش — سفارشش نه منقضی می‌شود و نه از راه دیگری
-پرداخت می‌شود (<code dir="ltr">Checkout::pay()</code> یک `PaymentHeldException` پرتاب می‌کند). بقیه چیزها کار فروشگاه
-است (`Services\OnlinePayments`، <code dir="ltr">PaymentService::settleOnline()</code>): پرسیدن‌ها درباره یک پرداخت به
-نوبت انجام می‌شوند — یکی از ۳۲ فایل قفل، بر اساس شناسه پرداخت؛ و پرداخت وقتی نوبتش شد از نو خوانده می‌شود، پس
-<code dir="ltr">check()</code> و کاری که فروشگاه با پاسخش می‌کند یک قدم‌اند و دو پرسش هم‌زمان هرگز چیزی را که دیگری در
-دست دارد تسویه نمی‌کنند —، آدرس Callback، <code dir="ltr">/payments/callback/{payment}/{secret}</code> — با رمزی مال خود
-پرداخت؛ فراخوانی آنجا فقط باعث می‌شود فروشگاه از درگاه بپرسد، حداکثر چند بار در دقیقه برای یک پرداخت، و به فراخوانی
-بیش از آن از روی وضعیت فعلی پرداخت پاسخ داده می‌شود —، زمان‌بند که هر از گاهی درباره هر پرداختی که هنوز پرداخت نشده
-می‌پرسد (`Tasks\OnlinePaymentsTask`) به‌طور پیش‌فرض تا دو ساعت پس از بسته شدن صفحه‌اش — درگاه ممکن است دیر پول بگیرد —، «بررسی» ربات
-و وب‌سایت برای کاربر و بررسی پنل‌ها برای پشتیبانی؛ پرداخت پرداخت‌شده سفارشش را یک بار تسویه می‌کند و یک بار به کاربر خبر
-می‌دهد، و پولی که درگاه پس از بسته شدن سفارشش گرفته به کیف پول کاربر می‌رود. تست، نسخه‌ای فیک از API درگاه را زیر
-کلاینت خروجی فروشگاه می‌گذارد، همان‌طور که `Tests\Support\FakeCubePay`، `FakeZarinpal`، `FakeAtlasPay`، `FakeAban`،
-`FakeAqayePardakht`، `FakeVariza`، `FakeBluepal`، `FakeRialit`، `FakeRikhtam` و `FakeNowPayments` می‌کنند. درگاهی که مرورگر
-کاربر را به آن آدرس برمی‌گرداند (Zarinpal، AbanGateway، AqayePardakht، Variza، Bluepal، NOWPayments؛ و ریختم در فروشگاهی که
-آدرسش <code dir="ltr">https://</code> است، تنها آدرسی که می‌پذیرد) برای مرورگر صفحه‌ای از نتیجه می‌گیرد (`Controllers\ReturnPage`، تنها صفحه‌ای
-که PHP پاسخ می‌دهد، با سیاستی که هیچ اسکریپتی اجرا نمی‌کند) — چه با یک لینک بیاید چه با فرمی که صفحه بانک می‌فرستد: هر
-درخواستی که HTML بخواهد مرورگر است —؛ به فراخوانی‌های سرور آن درگاه با JSON پاسخ داده می‌شود.
-درگاهی که صفحه‌اش فقط برای بازدیدکننده‌ای از دامنه فروشگاه باز می‌شود (AqayePardakht:
-شاپرک Referrer را بررسی می‌کند) <code dir="ltr">$request-&gt;viaShop()</code> را به‌عنوان صفحه‌اش پاسخ می‌دهد و صفحه
-خودش را در جزئیات فاکتور به‌صورت `page` نگه می‌دارد: آدرس Callback با <code dir="ltr">?go=1</code>، تا وقتی درگاه پول
-می‌گیرد، صفحه‌ای به کاربر نشان می‌دهد که او را به آن صفحه می‌برد (<code dir="ltr">ReturnPage::go()</code>، که دکمه‌اش
-Origin فروشگاه را به‌عنوان Referrer می‌فرستد)، و بعد از آن، نتیجه را.
+پرداخت می‌شود (<code dir="ltr">Checkout::pay()</code> یک `PaymentHeldException` پرتاب می‌کند، که کلمه‌هایش —
+<code dir="ltr">words()</code> — به کاربر نگه‌داشتنی از نوع `MoneyBack` می‌گویند پولش در راه برگشت است: `MONEY_BACK`،
+<code dir="ltr">BotText::PayOnlineHeldMoneyBack</code> در ربات، و عنوان خود صفحه بازگشت). بقیه چیزها کار فروشگاه است
+(<code dir="ltr">Services\OnlinePayments</code>، <code dir="ltr">PaymentService::settleOnline()</code>): پرسیدن‌ها
+درباره یک پرداخت به نوبت انجام می‌شوند — یکی از ۳۲ فایل قفل، بر اساس شناسه پرداخت؛ و پرداخت وقتی نوبتش شد از نو خوانده
+می‌شود، پس <code dir="ltr">check()</code> و کاری که فروشگاه با پاسخش می‌کند یک قدم‌اند و دو پرسش هم‌زمان هرگز چیزی را که
+دیگری در دست دارد تسویه نمی‌کنند —، آدرس Callback، <code dir="ltr">/payments/callback/{payment}/{secret}</code> — با
+رمزی مال خود پرداخت؛ فراخوانی آنجا فقط باعث می‌شود فروشگاه از درگاه بپرسد، حداکثر چند بار در دقیقه برای یک پرداخت، و به
+فراخوانی بیش از آن از روی وضعیت فعلی پرداخت پاسخ داده می‌شود —، زمان‌بند که هر از گاهی درباره هر پرداختی که هنوز پرداخت
+نشده می‌پرسد (`Tasks\OnlinePaymentsTask`) به‌طور پیش‌فرض تا دو ساعت پس از بسته شدن صفحه‌اش — درگاه ممکن است دیر پول
+بگیرد —، «بررسی» ربات و وب‌سایت برای کاربر و بررسی پنل‌ها برای پشتیبانی؛ پرداخت پرداخت‌شده سفارشش را یک بار تسویه می‌کند
+و یک بار به کاربر خبر می‌دهد، و پولی که درگاه پس از بسته شدن سفارشش گرفته به کیف پول کاربر می‌رود. تست، نسخه‌ای فیک از
+API درگاه را زیر کلاینت خروجی فروشگاه می‌گذارد، همان‌طور که `Tests\Support\FakeCubePay`، `FakeZarinpal`، `FakeAtlasPay`،
+`FakeAban`، `FakeAqayePardakht`، `FakeVariza`، `FakeBluepal`، `FakeRialit`، `FakeRikhtam`، `FakeNowPayments`،
+`FakeZibal`، `FakeNextPay`، `FakeBitPayIr`، `FakeVandar` و `FakePayPing` می‌کنند. درگاهی که مرورگر کاربر را به آن آدرس
+برمی‌گرداند (Zarinpal، AbanGateway، AqayePardakht، Variza، Bluepal، NOWPayments، زیبال، نکست‌پی، بیت‌پی، وندار، پی‌پینگ؛
+و ریختم در فروشگاهی که آدرسش <code dir="ltr">https://</code> است، تنها آدرسی که می‌پذیرد) برای مرورگر صفحه‌ای از نتیجه
+می‌گیرد (`Controllers\ReturnPage`، تنها صفحه‌ای که PHP پاسخ می‌دهد، با سیاستی که هیچ اسکریپتی اجرا نمی‌کند) — چه با یک
+لینک بیاید چه با فرمی که صفحه بانک می‌فرستد: هر درخواستی که HTML بخواهد مرورگر است —؛ به فراخوانی‌های سرور آن درگاه با
+JSON پاسخ داده می‌شود. درگاهی که صفحه‌اش فقط برای بازدیدکننده‌ای از دامنه فروشگاه باز می‌شود (AqayePardakht: شاپرک
+Referrer را بررسی می‌کند؛ زیبال و وندار خودشان آن را بررسی می‌کنند) <code dir="ltr">$request-&gt;viaShop()</code> را
+به‌عنوان صفحه‌اش پاسخ می‌دهد و صفحه خودش را در جزئیات فاکتور به‌صورت `page` نگه می‌دارد: آدرس Callback با
+<code dir="ltr">?go=1</code>، تا وقتی درگاه پول می‌گیرد، صفحه‌ای به کاربر نشان می‌دهد که او را به آن صفحه می‌برد
+(<code dir="ltr">ReturnPage::go()</code>، که دکمه‌اش Origin فروشگاه را به‌عنوان Referrer می‌فرستد)، و بعد از آن، نتیجه
+را. درگاهی که صفحه خودش فقط یک بار باز می‌شود (وندار: آدرس بانکش یک بار مصرف می‌شود) `Contracts\SingleUsePage` را
+پیاده‌سازی می‌کند، یک نشانه: نشان دادن صفحه <code dir="ltr">?go=1</code> فاکتور پرداخت را `led` علامت می‌زند، و پرداخت
+بعدی سفارش با همان روش — یک لمس در ربات، پیش‌فاکتوری با کلید که دوباره فرستاده شود — آن را می‌بندد
+(<code dir="ltr">PaymentService::openOnline()</code>، `NOTE_REPLACED`) و صفحه تازه‌ای باز می‌کند. درباره پرداخت بسته‌شده
+تا مدتی هنوز از درگاهش پرسیده می‌شود — با فاصله صفحه باز تا `ask_until` آن —، که پول پرداخت‌شده روی آن را تسویه می‌کند؛
+درگاهی با چنین صفحه‌هایی پولی را که هرگز تایید نکرده برمی‌گرداند، پس یادداشت، که طوری نوشته شده که پس از پایان پرسیدن هم
+درست بماند، می‌گوید اگر درگاه تاییدش کند تسویه می‌شود و اگر نه برمی‌گردد. آن‌وقت <code dir="ltr">?go=1</code> قدیمی
+`ReturnPage::REPLACED` را جواب می‌دهد، صفحه‌ای که با همین جمله‌ها می‌گوید صفحه تازه‌ای باز شد. پرداختی که در حالت
+آزمایشی درگاهش باز شده (<code dir="ltr">GatewayRegistry::openedInTest()</code>: `sandbox` یا `test` در فاکتور) وقتی روشش
+واقعی شود بی‌پرسیدن بسته می‌شود (<code dir="ltr">OnlinePayments::askNow()</code>،
+`PaymentService::NOTE_OPENED_IN_TEST`). درگاهی که درباره هر پرداخت فقط با اطلاعات ورودی پرسیده می‌شود که پرداخت با آن
+باز شده `Contracts\CredentialBound` را پیاده‌سازی می‌کند (زیبال، بیت‌پی): <code dir="ltr">open()</code> آن اثرانگشتی از
+آن اطلاعات ورود نگه می‌دارد (<code dir="ltr">GatewayHttp::fingerprint()</code>، با کلیدی از `APP_KEY`، به نام
+`credential_print` در فاکتور؛ <code dir="ltr">credentialPrint()</code> اثرانگشت اطلاعاتی را که روش الان دارد می‌سازد، که
+<code dir="ltr">GatewayRegistry::credentialPrint()</code> آن را می‌خواند) و <code dir="ltr">check()</code> پرداختی با
+اطلاعات ورود دیگر را نپرسیده می‌گذارد و `GatewayUnavailableException` پرتاب می‌کند. پرسیدنی که این را وقتی پیدا کند که
+پرسیدن‌های فروشگاه درباره آن پرداخت هنوز ادامه دارد (<code dir="ltr">OnlinePayments::stillAsked()</code>: ساعت‌های پس از
+بسته شدن صفحه‌اش نگذشته) فاکتورش را `credential_moved` علامت می‌زند (<code dir="ltr">OnlinePayments::MOVED</code>، که
+<code dir="ltr">foundMoved()</code> می‌خواندش) — هرگز پرداختی که با دانستن اینکه چیزی پرداخت نشده بسته شده
+(<code dir="ltr">OnlinePayments::closedKnownUnpaid()</code>: یادداشتش یکی از
+<code dir="ltr">PaymentService::CLOSED_KNOWN_UNPAID</code> است — حرف خود درگاهش با همان اطلاعات ورودی که با آن باز شده
+بود، `NOTE_LINK_CLOSED`، از جمله آنچه <code dir="ltr">askedAfterAll()</code> می‌نویسد، یا `NOTE_OPENED_IN_TEST`، که وقتی
+بعدا لغو شود هم می‌ماند —، یا فاکتورش `closed_unpaid` علامت خورده، <code dir="ltr">OnlinePayments::CLOSED_UNPAID</code>:
+پیش‌تر با یادداشتی از خودش ناموفق یا لغو شده بود، مثلا چون سفارشش از راه دیگری پرداخت شد، وقتی درگاهش با همان اطلاعات
+ورود جواب داد که بسته شده) —، و جوابی با همان اطلاعات ورودی که با آن باز شده بود — از جمله جوابی که آن را نگه می‌دارد،
+پس گزارش نگه داشتنش مال اطلاعات ورود قبلی نیست — علامت را برمی‌دارد (<code dir="ltr">unmarkMoved()</code>: فقط همان یک
+کلید نوشته می‌شود، و `updated_at` آن همان‌طور که بود می‌ماند). کوئری دیرهنگام
+<code dir="ltr">Tasks\OnlinePaymentsTask</code> چنین پرداختی را پس از گذشتن آن ساعت‌ها هم برمی‌دارد — با هر وضعیتی، تا
+وقتی روشش هنوز اطلاعات ورود دیگری دارد (`credential_print` فاکتور با اثرانگشت فعلی هر روش، در SQL، مقایسه می‌شود)،
+پشتیبانی آن را لغو نکرده، و پرسیدن‌هایش تا <code dir="ltr">OnlinePaymentsTask::MOVED_HOURS</code> (۲۴) ساعت پس از گذشتن
+آن ساعت‌ها تمام شده‌اند (<code dir="ltr">moved()</code>: پرداختی که مدت بیشتری پیش رها شده همان‌طور می‌ماند) —، و
+<code dir="ltr">OnlinePayments::close()</code> آن را به‌عنوان تاییدنشده برای پشتیبانی نگه می‌دارد
+(<code dir="ltr">NOTE_HELD_UNCONFIRMED</code>، <code dir="ltr">holdMoved()</code>، که علامت را همراه نگه داشتن می‌نویسد،
+<code dir="ltr">$marks</code> در <code dir="ltr">hold()</code>): پرداختی در انتظار که چیزی که بازگشتی نام برده رویش
+نیست، یا پرداخت ناموفق یا لغوشده‌ای که این علامت را دارد (سفارشش در این میان با صفحه تازه‌ای پرداخت شده)؛ پرداختی که پیش
+از تغییر رها شده بود، پرداختی که با دانستن اینکه چیزی پرداخت نشده بسته شده، و پرداختی که اطلاعات ورود قبلی‌اش برگشته،
+کنار گذاشته می‌شوند. گزارش می‌گوید با اطلاعات ورود دیگری باز شده بود و شاید با کد یا کلید قبلی پرداخت شده باشد، سفارشش
+در هر وضعیتی که باشد (<code dir="ltr">ShopReports::heldPayment()</code>، `OLD_CREDENTIAL`)؛ تا خود کاربر نپرسد چیزی به
+او گفته نمی‌شود — <code dir="ltr">$money</code> در <code dir="ltr">hold()</code> برای پرداخت ناموفق یا لغوشده false است،
+و پرداخت در انتظار هنوز منتظر است (<code dir="ltr">awaitsSupport()</code>)، که اعلانی ندارد. پرداخت بیت‌پی که هنوز در
+انتظار است و شماره‌هایی که بازگشت‌هایش نام بردند رویش هست همان‌طور که پایین‌تر آمده نگه داشته می‌شود. در این میان کاربر
+می‌خواند که فروشگاه نتیجه آن را خودکار نمی‌گیرد: <code dir="ltr">ReturnPage::MOVED</code> در صفحه بازگشت،
+<code dir="ltr">BotText::PayOnlineCredentialMoved</code> در ربات با «بررسی پرداخت»، و 503 در بررسی Store API
+(<code dir="ltr">CheckoutRefusedException::MOVED</code>). پیش‌فاکتور، و سفارش در وب‌سایت، صفحه‌ای را فقط تا وقتی دوباره
+نشان می‌دهند که <code dir="ltr">GatewayRegistry::offersAgain()</code> برقرار است: در همان حالتی باز شده که روشش الان
+دارد، و با همان اطلاعات ورودی که الان دارد (<code dir="ltr">credentialMoved()</code>).
 
 درگاهی که به هیچ پرسشی درباره پرداخت پاسخ نمی‌دهد و به‌جایش حرفش را امضا می‌کند (Variza) `Contracts\SignedWebhook` را
 هم پیاده‌سازی می‌کند: <code dir="ltr">hear($body, $headers)</code> وقتی امضا مال روش خودش باشد یک `WebhookWord` پاسخ
@@ -691,6 +878,47 @@ Origin فروشگاه را به‌عنوان Referrer می‌فرستد)، و ب
 نمی‌پرسد. درگاهی که در دسترس نیست چیزی را تغییر نمی‌دهد — زمان‌بند خودش ادامه می‌دهد و می‌پرسد. پاسخ‌هایش: **404** مثل
 بالا، **400** («این درخواست وب‌هوک این درگاه نیست.») برای بدنه‌ای که مال آن درگاه نیست، و **200** برای هر چیزی که شکل آن
 را دارد، نتیجه هر چه باشد. <code dir="ltr">FakeRialit::webhook()</code> یکی را با هدرهایش برای تست می‌نویسد.
+
+درگاهی که پرسش خودش درباره یک پرداخت به چیزی نیاز دارد که بازگشت کاربر نام می‌برد (بیت‌پی: verify آن شماره تراکنش را
+می‌خواهد، که فقط آدرسی که کاربر را به آن برمی‌گرداند دارد، و جست‌وجویی با شناسه فروشگاه ندارد)، یا از آن کمک می‌گیرد
+(پی‌پینگ: `paymentRefId` در verify، که گزارشش هم ممکن است نام ببرد)، `Contracts\NamingReturn` را پیاده‌سازی می‌کند، یک
+`OnlineGateway` با یک متد بیشتر: <code dir="ltr">named($payment, $params)</code> کوئری و فرم ارسالی بازگشت را می‌خواند و
+کلمه‌ای را که باید نگه داشته شود پاسخ می‌دهد — اولین فیلدش شناسه‌ای که باید از درگاه پرسید —، و `null` برای بازگشتی که
+چیزی از این پرداخت نام نمی‌برد (شناسه پرداخت دیگری در درگاه). Callback آن کلمه را، پیش از پرسیدن، روی پرداخت نگه
+می‌دارد، هر کلمه متفاوت جدا (<code dir="ltr">OnlinePayments::heardReturn()</code>، از راه <code dir="ltr">keep()</code>
+با `returned`)، تا پرسیدن‌های بعدی فروشگاه — کار زمان‌بند، «بررسی پرداخت»، پشتیبانی — هم آن را داشته باشند؛
+`OnlinePayments::RETURNS_MOST` (۵) کلمه تازه‌تر نگه داشته می‌شود، و کلمه تازه‌تر جای قدیمی‌ترین را می‌گیرد — آنکه کنار
+می‌رود یک بار دیگر کنار آن‌ها پرسیده می‌شود (<code dir="ltr">checkBeside()</code>)، و شمارش در `heard_dropped` فاکتور
+نگه داشته می‌شود —، بازگشت به پرداختی که پیش‌تر پرداخت شده جواب «پرداخت شده» می‌گیرد، و بازگشتی که وقتی پرسیدن‌های
+پرداخت محدود شده‌اند برسد بی‌پرسیدن نگه داشته می‌شود (<code dir="ltr">keepReturn()</code>)، و درباره آنکه کنار می‌گذارد
+دیگر پرسیده نمی‌شود. شناسه‌ای که دیگر هیچ چیز درباره‌اش نمی‌پرسد — وقتی پرسیدن‌ها محدود بودند کنار رفته، نگه داشته نشده
+(چون فراخوانی‌های دیگر هر بار مال خودشان را نگه داشتند)، یا وقتی کنار بقیه درباره‌اش پرسیده شد درگاهش در دسترس نبود — در
+لاگ و به «خطاها»ی گروه گزارش‌ها گفته می‌شود (<code dir="ltr">OnlinePayments::unaskedReturn()</code>،
+<code dir="ltr">ShopReports::unaskedReturn()</code>: شناسه‌اش در درگاه، شماره تراکنشی که نام برده شد، دلیل و اینکه از
+کجا آمده بود — بازگشت، پشتیبانی، یا نگه داشته شده و کنار رفته برای شماره‌ای تازه‌تر)، برای هر پرداخت حداکثر سه بار در
+روز با Rate Limiter، تا پشتیبانی جایی که درگاه می‌پذیرد آن را دستی بدهد. بازگشت، مرورگر کاربر است و هر کسی می‌تواند
+آدرسش را بنویسد، پس آن کلمه هرگز باور نمی‌شود: <code dir="ltr">check()</code> فقط با هر کلمه نگه‌داشته‌شده از درگاه
+می‌پرسد و جوابی را فقط وقتی می‌پذیرد که همین پرداخت را نام ببرد. وقتی هیچ کلمه‌ای نگه داشته نشده، بیت‌پی تا وقتی صفحه
+باز است <code dir="ltr">waiting(unasked: true)</code> و بعد از آن <code dir="ltr">closed(unasked: true)</code> پاسخ
+می‌دهد؛ پی‌پینگ به جایش از گزارشش می‌پرسد. کلمه‌های نگه‌داشته‌شده‌ای که درگاه تا گذشتن مهلت پول تسویه‌نشده هنوز نتواند
+درباره‌شان جواب بدهد پرداخت را نگه می‌دارند (`NOTE_UNFOLLOWED_RETURNS`، <code dir="ltr">OnlinePayments::close()</code>)
+— پرداخت‌های در انتظار بیت‌پی که با کلیدی جز کلید فعلی روش باز شده‌اند، که اثرانگشت کلیدشان (`credential_print`) آن‌ها
+را نپرسیده نگه می‌دارد؛ پرداخت ناموفق یا لغوشده این‌طور، همان‌طور که بالاتر آمد، وقتی ساعت‌های پس از بسته شدن صفحه‌اش
+بگذرد نگه داشته می‌شود، تا `MOVED_HOURS` پس از آن.
+
+درگاهی که پشتیبانی می‌تواند کلمه بازگشتش را دستی بدهد `Contracts\NamingByHand` را پیاده‌سازی می‌کند، یک `NamingReturn`
+با <code dir="ltr">typed($payment, $id)</code>: کلمه‌ای که بازگشتی با نام <code dir="ltr">$id</code> نگه می‌داشت، و
+`null` برای چیزی که چنین شناسه‌ای نیست (بیت‌پی: شماره تراکنشی که پنلش نشان می‌دهد، «شماره تراکنش»).
+<code dir="ltr">GatewayRegistry::namedByHand()</code> چنین درایوری را تشخیص می‌دهد؛
+<code dir="ltr">PaymentActions::transaction()</code> شناسه را می‌خواند (رقم فارسی مثل لاتین)، آن را مثل کلمه یک بازگشت
+نگه می‌دارد و با آن می‌پرسد — <code dir="ltr">POST /payments/{id}/transaction</code>، که به‌صورت `actions.transaction`
+هر جا `check` باشد پیشنهاد می‌شود، و 503 می‌گوید شناسه نگه داشته شد یا نه
+(<code dir="ltr">PaymentsController::GATEWAY_DOWN_KEPT</code>، یا `GATEWAY_DOWN_UNKEPT` وقتی نشد:
+<code dir="ltr">GatewayUnavailableException::$lost</code>؛ برای پرداختی که با اطلاعات ورودی باز شده که روشش دیگر ندارد،
+<code dir="ltr">GatewayRegistry::credentialMoved()</code>، `GATEWAY_MOVED_KEPT` یا `GATEWAY_MOVED_UNKEPT`، همان‌طور که
+<code dir="ltr">POST …/check</code> به جای `GATEWAY_DOWN` جواب `GATEWAY_MOVED` می‌دهد)، و پرداختی که با آن تسویه شود نام
+کسی را که آن را داده دارد (reviewer در <code dir="ltr">settleOnline()</code>، که در لاگ هم می‌آید) —، «ثبت شماره تراکنش»
+پنل‌ها و «🔢 ثبت شماره تراکنش» ربات.
 
 درگاهی که فقط پرداخت‌کننده‌ای با حساب تلگرام را می‌پذیرد (Rialit، که پرداخت‌کننده‌هایش را با شناسه تلگرامشان می‌شناسد)
 `Contracts\TelegramPayer` را پیاده‌سازی می‌کند، نشانه‌ای بدون متد: <code dir="ltr">GatewayRegistry::paidByTelegram()</code>

@@ -8,6 +8,7 @@ use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Concerns\BelongsToBot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Subscriptions\DTO\Deliverable;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Users\Models\User;
 use Illuminate\Database\Eloquent\Builder;
@@ -16,9 +17,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 
 /**
- * A customer's service: one client on a panel. `remote_name` is the client's name on the panel and `subscription_url`
- * the one link the customer gets. The counters, quota and term mirror the panel (Services\ProvisioningService writes
- * them, stamped `last_synced_at`); `status` is the shop's.
+ * A customer's service: one client on a panel. `remote_name` is the client's name on the panel; `subscription_url` its
+ * subscription link and `configs` its config links as last read (Services\ServiceConfigs) — what the customer is handed
+ * of them follows the server's delivery (deliverable()). The counters, quota and term mirror the panel
+ * (Services\ProvisioningService writes them, stamped `last_synced_at`); `status` is the shop's.
  *
  * The term (`duration_hours`) starts at the customer's first connection: `expires_at` and `starts_at` stay null until
  * the panel starts the clock (awaitsFirstUse()). A change made on the panel holds the row with a lease (`lease_token`,
@@ -34,7 +36,9 @@ use Illuminate\Support\Carbon;
  * @property int $server_id
  * @property string $remote_name
  * @property string|null $label the customer's own name for it («نام دلخواه»), shown beside its client name; null for none
- * @property string $subscription_url
+ * @property string|null $subscription_url its subscription link; null when its panel serves none (a server delivering
+ *                                         configs)
+ * @property list<string>|null $configs its config links as last read from its panel; null until read
  * @property SubscriptionStatus $status
  * @property int $traffic_limit_bytes 0 = unlimited
  * @property int $upload_bytes
@@ -95,6 +99,7 @@ class Subscription extends Model
         'remote_name',
         'label',
         'subscription_url',
+        'configs',
         'status',
         'traffic_limit_bytes',
         'upload_bytes',
@@ -120,6 +125,7 @@ class Subscription extends Model
     /** @var array<string, string> */
     protected $casts = [
         'status' => SubscriptionStatus::class,
+        'configs' => 'array',
         'is_test' => 'boolean',
         'claimed_at' => 'datetime',
         'traffic_limit_bytes' => 'integer',
@@ -198,6 +204,25 @@ class Subscription extends Model
     public function hasTerm(): bool
     {
         return $this->expires_at !== null || $this->duration_hours > 0;
+    }
+
+    /**
+     * What the customer is handed for it, as its server delivers now: the link while the delivery has one, the configs
+     * kept while it has configs (null until read); nothing once it is gone from its panel.
+     */
+    public function deliverable(): Deliverable
+    {
+        $delivery = $this->server->delivery();
+        if ($this->status === SubscriptionStatus::Deleted) {
+            return Deliverable::none($delivery);
+        }
+        $configs = $this->configs;
+
+        return new Deliverable(
+            $delivery,
+            $delivery->link() && $this->subscription_url !== null && $this->subscription_url !== '' ? $this->subscription_url : null,
+            $delivery->configs() && is_array($configs) ? array_values(array_filter($configs, is_string(...))) : null,
+        );
     }
 
     public function isExpiredByTime(): bool

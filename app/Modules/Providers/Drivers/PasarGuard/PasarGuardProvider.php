@@ -17,7 +17,9 @@ use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\PanelApiException;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
+use App\Modules\Providers\Support\ConfigLinks;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\Raw;
 use App\Modules\Providers\Support\SubscriptionPath;
@@ -40,7 +42,8 @@ use App\Modules\Providers\Support\SubscriptionPath;
  *
  * The subscription link is the user's `subscription_url`, made absolute against the panel's address when it is a path.
  * PasarGuard signs a fresh token into every answer, each valid until the link is revoked, so the link a sync brings is
- * a new one that works alongside the old.
+ * a new one that works alongside the old. Its configs are the user's subscription as lines, from the admin API
+ * (configsOf()).
  */
 final class PasarGuardProvider implements ProviderInterface
 {
@@ -67,6 +70,9 @@ final class PasarGuardProvider implements ProviderInterface
 
     /** The proxy settings that are credentials: a protocol's id or password. */
     private const CREDENTIALS = ['id', 'password', 'auth'];
+
+    /** The statuses a user's configs are given for (configsOf()). */
+    private const SERVED = ['active', 'on_hold'];
 
     /** How PasarGuard's roles begin the 403 for an action the admin may not take: "Permission denied: groups.read". */
     private const DENIED = 'Permission denied';
@@ -356,6 +362,37 @@ final class PasarGuardProvider implements ProviderInterface
         $this->client->post(self::USERS . rawurlencode($name) . '/reset');
     }
 
+    /**
+     * The user read by username — its numeric id, its status and its credentials —, then its subscription as lines from
+     * the admin API (GET /api/user/{id}/subscription/links): PasarGuard puts no links on a user, and its public route
+     * would count a device and record the read. A panel of 5.5 or later may put its subscription headers in the body as
+     * `#name: value` lines, which ConfigLinks::clean() drops.
+     *
+     * Only an active or on-hold user's are given (SERVED): an admin can show a host to users of some statuses only — a
+     * "service ended" notice config for the expired or limited —, so another status's answer is no service; it gives
+     * none, without asking.
+     *
+     * From 5.4 the panel keeps a rendered subscription 15 seconds under a key without the credentials, so right after a
+     * new link (revoke_sub) it may answer the old credentials' configs: only those that carry the user's credentials as
+     * it has them now are kept (carrying()). That leaves out the panel's EXTERNAL_CONFIG too — appended to every user's,
+     * it carries none of theirs —, and leaves the user none for those seconds.
+     */
+    public function configsOf(string $name): array
+    {
+        $user = $this->client->get(self::USERS . rawurlencode($name));
+        if (!in_array(Raw::string($user, 'status'), self::SERVED, true)) {
+            return [];
+        }
+        $id = Raw::int($user, 'id');
+        if ($id <= 0) {
+            throw new UnexpectedResponseException(200, 'The user PasarGuard answered carries no id.');
+        }
+
+        $lines = preg_split('/\r\n|\r|\n/', $this->client->text('/api/user/' . $id . '/subscription/links')) ?: [];
+
+        return self::carrying(ConfigLinks::clean($lines), $user);
+    }
+
     /** Whether a failure is the panel's "Permission denied": a key's (AuthenticationException) or an admin's refusal. */
     private static function denied(ProviderException $e): bool
     {
@@ -430,6 +467,52 @@ final class PasarGuardProvider implements ProviderInterface
         }
 
         return $credentials;
+    }
+
+    /**
+     * The configs among `$links` that carry the user's credentials as it has them now (ConfigLinks::carrying()): its ids
+     * and passwords (credentialsOf()); a Shadowsocks 2022 user key, which the panel makes of the password (a SHA-256 of
+     * it, in base64, 16 or 32 bytes by the method) unless that is one already; a VLESS id whose third group a host's route
+     * replaced (PasarGuard's vless_route); a WireGuard private key, before the host. A secret shorter than ClientLink
+     * reads (a Trojan or Hysteria password an admin set by hand to a few characters) carries nothing: its config is left
+     * out.
+     *
+     * @param list<string> $links
+     * @param array<string, mixed> $user
+     * @return list<string>
+     */
+    private static function carrying(array $links, array $user): array
+    {
+        $settings = Raw::nullableArray($user, 'proxy_settings') ?? [];
+        $credentials = self::credentialsOf($user);
+        $password = Raw::string(Raw::array($settings, 'shadowsocks'), 'password');
+        if ($password !== '') {
+            $hash = hash('sha256', $password, true);
+            array_push($credentials, base64_encode(substr($hash, 0, 16)), base64_encode($hash));
+        }
+        $vless = self::routeless(Raw::string(Raw::array($settings, 'vless'), 'id'));
+        $wireguard = Raw::string(Raw::array($settings, 'wireguard'), 'private_key');
+
+        return array_values(array_filter($links, static fn(string $link): bool => ConfigLinks::carrying([$link], $credentials) !== []
+            || ($vless !== '' && stripos($link, 'vless://') === 0 && in_array($vless, array_map(self::routeless(...), ClientLink::find($link)->credentials ?? []), true))
+            || ($wireguard !== '' && stripos($link, 'wireguard://') === 0 && self::wireguardKey($link) === $wireguard)));
+    }
+
+    /** A VLESS id without its third group, where a host's route goes; empty for anything but an id. */
+    private static function routeless(string $id): string
+    {
+        $id = strtolower($id);
+
+        return strlen($id) === 36 ? substr($id, 0, 14) . substr($id, 18) : '';
+    }
+
+    /** A WireGuard config's private key: what stands before its host, URL-encoded. */
+    private static function wireguardKey(string $link): string
+    {
+        $rest = substr($link, strlen('wireguard://'));
+        $at = strpos($rest, '@');
+
+        return $at === false ? '' : rawurldecode(substr($rest, 0, $at));
     }
 
     /**

@@ -89,6 +89,7 @@ final class SubscriptionActions
 
     public function __construct(
         private readonly ProvisioningService $provisioning,
+        private readonly ServiceConfigs $configs,
         private readonly CustomerNotifier $notifier,
         private readonly ShopReports $reports,
         private readonly TrafficPool $pool,
@@ -99,8 +100,9 @@ final class SubscriptionActions
     ) {}
 
     /**
-     * Read the client again from its panel (counters, quota, term, link); a client the panel no longer has marks the
-     * service deleted.
+     * Read the client again from its panel (counters, quota, term, link) — and its configs, where its server delivers them
+     * (ServiceConfigs::refresh(): a panel that fails them leaves the last ones kept); a client the panel no longer has
+     * marks the service deleted.
      *
      * @throws ValidationException|PanelFailedException|TooManyAttemptsException
      */
@@ -109,6 +111,7 @@ final class SubscriptionActions
         $this->allow($subscription, SubscriptionAction::Sync);
         $this->panelWork($subscription, $actor);
         $this->onPanel($subscription, $actor, fn() => $this->provisioning->inspect($subscription));
+        $this->configs->refresh($subscription);
     }
 
     /**
@@ -190,8 +193,8 @@ final class SubscriptionActions
     }
 
     /**
-     * Move the service to another server with what is left of it (ProvisioningService::move()); the customer gets the new
-     * link. A refusal under `server_id` is about the target (no service can go there, so a batch stops); one under
+     * Move the service to another server with what is left of it (ProvisioningService::move()); the customer gets what the
+     * target hands over (its link, its configs). A refusal under `server_id` is about the target (no service can go there, so a batch stops); one under
      * `status` is about this service alone (a batch moves on) — except LEAVE_REFUSED, which is about the previous server.
      *
      * @param bool $leavePrevious do not contact the previous server (out of reach): its client stays there, written down

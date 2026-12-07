@@ -262,7 +262,7 @@ final class OnlineExpirySweepTest extends HttpTestCase
 
         $payment->refresh();
         self::assertTrue(OnlinePayments::isHeld($payment));
-        self::assertContains(self::text(BotText::PaymentHeld, ['order' => $order->id]), $this->telegram()->sentTo((int) $this->ali->telegram_id), 'the customer is told unprompted that it reached the shop');
+        self::assertContains(self::text(BotText::PaymentHeld, ['order' => $order->id]), $this->telegram()->sentTo((int) $this->ali->telegram_id), 'the customer is told unprompted that support is checking it');
         self::assertSame(1, Notification::query()->where('type', NoticeType::PaymentHeld->value)->count(), 'and their notices on the website keep it');
         self::assertSame(1, Payment::whereHeld(Payment::query())->count(), 'the held tab lists it');
         $this->loginAsAdmin();

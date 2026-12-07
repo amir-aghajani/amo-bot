@@ -15,6 +15,7 @@ use App\Modules\Providers\Enums\CoreState;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
+use App\Modules\Providers\Support\ConfigLinks;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\Raw;
 use App\Modules\Providers\Support\SubscriptionPath;
@@ -35,7 +36,7 @@ use App\Modules\Providers\Support\SubscriptionPath;
  *
  * The subscription link is the user's `subscription_url` — of the form the panel's settings prefer —, made absolute
  * against the panel's address when it is a path. Revoking it gives the user a new credential key: every link and config
- * handed out before stops working.
+ * handed out before stops working. Its configs are the `links` of the user's detail (configsOf()).
  */
 final class RebeccaProvider implements ProviderInterface
 {
@@ -287,6 +288,18 @@ final class RebeccaProvider implements ProviderInterface
     public function resetClientTraffic(string $name): void
     {
         $this->client->post(self::USER . rawurlencode($name) . '/reset');
+    }
+
+    /**
+     * The user's own read: its detail carries its `links`, one per host of its service (the list leaves them out unless
+     * asked) — never the subscription route itself, which keeps the last app that read it. Rebecca mixes in configs that
+     * only carry a remark, written to host `x` (its status and usage notes), which ConfigLinks::clean() drops, vmess
+     * ones too; a user whose service has no host has none. One host the panel cannot build fails the whole read (a 502),
+     * a failure like any read's.
+     */
+    public function configsOf(string $name): array
+    {
+        return ConfigLinks::clean(Raw::stringsOf($this->client->get(self::USER . rawurlencode($name))['links'] ?? null));
     }
 
     /** Whether the admin of the key sees every user (GET /api/admin: its role), asked once for the client's life. */

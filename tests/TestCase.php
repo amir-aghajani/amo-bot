@@ -43,9 +43,11 @@ use Tests\Fakes\RecordingSmsSender;
 use Tests\Support\FakeAban;
 use Tests\Support\FakeAqayePardakht;
 use Tests\Support\FakeAtlasPay;
+use Tests\Support\FakeBitPayIr;
 use Tests\Support\FakeBluepal;
 use Tests\Support\FakeCubePay;
 use Tests\Support\FakeGoogleLogin;
+use Tests\Support\FakeNextPay;
 use Tests\Support\FakeNowPayments;
 use Tests\Support\FakePanel;
 use Tests\Support\FakeRialit;
@@ -53,14 +55,17 @@ use Tests\Support\FakeRikhtam;
 use Tests\Support\FakeTelegram;
 use Tests\Support\FakeTelegramLogin;
 use Tests\Support\FakeTurnstile;
+use Tests\Support\FakeVandar;
 use Tests\Support\FakeVariza;
 use Tests\Support\FakeZarinpal;
+use Tests\Support\FakeZibal;
 
 /**
  * The base of every test: one booted application per process, kept off this machine (its own config.php, files and
  * no network). A test gets its doubles by swapping a leaf, never what was built around it: a fake transport under the
- * HTTP clients (panelHttp(), telegramLogin(), googleLogin(), turnstile(), cubePay(), zarinpal(), atlasPay(), aban(),
- * aqayePardakht(), variza(), bluepal(), rialit(), rikhtam(), nowPayments() — outgoingFake() for any other —,
+ * HTTP clients (panelHttp(), telegramLogin(), googleLogin(), turnstile(), cubePay(), zarinpal(), zibal(), atlasPay(),
+ * aban(), aqayePardakht(), bitPayIr(), nextPay(), variza(), bluepal(), rialit(), rikhtam(), nowPayments(), vandar() —
+ * outgoingFake() for any other, PayPing's among them —,
  * telegram()), the mail server (mail()), a log handler (logs()), config.php (configFile()), a database probe
  * (probedDatabase()), configuration (config()). Everything is put back in tearDown.
  */
@@ -398,6 +403,12 @@ abstract class TestCase extends BaseTestCase
         return $this->outgoingFake(FakeZarinpal::class);
     }
 
+    /** Zibal's IPG API (its gateway's merchant and its test account) as the outgoing client's transport for this test. */
+    protected function zibal(): FakeZibal
+    {
+        return $this->outgoingFake(FakeZibal::class);
+    }
+
     /** AtlasPay's API as the outgoing client's transport for this test. */
     protected function atlasPay(): FakeAtlasPay
     {
@@ -414,6 +425,18 @@ abstract class TestCase extends BaseTestCase
     protected function aqayePardakht(): FakeAqayePardakht
     {
         return $this->outgoingFake(FakeAqayePardakht::class);
+    }
+
+    /** BitPay.ir's API (live and its test service) as the outgoing client's transport for this test. */
+    protected function bitPayIr(): FakeBitPayIr
+    {
+        return $this->outgoingFake(FakeBitPayIr::class);
+    }
+
+    /** NextPay's web service as the outgoing client's transport for this test. */
+    protected function nextPay(): FakeNextPay
+    {
+        return $this->outgoingFake(FakeNextPay::class);
     }
 
     /** Variza's API as the outgoing client's transport for this test; its webhooks are the test's to send. */
@@ -444,6 +467,12 @@ abstract class TestCase extends BaseTestCase
     protected function nowPayments(): FakeNowPayments
     {
         return $this->outgoingFake(FakeNowPayments::class);
+    }
+
+    /** Vandar's IPG API as the outgoing client's transport for this test. */
+    protected function vandar(): FakeVandar
+    {
+        return $this->outgoingFake(FakeVandar::class);
     }
 
     /**

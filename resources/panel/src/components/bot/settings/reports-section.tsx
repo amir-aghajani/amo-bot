@@ -3,10 +3,10 @@ import { useBotSettingsGroup, useHeldWhile } from '@/components/bot/settings/use
 import { useReportGroup } from '@/components/bot/use-report-group'
 import { ErrorState } from '@/components/error-state'
 import { Field } from '@/components/field'
-import { HourSelect } from '@/components/hour-select'
 import { useReadFailure } from '@/components/page'
 import { SectionCard } from '@/components/section-card'
 import { SwitchRow } from '@/components/switch-row'
+import { TimePicker } from '@/components/time-picker'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
 import type { BotReportsSettingsRequest, BotSettingsData } from '@/lib/api-types'
@@ -24,7 +24,7 @@ export function ReportsSection({ settings }: { settings: BotSettingsData }) {
 
 /**
  * The switches the shop has, a topic's by its key (`report_purchases` …) — the agency's in the main bot's shop only (an
- * agent's group has no such topic) —, and the daily report's hour, as its select edits it.
+ * agent's group has no such topic) —, and the daily report's time, "HH:MM" as its clock edits it.
  */
 function switchesOf(settings: BotSettingsData): BotReportsSettingsRequest {
   const {
@@ -41,7 +41,7 @@ function switchesOf(settings: BotSettingsData): BotReportsSettingsRequest {
     report_reviews,
     report_backups,
     report_daily,
-    daily_report_hour,
+    daily_report_time,
   } = settings
   return {
     report_purchases,
@@ -56,13 +56,13 @@ function switchesOf(settings: BotSettingsData): BotReportsSettingsRequest {
     report_reviews,
     report_backups,
     report_daily,
-    daily_report_hour: String(daily_report_hour),
+    daily_report_time,
     ...(report_agency === undefined ? {} : { report_agency }),
   }
 }
 
 /**
- * Which subjects the report group gets: a switch per topic — the daily report's with the hour it goes from, held while
+ * Which subjects the report group gets: a switch per topic — the daily report's with the time it goes from, held while
  * it is off. A topic switched off gets nothing but stays in the group.
  */
 function TopicsCard({ settings }: { settings: BotSettingsData }) {
@@ -73,7 +73,7 @@ function TopicsCard({ settings }: { settings: BotSettingsData }) {
   // The group card shows which topics are on; «پشتیبان‌گیری» shows the backups' switch.
   const form = useBotSettingsGroup(saved, (values) => api.put('/bot/settings/reports', values), { invalidates: [queryKeys.reportGroup, queryKeys.backups] })
   const { values, set, error } = form
-  // While the daily report is off its hour waits as it is kept, held; one changed stays open, as the save still carries it.
+  // While the daily report is off its time waits as it is kept, held; one changed stays open, as the save still carries it.
   const held = useHeldWhile(!values.report_daily, form, saved)
 
   return (
@@ -87,25 +87,19 @@ function TopicsCard({ settings }: { settings: BotSettingsData }) {
           const row = <SwitchRow key={topic.key} label={topic.title} hint={topic.about} checked={checked} onCheckedChange={(on) => set(field, on)} error={error(field)} />
           if (topic.key !== 'daily') return row
 
-          // The hour stays under its switch, on or off: switching never swaps the row, so the switch keeps the focus.
+          // The time stays under its switch, on or off: switching never swaps the row, so the switch keeps the focus.
           return (
             <div key={topic.key} className="grid gap-3">
               {row}
               <Field
-                id="daily_report_hour"
+                id="daily_report_time"
                 label="ساعت گزارش روزانه"
-                error={error('daily_report_hour')}
-                hint="به وقت منطقه زمانی فروشگاه؛ از این ساعت به بعد، گزارش روزی که گذشت یک بار فرستاده می‌شود. ۰۰:۰۰ یعنی کمی بعد از نیمه‌شب."
+                error={error('daily_report_time')}
+                hint="به وقت منطقه زمانی فروشگاه، هر ساعت و دقیقه‌ای که بخواهید؛ از این زمان به بعد، گزارش روزی که گذشت یک بار فرستاده می‌شود. ۰۰:۰۰ یعنی کمی بعد از نیمه‌شب."
                 className="ps-4"
               >
                 {(control) => (
-                  <HourSelect
-                    {...control}
-                    value={String(values.daily_report_hour)}
-                    onChange={(hour) => set('daily_report_hour', hour)}
-                    disabled={held('daily_report_hour')}
-                    className="w-full sm:max-w-40"
-                  />
+                  <TimePicker {...control} value={values.daily_report_time} onChange={(time) => set('daily_report_time', time)} disabled={held('daily_report_time')} className="w-full sm:max-w-40" />
                 )}
               </Field>
             </div>

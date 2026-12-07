@@ -61,7 +61,7 @@ final class RemnawaveDriver implements PanelDriver
                 ),
                 ...PanelCredentials::fields(
                     token: "توکن \u{2068}API\u{2069}",
-                    tokenHint: "در «\u{2068}Remnawave Settings\u{2069} ← \u{2068}API Tokens\u{2069}» پنل توکنی با دسترسی‌های \u{2068}users:*\u{2069}، \u{2068}internal-squads:read\u{2069} و \u{2068}system:read\u{2069} بسازید (دسترسی * همه پنل را باز می‌کند)؛ پنل آن را فقط یک بار، همان لحظه ساخت نشان می‌دهد.",
+                    tokenHint: "در «\u{2068}Remnawave Settings\u{2069} ← \u{2068}API Tokens\u{2069}» پنل توکنی با دسترسی‌های \u{2068}users:*\u{2069}، \u{2068}internal-squads:read\u{2069}، \u{2068}subscriptions:read\u{2069} و \u{2068}system:read\u{2069} بسازید (دسترسی * همه پنل را باز می‌کند)؛ پنل آن را فقط یک بار، همان لحظه ساخت نشان می‌دهد.",
                     tokenPattern: self::TOKEN_PATTERN,
                     tokenMismatch: "توکن \u{2068}API\u{2069} باید کامل باشد: سه بخش با نقطه از هم جدا، که با \u{2068}eyJ\u{2069} شروع می‌شود؛ پنل آن را فقط یک بار، همان لحظه ساخت نشان می‌دهد.",
                     loginHint: null,
@@ -89,7 +89,7 @@ final class RemnawaveDriver implements PanelDriver
             ]),
             notes: [
                 'نسخه 2.1 و بالاتر پشتیبانی می‌شود، نسخه‌های 3 هم.',
-                "توکن \u{2068}API\u{2069} را در «\u{2068}Remnawave Settings\u{2069} ← \u{2068}API Tokens\u{2069}» پنل بسازید، با دسترسی‌های \u{2068}users:*\u{2069}، \u{2068}internal-squads:read\u{2069} و \u{2068}system:read\u{2069} (دسترسی * هم کار می‌کند، ولی همه پنل را باز می‌کند)؛ ورود با نام کاربری و رمز ندارد. هر توکن تاریخ انقضا دارد: پیش از آن، توکن تازه‌ای بسازید و اینجا عوض کنید.",
+                "توکن \u{2068}API\u{2069} را در «\u{2068}Remnawave Settings\u{2069} ← \u{2068}API Tokens\u{2069}» پنل بسازید، با دسترسی‌های \u{2068}users:*\u{2069}، \u{2068}internal-squads:read\u{2069}، \u{2068}subscriptions:read\u{2069} (برای تحویل کانفیگ) و \u{2068}system:read\u{2069} (دسترسی * هم کار می‌کند، ولی همه پنل را باز می‌کند)؛ ورود با نام کاربری و رمز ندارد. هر توکن تاریخ انقضا دارد: پیش از آن، توکن تازه‌ای بسازید و اینجا عوض کنید.",
                 "\u{2068}Remnawave\u{2069} فقط به درخواستی جواب می‌دهد که از ریورس‌پراکسی \u{2068}HTTPS\u{2069} گذشته باشد؛ آدرس \u{2068}https\u{2069} دامنه پنل را بدهید. آدرس \u{2068}http\u{2069} پورت خود پنل فقط وقتی کار می‌کند که پنل روی همین سرور یا شبکه خصوصی آن باشد (فروشگاه هدرهای پراکسی را آن وقت خودش می‌فرستد)؛ از اینترنت، توکن و اطلاعات مشتری‌ها بی‌رمز فرستاده می‌شد.",
                 "اگر جلوی پنل دروازه ورود \u{2068}Caddy\u{2069} یا \u{2068}TinyAuth\u{2069} است، کلید \u{2068}API\u{2069} همان دروازه را در «کلید دروازه» بدهید و آدرس را بدون مسیر مخفی صفحه ورود وارد کنید.",
                 'اینباندهای این سرور اسکوادهای داخلی پنل هستند؛ اسکوادی که اینباند ندارد خاموش دیده می‌شود.',
@@ -104,11 +104,11 @@ final class RemnawaveDriver implements PanelDriver
      * Its internal squads are what a plan picks from (inbounds), several for one user; revoking a subscription gives a
      * new short id, link and credentials (rotation); its HWID device limit holds a user to the plan's devices (ipLimit)
      * while the panel's HWID limit is on — the apps that send a device id counted. Remnawave takes a username of 3 to 36
-     * letters, digits, `_` and `-`, matched as it is written.
+     * letters, digits, `_` and `-`, matched as it is written. Its admin API gives a user's config links (configs).
      */
     public function capabilities(): Capabilities
     {
-        return new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, names: new ClientNameRule(min: 3, max: 36, characters: 'A-Za-z0-9_-'));
+        return new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, names: new ClientNameRule(min: 3, max: 36, characters: 'A-Za-z0-9_-'), configs: true);
     }
 
     public function connect(Server $server, PanelHttp $http): ProviderInterface

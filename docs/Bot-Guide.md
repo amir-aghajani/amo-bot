@@ -86,8 +86,9 @@ step says what it takes, and waits for another.
    orders nothing: a way to pay tapped turns the checkout into «تاریخ پایان سرویس نمی‌تواند بعد از ۲۸ دی ۱۴۱۶ باشد؛ مدت
    کوتاه‌تری انتخاب کنید.» with «بازگشت».
 5. **The way to pay** picked:
-   - **The wallet** pays at once, and only the price the checkout showed: the checkout gives way to the service — a QR
-     card of its subscription link, or the link as text. A checkout whose price changed since it was drawn (a sale
+   - **The wallet** pays at once, and only the price the checkout showed: the checkout gives way to the service as its
+     server delivers it ([a service delivered](#a-service-delivered)) — a QR card of its subscription link, or the link
+     as text; its configs; or both. A checkout whose price changed since it was drawn (a sale
      over, a first purchase paid elsewhere) is drawn again at its new price first, and nothing is taken until the
      customer taps again; so is a «🎁 دریافت رایگان» whose plan has a price now, whatever way to pay its button sends. A wallet
      short of the price says how much is missing — a debt counted, which a top-up pays off first —, with «➕ افزایش موجودی».
@@ -150,14 +151,15 @@ An online gateway ([CubePay](Payment-Methods.md#cubepay), [Zarinpal](Payment-Met
 [AtlasPay](Payment-Methods.md#atlaspay), [AbanGateway](Payment-Methods.md#abangateway),
 [AqayePardakht](Payment-Methods.md#aqayepardakht), [Variza](Payment-Methods.md#variza),
 [Bluepal](Payment-Methods.md#bluepal), [Rialit](Payment-Methods.md#rialit),
-[Rikhtam's crypto](Payment-Methods.md#rikhtams-crypto-payments), [NOWPayments](Payment-Methods.md#nowpayments)) shows its
-page in place of the checkout:
+[Rikhtam's crypto](Payment-Methods.md#rikhtams-crypto-payments), [NOWPayments](Payment-Methods.md#nowpayments),
+[Zibal](Payment-Methods.md#zibal), [NextPay](Payment-Methods.md#nextpay), [BitPay.ir](Payment-Methods.md#bitpayir),
+[Vandar](Payment-Methods.md#vandar), [PayPing](Payment-Methods.md#payping)) shows its page in place of the checkout:
 
 - **«💳 پرداخت آنلاین سفارش #…»** — the exact sum the page asks (a gateway may add a few Toman to the order's, to tell
   transfers apart; the fee you pass on to customers is said apart: «(شامل … کارمزد درگاه)»), until when the page takes
   money («⏳ مهلت پرداخت: تا …», on the shop's clock) and what comes once paid.
-- **Its buttons** — «💳 پرداخت» (the gateway's page), «🔄 بررسی پرداخت» and «بازگشت» to the checkout. AqayePardakht's
-  «💳 پرداخت» opens a page of the shop's first, whose «ورود به درگاه پرداخت» opens the bank's.
+- **Its buttons** — «💳 پرداخت» (the gateway's page), «🔄 بررسی پرداخت» and «بازگشت» to the checkout. AqayePardakht's,
+  Zibal's and Vandar's «💳 پرداخت» opens a page of the shop's first, whose «ورود به درگاه پرداخت» opens the gateway's.
 - **A card to show** — when the gateway gives one (CubePay's «🤖 نمایش کارت در ربات», AtlasPay's «نمایش مستقیم اطلاعات
   پرداخت», AbanGateway's «نمایش کارت در ربات و سایت»), the card — with its holder and its bank when the gateway gave them
   — and the exact sum in Rial come under the page («مبلغ باید دقیقا همین باشد، تا آخرین رقم»), with
@@ -167,12 +169,13 @@ page in place of the checkout:
 shop back, when the customer taps «🔄 بررسی پرداخت», or when the shop asks it, every few minutes by default; Variza's word comes by
 the webhook it signs, and NOWPayments' notice, which it signs, tells the shop which payment to ask it about. The
 customer gets the delivery as any approved payment's notice. Zarinpal, AbanGateway, AqayePardakht, Variza,
-Bluepal and NOWPayments — and Rikhtam's crypto payments, on a shop at an `https://` address — send the
+Bluepal, NOWPayments, Zibal, NextPay, BitPay.ir, Vandar and PayPing — and Rikhtam's crypto payments, on a shop at an
+`https://` address — send the
 customer's browser back to a page of the shop's saying what came of it, with «بازگشت به ربات»; from Rialit's page the
 customer comes back to the bot themselves.
 
 **«🔄 بررسی پرداخت»** answers in a popup — the gateway is asked once in five seconds per payment, and a tap sooner is told
-nothing came yet:
+nothing came yet (one whose gateway could not be asked, below, is never told that nothing was paid):
 
 | Answer | When |
 |---|---|
@@ -181,13 +184,18 @@ nothing came yet:
 | «✅ پرداخت شما تایید شد…» | Paid: the delivery follows as its own message |
 | «این پرداخت قبلا تایید شده است» | Paid before |
 | «الان نمی‌شود از درگاه پرسید؛ اگر پرداخت کرده‌اید کمی بعد دوباره بزنید.» | The gateway cannot be asked now |
-| «پرداخت شما برای بررسی به پشتیبانی رسید؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.» | The payment is [held for support](Payment-Methods.md#a-payment-held-for-you) |
+| «فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ اگر پرداخت کرده‌اید دوباره پرداخت نکنید و به پشتیبانی پیام بدهید.» | The payment was opened under a merchant code or key its method has changed since ([Zibal](Payment-Methods.md#zibal), [BitPay.ir](Payment-Methods.md#bitpayir)): the shop does not ask its gateway about it, and holds it for support once its asks end — unless its gateway had already said, under the code or key it was opened with, that it was not paid; a tap sooner than five seconds on it gets it too |
+| «این درگاه فقط وقتی پرسیده می‌شود که پس از پرداخت از صفحه آن به فروشگاه برگردید و هنوز بازگشتی نرسیده است. اگر پرداخت کرده‌اید و برنگشتید، به پشتیبانی پیام بدهید.» | The page is still open, and its gateway can be asked only with what the customer's return from it brings — none came yet ([BitPay.ir](Payment-Methods.md#bitpayir)); a tap sooner than five seconds on such a payment, or on one closed so, gets it too |
+| «پرداخت شما برای بررسی به پشتیبانی رسید؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.» | The payment is [held for support](Payment-Methods.md#a-payment-held-for-you) — one its gateway never verified and gives the money back reads «درگاه این پرداخت را تایید نکرد و مبلغ آن را به حساب شما برمی‌گرداند؛ …» in its place |
 
 **What becomes of the page:**
 
 - Answered paid, it turns into «✅ پرداخت آنلاین سفارش #… تایید شد.», its buttons and card gone.
 - Its time run out, it turns into «⌛ مهلت پرداخت سفارش #… در صفحه درگاه تمام شد…» with «بازگشت» to the order's
-  checkout, where the same way to pay opens a new page.
+  checkout, where the same way to pay opens a new page. On a gateway asked only with what the customer's return brings,
+  and no return came, it says instead that the gateway was not asked: «⌛ مهلت پرداخت سفارش #… در صفحه درگاه تمام شد و
+  از درگاه پرسیده نشد: …» — should they have paid, not to pay again but to write to support, who check it in the
+  gateway's panel —, with «💬 پیام به پشتیبانی» and «بازگشت» (to the checkout while the order is open).
 - Its order closed meanwhile (paid another way, cancelled, expired), it turns into «این سفارش دیگر قابل پرداخت نیست.».
 - The checkout opens a new page whenever the old one has three minutes or less left, once the gateway has been asked
   about the old one (paid there, the order is delivered instead); until then it shows the same page again.
@@ -197,7 +205,9 @@ paid, and its own reason is in the shop's log. An order whose payment is held fo
 that payment waits: paying it again, by any way, says the same «پرداخت شما برای بررسی به پشتیبانی رسید؛ …», with
 «💬 پیام به پشتیبانی» and «بازگشت», and nothing is paid. Once support cancels that payment, it holds nothing more. A
 payment held once its order had closed (expired, or paid another way) tells the customer by itself: «🎧 پرداخت شما برای
-سفارش #… پس از بسته شدن آن سفارش به فروشگاه رسید و پشتیبانی در حال بررسی آن است؛ …», with «💬 پیام به پشتیبانی».
+سفارش #… پس از بسته شدن آن سفارش به بررسی پشتیبانی رسید؛ دوباره پرداخت نکنید …», with «💬 پیام به پشتیبانی» —
+unless its gateway gives the money back, or it was opened under a merchant code or key changed since
+([Payment methods](Payment-Methods.md#a-payment-held-for-you)).
 
 ### An agent's bot whose selling is suspended
 
@@ -273,8 +283,9 @@ traffic and term, «(از اولین اتصال)» when the term counts from the
 its server's colour and row width as a purchase's locations are. More than 20 servers are paged, 20 a page, with «بعدی»
 and «قبلی».
 
-A tap makes the test at once and sends it as a bought service comes — a QR card of its link, or text —, with «📊 مشاهده
-سرویس». A test that could not be sent still counts: the bot says so («⚠️ اکانت تست شما ساخته شد ولی ارسال آن ناموفق
+A tap makes the test at once and sends it as a bought service comes — a QR card of its link, or text; its configs; or
+both ([a service delivered](#a-service-delivered)) —, with «📊 مشاهده سرویس». A test that could not be sent still
+counts: the bot says so («⚠️ اکانت تست شما ساخته شد ولی ارسال آن ناموفق
 بود؛ …») with the same button to open it. It is then one of their services, its plan named «اکانت تست»: no renewal, no
 extra traffic, time or devices, no reminders. Once it ends, or if it is never connected, the shop removes it after a
 while, without a word — its screen says when.
@@ -299,6 +310,25 @@ Sent at no step, only a config or a web address on one of the shop's own subscri
 channel's post forwarded, any other web address, and a link no server has are any message the bot does not
 understand. A picture's caption counts. While the shop takes no links, a link sent is an unknown message.
 
+### A service delivered
+
+A new service — bought, a free test, a gift code's, one support made for them — comes as its server delivers it
+(«تحویل سرویس», [Servers](Servers.md#what-customers-get)), and so do a service moved to another server and a new link:
+
+- **The subscription link**, as before: a QR card of the link with the service's text as its caption — or the text
+  alone, the link in it, when the QR card is off or cannot be drawn ([Bot settings](Bot-Settings.md#the-qr-card)).
+- **The configs**: the text's configs version in the card's place — «✅ سرویس با موفقیت ایجاد شد» and the service's
+  details, then its configs —, each config a tap copies, its name above it. A list too long for one message goes on in
+  the messages after it, never cutting a config. Under the last, while the QR card is on, «🔳 کد QR کانفیگ‌ها» sends the
+  configs' QR cards in one album, each named under it, ten at most. Configs the panel did not give at that moment leave
+  the text whole, «کانفیگ‌های این سرویس الان در دسترس نیست؛ …» in their place (the text «کانفیگ‌ها در دسترس نیست»); a
+  tap under an old message on a server switched to «لینک اشتراک» since says the configs are not handed over apart.
+- **Both**: the link's card, then «📄 کانفیگ‌های سرویس …» with the configs.
+
+Configs never go in a picture's caption. Configs due but none read are said so instead: «کانفیگ‌های این سرویس الان در
+دسترس نیست؛ کمی بعد از صفحه سرویس دوباره بگیرید.» Each is a bot text you may reword
+([Bot texts and keyboards](Bot-Texts-And-Keyboards.md)).
+
 ### A service's screen
 
 Its status, name, plan, location, quota, what is used and left, when it ends — «⏳ در انتظار اولین اتصال (n روز)» until
@@ -317,8 +347,12 @@ Its buttons:
 
 - «🔄 به‌روزرسانی اطلاعات» — read it again;
 - «♻️ تمدید سرویس» — [its renewal](#renewing) (a free test has none; one without a plan picks what to renew on first);
-- «🔗 لینک اشتراک» — the link in place of the screen, as a QR card or text, a tap to copy — no panel asked, so it works
-  while the panel is down;
+- «🔗 لینک اشتراک» — while the service has a link to hand over: the link in place of the screen, as a QR card or text,
+  a tap to copy — no panel asked, so it works while the panel is down;
+- «📄 کانفیگ‌ها» — while its server delivers configs ([Servers](Servers.md#what-customers-get)): its configs in place of
+  the screen, as last read (the screen read them as it opened), each a tap to copy, «🔳 کد QR کانفیگ‌ها» under them
+  while the QR card is on; none kept, the panel is asked once, and none to be had says «کانفیگ‌های این سرویس الان در
+  دسترس نیست؛ کمی بعد از صفحه سرویس دوباره بگیرید.»;
 - «🔋 حجم اضافه», «⏳ زمان اضافه» and «👥 کاربر اضافه» — [more traffic, time or devices](#extra-traffic-time-and-devices) for
   this service, each while the shop sells it for the service (never for a free test);
 - «🔁 تمدید خودکار: روشن / خاموش» — the wallet renews it days before its end on its plan (shortly before the end where
@@ -327,8 +361,8 @@ Its buttons:
   plan) — and while on, to turn it off; turned on, it says when and how much; a double tap sets what the button says
   once;
 - «⚠️ ارسال گزارش اختلال» — a support ticket about this service, its first message awaited;
-- «⚙️ تغییر لینک» — new credentials and a new link, asked first (every device on the old one drops), when its server can;
-  the new link comes as a delivery;
+- «⚙️ تغییر لینک» — new credentials and a new link or configs, asked first (every device on the old ones drops), when
+  its server can; the new link — or the new configs — comes as a delivery;
 - «🔁 انتقال سرویس» — [to another customer](#handing-a-service-to-another-customer), while the shop lets customers (never
   a free test);
 - «⬅️ بازگشت به لیست سرویس‌ها».
@@ -347,8 +381,8 @@ gives it to another customer of the shop, free:
 3. **Confirmed**, the service is theirs: the question turns into «✅ سرویس … به … منتقل شد …», with the way back to
    «سرویس‌های من». The recipient gets «🎁 سرویس … به حساب شما منتقل شد …» with «📊 مشاهده سرویس».
 
-The service goes as it is — its link, end and traffic —, its «تمدید خودکار» off. The link going with it, the previous
-owner's devices stay connected until the recipient taps «⚙️ تغییر لینک»: where its server can change a link, the
+The service goes as it is — its link or configs, end and traffic —, its «تمدید خودکار» off. The link going with it,
+the previous owner's devices stay connected until the recipient taps «⚙️ تغییر لینک»: where its server can change a link, the
 recipient's message says so («🔐 صاحب قبلی این سرویس هنوز لینک آن را دارد؛ …»). A checkout of the service still on the
 previous owner's screen orders nothing once it is handed on: a tap on it says the service is not theirs any more.
 
@@ -434,7 +468,7 @@ connection, as a renewal's do (its screen says so). What is not offered:
 - neither, for a service switched off by support, nor for one that ended on both counts — that is a renewal's;
 - traffic, for an unlimited service; time, for one that never ends;
 - devices, for a service of unlimited devices, one whose time or traffic ran out, or one on a server whose panel has no
-  device limit (PasarGuard, Marzban, Hiddify Manager, S-UI).
+  device limit (PasarGuard, Marzban, Hiddify Manager, S-UI, Guard, a «پنل سفارشی» whose recipe keeps none).
 
 A service whose traffic or time ran out is not in «🛍️ سرویس‌های من», which lists the running ones: the menu's
 «♻️ تمدید سرویس» list reaches it, and its renewal's checkout offers the extra it may take beside the renewal. In an
@@ -496,11 +530,11 @@ transfers an hour.
 
 | When | They get |
 |---|---|
-| A card payment approved, an online payment its gateway confirmed — or retried, or delivered after a restart | Their service (a QR card), its renewal or the traffic, time or devices it bought, the wallet charged or the agent's traffic added — or that the delivery failed and support will finish it |
+| A card payment approved, an online payment its gateway confirmed — or retried, or delivered after a restart | Their service (as its server delivers it: [a service delivered](#a-service-delivered)), its renewal or the traffic, time or devices it bought, the wallet charged or the agent's traffic added — or that the delivery failed and support will finish it |
 | An online payment that came in after its order had closed (paid another way, cancelled, expired) | «💳 پرداخت شما برای سفارش #… پس از بسته شدن آن سفارش رسید؛ …»: its money went to their wallet, with the balance now |
 | A receipt rejected, an order cancelled, a payment refunded | A word, with your note, as a reply to their receipt |
 | A payment reminder from the panel | A nudge, with «📎 ارسال رسید» and «🔄 پرداخت دوباره» (the order's checkout again, with its discount code while it holds) |
-| A service switched off or on, deleted (while running, or with money back to the wallet), moved, given days or traffic | A word — a moved one with its new link, a delete with the amount that went back |
+| A service switched off or on, deleted (while running, or with money back to the wallet), moved, given days or traffic | A word — a moved one with its new link or configs, a delete with the amount that went back |
 | A service handed to them, by its previous customer or support — or handed on by support | A word — theirs now with «📊 مشاهده سرویس» |
 | Money another customer sent to their wallet («انتقال موجودی») | A word, with the balance now (the sender's own notice is kept on the website, in Telegram only when they sent it from there) |
 | A service near its end or its traffic's end (when the shop turned reminders on) | A reminder, «📊 مشاهده سرویس» |

@@ -835,6 +835,69 @@ final class SuiProviderTest extends TestCase
         self::assertNull($provider->findClientByLink(self::link('trojan://amir_1234@s.example:443#x')));
     }
 
+    public function testConfigsAreTheLinksOnTheClientsRowButThoseOfAnInboundSwitchedOff(): void
+    {
+        $vless = 'vless://' . self::UUID . '@s.example:443?security=reality&sni=www.speedtest.net&fp=chrome&pbk=Zx5Yc7Vb9Nm1Qw3Er5Ty7Ui9Op1As3Df5Gh7Jk9Lz1&sid=6ba85179&type=tcp&flow=xtls-rprx-vision#vless-443';
+        $external = 'trojan://Ext-Pass-9@cdn.example.com:443?security=tls&sni=cdn.example.com#trojan-8443';
+        $links = [
+            ['remark' => 'trojan-8443', 'type' => 'external', 'uri' => $external],
+            ['remark' => 'vless-443', 'type' => 'local', 'uri' => $vless],
+            ['remark' => 'trojan-8443', 'type' => 'local', 'uri' => 'trojan://' . self::PASSWORD . '@s.example:8443?security=tls&sni=s.example#trojan-8443'],
+            ['remark' => 'ss-managed', 'type' => 'local', 'uri' => 'ss://' . base64_encode('2022-blake3-aes-256-gcm:' . self::KEY32) . '@s.example:8388#ss-managed'],
+            ['remark' => 'other', 'type' => 'sub', 'uri' => 'https://sub.other.example/s/k3x9p2m7'],
+            ['remark' => 'odd', 'type' => 'sub', 'uri' => 'vless://' . self::UUID . '@odd.example:443#odd'],
+            ['remark' => 'vless-443', 'type' => 'local', 'uri' => $vless],
+        ];
+        $inbounds = ['inbounds' => [
+            ['id' => 1, 'type' => 'vless', 'tag' => 'vless-443', 'enable' => true, 'tls_id' => 1, 'listen_port' => 443, 'users' => ['amir_1']],
+            ['id' => 3, 'type' => 'trojan', 'tag' => 'trojan-8443', 'enable' => false, 'tls_id' => 1, 'listen_port' => 8443, 'users' => ['amir_1']],
+            ['id' => 4, 'type' => 'shadowsocks', 'tag' => 'ss-managed', 'enable' => false, 'tls_id' => 0, 'listen_port' => 8388],
+        ]];
+        $provider = $this->provider(['subscription_url' => self::SUB]);
+        $this->panel->ok(['clients' => [self::slim()]], ['clients' => [self::row(['inbounds' => [1, 3, 4], 'links' => $links])]], $inbounds);
+
+        $configs = $provider->configsOf('amir_1');
+
+        self::assertSame(['GET /app/apiv2/clients', 'GET /app/apiv2/clients', 'GET /app/apiv2/inbounds'], $this->panel->calls(), 'the full row, then the inbounds for those switched off');
+        self::assertSame('id=7', $this->panel->request(1)->getUri()->getQuery());
+        self::assertSame([$vless, $external], $configs, 'S-UI\'s own first, those of an inbound switched off (one it lists no users on too) left out as its subscription leaves them, then the admin\'s — even named as such an inbound —; an outside subscription is none');
+    }
+
+    public function testAClientWithoutLinksOfItsOwnHasNoInboundsAskedAndAPseudoConfigIsNone(): void
+    {
+        $external = 'hysteria2://Ext-Pass-9@cdn.example.com:8443?sni=cdn.example.com#cdn';
+        $provider = $this->provider(['subscription_url' => self::SUB]);
+        $this->panel->ok(['clients' => [self::slim()]], ['clients' => [self::row(['links' => [['remark' => 'cdn', 'type' => 'external', 'uri' => $external]]])]]);
+        self::assertSame([$external], $provider->configsOf('amir_1'));
+        self::assertCount(2, $this->panel->calls(), 'no local links: the inbounds are not asked');
+
+        // S-UI leaves an empty list out.
+        $this->panel->reset();
+        $row = self::row();
+        unset($row['links']);
+        $this->panel->ok(['clients' => [$row]]);
+        self::assertSame([], $provider->configsOf('amir_1'));
+        self::assertSame(['GET /app/apiv2/clients'], $this->panel->calls(), 'by the id kept');
+
+        // A panel the shop reaches on the loopback: S-UI writes that host into an inbound without an address.
+        $this->panel->reset();
+        $this->panel->ok(['clients' => [self::row(['links' => [['remark' => 'vless-443', 'type' => 'local', 'uri' => 'vless://' . self::UUID . '@127.0.0.1:443?type=tcp#vless-443']]])]], self::INBOUNDS);
+        self::assertSame([], $provider->configsOf('amir_1'));
+    }
+
+    public function testConfigsOfAClientThePanelDoesNotHaveIsNotFound(): void
+    {
+        $provider = $this->provider(['subscription_url' => self::SUB]);
+        $this->panel->ok(['clients' => [self::slim(['id' => 6, 'name' => 'sara_2'])]]);
+
+        try {
+            $provider->configsOf('amir_1');
+            self::fail('no such client');
+        } catch (NotFoundException) {
+            self::assertSame(['GET /app/apiv2/clients'], $this->panel->calls());
+        }
+    }
+
     public function testANewLinkIsANewTailAndNewCredentialsThenTheOldNamesConnectionsClosed(): void
     {
         $provider = $this->provider(['subscription_url' => self::SUB]);

@@ -32,7 +32,7 @@ final class NxPanelDriverTest extends TestCase
         self::assertNotEmpty(array_filter($card['notes'], static fn(string $note): bool => str_contains($note, 'Access ← API tokens') && str_contains($note, 'users:write') && str_contains($note, 'templates:read')), 'where the token is made, and with which scopes');
         self::assertNotEmpty(array_filter($card['notes'], static fn(string $note): bool => str_contains($note, 'تمپلیت')), 'templates are what a plan picks');
         self::assertNotEmpty(array_filter($card['notes'], static fn(string $note): bool => str_contains($note, 'رایگان') && str_contains($note, '50')), 'the free tier\'s user cap');
-        self::assertEquals((object) ['mark' => 'NX', 'vendor' => 'nx-panel', 'docs_url' => 'https://docs.nx-panel.org/reference/api', 'inbounds' => true, 'link_rotation' => true], $card['traits']);
+        self::assertEquals((object) ['mark' => 'NX', 'vendor' => 'nx-panel', 'docs_url' => 'https://docs.nx-panel.org/reference/api', 'inbounds' => true, 'link_rotation' => true, 'configs' => true], $card['traits']);
         self::assertSame(['base_url', 'auth_mode', 'api_token', 'verify_tls', 'timeout', 'subscription_url', 'proxy_enabled', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'], array_column($card['fields'], 'name'), 'no username or password: the shop takes its token alone');
         self::assertSame(['token' => "توکن \u{2068}API\u{2069}"], array_column(array_column($card['fields'], null, 'name')['auth_mode']['options'], 'label', 'value'), 'one way in, named');
     }

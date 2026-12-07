@@ -7,14 +7,15 @@ namespace Tests\Feature;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ProvisioningService;
+use App\Modules\Subscriptions\Services\ServiceConfigs;
 use GuzzleHttp\HandlerStack;
 use Tests\HttpTestCase;
 use Tests\Unit\Providers\Sui\KeepingPanel;
 
 /**
  * An S-UI panel through the generic code, against a fake of its API: added and checked on the servers screen (its token,
- * its version, or an admin's sign-in), sold through a plan entry, synced, renewed, given a new link and deleted —
- * nothing outside the connector knows which panel it is.
+ * its version, or an admin's sign-in), sold through a plan entry, synced, renewed, given a new link and deleted, its
+ * configs read for a server delivering them — nothing outside the connector knows which panel it is.
  */
 final class SuiConnectorTest extends HttpTestCase
 {
@@ -171,10 +172,40 @@ final class SuiConnectorTest extends HttpTestCase
         self::assertNull(Subscription::query()->find($subscription->id));
     }
 
-    /** The transport for the rest of the test: an S-UI that keeps what it is sent (KeepingPanel). */
-    private function keepingPanel(): KeepingPanel
+    public function testAServerDeliveringConfigsKeepsTheLinksOnTheClientsRowButThoseOfAnInboundSwitchedOff(): void
     {
-        $panel = new KeepingPanel(self::SETTINGS, [['id' => 1, 'type' => 'vless', 'tag' => 'vless-443', 'enable' => true, 'tls_id' => 1, 'listen_port' => 443, 'users' => []]]);
+        $server = $this->panelServer('SU', ['driver' => 's-ui', 'base_url' => 'https://s.example:2095/app', 'api_token' => self::TOKEN, 'serves_subscriptions' => true, 'meta' => ['delivery' => 'configs']]);
+        $subscription = $this->subscription($this->customer(), $this->plan(['traffic_gb' => 30, 'duration_hours' => 720], $server), $server, 'amir_1');
+        $panel = $this->keepingPanel([
+            ['id' => 1, 'type' => 'vless', 'tag' => 'vless-443', 'enable' => true, 'tls_id' => 1, 'listen_port' => 443, 'users' => ['amir_1~k3x9p2m7q8wz']],
+            ['id' => 3, 'type' => 'hysteria2', 'tag' => 'hy2-8443', 'enable' => false, 'tls_id' => 2, 'listen_port' => 8443, 'users' => ['amir_1~k3x9p2m7q8wz']],
+        ]);
+        $vless = 'vless://b1c0e3f4-1234-4abc-8def-0123456789ab@s.example:443?security=reality&sni=www.speedtest.net&fp=chrome&type=tcp#vless-443';
+        $panel->row = [
+            'id' => 7, 'enable' => true, 'name' => 'amir_1~k3x9p2m7q8wz', 'inbounds' => [1, 3], 'volume' => 30 * self::GIB, 'expiry' => 0, 'up' => 0, 'down' => 0,
+            'links' => [
+                ['remark' => 'vless-443', 'type' => 'local', 'uri' => $vless],
+                ['remark' => 'hy2-8443', 'type' => 'local', 'uri' => 'hysteria2://Q7w2Er9Ty4@s.example:8443?sni=s.example#hy2-8443'],
+                ['remark' => 'list', 'type' => 'sub', 'uri' => 'https://sub.other.example/s/k3x9p2m7'],
+            ],
+        ];
+
+        $configs = $this->service(ServiceConfigs::class)->refresh($subscription);
+
+        self::assertSame([$vless], $configs);
+        self::assertSame([$vless], $subscription->refresh()->configs, 'kept on the service');
+        self::assertSame(['GET /app/apiv2/clients', 'GET /app/apiv2/clients', 'GET /app/apiv2/inbounds'], $panel->calls, 'reads alone');
+        self::assertSame([], $panel->saves);
+    }
+
+    /**
+     * The transport for the rest of the test: an S-UI that keeps what it is sent (KeepingPanel).
+     *
+     * @param list<array<string, mixed>>|null $inbounds What its `inbounds` answers: one vless inbound unless given
+     */
+    private function keepingPanel(?array $inbounds = null): KeepingPanel
+    {
+        $panel = new KeepingPanel(self::SETTINGS, $inbounds ?? [['id' => 1, 'type' => 'vless', 'tag' => 'vless-443', 'enable' => true, 'tls_id' => 1, 'listen_port' => 443, 'users' => []]]);
         $this->panelHttp();
         $transport = $this->app()->container()->get('http.transport');
         self::assertInstanceOf(HandlerStack::class, $transport);

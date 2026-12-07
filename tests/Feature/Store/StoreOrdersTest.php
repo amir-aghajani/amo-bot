@@ -94,6 +94,7 @@ final class StoreOrdersTest extends HttpTestCase
                 'note' => null,
                 'reference' => null,
                 'held' => false,
+                'unasked' => false,
                 'link' => null,
             ]],
         ], $answer['orders'][1]);
@@ -130,6 +131,7 @@ final class StoreOrdersTest extends HttpTestCase
                 'note' => null,
                 'reference' => null,
                 'held' => false,
+                'unasked' => false,
                 'link' => null,
             ]],
         ], $this->decode($this->get($this->storeApi($this->website, "/orders/{$topUp->id}")))['order']);

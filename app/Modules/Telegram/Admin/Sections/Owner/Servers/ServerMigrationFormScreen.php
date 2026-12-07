@@ -164,7 +164,7 @@ final class ServerMigrationFormScreen extends BaseScreen
             $view->line('روی این سرور سرویسی با این انتخاب برای انتقال نیست.');
         } else {
             $shops = implode('، ', array_map(static fn(mixed $row): string => is_array($row) ? Fmt::name((string) ($row['shop']['name'] ?? '')) . ' ' . Fmt::number((int) ($row['services'] ?? 0)) : '', (array) ($preview['shops'] ?? [])));
-            $view->line('📦 ' . Fmt::number($services) . ' سرویس منتقل می‌شود (' . Fmt::e($shops) . ')؛ لینک هر کدام عوض می‌شود.');
+            $view->line('📦 ' . Fmt::number($services) . ' سرویس منتقل می‌شود (' . Fmt::e($shops) . ')؛ لینک و کانفیگ‌های هر کدام عوض می‌شود.');
             if ($problem !== null) {
                 $view->line('⛔️ ' . Fmt::e($problem));
             }
@@ -189,7 +189,7 @@ final class ServerMigrationFormScreen extends BaseScreen
             '<b>' . Fmt::e(ServerMigrationsScreen::MODES['migrate']) . '</b>: ' . Fmt::e(self::MODE_HINTS['migrate']),
             '<b>' . Fmt::e(ServerMigrationsScreen::MODES['rescue']) . '</b>: ' . Fmt::e(self::MODE_HINTS['rescue']),
             '<b>سرویس‌های غیرفعال‌شده</b>: سرویس‌هایی که پشتیبانی غیرفعال کرده است، غیرفعال روی سرور مقصد ساخته می‌شوند. سرویس‌های تمام‌شده منتقل نمی‌شوند.',
-            '<b>پیام به مشتری‌ها</b>: هر مشتری لینک جدید را در تلگرام، از ربات فروشگاه خودش، یا با ایمیل می‌گیرد.',
+            '<b>پیام به مشتری‌ها</b>: هر مشتری لینک یا کانفیگ‌های جدید را، هر کدام که سرور مقصد تحویل می‌دهد، در تلگرام، از ربات فروشگاه خودش، یا با ایمیل می‌گیرد.',
         ]));
 
         return $view;

@@ -8,6 +8,7 @@ use App\Modules\Catalog\Models\Plan;
 use App\Modules\Imports\Enums\ProblemReason;
 use App\Modules\Imports\Links;
 use App\Modules\Imports\Records\ImportedService;
+use App\Modules\Providers\Drivers\Custom\CustomDriver;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
@@ -26,8 +27,10 @@ use Illuminate\Support\Carbon;
 /**
  * The services stage: each service of the other bot found by its client's name on the server its panel maps to, and
  * taken into the shop as the panel has it (ProvisioningService::adopt()) — its link, traffic, end and switch the
- * panel's; nothing on the panel is changed, not even the client's comment. A server's clients are read once a step
- * (listClients(), or one by one from a panel that cannot list them), its contact recorded on the server; a panel that
+ * panel's (one without a link only onto a server delivering configs alone; its configs are read by the customer's first
+ * look, not one call per service here); nothing on the panel is changed, not even the client's comment. A server's clients are read once a step
+ * (listClients(), or one by one from a panel that cannot list them — and from a «پنل سفارشی» one, whose listing may come
+ * back short, each client the listing does not show), its contact recorded on the server; a panel that
  * does not answer is asked again the next few steps (the step stops before its service), then leaves its services for
  * a later import of the same data to pick up.
  *
@@ -130,7 +133,8 @@ final class ServiceWriter
 
             return;
         }
-        if ($client === null || $client->subscriptionUrl === null) {
+        // A server delivering configs alone hands over no link: a client its panel serves none for comes all the same.
+        if ($client === null || ($server->delivery()->link() && $client->subscriptionUrl === null)) {
             $run->skipped(self::KIND, $key, $client === null ? ProblemReason::NotOnPanel : ProblemReason::NoLink, $where);
 
             return;
@@ -214,9 +218,11 @@ final class ServiceWriter
             throw $read;
         }
         // The listing's client — unless it leaves the device limit unsaid (Rebecca's) on a panel that keeps one: that one is
-        // read on its own, so it comes with the limit it has.
+        // read on its own, so it comes with the limit it has. A «پنل سفارشی» listing may come back short (a recipe whose
+        // list says no total): a client it does not show is read on its own too, never taken for one not on the panel.
         $listed = $read['clients'] === null ? null : $read['clients'][$name] ?? null;
-        if ($read['clients'] !== null && ($listed === null || $listed->ipLimit !== null || !$this->providers->capabilities($server->driver)->ipLimit)) {
+        $short = $listed === null && $server->driver === CustomDriver::KEY;
+        if ($read['clients'] !== null && !$short && ($listed === null || $listed->ipLimit !== null || !$this->providers->capabilities($server)->ipLimit)) {
             return [$listed, $read['observed']];
         }
 

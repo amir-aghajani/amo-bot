@@ -100,6 +100,9 @@ final class PaymentScreen extends BaseScreen
     /** A refund's words where it takes back what the order gave a service. */
     private const TAKES_BACK = 'مبلغ به کیف پول مشتری برمی‌گردد و %s پس گرفته می‌شود. اگر پنل جواب ندهد یا سرویس غیرفعال باشد، بازپرداخت انجام نمی‌شود.';
 
+    /** «ثبت شماره تراکنش»'s hint (%d: the payment, its invoice number at the gateway), the panel's TransactionForm's words. */
+    private const TRANSACTION = 'پرداختی را در پنل درگاه پیدا کنید که شماره فاکتورش %d است و شماره تراکنش آن را بفرستید؛ فروشگاه با آن از درگاه می‌پرسد و اگر پرداخت شده باشد، آن را تایید می‌کند.';
+
     public function show(Admin $admin, array $args): View
     {
         CustomerRowsScreen::opened($admin, self::ID, self::id($args), $args);
@@ -139,9 +142,12 @@ final class PaymentScreen extends BaseScreen
             case 'ck':
                 $answer = $admin->api->post("/payments/{$id}/check");
                 $payment = self::row($answer);
-                $this->checked($admin, $payment, (string) ($answer['state'] ?? ''));
+                $this->checked($admin, $payment, (string) ($answer['state'] ?? ''), ($answer['asked'] ?? true) !== false);
 
                 return $this->view($admin, $payment);
+            case 'tx':
+                return $admin->ask((new Prompt('شماره تراکنش', self::ID, 'tx', [$id], Fmt::e(sprintf(self::TRANSACTION, $id)), Button::to(Words::CANCEL, self::ID, 'show', $id)))
+                    ->example('25000'));
             case 'no':
                 $more = $queue ? [self::QUEUE] : [];
 
@@ -250,8 +256,24 @@ final class PaymentScreen extends BaseScreen
             'non' => $this->decided($admin, $id, 'reject', $answer->text(), Sales::REJECT . ' پرداخت ' . Fmt::id($id) . ' رد شد', ($args[1] ?? '') === self::QUEUE),
             'cxn' => $this->decided($admin, $id, 'cancel', $answer->text(), self::cancelled($admin, $id)),
             'rfn' => $this->refunded($admin, $id, $answer->text()),
+            'tx' => $this->transacted($admin, $id, $answer->latin()),
             default => $this->show($admin, $args),
         };
+    }
+
+    /**
+     * «ثبت شماره تراکنش» answered: the transaction id asked of the payment's gateway as the customer's return would have
+     * been (POST /payments/{id}/transaction), what it said told as «استعلام از درگاه»'s.
+     *
+     * @throws ApiRefusal
+     */
+    private function transacted(Admin $admin, int $id, string $transaction): View
+    {
+        $answer = $admin->api->post("/payments/{$id}/transaction", ['transaction' => $transaction]);
+        $payment = self::row($answer);
+        $this->checked($admin, $payment, (string) ($answer['state'] ?? ''), ($answer['asked'] ?? true) !== false);
+
+        return $this->view($admin, $payment);
     }
 
     /**
@@ -612,16 +634,23 @@ final class PaymentScreen extends BaseScreen
 
     /**
      * What the gateway said when asked: paid — into its order, or, the order closed meanwhile, into the wallet —, still
-     * waiting, or its page closed.
+     * waiting, or its page closed; or that it could not be asked at all (`$asked` false: it answers only with what the
+     * customer's return names, and none came — the panel's «ثبت شماره تراکنش» gives it one).
      *
      * @param array<string, mixed> $payment
      */
-    private function checked(Admin $admin, array $payment, string $state): void
+    private function checked(Admin $admin, array $payment, string $state, bool $asked = true): void
     {
         $number = 'پرداخت ' . Fmt::id((int) ($payment['id'] ?? 0)) . ' ';
         $order = Json::part($payment, 'order');
         if ($state === 'paid' && !Json::on($payment, 'to_wallet') && ($order['status'] ?? '') === 'failed') {
             $admin->alert($number . self::UNDELIVERED . '. ' . (Json::text($order, 'notes') ?? ''));
+
+            return;
+        }
+        if (!$asked && $state !== 'paid') {
+            // Past what a toast holds: atop the screen, whole, when it does not fit a popup.
+            $admin->alert($number . 'از درگاه پرسیده نشد: این درگاه فقط با شماره تراکنشی که هنگام بازگشت مشتری می‌دهد جواب می‌دهد و بازگشتی به فروشگاه نرسید. اگر مشتری پرداخت کرده است، شماره تراکنش را از پنل درگاه بردارید و «' . Sales::TRANSACTION . ' ثبت شماره تراکنش» را بزنید');
 
             return;
         }
@@ -848,6 +877,7 @@ final class PaymentScreen extends BaseScreen
         $view->row($walks ? Button::to(Sales::NEXT . ' رسید بعدی', self::ID, 'nx', $id) : null);
         $view->tiles(
             Json::on($actions, 'check') ? Button::to(Sales::CHECK . ' استعلام از درگاه', self::ID, 'ck', $id)->primary() : null,
+            Json::on($actions, 'transaction') ? Button::to(Sales::TRANSACTION . ' ثبت شماره تراکنش', self::ID, 'tx', $id) : null,
             Json::on($actions, 'retry') ? Button::to(Sales::RETRY . ' تلاش دوباره برای تحویل', self::ID, 'rt', $id)->primary() : null,
             !$own && Json::on($actions, 'rikhtam') ? Button::to(Sales::ATTACH . ' پیوست واریز ریختم', self::ID, 'bg', $id) : null,
             Json::on($actions, 'remind') ? Button::to(Sales::REMIND . ' یادآوری به مشتری', self::ID, 'rm', $id, self::reminders($admin, $id)) : null,

@@ -11,7 +11,7 @@ of them is in [Servers](Servers.md), [Services](Services.md), [Test accounts](Te
 
 | Module | Holds |
 |---|---|
-| `app/Modules/Providers` | Servers, the connector contract, the 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel, Hiddify Manager and S-UI connectors, panel health |
+| `app/Modules/Providers` | Servers, the connector contract, the 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel, Hiddify Manager, S-UI and Guard connectors, «پنل سفارشی» (the owner's recipe), panel health |
 | `app/Modules/Subscriptions` | Services, provisioning, the operations, grants, renewals, extras, reminders, free test accounts, the automatic removal, the sync |
 | `app/Modules/Bots` | The bots, `CurrentBot` and the shop scope |
 | `app/Modules/Notifications` | Every notice a customer gets, kept for their website and sent by Telegram or email |
@@ -93,6 +93,19 @@ limit the panel enforces).
   Its inbounds by id; no IP limit; every change a read-modify-write of the client's whole row, read back after; a term
   from the first connection in whole days; rotation is a new tail, new credentials and its sessions closed; a traffic
   reset is the client's own, never S-UI's global one.
+- **Guard** (`Drivers/Guard`, the new Guard, not GuardCore): its client (an admin's API key as `X-API-Key`, or the
+  admin's login, what it gives kept across requests by `MarzbanTokens`) → `GuardProvider`. The panel owner's account or
+  a seller's, a seller's seeing only its own users and the services assigned to it; its services are the shop's
+  inbounds, several a client; a client is a subscription found by its exact username, lower case alone (a typed name is
+  lowered), two by one name failing the call without marking the server down; a name refused as taken gives way to the
+  next; a term from the first connection is its on hold; no IP limit and no status; rotation revokes the
+  access key, so a new link; usage is the total less what resets wiped, presence the last time seen within two
+  minutes.
+- **«پنل سفارشی»** (`Drivers/Custom`): the owner's recipe of a panel's HTTP API — `CustomClient` (each request written
+  from the recipe and sent to the panel's address alone, signed in as it says) → `CustomProvider`, which reads a user
+  with get before every change, and back after a create, an update or a rotation. Each server can do what its recipe says (`ShapedPerServer`),
+  sold whole, and sells only with the pass of a full test run for its recipe, address and delivery
+  ([Drivers](Drivers.md#a-vpn-panel-connector), [Custom panel](Custom-Panel.md)).
 - **Shared** (`Providers/Support`): `PanelConnection` and `PanelCredentials` (the fields every connector's form shares,
   and how a stored server reads them back), `PanelHttp` (the one request shape — the connection's TLS rule and
   timeouts, redirects never followed, an answer past 64 MiB (`ANSWER_MOST`) never read but refused,
@@ -119,7 +132,9 @@ its links' prefix reads them with `addresses()` from `base_url` and `meta` alone
 sign-in serves many calls; a 3X-UI session or a PasarGuard token is not renewed per call (PasarGuard notifies its admins
 of every sign-in). A Marzban token outlives even that: `MarzbanTokens` keeps it encrypted in `storage/cache/panel-tokens`
 until shortly before it ends, for that server, its way in and its login alone, so every PHP request — the bot's steps,
-a sync, an import — does not sign in afresh (Marzban, too, tells its admins of each sign-in). So does the user path a
+a sync, an import — does not sign in afresh (Marzban, too, tells its admins of each sign-in); it keeps what a Guard
+panel's password sign-in gave the same way — the admin's API key for a day, or a token until shortly before it ends.
+So does the user path a
 Hiddify panel tells for its links (`HiddifyPaths`, a day, for that server, address and key; a connection test asks
 again), which the panel tells in an answer that carries every user — one that did not come in time is kept five
 minutes, the path told before served meanwhile (within a week past its day), else none. A server not stored yet —
@@ -127,7 +142,9 @@ a probe of the add-server form — gets a client of its own.
 
 `ServerService` is everything the owner does with a server: one form for every connector (the server's own fields around
 the connector's form, checked as one, every refusal at once), the probe (each question asked on its own once the
-connection is good, so one flaky endpoint loses only its answer), the inbound copy, and the presentation without
+connection is good, so one flaky endpoint loses only its answer; and what the tested server's panel can do, its
+`capabilities` — `ProviderRegistry::capabilities()` on a copy of the draft holding the links' answer the probe just got,
+on a failed connection too), the inbound copy, and the presentation without
 secrets. **A kept secret is bound to the panel's way in** (`PanelConnection::bound()`): the panel's origin (scheme,
 host, port), the proxy's host and port, and the TLS check. When one of them changes, the secret is never sent the new
 way and must be typed again — the save is refused in words starting `PanelConnection::MOVED` («آدرس پنل، پراکسی یا
@@ -153,14 +170,21 @@ told the service could not be read — every try would cost a connect timeout, a
 The owner's own buttons, sales and deliveries never wait. A panel that stops or starts answering is reported to the
 main bot's report group once, by a compare-and-swap on the row in the same transaction as the report.
 
-`ServerReadiness::problem()` is the one word on whether a server can take a new client (connector installed, switched
-on, serving subscription links, room left); a server never checked is not sellable, because the customer gets one
-subscription link and nothing else.
+`ServerReadiness::problem()` is the one word on whether a server can take a new client: connector installed, nothing
+against it from a connector shaped per server (`ShapedPerServer::problemOf()`), switched on, able to hand over what
+it delivers (`Server::delivery()`), room left. A delivery with the link (`Delivery::link()`) needs a panel known to
+serve links — a server never checked is not sellable, the customer would get no link —, its reason ending with
+`noLinks()`, the connector's words and, where the connector gives configs, that the server may deliver them instead;
+a delivery with configs (`Delivery::configs()`) needs `ProviderRegistry::capabilities($server)->configs`
+(`ServerReadiness::NO_CONFIGS` otherwise). A server delivering configs alone is never held to the link's gates.
 
 ## Provisioning and the panel as the truth
 
-A **service** (`Subscriptions\Models\Subscription`) is one client on a panel, with one subscription link. The panel is
-the truth: `ProvisioningService` maps every answer onto the row through one function (`values()` → `mirror()`), stamped
+A **service** (`Subscriptions\Models\Subscription`) is one client on a panel, with its subscription link
+(`subscription_url`, nullable: a panel may serve none to a server delivering configs alone) and its config links as
+last read (`configs`, a JSON list; null until read). What the customer is handed follows its server's «تحویل سرویس»
+([what a service hands over](#what-a-service-hands-over)). The panel is the truth: `ProvisioningService` maps every
+answer onto the row through one function (`values()` → `mirror()`), stamped
 with when the panel was asked (`last_synced_at`), and works out the status from the result — a service whose time or
 traffic ran out ends, one the panel extended runs again; support's switch and a deleted row stay. With the status it
 keeps when the service ended (`ended_at`, `endedAt()`), on every read and every change: null while it runs, so a
@@ -222,12 +246,51 @@ as the panel had it; so does a refund's take-back — but a client the panel swi
 ever undoes support's switch.
 
 `provision()` makes **one client on every inbound** of the plan entry, so the customer has one link for all of them,
-named by `ClientNaming` (below). A panel that answers without a link, or a transaction that fails after the panel call,
-takes the client back off the panel. A create that may have been done though no answer came, or whose read of the new
+named by `ClientNaming` (below). A panel that answers without a link where the server hands one over, one that gives
+no configs where it hands those over (`madeConfigs()`), or a transaction that fails after the panel call, takes the
+client back off the panel. A create that may have been done though no answer came, or whose read of the new
 client failed (`ProviderException::mayHaveBeenDone()`, below), has the panel asked at once (`makeOn()`, as a move's is):
 a client by that name with the quota asked, switched as asked and nothing used is the one made, and the service is
 delivered on it — a retry would draw the pattern's next name and leave that one behind; one made but not switched as
 asked is taken back; a panel that cannot say leaves the delivery failed and a warning in the log to look for it.
+
+### What a service hands over
+
+`Server::delivery()` (`Providers\Enums\Delivery`, the server form's «تحویل سرویس», kept in `meta.delivery`) says what a
+customer gets: `Subscription` the link — every server that says nothing —, `Configs` the client's config links alone,
+`Both`; `link()` and `configs()` say which parts. `Subscription::deliverable()` is the one answer to what the customer
+is handed now (`Subscriptions\DTO\Deliverable`): `link` while the delivery has one and the row knows it, `configs`
+while the delivery has them — null when never read, `[]` when the panel gave none —, neither for a deleted service. The
+bot's deliveries and buttons, the Store's `StoreSubscription` (`link`, `configs`, `delivery`) and its QR cards all read
+it, so a server switched to another delivery changes what every service on it shows at once.
+
+Configs are read in one place, `Services\ServiceConfigs`:
+
+- `required(Server, name)` — the configs a delivery hands over now, the panel's failure thrown (the server's health
+  recorded as for any contact): a new client (`create()` through `madeConfigs()`, which answers the list or the panel's
+  exception: on a server delivering configs alone a failure or an empty list takes the client back with `NO_CONFIGS`,
+  the panel's exception carried as the `NoServerAvailableException`'s previous one, which `OrderService` words into the
+  order's diagnosis after the reason (`ProviderErrorPresenter::describe()`); a `Both` server keeps `configs` null and
+  delivers the link, passing `$complete` its `ProvisioningService::NO_CONFIGS_YET` line with the panel's reason, which
+  a sale's `OrderService::fulfilled()` keeps as the delivered order's diagnosis),
+  a move's target (the same, as `MoveException::targetServer()` carrying the panel's failure, worded for its reader —
+  one out of reach holds a batch move (`ServerMigrations`) —; a `Both` target takes the service without them; a service
+  moved switched off has none read until it runs), a new link (`rotateLink()`: its lease renewed before the read; a
+  failure, or a server delivering none now, leaves `configs` null — the old ones died with the credentials —, and the
+  rotation stands).
+- `refresh(Subscription)` — the configs read again while that is due: the server delivers them, its connector gives them
+  (`capabilities($server)->configs`), its panel is not backing off, and the service is Active (a panel may give an ended
+  or switched-off client notice configs). They are kept only while the row is still the one the read started from — its
+  `updated_at` as the database has it before the panel is asked, the same client on the same server, still Active, and
+  held by no change (`Lease::whereFree()`) —, so a rotation or a move that wrote its own meanwhile wins; they are
+  written as the model's cast writes the column; a failure is logged and the row's stay. Called by the customer's live
+  look (`look()`: the bot's service screen, the Store's refresh), support's sync (`SubscriptionActions::sync()`), a
+  claim (`ServiceClaims`), and the bot's «📄 کانفیگ‌ها» when none are kept — never by `SyncSubscriptionsTask`, which
+  would ask every panel for every client.
+
+A delivery without the link never asks `servesSubscriptions()` and keeps whatever link the panel gave, none included;
+`mirror()` keeps the row's link when an answer carries none. A claim (`ClaimRefusal::NoLink`) and an import
+(`ProblemReason::NoLink`) refuse a client without a link only where the server hands one over.
 
 ### Client names
 
@@ -305,7 +368,9 @@ refund's removal of a purchase's service asks the same of the service's other or
 ([Internals: commerce](Internals-Commerce.md#payments)).
 
 A move creates the new client first and deletes the old one second, so a failure at any step leaves the service where
-it was (`MoveException` names the step; `errors.previous` is the screen's cue to offer leaving the old panel out). A
+it was (`MoveException` names the step; `errors.previous` is the screen's cue to offer leaving the old panel out). The
+target's delivery decides what the new client must give before the old one goes — its link, its configs
+(`ServiceConfigs::required()`), or both —, and the moved row takes the target's link and configs. A
 call that may have been done though no answer came (`ProviderException::mayHaveBeenDone()`: a timeout or a cut
 connection once the request was on its way — `ConnectionFailure::beforeRequest()` false —, an HTTP 5xx page something
 in front of the panel answered for it, `UnexpectedResponseException`, or any failure of the read after a write the
@@ -591,7 +656,8 @@ takes one.
   (`ServiceTerms::startsInTime()`), able to take a client (`ServerSelector::wholeServer()` — `ServerReadiness`, then
   every inbound for sale), and in an agent's shop a pool holding the test's traffic.
 - **Made like a sale.** `ProvisioningService::provisionTest()` goes through the same `create()` as `provision()` — one
-  client on every inbound, the panel's link required, the client taken back if the row's transaction fails —, named by
+  client on every inbound, the panel's link or configs required as the server delivers, the client taken back if the
+  row's transaction fails —, named by
   `ClientNaming` by the shop's test pattern (`test_amir_3` by default; a move that must rename it keeps to it), with no IP
   limit and `TestTerms::expiry()`: from the first connection, or a deadline from now.
 - **An agent's pool** is drawn in the transaction that writes the service row and issues the claim (the closure
@@ -639,7 +705,9 @@ A customer claims a client made by hand on a panel by sending its link ([Service
   in backoff passed over and a failing one logged: not found is said only when every panel answered, else "try later".
   A client the shop keeps — any `subscriptions` row of that server and name, in any shop — is the customer's own
   already or someone else's, except the customer's own row marked `deleted` (its client gone, now back): that stale row
-  is deleted, the panel untouched, and the client claimed afresh. One without a subscription link is refused.
+  is deleted, the panel untouched, and the client claimed afresh. One without a subscription link is refused where its
+  server hands the link over (`ClaimRefusal::NoLink`); a claimed service on a server delivering configs has them read
+  at once (`ServiceConfigs::refresh()`).
 - **The row** is `ProvisioningService::adopt()`: through `values()`, as a sync would write it, with `claimed_at`, no
   plan — unless it replaces the customer's own stale record of the client, whose plan and «تمدید خودکار» carry over, or
   an import of another bot brings it with its plan (`claimed_at` null: sold from that plan, no claim), whether it is a

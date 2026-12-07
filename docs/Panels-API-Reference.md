@@ -86,11 +86,12 @@ Screens both panels have: `{panel}` is `admin` in the owner's panel and `agent` 
 | [`POST /api/{panel}/payments/{id}/cancel`](#post-apipanelpaymentsidcancel) | Cancel an unpaid payment and its open order |
 | [`POST /api/{panel}/payments/{id}/remind`](#post-apipanelpaymentsidremind) | Remind the customer to pay |
 | [`POST /api/{panel}/payments/{id}/check`](#post-apipanelpaymentsidcheck) | Ask an online payment's gateway what came of it, and act on its word |
+| [`POST /api/{panel}/payments/{id}/transaction`](#post-apipanelpaymentsidtransaction) | Give an online payment's gateway the transaction id its own panel shows for this payment, for a customer who paid and never came back to the shop |
 | [`POST /api/{panel}/payments/{id}/retry`](#post-apipanelpaymentsidretry) | Retry the delivery of what a paid payment bought |
 | [`POST /api/{panel}/payments/{id}/refund`](#post-apipanelpaymentsidrefund) | Refund a paid payment |
 | [`GET /api/{panel}/subscriptions`](#get-apipanelsubscriptions) | All the shop's services |
 | [`GET /api/{panel}/subscriptions/{id}`](#get-apipanelsubscriptionsid) | One service, as the list shows it |
-| [`POST /api/{panel}/subscriptions/{id}/sync`](#post-apipanelsubscriptionsidsync) | Refresh a service's usage and term from its panel |
+| [`POST /api/{panel}/subscriptions/{id}/sync`](#post-apipanelsubscriptionsidsync) | Refresh a service from its panel |
 | [`POST /api/{panel}/subscriptions/{id}/extend`](#post-apipanelsubscriptionsidextend) | Add days and traffic to a service, on top of what it has |
 | [`POST /api/{panel}/subscriptions/{id}/disable`](#post-apipanelsubscriptionsiddisable) | Switch a service off on its panel |
 | [`POST /api/{panel}/subscriptions/{id}/enable`](#post-apipanelsubscriptionsidenable) | Switch a service back on |
@@ -822,7 +823,7 @@ The shop's customers. Newest first, or sorted by `sort` and `dir`.
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `status` | query | [UserStatus](API-Schemas.md#userstatus) | no | Only the banned customers (`banned`), or only the others (`active`). Empty for all |
 | `role` | query | [UserRole](API-Schemas.md#userrole) | no | Only the bot's admins (`admin`), or only everyone else (`customer`) |
 | `group` | query | integer | no | A customer group's id: only its members |
@@ -1304,7 +1305,7 @@ All orders. Newest first, or sorted by `sort` and `dir`; with the count of stuck
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `status` | query | string | no | The status tab: an OrderStatus, or `stuck` (paid but not delivered, because the delivery failed or stalled). Empty for all |
 | `type` | query | [OrderType](API-Schemas.md#ordertype) | no | Only the orders of this type. Empty for all |
 | `user` | query | integer | no | A customer's id: only their rows (their page links here) |
@@ -1398,7 +1399,7 @@ All payments. Newest first, or sorted by `sort` and `dir`; with the counts of re
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `status` | query | string | no | The status tab: a PaymentStatus, or `held` (online payments held for support that support has not settled yet: still waiting — pending, or failed with their page —, or held after their order closed, cancelled with it, not settled by support yet). Empty for all payments |
 | `user` | query | integer | no | A customer's id: only their rows (their page links here) |
 | `from` | query | string (date) | no | The first day to include, in the shop's time zone |
@@ -1638,6 +1639,31 @@ Ask an online payment's gateway what came of it, and act on its word: paid, the 
 | `200` | Asked | [PaymentCheckResponse](API-Schemas.md#paymentcheckresponse) |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
+### POST /api/{panel}/payments/{id}/transaction
+
+Give an online payment's gateway the transaction id its own panel shows for this payment, for a customer who paid and never came back to the shop: it is kept on the payment and asked of the gateway as the customer's return would have been, and the gateway's answer acts as in `POST …/check` — paid (for this payment's amount and number only), it settles, into its order or, the order closed, the customer's wallet, and the customer is told. Nobody decides it by hand: only the gateway's word moves it — settled by it, the payment names who of support gave the id (`reviewer`), and the log says so. `asked` is true.
+
+- **On the website:** the website's admins can also use it, as [`POST /payments/{id}/transaction`](Store-Admin-API-Reference.md#post-paymentsidtransaction).
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+
+**Body**, as JSON:
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `transaction` | string | yes | The transaction id as the gateway's panel shows it for this payment (Persian digits are read as digits). |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Asked | [PaymentCheckResponse](API-Schemas.md#paymentcheckresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
 ### POST /api/{panel}/payments/{id}/retry
 
 Retry the delivery of what a paid payment bought.
@@ -1688,7 +1714,7 @@ Support's note on a refund. It is a line of the message the customer gets and th
 
 ### GET /api/{panel}/subscriptions
 
-All the shop's services: sold, renewed or given, the free test accounts, and those customers added by their link (`kind` tells them apart). Newest first, or sorted by `sort` and `dir`.
+All the shop's services: sold, renewed or given, the free test accounts, and those customers added by their link (`kind` tells them apart). Newest first, or sorted by `sort` and `dir`. `search` finds a service by its number (`#12` is service 12 alone), its client's name on the panel, a piece of its link, a config of its pasted alone or in a sentence (read from the first 1024 characters of `search`; found by the id or password in it, an id written in whatever case: a vmess or Shadowsocks config carries them inside its base64 and is not found so), or its customer.
 
 - **On the website:** the website's admins can also use it, as [`GET /subscriptions`](Store-Admin-API-Reference.md#get-subscriptions).
 
@@ -1696,7 +1722,7 @@ All the shop's services: sold, renewed or given, the free test accounts, and tho
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `status` | query | string | no | The status tab: a SubscriptionStatus, or `expiring` (active services ending within `meta.expiring_days`, free test accounts aside). Empty for all |
 | `kind` | query | [SubscriptionKind](API-Schemas.md#subscriptionkind) | no | Only the services of this kind. Empty for all |
 | `server` | query | integer | no | A server's id: only the services on it |
@@ -1733,7 +1759,7 @@ One service, as the list shows it.
 
 ### POST /api/{panel}/subscriptions/{id}/sync
 
-Refresh a service's usage and term from its panel.
+Refresh a service from its panel: its usage, term and link, and — on a server that hands configs — its configs read again (one that could not be read keeps the configs read last).
 
 - **On the website:** the website's admins can also use it, as [`POST /subscriptions/{id}/sync`](Store-Admin-API-Reference.md#post-subscriptionsidsync).
 
@@ -1832,7 +1858,7 @@ Switch a service back on.
 
 ### POST /api/{panel}/subscriptions/{id}/move
 
-Move a service to another server. It keeps its remaining days and traffic.
+Move a service to another server. It keeps its remaining days and traffic. A target delivering configs alone that gives the new client none, or fails to, has that client taken back and the service stays: a 502 under `target` («سرور مقصد «…»: … کانفیگی نداد؛ …», then the panel's reason in the reader's words). A target delivering the link and configs takes the service without them; they are read when it is next opened.
 
 - **On the website:** the website's admins can also use it, as [`POST /subscriptions/{id}/move`](Store-Admin-API-Reference.md#post-subscriptionsidmove).
 
@@ -1964,7 +1990,7 @@ All support tickets. Latest activity first; searchable by customer, subject or n
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `status` | query | [TicketStatus](API-Schemas.md#ticketstatus) | no | The status tab. Empty for all tickets |
 | `user` | query | integer | no | A customer's id: only their rows (their page links here) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
@@ -2105,7 +2131,7 @@ All reviews written on the website. Newest first; searchable by the signed name,
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `status` | query | [ReviewStatus](API-Schemas.md#reviewstatus) | no | The status tab. Empty for all reviews |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 
@@ -2188,7 +2214,7 @@ The bank SMS a phone app forwarded to the shop («تایید خودکار وار
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
 | `status` | query | [DepositStatus](API-Schemas.md#depositstatus) | no | One status. Empty for all |
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 
 **Answers**
@@ -2344,6 +2370,20 @@ One of:
 | `clear_merchant_id` | boolean | no | True empties the kept code, which is refused: a Zarinpal method cannot go without one (type another instead). |
 | `sandbox` | boolean | yes | Zarinpal's test service (sandbox.zarinpal.com): any code in its shape is taken and no money moves — a payment there still delivers its order. Only for trying it out. |
 
+**`ZibalMethodCreateRequest`** — A new Zibal method: its driver and its form (ZibalMethodRequest), with the label and the test switch required — and the merchant code while the switch is off.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `driver` | string: `zibal` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
+| `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
+| `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
+| `min_account_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. |
+| `test_mode` | boolean | yes | Zibal's public test account (the merchant `zibal`): no money moves — a payment there still delivers its order. Only for trying it out; while it is on, `merchant` is neither read nor required, and the kept code stays. |
+| `merchant` | string | no | The gateway's merchant code as Zibal's panel shows it once the gateway is made: 4 to 64 Latin letters, digits, `_` and `-`; `zibal` is its public test account, where no money moves. Read only while `test_mode` is off. Kept encrypted, never shown back. Left blank or out: the kept one stays; a method with none kept is refused without one while `test_mode` is off (a 422 on `merchant`). |
+| `clear_merchant` | boolean | no | True empties the kept code, which is refused while `test_mode` is off: a live Zibal method cannot go without one (type another instead). Not read while `test_mode` is on. |
+
 **`AtlasPayMethodCreateRequest`** — A new AtlasPay method: its driver and its form (AtlasPayMethodRequest), with the label and the API key required.
 
 | Field | Type | Required | What it is |
@@ -2354,8 +2394,8 @@ One of:
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
 | `min_account_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. |
-| `api_key` | string | no | The API key as AtlasPay (or Rialit's dashboard) gives it: 8 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). |
-| `clear_api_key` | boolean | no | True empties the kept key, which is refused: an AtlasPay or Rialit method cannot go without one (type another instead). |
+| `api_key` | string | no | The API key as AtlasPay (or Rialit's dashboard) gives it: 8 to 255 Latin letters, digits and signs, no spaces — NextPay's, its panel's 36-character key (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx). Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). |
+| `clear_api_key` | boolean | no | True empties the kept key, which is refused: an AtlasPay, Rialit, NextPay or Vandar method cannot go without one (type another instead). |
 
 **`AbanMethodCreateRequest`** — A new AbanGateway method: its driver and its form (AbanMethodRequest), with the label and the API key required.
 
@@ -2383,6 +2423,59 @@ One of:
 | `min_account_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. |
 | `pin` | string | no | The gateway's pin as AqayePardakht's panel shows it: 4 to 128 Latin letters, digits, `_` and `-`; `sandbox` for its test service, where no money moves — a payment there still delivers its order. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `pin`). |
 | `clear_pin` | boolean | no | True empties the kept pin, which is refused: an AqayePardakht method cannot go without one (type another instead). |
+
+**`BitPayIrMethodCreateRequest`** — A new BitPay.ir method: its driver and its form (BitPayIrMethodRequest), with the label and the API key required.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `driver` | string: `bitpayir` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
+| `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
+| `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
+| `min_account_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. |
+| `api` | string | no | The gateway's 52-character API key as BitPay's panel shows it (at the bottom of «مدیریت درگاه»); BitPay's published test key (adxcv-zzadq-polkjsad-opp13opoz-1sdf455aadzmck1244567) for its test service, where no money moves — a payment there still delivers its order. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api`). |
+| `clear_api` | boolean | no | True empties the kept key, which is refused: a BitPay.ir method cannot go without one (type another instead). |
+
+**`PayPingMethodCreateRequest`** — A new PayPing method: its driver and its form (PayPingMethodRequest), with the label, the token and the server switch required.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `driver` | string: `payping` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
+| `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
+| `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
+| `min_account_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. |
+| `token` | string | no | The token PayPing's panel shows once as it makes it, with access to make, verify and read payments: 16 to 4,096 Latin letters, digits and signs, no spaces — no `Bearer` before it. Kept encrypted, never shown back. Required: a new method is refused without one (a 422 on `token`). |
+| `clear_token` | boolean | no | True empties the token, which is refused: a PayPing method cannot go without one. |
+| `foreign_server` | boolean | yes | PayPing's server abroad (api.payping.io), for a shop hosted outside Iran; off, its home one (api.payping.ir). |
+
+**`NextPayMethodCreateRequest`** — A new NextPay method: its driver and its form (the one AtlasPayMethodRequest describes), with the label and the api_key required.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `driver` | string: `nextpay` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
+| `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
+| `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
+| `min_account_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. |
+| `api_key` | string | no | The gateway's api_key as NextPay's panel shows it: 36 characters, xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx. Kept encrypted, never shown back. Required: a new method is refused without one, or with one of another shape (a 422 on `api_key`). |
+| `clear_api_key` | boolean | no | True empties the key, which is refused: a NextPay method cannot go without one. |
+
+**`VandarMethodCreateRequest`** — A new Vandar method: its driver and its form (the one AtlasPayMethodRequest describes), with the label and the API key required.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `driver` | string: `vandar` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
+| `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
+| `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
+| `min_account_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. |
+| `api_key` | string | no | The gateway's API key as Vandar's dashboard shows it (its payment gateway's details): 8 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Required: a new method is refused without one (a 422 on `api_key`). |
+| `clear_api_key` | boolean | no | True empties the key, which is refused: a Vandar method cannot go without one. |
 
 **`VarizaMethodCreateRequest`** — A new Variza method: its driver and its form (VarizaMethodRequest), with the label, both secrets and the card required.
 
@@ -2552,7 +2645,7 @@ One of:
 | `clear_merchant_id` | boolean | no | True empties the kept code, which is refused: a Zarinpal method cannot go without one (type another instead). |
 | `sandbox` | boolean | yes | Zarinpal's test service (sandbox.zarinpal.com): any code in its shape is taken and no money moves — a payment there still delivers its order. Only for trying it out. |
 
-**`AtlasPayMethodRequest`** — An AtlasPay or Rialit method's form — the two drivers' forms are alike —: the label customers pick it by, its switch, the amounts it is offered for (Rialit takes 50,000 to 10,000,000 Toman), and the merchant's API key from AtlasPay, or from Rialit's dashboard. It names `api_key` (blank keeps the kept one) or `clear_api_key`, as the panels' form does with every save: a body of the label, the switch and the bounds alone is the wallet's form.
+**`ZibalMethodRequest`** — A Zibal method's form: the label customers pick it by, its switch, the amounts it is offered for (Zibal takes 100 to 400,000,000 Toman, or less if it set the gateway a lower limit), the test switch, and — while it is off — the gateway's merchant code from Zibal's panel. It names `merchant` (blank keeps the kept one) or `clear_merchant` while the test switch is off, as the panels' form does with every save.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -2561,8 +2654,21 @@ One of:
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
 | `min_account_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. |
-| `api_key` | string | no | The API key as AtlasPay (or Rialit's dashboard) gives it: 8 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). |
-| `clear_api_key` | boolean | no | True empties the kept key, which is refused: an AtlasPay or Rialit method cannot go without one (type another instead). |
+| `test_mode` | boolean | yes | Zibal's public test account (the merchant `zibal`): no money moves — a payment there still delivers its order. Only for trying it out; while it is on, `merchant` is neither read nor required, and the kept code stays. |
+| `merchant` | string | no | The gateway's merchant code as Zibal's panel shows it once the gateway is made: 4 to 64 Latin letters, digits, `_` and `-`; `zibal` is its public test account, where no money moves. Read only while `test_mode` is off. Kept encrypted, never shown back. Left blank or out: the kept one stays; a method with none kept is refused without one while `test_mode` is off (a 422 on `merchant`). |
+| `clear_merchant` | boolean | no | True empties the kept code, which is refused while `test_mode` is off: a live Zibal method cannot go without one (type another instead). Not read while `test_mode` is on. |
+
+**`AtlasPayMethodRequest`** — An AtlasPay, Rialit, NextPay or Vandar method's form — the drivers' forms are alike —: the label customers pick it by, its switch, the amounts it is offered for (Rialit takes 50,000 to 10,000,000 Toman; Vandar at least 100 Toman, at most what the business's level there allows), and the merchant's API key from AtlasPay, or from Rialit's dashboard, or the gateway's api_key from NextPay's panel, or the gateway's API key from Vandar's dashboard. It names `api_key` (blank keeps the kept one) or `clear_api_key`, as the panels' form does with every save: a body of the label, the switch and the bounds alone is the wallet's form.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
+| `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
+| `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
+| `min_account_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. |
+| `api_key` | string | no | The API key as AtlasPay (or Rialit's dashboard) gives it: 8 to 255 Latin letters, digits and signs, no spaces — NextPay's, its panel's 36-character key (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx). Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). |
+| `clear_api_key` | boolean | no | True empties the kept key, which is refused: an AtlasPay, Rialit, NextPay or Vandar method cannot go without one (type another instead). |
 
 **`AbanMethodRequest`** — An AbanGateway method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's API key from AbanGateway's panel, and whether the card is shown in the bot and on the site. It names `api_key` (blank keeps the kept one) or `clear_api_key`, as the panels' form does with every save.
 
@@ -2588,6 +2694,31 @@ One of:
 | `min_account_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. |
 | `pin` | string | no | The gateway's pin as AqayePardakht's panel shows it: 4 to 128 Latin letters, digits, `_` and `-`; `sandbox` for its test service, where no money moves — a payment there still delivers its order. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `pin`). |
 | `clear_pin` | boolean | no | True empties the kept pin, which is refused: an AqayePardakht method cannot go without one (type another instead). |
+
+**`BitPayIrMethodRequest`** — A BitPay.ir method's form: the label customers pick it by, its switch, the amounts it is offered for (BitPay takes 500 Toman and more), and the gateway's API key from BitPay's panel. It names `api` (blank keeps the kept one) or `clear_api`, as the panels' form does with every save: a body of the label, the switch and the bounds alone is the wallet's form.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
+| `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
+| `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
+| `min_account_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. |
+| `api` | string | no | The gateway's 52-character API key as BitPay's panel shows it (at the bottom of «مدیریت درگاه»); BitPay's published test key (adxcv-zzadq-polkjsad-opp13opoz-1sdf455aadzmck1244567) for its test service, where no money moves — a payment there still delivers its order. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api`). |
+| `clear_api` | boolean | no | True empties the kept key, which is refused: a BitPay.ir method cannot go without one (type another instead). |
+
+**`PayPingMethodRequest`** — A PayPing method's form: the label customers pick it by, its switch, the amounts it is offered for (PayPing takes 1,000 to 400,000,000 Toman), the merchant's token from PayPing's panel, and whether the shop calls PayPing's server abroad. It names `token` (blank keeps the kept one) or `clear_token`, as the panels' form does with every save.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
+| `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
+| `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
+| `min_account_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. |
+| `token` | string | no | The token PayPing's panel shows once as it makes it (its «اتصالات», «توسعه‌دهندگان», «ایجاد توکن»), with access to make, verify and read payments: 16 to 4,096 Latin letters, digits and signs, no spaces — no `Bearer` before it. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `token`). |
+| `clear_token` | boolean | no | True empties the kept token, which is refused: a PayPing method cannot go without one (type another instead). |
+| `foreign_server` | boolean | yes | PayPing's server abroad (api.payping.io), for a shop hosted outside Iran; off, its home one (api.payping.ir). |
 
 **`VarizaMethodRequest`** — A Variza method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's API key and webhook signing secret from Variza's profile, and the card its payments go to. It names each secret (blank keeps the kept one) or its `clear_*`, as the panels' form does with every save.
 
@@ -2745,7 +2876,7 @@ The method's allow list («لیست سفید»: customers offered it even while 
 |---|---|---|---|---|
 | `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
 | `rule` | query | [MethodRule](API-Schemas.md#methodrule) | no | Only one list: `allow` or `block`. Empty for both |
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 
 **Answers**
@@ -3051,7 +3182,7 @@ One of:
 | `report_reviews` | boolean | yes |  |
 | `report_backups` | boolean | yes |  |
 | `report_daily` | boolean | yes |  |
-| `daily_report_hour` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 0 to 23. |
+| `daily_report_time` | string | yes | "HH:MM" from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "9:5" is 09:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused). |
 
 **`BotQrSettingsRequest`**
 
@@ -3085,7 +3216,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `lottery_enabled` | boolean | yes |  |
-| `lottery_hour` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 0 to 23. |
+| `lottery_time` | string | yes | "HH:MM" from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "9:5" is 09:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused). |
 | `lottery_winners` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 20. |
 | `lottery_prize` | [LotteryPrizeKind](#lotteryprizekind) | yes |  |
 | `lottery_wallet` | [AmountInput](API-Schemas.md#amountinput) | no | Whole Toman, 1,000 to 100,000,000. Read for a wallet prize. |
@@ -3514,7 +3645,7 @@ Customers whose referral link brought someone. Most referrals first, or sorted b
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 | `sort` | query | [ReferrerSort](API-Schemas.md#referrersort) | no | What to sort by. Anything else sorts by number of referrals |
 | `dir` | query | [SortDirection](API-Schemas.md#sortdirection) | no | The sort direction. Default `desc` (newest or largest first) |
@@ -3536,7 +3667,7 @@ Who brought whom. Newest first, or sorted by `sort` and `dir`.
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `referrer` | query | integer | no | A customer's id: only the customers their link brought (not the referrer themselves) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 | `sort` | query | [InviteeSort](API-Schemas.md#inviteesort) | no | What to sort by. Anything else sorts by sign-up time |
@@ -3559,7 +3690,7 @@ Referral commissions paid. Newest first, or sorted by `sort` and `dir`.
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 | `sort` | query | [ReferralCommissionSort](API-Schemas.md#referralcommissionsort) | no | What to sort by. Anything else sorts by creation time |
 | `dir` | query | [SortDirection](API-Schemas.md#sortdirection) | no | The sort direction. Default `desc` (newest or largest first) |
@@ -3581,7 +3712,7 @@ Alerts on referrers whose referrals look fake. Newest first. An alert stays unti
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 
 **Answers**
@@ -4338,7 +4469,7 @@ The discount codes, newest first, each with its uses. Searchable by code or note
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 
 **Answers**
@@ -4585,7 +4716,7 @@ The gift codes, newest first, each with who redeemed it and what it gave. Filter
 |---|---|---|---|---|
 | `batch` | query | string | no | A batch's label: only its codes. Empty for all |
 | `status` | query | [GiftCodeStatus](#giftcodestatus) | no | Only codes with this status |
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 
 **Answers**
@@ -4817,7 +4948,7 @@ The wheel spins, newest first, each with the slice it landed on and what it gave
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
 | `user` | query | integer | no | A customer's id: only their rows (their page links here) |
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 
 **Answers**
@@ -4837,7 +4968,7 @@ The free test accounts the shop gave, newest first, each with where it stands an
 |---|---|---|---|---|
 | `status` | query | [TestAccountState](#testaccountstate) | no | Only tests in this state. Empty for all |
 | `user` | query | integer | no | A customer's id: only their rows (their page links here) |
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 
 **Answers**
@@ -5082,6 +5213,8 @@ Operations only the owner's panel has.
 | [`GET /api/admin/servers`](#get-apiadminservers) | All servers, in their order |
 | [`POST /api/admin/servers`](#post-apiadminservers) | Add a server |
 | [`POST /api/admin/servers/test`](#post-apiadminserverstest) | Test a connection before saving it |
+| [`POST /api/admin/servers/custom/trial`](#post-apiadminserverscustomtrial) | Run «آزمایش کامل» of a «پنل سفارشی» draft on its panel |
+| [`POST /api/admin/servers/custom/try`](#post-apiadminserverscustomtry) | Send one read-only request of a «پنل سفارشی» draft to its panel |
 | [`GET /api/admin/servers/{id}`](#get-apiadminserversid) | One server, with its inbounds |
 | [`PUT /api/admin/servers/{id}`](#put-apiadminserversid) | Update a server |
 | [`DELETE /api/admin/servers/{id}`](#delete-apiadminserversid) | Delete a server |
@@ -5395,19 +5528,20 @@ One of:
 | `driver` | string: `3x-ui` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token`, `password` | yes | How to sign in: an API token, or an admin's username and password. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5426,19 +5560,20 @@ One of:
 | `driver` | string: `pasarguard` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token`, `password` | yes | How to sign in: an API token, or an admin's username and password. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5455,19 +5590,20 @@ One of:
 | `driver` | string: `hmpanel` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token` | yes | How to sign in: HMPanel's API key, the one way its API takes. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5495,6 +5631,7 @@ One of:
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5508,19 +5645,20 @@ One of:
 | `driver` | string: `rebecca` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token` | yes | How to sign in: an admin's Rebecca API key, the one way the shop takes. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5534,19 +5672,20 @@ One of:
 | `driver` | string: `remnawave` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token` | yes | How to sign in: an API token made in Remnawave, the one way its API takes. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5562,19 +5701,20 @@ One of:
 | `driver` | string: `nxpanel` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token` | yes | How to sign in: an API token made in NX-Panel, the one way the shop takes. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5588,19 +5728,20 @@ One of:
 | `driver` | string: `hiddify` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token` | yes | How to sign in: an admin's UUID (either case; sent in lower case), the API key Hiddify takes. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5615,19 +5756,20 @@ One of:
 | `driver` | string: `s-ui` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token`, `password` | yes | How to sign in: an API token, or an admin's username and password. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5636,6 +5778,67 @@ One of:
 | `username` | string | no | For `password`: a panel admin's username. |
 | `password` | string | no | For `password`. Left out or blank: the stored password stays. |
 | `clear_password` | boolean | no | True empties the stored password. |
+
+**`ServerGuardRequest`** — A server on a Guard panel (ErfJab's Go panel, not the older GuardCore): an admin's API key from its profile, or the admin's username and password.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `driver` | string: `guard` | yes |  |
+| `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
+| `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
+| `auth_mode` | string: `token`, `password` | yes | How to sign in: an API token, or an admin's username and password. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
+| `clear_api_token` | boolean | no | True empties the stored token. |
+| `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
+| `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
+| `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
+| `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
+| `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
+| `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
+| `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
+| `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
+| `notes` | string | no | The owner's notes, at most 1000 characters. |
+| `is_active` | boolean | yes | Off: no new service is placed on it. |
+| `button_style` | string: ``, `primary`, `success`, `danger` | no | The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. |
+| `button_row` | string: `1`, `2`, `3` | no | How many location buttons share its row in the bot. Left out: a row of its own. |
+| `username` | string | no | For `password`: a panel admin's username. |
+| `password` | string | no | For `password`. Left out or blank: the stored password stays. |
+| `clear_password` | boolean | no | True empties the stored password. |
+
+**`ServerCustomRequest`** — A server on «پنل سفارشی»: a panel none of the connectors speaks, whose HTTP API the owner describes in `recipe` (CustomPanelRecipe). Its credentials are those the recipe's sign-in uses — the API token for `auth.mode` token, an admin's username and password for login, none for none —, each optional here and kept encrypted: the recipe is refused when its mode needs one the form does not keep. It sells only once a full test run (`POST /servers/custom/trial`) passed for the recipe, address and delivery it is saved with: send the run's `pass` as `recipe_pass` with the save.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `driver` | string: `custom` | yes |  |
+| `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
+| `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
+| `base_url` | string | yes | The panel's address its recipe's paths are joined to (`https://panel.example.com`, a path prefix kept): http(s), without credentials, query or fragment. Every request goes to it alone. |
+| `api_token` | string | no | For a recipe signing in with a token (`auth.mode` token): the panel's API token or key, what `{{token}}` stands for; printable, without a line break. Left out or blank: the stored token stays while the panel's address stays on the same host (after a host change it must be typed again). |
+| `clear_api_token` | boolean | no | True empties the stored token. |
+| `username` | string | no | For a recipe signing in with a username and password (`auth.mode` login): a panel admin's username, what the sign-in request's `{{username}}` stands for; at most 128 characters. |
+| `password` | string | no | For `auth.mode` login: the admin's password, what `{{password}}` stands for. Left out or blank: the stored password stays while the panel's address stays on the same host. |
+| `clear_password` | boolean | no | True empties the stored password. |
+| `recipe` | [CustomPanelRecipe](#custompanelrecipe) | no | How to work the panel (CustomPanelRecipe), checked whole as it is saved — every problem at once under `recipe`, in the owner's words naming the request and field —, and kept as the check writes it. Left out: the stored recipe stays (a new server must have one). |
+| `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
+| `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
+| `subscription_url` | string | no | A base address to use before the last part of a client's subscription link (as the recipe reads it) instead of the panel's own: a full address without credentials, query or fragment. Blank: the link as read. |
+| `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
+| `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
+| `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
+| `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
+| `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
+| `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, or both. Left out: the subscription link. |
+| `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
+| `notes` | string | no | The owner's notes, at most 1000 characters. |
+| `is_active` | boolean | yes | Off: no new service is placed on it. |
+| `button_style` | string: ``, `primary`, `success`, `danger` | no | The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. |
+| `button_row` | string: `1`, `2`, `3` | no | How many location buttons share its row in the bot. Left out: a row of its own. |
+| `recipe_pass` | string | no | The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed. |
 
 **Answers**
 
@@ -5662,19 +5865,20 @@ One of:
 | `driver` | string: `3x-ui` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token`, `password` | yes | How to sign in: an API token, or an admin's username and password. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5694,19 +5898,20 @@ One of:
 | `driver` | string: `pasarguard` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token`, `password` | yes | How to sign in: an API token, or an admin's username and password. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5724,19 +5929,20 @@ One of:
 | `driver` | string: `hmpanel` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token` | yes | How to sign in: HMPanel's API key, the one way its API takes. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5765,6 +5971,7 @@ One of:
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5779,19 +5986,20 @@ One of:
 | `driver` | string: `rebecca` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token` | yes | How to sign in: an admin's Rebecca API key, the one way the shop takes. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5806,19 +6014,20 @@ One of:
 | `driver` | string: `remnawave` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token` | yes | How to sign in: an API token made in Remnawave, the one way its API takes. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5835,19 +6044,20 @@ One of:
 | `driver` | string: `nxpanel` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token` | yes | How to sign in: an API token made in NX-Panel, the one way the shop takes. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5862,19 +6072,20 @@ One of:
 | `driver` | string: `hiddify` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token` | yes | How to sign in: an admin's UUID (either case; sent in lower case), the API key Hiddify takes. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5890,19 +6101,20 @@ One of:
 | `driver` | string: `s-ui` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token`, `password` | yes | How to sign in: an API token, or an admin's username and password. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5912,11 +6124,166 @@ One of:
 | `password` | string | no | For `password`. Left out or blank: the stored password stays. |
 | `clear_password` | boolean | no | True empties the stored password. |
 
+**`ServerGuardTestRequest`** — A Guard server to test.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer | no | The saved server this form belongs to. |
+| `driver` | string: `guard` | yes |  |
+| `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
+| `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
+| `auth_mode` | string: `token`, `password` | yes | How to sign in: an API token, or an admin's username and password. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
+| `clear_api_token` | boolean | no | True empties the stored token. |
+| `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
+| `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
+| `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
+| `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
+| `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
+| `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
+| `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
+| `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
+| `notes` | string | no | The owner's notes, at most 1000 characters. |
+| `is_active` | boolean | yes | Off: no new service is placed on it. |
+| `button_style` | string: ``, `primary`, `success`, `danger` | no | The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. |
+| `button_row` | string: `1`, `2`, `3` | no | How many location buttons share its row in the bot. Left out: a row of its own. |
+| `username` | string | no | For `password`: a panel admin's username. |
+| `password` | string | no | For `password`. Left out or blank: the stored password stays. |
+| `clear_password` | boolean | no | True empties the stored password. |
+
+**`ServerCustomTestRequest`** — A «پنل سفارشی» server to test.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer | no | The saved server this form belongs to. |
+| `driver` | string: `custom` | yes |  |
+| `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
+| `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
+| `base_url` | string | yes | The panel's address its recipe's paths are joined to (`https://panel.example.com`, a path prefix kept): http(s), without credentials, query or fragment. Every request goes to it alone. |
+| `api_token` | string | no | For a recipe signing in with a token (`auth.mode` token): the panel's API token or key, what `{{token}}` stands for; printable, without a line break. Left out or blank: the stored token stays while the panel's address stays on the same host (after a host change it must be typed again). |
+| `clear_api_token` | boolean | no | True empties the stored token. |
+| `username` | string | no | For a recipe signing in with a username and password (`auth.mode` login): a panel admin's username, what the sign-in request's `{{username}}` stands for; at most 128 characters. |
+| `password` | string | no | For `auth.mode` login: the admin's password, what `{{password}}` stands for. Left out or blank: the stored password stays while the panel's address stays on the same host. |
+| `clear_password` | boolean | no | True empties the stored password. |
+| `recipe` | [CustomPanelRecipe](#custompanelrecipe) | no | How to work the panel (CustomPanelRecipe), checked whole as it is saved — every problem at once under `recipe`, in the owner's words naming the request and field —, and kept as the check writes it. Left out: the stored recipe stays (a new server must have one). |
+| `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
+| `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
+| `subscription_url` | string | no | A base address to use before the last part of a client's subscription link (as the recipe reads it) instead of the panel's own: a full address without credentials, query or fragment. Blank: the link as read. |
+| `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
+| `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
+| `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
+| `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
+| `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
+| `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, or both. Left out: the subscription link. |
+| `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
+| `notes` | string | no | The owner's notes, at most 1000 characters. |
+| `is_active` | boolean | yes | Off: no new service is placed on it. |
+| `button_style` | string: ``, `primary`, `success`, `danger` | no | The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. |
+| `button_row` | string: `1`, `2`, `3` | no | How many location buttons share its row in the bot. Left out: a row of its own. |
+| `recipe_pass` | string | no | The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed. |
+
 **Answers**
 
 | Status | What it is | Body |
 |---|---|---|
 | `200` | Tried | [ProbeResponse](#proberesponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### POST /api/admin/servers/custom/trial
+
+Run «آزمایش کامل» of a «پنل سفارشی» draft on its panel: sign in, make a test user, read it, change it, switch it off and on, reset, rotate and list it when the recipe can, delete it and read it gone — every step's request and answer shown, secrets masked. All passed: `pass`, which the save takes as `recipe_pass` to let the server sell.
+
+**Body**, as JSON:
+
+A «پنل سفارشی» server to test.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer | no | The saved server this form belongs to. |
+| `driver` | string: `custom` | yes |  |
+| `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
+| `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
+| `base_url` | string | yes | The panel's address its recipe's paths are joined to (`https://panel.example.com`, a path prefix kept): http(s), without credentials, query or fragment. Every request goes to it alone. |
+| `api_token` | string | no | For a recipe signing in with a token (`auth.mode` token): the panel's API token or key, what `{{token}}` stands for; printable, without a line break. Left out or blank: the stored token stays while the panel's address stays on the same host (after a host change it must be typed again). |
+| `clear_api_token` | boolean | no | True empties the stored token. |
+| `username` | string | no | For a recipe signing in with a username and password (`auth.mode` login): a panel admin's username, what the sign-in request's `{{username}}` stands for; at most 128 characters. |
+| `password` | string | no | For `auth.mode` login: the admin's password, what `{{password}}` stands for. Left out or blank: the stored password stays while the panel's address stays on the same host. |
+| `clear_password` | boolean | no | True empties the stored password. |
+| `recipe` | [CustomPanelRecipe](#custompanelrecipe) | no | How to work the panel (CustomPanelRecipe), checked whole as it is saved — every problem at once under `recipe`, in the owner's words naming the request and field —, and kept as the check writes it. Left out: the stored recipe stays (a new server must have one). |
+| `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
+| `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
+| `subscription_url` | string | no | A base address to use before the last part of a client's subscription link (as the recipe reads it) instead of the panel's own: a full address without credentials, query or fragment. Blank: the link as read. |
+| `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
+| `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
+| `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
+| `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
+| `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
+| `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, or both. Left out: the subscription link. |
+| `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
+| `notes` | string | no | The owner's notes, at most 1000 characters. |
+| `is_active` | boolean | yes | Off: no new service is placed on it. |
+| `button_style` | string: ``, `primary`, `success`, `danger` | no | The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. |
+| `button_row` | string: `1`, `2`, `3` | no | How many location buttons share its row in the bot. Left out: a row of its own. |
+| `recipe_pass` | string | no | The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed. |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Run | [CustomPanelTrialResponse](#custompaneltrialresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### POST /api/admin/servers/custom/try
+
+Send one read-only request of a «پنل سفارشی» draft to its panel — the sign-in, get or configs of a user, the list, the connection test — and answer what came back as a test run's step: the editor maps fields from a real answer. None of the recipe's writes is sent; get, list, configs and test are a GET or a POST.
+
+**Body**, as JSON:
+
+One read-only request to try on a «پنل سفارشی» draft, to see a real answer to map fields from: the server form as for `POST /servers/custom/trial` (`recipe` as far as it is written: only the sign-in and the request tried are read), and which request — `login` (the sign-in itself), `get` and `configs` (of the user `user` names; one using `{{id}}` reads it by get first, unseen), `list`, `test`. None of the recipe's writes is sent, and get, list, configs and test are a GET or a POST.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `driver` | string: `custom` | yes |  |
+| `name` | string | no | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
+| `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
+| `base_url` | string | yes | The panel's address its recipe's paths are joined to (`https://panel.example.com`, a path prefix kept): http(s), without credentials, query or fragment. Every request goes to it alone. |
+| `api_token` | string | no | For a recipe signing in with a token (`auth.mode` token): the panel's API token or key, what `{{token}}` stands for; printable, without a line break. Left out or blank: the stored token stays while the panel's address stays on the same host (after a host change it must be typed again). |
+| `clear_api_token` | boolean | no | True empties the stored token. |
+| `username` | string | no | For a recipe signing in with a username and password (`auth.mode` login): a panel admin's username, what the sign-in request's `{{username}}` stands for; at most 128 characters. |
+| `password` | string | no | For `auth.mode` login: the admin's password, what `{{password}}` stands for. Left out or blank: the stored password stays while the panel's address stays on the same host. |
+| `clear_password` | boolean | no | True empties the stored password. |
+| `recipe` | object | yes | The recipe as far as it is written (CustomPanelRecipe, parts of it left out or unfinished): its sign-in and the request tried are checked as a save checks them; the user, list, configs and errors parts are read when they are whole (the step's `read`), else left. |
+| `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
+| `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
+| `subscription_url` | string | no | A base address to use before the last part of a client's subscription link (as the recipe reads it) instead of the panel's own: a full address without credentials, query or fragment. Blank: the link as read. |
+| `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
+| `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
+| `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
+| `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
+| `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
+| `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, or both. Left out: the subscription link. |
+| `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
+| `notes` | string | no | The owner's notes, at most 1000 characters. |
+| `is_active` | boolean | no | Off: no new service is placed on it. |
+| `button_style` | string: ``, `primary`, `success`, `danger` | no | The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. |
+| `button_row` | string: `1`, `2`, `3` | no | How many location buttons share its row in the bot. Left out: a row of its own. |
+| `recipe_pass` | string | no | The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed. |
+| `id` | integer | no | The saved server this form belongs to: its kept secrets fill in blank ones while the address stays on the same host. |
+| `request` | string: `login`, `get`, `list`, `configs`, `test` | yes |  |
+| `user` | string | no | For `get` and `configs`: the name of the user to read, as it is on the panel. |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Tried | [CustomPanelTryResponse](#custompaneltryresponse) |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
 ### GET /api/admin/servers/{id}
@@ -5959,19 +6326,20 @@ One of:
 | `driver` | string: `3x-ui` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token`, `password` | yes | How to sign in: an API token, or an admin's username and password. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5990,19 +6358,20 @@ One of:
 | `driver` | string: `pasarguard` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token`, `password` | yes | How to sign in: an API token, or an admin's username and password. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6019,19 +6388,20 @@ One of:
 | `driver` | string: `hmpanel` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token` | yes | How to sign in: HMPanel's API key, the one way its API takes. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6059,6 +6429,7 @@ One of:
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6072,19 +6443,20 @@ One of:
 | `driver` | string: `rebecca` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token` | yes | How to sign in: an admin's Rebecca API key, the one way the shop takes. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6098,19 +6470,20 @@ One of:
 | `driver` | string: `remnawave` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token` | yes | How to sign in: an API token made in Remnawave, the one way its API takes. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6126,19 +6499,20 @@ One of:
 | `driver` | string: `nxpanel` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token` | yes | How to sign in: an API token made in NX-Panel, the one way the shop takes. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6152,19 +6526,20 @@ One of:
 | `driver` | string: `hiddify` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token` | yes | How to sign in: an admin's UUID (either case; sent in lower case), the API key Hiddify takes. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6179,19 +6554,20 @@ One of:
 | `driver` | string: `s-ui` | yes |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
-| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
 | `auth_mode` | string: `token`, `password` | yes | How to sign in: an API token, or an admin's username and password. |
-| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
 | `clear_api_token` | boolean | no | True empties the stored token. |
 | `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
 | `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
-| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
 | `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
 | `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
 | `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
 | `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6200,6 +6576,67 @@ One of:
 | `username` | string | no | For `password`: a panel admin's username. |
 | `password` | string | no | For `password`. Left out or blank: the stored password stays. |
 | `clear_password` | boolean | no | True empties the stored password. |
+
+**`ServerGuardRequest`** — A server on a Guard panel (ErfJab's Go panel, not the older GuardCore): an admin's API key from its profile, or the admin's username and password.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `driver` | string: `guard` | yes |  |
+| `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
+| `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
+| `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
+| `auth_mode` | string: `token`, `password` | yes | How to sign in: an API token, or an admin's username and password. |
+| `api_token` | string | no | For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. |
+| `clear_api_token` | boolean | no | True empties the stored token. |
+| `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
+| `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
+| `subscription_url` | string | no | A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. |
+| `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
+| `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
+| `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
+| `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
+| `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
+| `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. |
+| `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
+| `notes` | string | no | The owner's notes, at most 1000 characters. |
+| `is_active` | boolean | yes | Off: no new service is placed on it. |
+| `button_style` | string: ``, `primary`, `success`, `danger` | no | The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. |
+| `button_row` | string: `1`, `2`, `3` | no | How many location buttons share its row in the bot. Left out: a row of its own. |
+| `username` | string | no | For `password`: a panel admin's username. |
+| `password` | string | no | For `password`. Left out or blank: the stored password stays. |
+| `clear_password` | boolean | no | True empties the stored password. |
+
+**`ServerCustomRequest`** — A server on «پنل سفارشی»: a panel none of the connectors speaks, whose HTTP API the owner describes in `recipe` (CustomPanelRecipe). Its credentials are those the recipe's sign-in uses — the API token for `auth.mode` token, an admin's username and password for login, none for none —, each optional here and kept encrypted: the recipe is refused when its mode needs one the form does not keep. It sells only once a full test run (`POST /servers/custom/trial`) passed for the recipe, address and delivery it is saved with: send the run's `pass` as `recipe_pass` with the save.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `driver` | string: `custom` | yes |  |
+| `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
+| `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
+| `base_url` | string | yes | The panel's address its recipe's paths are joined to (`https://panel.example.com`, a path prefix kept): http(s), without credentials, query or fragment. Every request goes to it alone. |
+| `api_token` | string | no | For a recipe signing in with a token (`auth.mode` token): the panel's API token or key, what `{{token}}` stands for; printable, without a line break. Left out or blank: the stored token stays while the panel's address stays on the same host (after a host change it must be typed again). |
+| `clear_api_token` | boolean | no | True empties the stored token. |
+| `username` | string | no | For a recipe signing in with a username and password (`auth.mode` login): a panel admin's username, what the sign-in request's `{{username}}` stands for; at most 128 characters. |
+| `password` | string | no | For `auth.mode` login: the admin's password, what `{{password}}` stands for. Left out or blank: the stored password stays while the panel's address stays on the same host. |
+| `clear_password` | boolean | no | True empties the stored password. |
+| `recipe` | [CustomPanelRecipe](#custompanelrecipe) | no | How to work the panel (CustomPanelRecipe), checked whole as it is saved — every problem at once under `recipe`, in the owner's words naming the request and field —, and kept as the check writes it. Left out: the stored recipe stays (a new server must have one). |
+| `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
+| `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
+| `subscription_url` | string | no | A base address to use before the last part of a client's subscription link (as the recipe reads it) instead of the panel's own: a full address without credentials, query or fragment. Blank: the link as read. |
+| `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
+| `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
+| `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
+| `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
+| `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
+| `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both` | no | What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, or both. Left out: the subscription link. |
+| `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
+| `notes` | string | no | The owner's notes, at most 1000 characters. |
+| `is_active` | boolean | yes | Off: no new service is placed on it. |
+| `button_style` | string: ``, `primary`, `success`, `danger` | no | The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. |
+| `button_row` | string: `1`, `2`, `3` | no | How many location buttons share its row in the bot. Left out: a row of its own. |
+| `recipe_pass` | string | no | The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed. |
 
 **Answers**
 
@@ -6861,7 +7298,7 @@ Requests to become an agent, and agents' renewal requests. Newest first (`dir=as
 |---|---|---|---|---|
 | `status` | query | [AgencyRequestStatus](#agencyrequeststatus) | no | The status tab. Empty for all requests |
 | `kind` | query | [AgencyRequestKind](#agencyrequestkind) | no | One kind of request. Empty for both |
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 | `sort` | query | [AgencyRequestSort](#agencyrequestsort) | no | What to sort by. Anything else sorts by creation time |
 | `dir` | query | [SortDirection](API-Schemas.md#sortdirection) | no | The sort direction. Default `desc` (newest or largest first) |
@@ -6962,7 +7399,7 @@ The agents. Newest first, or sorted by `sort` and `dir`; on one level or all.
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
 | `level` | query | integer | no | A level's id. Empty for all levels |
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 | `sort` | query | [AgentSort](#agentsort) | no | What to sort by. Anything else sorts by sign-up time |
 | `dir` | query | [SortDirection](API-Schemas.md#sortdirection) | no | The sort direction. Default `desc` (newest or largest first) |
@@ -8015,7 +8452,7 @@ An AbanGateway method (abangateway.ir), an online gateway: the customer transfer
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. |
 | `config` | [AbanGatewayConfig](#abangatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -8272,7 +8709,7 @@ An AqayePardakht method (aqayepardakht.ir), an online gateway: the customer pays
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. |
 | `config` | [AqayePardakhtGatewayConfig](#aqayepardakhtgatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -8307,7 +8744,7 @@ An AtlasPay method (atlaspay.space), an online gateway: the customer pays by car
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. |
 | `config` | [AtlasPayGatewayConfig](#atlaspaygatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -8396,6 +8833,41 @@ The shop a backup is of.
 | `kept` | list of [BackupKept](#backupkept) | yes | Newest first — without those kept before 0.11.0 to an admin working a bot's management with its owner's or agent's seat. |
 | `upload_max_bytes` | integer | yes | The largest file this host takes in one upload (PHP's smaller limit); 0 when it does not say. |
 
+### BitPayIrGatewayConfig
+
+A BitPay.ir method's settings (`BitPayIrMethodRow.config`): the gateway's API key, kept encrypted and never shown — only whether one is kept and a hint to recognise it (BitPay's published test key is its test service).
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `api` | [SecretState](#secretstate) | yes |  |
+
+### BitPayIrMethodRow
+
+A BitPay.ir method (bitpay.ir, «بیت‌پی» — not bitpay.com), an online gateway: the customer pays with any bank card on BitPay's and the bank's pages and is sent back to the shop with the transaction's id, which the shop verifies with BitPay — no receipt and no review.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer | yes |  |
+| `driver` | string: `bitpayir` | yes |  |
+| `driver_label` | string | yes |  |
+| `kind` | [GatewayKind](API-Schemas.md#gatewaykind) | yes |  |
+| `builtin` | boolean | yes |  |
+| `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
+| `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. |
+| `config` | [BitPayIrGatewayConfig](#bitpayirgatewayconfig) | yes |  |
+| `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
+| `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
+| `min_account_days` | integer or null | yes | «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. |
+| `enabled` | boolean | yes | Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». |
+| `sort` | integer | yes |  |
+| `counts` | object | yes |  |
+| `counts.payments` | integer | yes | The number of payments made with it. A method with payments cannot be deleted. |
+| `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
+| `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
+| `created_at` | string (date-time) or null | yes |  |
+| `updated_at` | string (date-time) or null | yes |  |
+
 ### BluepalGatewayConfig
 
 A Bluepal method's settings (`BluepalMethodRow.config`): the gateway's merchant id, and the merchant's API key, kept encrypted and never shown — only whether one is kept and a hint to recognise it.
@@ -8418,7 +8890,7 @@ A Bluepal method (bluepal.ir), an online gateway: the customer pays with any ban
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. |
 | `config` | [BluepalGatewayConfig](#bluepalgatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -8604,7 +9076,7 @@ How a bot runs. The main bot's mode applies to the whole installation: every bot
 | `report_reviews` | boolean | yes | Reviews written on the website (in every shop). |
 | `report_backups` | boolean | yes | The shop's backup file, sent once a day by default (the owner's «زمان‌بندی کارها»): the main shop's group gets the whole installation's, an agent's group its own shop's. |
 | `report_daily` | boolean | yes | «گزارش روزانه»: once a day, the shop's day before in figures — its income (money that came in, as the dashboard counts it) by payment method and against the day before, its sales by kind of order (wallet-paid ones too; a service given free — a prize, a referral's gift, support's free order — is no sale), the plans and servers sold most, new customers, buyers and free tests, the services running and what waits on support; in the main shop's group, what each agent's bot sold, in an agent's its traffic left. A day with no sale says so, its income still shown. |
-| `daily_report_hour` | integer | yes | The hour (0 to 23, in the shop's time zone) from which the daily report of the day before is sent; 0, just after midnight, by default. The `daily_report` task looks every 10 minutes by default: an interval over an hour may let the day pass with no look after this hour, and that report is not sent. |
+| `daily_report_time` | string | yes | "HH:MM" on the shop's clock from which the daily report of the day before is sent; 00:00, just after midnight, by default (a whole hour an older version kept reads on the dot: 9 as 09:00). The `daily_report` task looks every 10 minutes by default: the report goes at its first look from this time that day, or later that day after a stop; a time whose next look falls after midnight is still sent then, within an hour of it (or the task's interval, when longer) plus 5 minutes — an hour the clock repeats that night not counted —, and not later. |
 | `gift_codes_enabled` | boolean | yes | «کد هدیه»: customers can redeem gift codes, with the bot's «🎁 کد هدیه» button or on the website. Codes can be created either way. |
 | `wheel_enabled` | boolean | yes | «گردونه شانس»: customers can spin the lucky wheel with the bot's «🎡 گردونه شانس» button. |
 | `wheel_cooldown_hours` | integer | yes | Hours a customer waits between two spins that gave a prize. |
@@ -8612,7 +9084,7 @@ How a bot runs. The main bot's mode applies to the whole installation: every bot
 | `wheel_cost` | integer | yes | The cost of a spin from the wallet, in whole Toman; 0 for free. |
 | `cashback_enabled` | boolean | yes | «کش‌بک»: whether delivered orders earn cashback, from the cashback rules (`GET /cashback/rules`) and the customer's loyalty tier. When off, none is earned. |
 | `lottery_enabled` | boolean | yes | «قرعه‌کشی شبانه»: whether a draw among buyers runs every night. |
-| `lottery_hour` | integer | yes | The hour (0 to 23, in the shop's time zone) from which the night's draw runs. |
+| `lottery_time` | string | yes | "HH:MM" on the shop's clock from which the night's draw runs; 22:00 by default (a whole hour an older version kept reads on the dot: 21 as 21:00). The `nightly_draw` task looks every 10 minutes by default: the draw is made at its first look from this time that day, or later that day after a stop; a time whose next look falls after midnight is still drawn then, for its own day, within an hour of it (or the task's interval, when longer) plus 5 minutes — an hour the clock repeats that night not counted —, and not later; never for a day before one already drawn. |
 | `lottery_winners` | integer | yes | Winners per draw, 1 to 20. |
 | `lottery_prize` | [LotteryPrizeKind](#lotteryprizekind) | yes |  |
 | `lottery_wallet` | string | yes | The prize in Toman, for a wallet prize. |
@@ -8836,7 +9308,7 @@ A CubePay method (cubevps.ir), an online gateway: the customer pays on CubePay's
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. |
 | `config` | [CubePayGatewayConfig](#cubepaygatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -8870,6 +9342,298 @@ A premium emoji an admin sent the bot with /emoji, offered by the bot texts and 
 | `status` | object or null | yes | Whether the bot can send premium emoji, as the last /emoji check found; null before the first check. |
 | `status.ok` | boolean | yes |  |
 | `status.checked_at` | string (date-time) | yes |  |
+
+### CustomPanelAuth
+
+How the shop signs in: `none`; `token` — the form's `api_token`, sent as `token` says; `login` — the form's username and password traded by `login.request` for a token at `login.token_path` in its answer, sent with every request as `login.send` says, or (`token_path` "") for the session cookies its answer sets, sent back with every request. Only the part of the mode chosen is read and kept. A sign-in is kept `login.minutes` long; an answer of 401 or 403 — or, to a kept session of cookies, a redirect — forgets it and signs in once more. The sign-in's own `ok` test is applied to its 2xx answer; a 404, a 5xx or a web page answering the sign-in is reported as a wrong address or path, not a wrong password.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `mode` | string: `none`, `token`, `login` | yes |  |
+| `token` | [CustomPanelTokenAttach](#custompaneltokenattach) | no |  |
+| `login` | [CustomPanelLogin](#custompanellogin) | no |  |
+
+### CustomPanelBody
+
+`none`; `json` — `json`, a JSON object's or list's text (at most 20000 characters) with placeholders inside its strings; `form` — `form` rows, sent form-encoded. The other kinds' parts are kept empty.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `type` | string: `none`, `json`, `form` | yes |  |
+| `json` | string | yes |  |
+| `form` | list of [CustomPanelPair](#custompanelpair), at most 30 | yes |  |
+
+### CustomPanelConfigsAnswer
+
+Where a client's config links are in the configs request's answer (required with `requests.configs`): `json` — the value at `path`, a list of links or a text of lines; `text` — the whole body, its lines or base64 of them (`path` "").
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `path` | string | yes |  |
+| `format` | string: `json`, `text` | yes |  |
+
+### CustomPanelCount
+
+Where a count is (the IP limit; 0 unlimited).
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `path` | string | yes |  |
+
+### CustomPanelErrors
+
+How the panel says what went wrong: how get says there is no such user (required), how create says the name is taken (the shop then tries its next name), and where its own words of a refusal are.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `not_found` | [CustomPanelMatch](#custompanelmatch) | yes |  |
+| `taken` | [CustomPanelMatch](#custompanelmatch) | no |  |
+| `message` | string | no | Where the panel's words of a refusal are (shown, cut to 200 characters). |
+
+### CustomPanelList
+
+Where the users are in the list request's answer (required with `requests.list`), and how many there are in all when the panel says it: a total above the users given is a list not read at once (the sync then reads client by client).
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `items` | string | yes |  |
+| `total` | string | no |  |
+
+### CustomPanelLogin
+
+The sign-in by the form's username and password.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `request` | [CustomPanelRequest](#custompanelrequest) | yes |  |
+| `token_path` | string | yes | Where the token is in its answer (`access_token`); "" for a session the answer sets as cookies (Set-Cookie), sent back as they are. |
+| `send` | [CustomPanelSend](#custompanelsend) | no |  |
+| `minutes` | integer, at least 1 | yes | How long a sign-in is kept and reused, 1 to 1440 minutes (a token whose JWT ends sooner is kept until shortly before its end). |
+
+### CustomPanelMatch
+
+An answer says it when its status is one in `status`, and/or the value at `path` holds `contains` (any case; path "" the whole answer, its text when it is no JSON; `contains` given without `path` is looked for in the whole answer). At least one of the two; given both, both must hold. A `path` without `contains` beside a `status` is not kept. A web page (a body whose first non-blank character is `<`: a web server's or a proxy's error page) is never the panel's word: it matches nothing and reads as an unexpected answer — the panel unreachable —, never as no such user.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `status` | list of integer, at least 100, at most 20 | no |  |
+| `path` | string | no |  |
+| `contains` | string | no |  |
+
+### CustomPanelMoment
+
+Where the deadline is: unix seconds, unix milliseconds, ISO 8601, or days left. 0, null, "" or missing is never — so on a panel that counts its days left down to 0 when a user ends, an ended user reads as never ending, and a switch made through the update sends at least one whole day: map the panel's own deadline (unix, ISO) where it gives one.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `path` | string | yes |  |
+| `unit` | string: `unix`, `unix_ms`, `iso`, `days_left` | yes |  |
+
+### CustomPanelNames
+
+What the panel takes as a user's name: its length, characters and case. The shop makes its names fit; a name a buyer types is held to it.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `min` | integer, at least 1 | yes | At most 32: what a buyer can type. |
+| `max` | integer, at least 1 | yes | Not less than `min`. |
+| `chars` | string: `a-z0-9_`, `a-zA-Z0-9_`, `a-zA-Z0-9_-`, `a-zA-Z0-9_.-` | yes | The characters it takes, as a character class. |
+| `lowercase` | boolean | yes | Lower-case letters alone: the shop's names are lowered, and so is a typed one. |
+
+### CustomPanelOk
+
+An extra test of a 2xx answer: the value at `path` equals `equals` (1 and "1", true and "true" the same) — else it is a refusal.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `path` | string | yes |  |
+| `equals` | [CustomPanelScalar](#custompanelscalar) | yes |  |
+
+### CustomPanelPair
+
+A row of a query, the headers or a form: its name (at most 200 characters, no placeholder) and its value's template.
+
+List of string, at most 2.
+
+### CustomPanelPresence
+
+Where presence is: true/false, or the moment last seen (unix seconds or milliseconds, ISO 8601) — online when within 120 seconds.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `path` | string | yes |  |
+| `unit` | string: `bool`, `unix`, `unix_ms`, `iso` | yes |  |
+
+### CustomPanelRecipe
+
+«پنل سفارشی»'s recipe, `version: 1`: how the shop works an HTTP API none of the connectors speaks — the owner's description, never code. Kept under the server's `meta.recipe` as the check writes it (the optional parts only when given, a body's other kinds and the other sign-in modes' parts left out), and never holds a secret: the token, username and password are the form's own fields. Requests are templates: `{{name}}` placeholders, only these. A client's create and update (and their `_on_hold` forms) may use `username`, `traffic_bytes`, `traffic_kb`, `traffic_mb`, `traffic_gb` (binary units; 1 GB is 1024³ bytes), `expire_unix`, `expire_unix_ms`, `expire_iso` (UTC, `2026-12-31T20:30:00Z`), `expire_date` (`Y-m-d`, UTC), `expire_days` (whole days left, rounded up, at least 1), `on_hold_seconds`, `on_hold_days` (rounded up), `ip_limit` (0 = unlimited), `telegram_id` (null without one), `comment`, `enabled` (true/false), `status` (`values.on`/`values.off`), `uuid` (a random v4, new for every request), `random` (16 hex digits), `now_unix` — and the update `id` too. get may use `username`, `uuid`, `random`, `now_unix`; delete, enable, disable, reset, rotate and configs those and `id` (the user's id on the panel, read by get first: `user.id` must be mapped, and a request using it is never sent when get read none); list and test `random` and `now_unix`; the sign-in request `username`, `password`, `uuid`, `random`, `now_unix`; `auth.token.value` and `auth.login.send.value` `token` alone. An unknown or misplaced one is refused as the recipe is saved. The server limits devices (and sells «کاربر اضافه») only when `user.ip_limit` is mapped and create and update — and their `_on_hold` forms, when the recipe has them — all send `{{ip_limit}}`. In a JSON body (`body.json`, text: placeholders inside its strings, never in a key) a string that is one placeholder alone becomes the typed value — a number, true/false, null, text; `status` true/false when its word is "true"/"false", a number when it is digits — and inside a longer string it is written as text. A quota of none and a term without end are sent as `values` says: `zero` 0, `null` null, `omit` the key holding such a placeholder left out (a list's item too; a query or form parameter that is such a placeholder alone too) — safe for create; on an update the panel then keeps its old quota or end. A path's values are URL-encoded; a header's may hold no line break; query and form values are text. A term waiting for the first connection is sent by `create_on_hold`/`update_on_hold` when the recipe has them (its deadline then "never", `on_hold_*` its length; `user.on_hold` must then be mapped, or the recipe is refused), else as a deadline that far from now (`on_hold_*` 0). Without `enable`/`disable` a switch is the update sent with the client's values as get read them and the switch changed: its comment and Telegram id are left out as `omit` leaves a value out (the panel keeps them), and so is its device limit when get reads none. A create or update that leaves the user switched otherwise than asked is followed by the switch. Without `reset` a traffic reset is not possible (a renewal that resets counters fails); without `rotate` no «تغییر لینک»; without `list` the sync reads client by client; without `test` the connection test reads a name that cannot exist and expects `errors.not_found`. Paths into answers (`user.*`, `list.*`, `errors.message`, `ok.path`, a match's `path`): dot segments, a segment of digits an item of a list (`data.users.0.name`), "" the whole answer. No wildcards, no expressions.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `version` | integer: `1` | yes |  |
+| `auth` | [CustomPanelAuth](#custompanelauth) | yes |  |
+| `names` | [CustomPanelNames](#custompanelnames) | yes |  |
+| `values` | [CustomPanelValues](#custompanelvalues) | yes |  |
+| `requests` | [CustomPanelRequests](#custompanelrequests) | yes |  |
+| `user` | [CustomPanelUser](#custompaneluser) | yes |  |
+| `list` | [CustomPanelList](#custompanellist) | no |  |
+| `configs_answer` | [CustomPanelConfigsAnswer](#custompanelconfigsanswer) | no |  |
+| `errors` | [CustomPanelErrors](#custompanelerrors) | yes |  |
+
+### CustomPanelRequest
+
+One HTTP request to the panel. Kept with every part present (a body's other kinds empty).
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `method` | string: `GET`, `POST`, `PUT`, `PATCH`, `DELETE` | yes | get, list, configs and test only read: GET or POST, never PUT, PATCH or DELETE. |
+| `path` | string | yes | A template from `/`, joined to the server's address (`/api/user/{{username}}`): never a scheme, a host, a `.` or `..` segment (written `%2e` or not), `//`, a space, `?` or `#`; at most 1000 characters. A value put into it is URL-encoded, and one that comes out empty or only dots (an `{{id}}` not read) fails the request before it is sent. |
+| `query` | list of [CustomPanelPair](#custompanelpair), at most 30 | yes | Query parameters: [name, template]. |
+| `headers` | list of [CustomPanelPair](#custompanelpair), at most 30 | yes | Headers: [name, template]; never Host, Content-Length, Transfer-Encoding or Connection. |
+| `body` | [CustomPanelBody](#custompanelbody) | yes |  |
+| `ok` | [CustomPanelOk](#custompanelok) | no |  |
+
+### CustomPanelRequests
+
+The request for each action: `create`, `get`, `update`, `delete` always; the others when the panel has them (CustomPanelRecipe says what the shop does without each). The answer of create, update and rotate is not read: the client is read again with get.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `create` | [CustomPanelRequest](#custompanelrequest) | yes |  |
+| `get` | [CustomPanelRequest](#custompanelrequest) | yes |  |
+| `update` | [CustomPanelRequest](#custompanelrequest) | yes |  |
+| `delete` | [CustomPanelRequest](#custompanelrequest) | yes |  |
+| `enable` | [CustomPanelRequest](#custompanelrequest) | no |  |
+| `disable` | [CustomPanelRequest](#custompanelrequest) | no |  |
+| `reset` | [CustomPanelRequest](#custompanelrequest) | no |  |
+| `list` | [CustomPanelRequest](#custompanelrequest) | no |  |
+| `rotate` | [CustomPanelRequest](#custompanelrequest) | no |  |
+| `configs` | [CustomPanelRequest](#custompanelrequest) | no |  |
+| `test` | [CustomPanelRequest](#custompanelrequest) | no |  |
+| `create_on_hold` | [CustomPanelRequest](#custompanelrequest) | no |  |
+| `update_on_hold` | [CustomPanelRequest](#custompanelrequest) | no |  |
+
+### CustomPanelScalar
+
+A JSON scalar.
+
+One of:
+- string
+- number
+- boolean
+
+### CustomPanelSend
+
+How every request carries the token the sign-in gave (required while `token_path` is not ""): a header, a query parameter or a cookie `name` with `value`, which must hold `{{token}}` (a query parameter is the token itself, `value` not read, and kept as `{{token}}`).
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `in` | string: `header`, `query`, `cookie` | yes |  |
+| `name` | string matching `^[A-Za-z0-9_.-]{1,100}$` | yes | English letters, digits and `_ . -`; at most 100 characters. |
+| `value` | string | yes | A template holding `{{token}}`; at most 500 characters. |
+
+### CustomPanelStep
+
+One step of a test run, or a request tried. `step`: `login` (the sign-in), `create` (the test user: a name that fits the recipe's rule, `amotest` and random characters, the random part kept under a short longest name; 1 GB, a deadline a day ahead, an IP limit of 1 when the recipe keeps a device limit — `user.ip_limit` mapped, and every create and update sending `{{ip_limit}}`), `get` (every mapped value read — the id too when `user.id` is mapped; the quota and deadline as sent, the deadline within a day's rounding; switched on; that IP limit; a link when the delivery has one, configs when it has them), `configs` (the configs request, for a delivery of configs whose configs get does not read), `update` (2 GB, two days ahead, an IP limit of 2 when sent) and `get_updated` (those read back, still switched on), `disable` and `get_disabled` (switched off), `enable` and `get_enabled`, `reset`, `rotate` and `get_rotated` (the link changed, or else the configs' credentials — those of the configs request read again when they come from it), `list` (holds the test user, unless its total says more users than it gave: then the sync reads the rest one by one, `one_by_one`), `delete` and `get_deleted` (not found); `test` for a tried connection test. `ok` it ran and passed; `skipped` it did not run (the recipe has no such request, or a step before it failed — a failure stops the run but for the test user's delete: a create answered by a 2xx its `ok` test fails, by a 2xx that is no JSON or by a redirect may have made the user, which is then looked for and deleted, and an error no step expects deletes it too before it shows). `request` is what was sent (null when nothing was: a token sign-in, a step skipped, a request whose time was gone or that a value would break): the address, every header and the body as text, secrets masked (••••). `status` and `answer` are the panel's (null when no answer came): the body as text, secrets masked — a JSON one past 16 KB shortened and still JSON (lists keep their first items, long strings their start: `cut`). `read` is what the shop read from it (a user's `name`, `id`, `used`, `upload`, `download`, `limit` in bytes, `expire` an ISO moment or null for never, `on_hold` seconds, `enabled`, `link`, `configs`, `online`, `last_online`, `ip_limit` — a number too large for its column read as no limit or never; a sign-in's `session`, what it kept: `token` or `cookie`; a list's `count`, `total`, `holds_test_user` and `one_by_one`; for a tried get or configs that found no such user, `found` false; for a tried list, `first`, its first item read as a user; null when nothing). `problem` says why it failed, in the owner's words, with the panel's own after it — anything secret in them shown as •••• —; null when it did not.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `step` | string: `login`, `create`, `get`, `configs`, `update`, `get_updated`, `disable`, `get_disabled`, `enable`, `get_enabled`, `reset`, `rotate`, `get_rotated`, `list`, `delete`, `get_deleted`, `test` | yes |  |
+| `ok` | boolean | yes |  |
+| `skipped` | boolean | yes |  |
+| `request` | object or null | yes |  |
+| `request.method` | string | yes |  |
+| `request.url` | string | yes |  |
+| `request.headers` | list of [CustomPanelPair](#custompanelpair) | yes |  |
+| `request.body` | string or null | yes |  |
+| `status` | integer or null | yes |  |
+| `answer` | string or null | yes |  |
+| `cut` | boolean | yes |  |
+| `read` | object or null | yes |  |
+| `problem` | string or null | yes |  |
+
+### CustomPanelTerm
+
+Where a term waiting for the first connection is, in seconds or days; read only while the deadline is never. Required when the recipe has `create_on_hold` or `update_on_hold`.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `path` | string | yes |  |
+| `unit` | string: `seconds`, `days` | yes |  |
+
+### CustomPanelTokenAttach
+
+How every request carries the API token: `header` — a header `name` with `value`, which must hold `{{token}}` (`Authorization`: `Bearer {{token}}`); `query` — a query parameter `name` that is the token itself (`value` not read, and kept as `{{token}}`).
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `in` | string: `header`, `query` | yes |  |
+| `name` | string matching `^[A-Za-z0-9_.-]{1,100}$` | yes | English letters, digits and `_ . -`; at most 100 characters. |
+| `value` | string | yes | A template holding `{{token}}`; at most 500 characters. |
+
+### CustomPanelTraffic
+
+Where an amount of traffic is, in bytes, kb, mb or gb (binary units). A quota of 0, null, missing or below 0 is none.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `path` | string | yes |  |
+| `unit` | string: `bytes`, `kb`, `mb`, `gb` | yes |  |
+
+### CustomPanelTrialResponse
+
+A full test run of a «پنل سفارشی» draft on its panel. `ok` when every step that ran passed; then `pass` is what `recipe_pass` takes with the save (for this recipe, address and delivery alone). `test_user` is the name of the user the run made (null when none was made): it is deleted whatever happened, and a delete that failed says so in its step — remove it on the panel by hand.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `ok` | boolean | yes |  |
+| `test_user` | string or null | yes |  |
+| `steps` | list of [CustomPanelStep](#custompanelstep) | yes |  |
+| `pass` | string or null | yes |  |
+
+### CustomPanelTryResponse
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `step` | [CustomPanelStep](#custompanelstep) | yes |  |
+
+### CustomPanelUser
+
+Where a user is in get's answer (`root`; with `many`, a list in which the user is the item whose name equals the username — none is no user, two are a failure) and where each of its values is in it; the same paths read each item of the list request's answer. Traffic used is `used`, or `upload` and `download`.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `root` | string | yes |  |
+| `many` | boolean | yes |  |
+| `name` | string | yes | Where the user's name is (required). |
+| `id` | string | no | Where its id on the panel is: what `{{id}}` stands for. |
+| `used` | [CustomPanelTraffic](#custompaneltraffic) | no |  |
+| `upload` | [CustomPanelTraffic](#custompaneltraffic) | no |  |
+| `download` | [CustomPanelTraffic](#custompaneltraffic) | no |  |
+| `limit` | [CustomPanelTraffic](#custompaneltraffic) | yes |  |
+| `expire` | [CustomPanelMoment](#custompanelmoment) | yes |  |
+| `on_hold` | [CustomPanelTerm](#custompanelterm) | no |  |
+| `enabled` | object | yes | Where its switch is, and the values (JSON scalars, 1 to 20) that mean switched on. |
+| `enabled.path` | string | yes |  |
+| `enabled.on` | list of [CustomPanelScalar](#custompanelscalar), at most 20 | yes |  |
+| `link` | object | no | Where its subscription link is (without it, the server delivers no link); a relative one is put after `prefix` (an http(s) address), else after the panel's address's origin. |
+| `link.path` | string | yes |  |
+| `link.prefix` | string | no |  |
+| `configs` | object | no | Where its config links are: a list of links, or one text of lines (or base64 of them). |
+| `configs.path` | string | yes |  |
+| `online` | [CustomPanelPresence](#custompanelpresence) | no |  |
+| `ip_limit` | [CustomPanelCount](#custompanelcount) | no |  |
+
+### CustomPanelValues
+
+How the panel is told what has no word of its own.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `unlimited_traffic` | string: `zero`, `null`, `omit` | yes | How a quota of none is sent: 0, null, or left out (see CustomPanelRecipe). |
+| `never_expires` | string: `zero`, `null`, `omit` | yes | How a term without end is sent. |
+| `on` | string | yes | What `{{status}}` becomes for a client switched on (`active`; may be "true"); at most 100 characters. |
+| `off` | string | yes | What it becomes for one switched off (`disabled`); not the same as `on`. |
 
 ### DatabaseCheck
 
@@ -8987,13 +9751,13 @@ A driver (a database, a mail transport, a panel connector, a payment gateway, a 
 | `description` | string | yes |  |
 | `notes` | list of string | yes | Short notes under the description, such as required versions and caveats. |
 | `fields` | list of [FieldDescription](#fielddescription) | yes |  |
-| `traits` | map of string or number or boolean or list of string or number or boolean or null | yes | Extra facts specific to the driver's family. A database driver: `installable` (the installer offers it). A mail driver: `sender` (which address it can send from, as text). A payment gateway: `kind` (`instant`, settling at once like the wallet; `manual`, a card transfer whose receipt a person approves; or `online`, paid on the gateway's own page and confirmed by the gateway) and `builtin` (part of every shop; never added or deleted). A panel connector: `mark` (the two letters on its card), `vendor`, `docs_url` (its project's address), `inbounds` (services are sold on inbounds the owner picks; without it a server is sold whole), `link_rotation` («تغییر لینک») and, only on a connector whose panels can serve no subscription links, `no_links` (why, and what the owner does then, as one sentence). A migrator (another bot an import reads): `mark` and `vendor` (its project's address). A captcha driver has none. |
+| `traits` | map of string or number or boolean or list of string or number or boolean or null | yes | Extra facts specific to the driver's family. A database driver: `installable` (the installer offers it). A mail driver: `sender` (which address it can send from, as text). A payment gateway: `kind` (`instant`, settling at once like the wallet; `manual`, a card transfer whose receipt a person approves; or `online`, paid on the gateway's own page and confirmed by the gateway) and `builtin` (part of every shop; never added or deleted). A panel connector: `mark` (the two letters on its card), `vendor`, `docs_url` (its project's address), `inbounds` (services are sold on inbounds the owner picks; without it a server is sold whole), `link_rotation` («تغییر لینک»), `configs` (it gives a client's config links, so a server may deliver configs) and, only on a connector whose panels can serve no subscription links, `no_links` (why, and what the owner does then, as one sentence). A migrator (another bot an import reads): `mark` and `vendor` (its project's address). A captcha driver has none. |
 
 ### DriverValues
 
-A driver's field values by name, as a screen shows them (`Form::present()`): the stored values, else the defaults. A secret is a SecretState, never the secret itself.
+A driver's field values by name, as a screen shows them (`Form::present()`): the stored values, else the defaults. A secret is a SecretState, never the secret itself; «پنل سفارشی»'s recipe (`panel_recipe`) the CustomPanelRecipe kept.
 
-Map of string or number or boolean or list of number or [SecretState](#secretstate).
+Map of string or number or boolean or list of number or [SecretState](#secretstate) or [CustomPanelRecipe](#custompanelrecipe).
 
 ### FieldDescription
 
@@ -9023,9 +9787,9 @@ One field of a driver's form, described for a generic form (`Field::describe()`)
 
 ### FieldType
 
-A field's kind, which decides how a generic form draws it: a line of text, a whole number, an amount of Toman, a short list of numbers typed as text, an on/off switch, one of a few values, a secret, an email address, a web address, a file path, a few lines of text, a bank card number (drawn in groups of four and sent as digits), or a premium emoji picked from the bot's list for the name field in its `bound_to` (sent as its id; picking one puts its plain emoji at that name's start).
+A field's kind, which decides how a generic form draws it: a line of text, a whole number, an amount of Toman, a short list of numbers typed as text, an on/off switch, one of a few values, a secret, an email address, a web address, a file path, a few lines of text, a bank card number (drawn in groups of four and sent as digits), or a premium emoji picked from the bot's list for the name field in its `bound_to` (sent as its id; picking one puts its plain emoji at that name's start), or «پنل سفارشی»'s recipe (`panel_recipe`: a CustomPanelRecipe object, drawn by its own editor; the bot does not draw it).
 
-String: `text`, `number`, `amount`, `list`, `toggle`, `choice`, `secret`, `email`, `url`, `path`, `textarea`, `card`, `premium_emoji`.
+String: `text`, `number`, `amount`, `list`, `toggle`, `choice`, `secret`, `email`, `url`, `path`, `textarea`, `card`, `premium_emoji`, `panel_recipe`.
 
 ### GatewayWebhookState
 
@@ -9619,7 +10383,7 @@ A card-to-card method, with its cards: each payment is shown one of them at rand
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. |
 | `config` | [ManualGatewayConfig](#manualgatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -9750,6 +10514,41 @@ The shop's Telegram mini app, as the panel shows it.
 | `mini_app` | [MiniAppSettings](#miniappsettings) | yes |  |
 | `menu_button_error` | string or null | yes | After a save: why the bot's menu button could not be set (Telegram out of reach or refusing; the save stands). Null otherwise. |
 
+### NextPayGatewayConfig
+
+A NextPay method's settings (`NextPayMethodRow.config`): the gateway's api_key, kept encrypted and never shown — only whether one is kept and a hint to recognise it.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `api_key` | [SecretState](#secretstate) | yes |  |
+
+### NextPayMethodRow
+
+A NextPay method (nextpay.org), an online gateway: the customer pays with any Shetab bank card on the bank's page through Shaparak and is sent back to the shop; NextPay confirms it, with no receipt and no review.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer | yes |  |
+| `driver` | string: `nextpay` | yes |  |
+| `driver_label` | string | yes |  |
+| `kind` | [GatewayKind](API-Schemas.md#gatewaykind) | yes |  |
+| `builtin` | boolean | yes |  |
+| `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
+| `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. |
+| `config` | [NextPayGatewayConfig](#nextpaygatewayconfig) | yes |  |
+| `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
+| `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
+| `min_account_days` | integer or null | yes | «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. |
+| `enabled` | boolean | yes | Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». |
+| `sort` | integer | yes |  |
+| `counts` | object | yes |  |
+| `counts.payments` | integer | yes | The number of payments made with it. A method with payments cannot be deleted. |
+| `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
+| `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
+| `created_at` | string (date-time) or null | yes |  |
+| `updated_at` | string (date-time) or null | yes |  |
+
 ### NowPaymentsGatewayConfig
 
 A NOWPayments method's settings (`NowPaymentsMethodRow.config`): the merchant's API key and IPN secret, kept encrypted and never shown — only whether each is kept and a hint to recognise it —, how many Toman a US dollar is, and the one coin its page asks for.
@@ -9774,7 +10573,7 @@ A NOWPayments method (nowpayments.io), an online gateway for crypto: the custome
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. |
 | `config` | [NowPaymentsGatewayConfig](#nowpaymentsgatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -9857,6 +10656,42 @@ String matching `^(page|section|setting):/\S*$`.
 | `uptime_seconds` | integer | yes |  |
 | `connections` | integer | yes |  |
 
+### PayPingGatewayConfig
+
+A PayPing method's settings (`PayPingMethodRow.config`): the merchant's token, kept encrypted and never shown — only whether one is kept and a hint to recognise it —, and whether the shop calls PayPing's server abroad.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `token` | [SecretState](#secretstate) | yes |  |
+| `foreign_server` | boolean | yes | Whether the shop calls PayPing's server abroad (api.payping.io) rather than its home one (api.payping.ir): for a shop hosted outside Iran. One service: a payment is asked of whichever the method calls now. |
+
+### PayPingMethodRow
+
+A PayPing method (payping.ir), an online gateway: the customer pays with any bank card on PayPing's page and is sent back to the shop; PayPing confirms it, with no receipt and no review.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer | yes |  |
+| `driver` | string: `payping` | yes |  |
+| `driver_label` | string | yes |  |
+| `kind` | [GatewayKind](API-Schemas.md#gatewaykind) | yes |  |
+| `builtin` | boolean | yes |  |
+| `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
+| `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. |
+| `config` | [PayPingGatewayConfig](#paypinggatewayconfig) | yes |  |
+| `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
+| `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
+| `min_account_days` | integer or null | yes | «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. |
+| `enabled` | boolean | yes | Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». |
+| `sort` | integer | yes |  |
+| `counts` | object | yes |  |
+| `counts.payments` | integer | yes | The number of payments made with it. A method with payments cannot be deleted. |
+| `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
+| `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
+| `created_at` | string (date-time) or null | yes |  |
+| `updated_at` | string (date-time) or null | yes |  |
+
 ### PaymentCardInput
 
 A card in a card-to-card method's form: a card of the method kept by its `id`, a new one without.
@@ -9911,9 +10746,14 @@ One of:
 - [WalletMethodRow](#walletmethodrow)
 - [CubePayMethodRow](#cubepaymethodrow)
 - [ZarinpalMethodRow](#zarinpalmethodrow)
+- [ZibalMethodRow](#zibalmethodrow)
 - [AtlasPayMethodRow](#atlaspaymethodrow)
 - [AbanMethodRow](#abanmethodrow)
 - [AqayePardakhtMethodRow](#aqayepardakhtmethodrow)
+- [BitPayIrMethodRow](#bitpayirmethodrow)
+- [PayPingMethodRow](#paypingmethodrow)
+- [NextPayMethodRow](#nextpaymethodrow)
+- [VandarMethodRow](#vandarmethodrow)
 - [VarizaMethodRow](#varizamethodrow)
 - [BluepalMethodRow](#bluepalmethodrow)
 - [RialitMethodRow](#rialitmethodrow)
@@ -10032,6 +10872,11 @@ The result of contacting a panel.
 | `inbounds` | list of [ProbeInbound](#probeinbound) or null | yes | Null when the panel could not list them; a check then leaves the stored ones unchanged. |
 | `serves_subscriptions` | boolean or null | yes | Whether the panel serves subscription links; null when that could not be checked. |
 | `subscription_probed` | boolean | yes | False when the connection worked but the subscription check failed. |
+| `capabilities` | object | no | What the probed server's panel can do, as ServerRow's `capabilities` says it — the server as the form holds it (not saved yet, for a test of the form), with what this probe learned of its links: «پنل سفارشی» by its recipe, Hiddify Manager's configs once the start of its links is known (its «آدرس اشتراک», or a user path its panel told now), Guard's `link_rotation` false on a server whose delivery hands configs. Sent whether or not the connection worked. |
+| `capabilities.inbounds` | boolean | yes |  |
+| `capabilities.link_rotation` | boolean | yes |  |
+| `capabilities.configs` | boolean | yes |  |
+| `capabilities.no_links` | string | no |  |
 
 ### ProbeInbound
 
@@ -10177,7 +11022,7 @@ A Rialit method (rialit.io), an online gateway: the customer pays on Rialit's pa
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. |
 | `config` | [RialitGatewayConfig](#rialitgatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -10213,7 +11058,7 @@ A Rikhtam crypto method (rikhtam.com), an online gateway for crypto: the custome
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. |
 | `config` | [RikhtamGatewayConfig](#rikhtamgatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -10347,7 +11192,7 @@ A secret as a settings screen sees it: never the value, only whether one is stor
 
 ### ServerDriversResponse
 
-The panel connectors a server can use, in order. Each has its description and required versions (`notes`), what the add-server picker shows (`traits`: `mark`, two letters; `vendor`; `docs_url`), what its panels support (`inbounds`, `link_rotation`), what to do when one serves no subscription links (`no_links`, on 3X-UI and Hiddify Manager alone), and the whole server form for it: the name, the connector's connection fields, then the server's own fields.
+The panel connectors a server can use, in order. Each has its description and required versions (`notes`), what the add-server picker shows (`traits`: `mark`, two letters; `vendor`; `docs_url`), what its panels support (`inbounds`, `link_rotation`, `configs`: it gives a client's config links, so a server may deliver configs), what to do when one serves no subscription links (`no_links`, on 3X-UI and Hiddify Manager alone), and the whole server form for it: the name, the connector's connection fields, then the server's own fields (`delivery` among them).
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -10513,7 +11358,7 @@ A move of a server's services, every shop's, to another server («انتقال �
 
 ### ServerMigrationStatus
 
-`queued` until its first turn, `running`, and `paused` by the owner are the open ones: a server is the source of one at a time. Then `done`, `cancelled` by the owner, or `failed`: the target could take no more (full, switched off, no subscription links; see `reason`).
+`queued` until its first turn, `running`, and `paused` by the owner are the open ones: a server is the source of one at a time. Then `done`, `cancelled` by the owner, or `failed`: the target could take no more (full, switched off, no subscription links or configs to hand over; see `reason`).
 
 String: `queued`, `running`, `paused`, `done`, `cancelled`, `failed`.
 
@@ -10549,8 +11394,14 @@ A server's «انتقال سرویس‌ها» card: its latest moves (from it), 
 | `last_checked_at` | string (date-time) or null | yes |  |
 | `last_error` | string or null | yes | Why the last contact with the panel failed, a Persian sentence (as a probe's `error`); null when it answered. |
 | `last_error_detail` | string or null | yes | The technical detail behind `last_error` (the panel's message, cURL's text, as a probe's `error_detail`), in English; null when it has none. |
-| `serves_subscriptions` | boolean or null | yes | Whether the panel served subscription links at the last check; null if never checked. A server without them cannot be sold. |
-| `unsellable_reason` | string or null | yes | Why nothing can be sold on or moved to the server now (switched off, no subscription links, full, connector missing…); null when it can. |
+| `serves_subscriptions` | boolean or null | yes | Whether the panel served subscription links at the last check; null if never checked («پنل سفارشی»: whether its recipe reads a link, kept as it is saved). A server delivering the link cannot be sold without them. |
+| `delivery` | string: `subscription`, `configs`, `both` | yes | What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, or both. |
+| `capabilities` | object | yes | What this server's panel can do — its connector's, as this server's settings shape it: «پنل سفارشی» by what its recipe's requests allow, Hiddify Manager's configs once the start of its links is known, Guard's `link_rotation` false on a server whose delivery hands configs: clients on inbounds the owner picks (`inbounds`), a new link («تغییر لینک», `link_rotation`), config links (`configs`), and what to do when it serves no subscription links (`no_links`). |
+| `capabilities.inbounds` | boolean | yes |  |
+| `capabilities.link_rotation` | boolean | yes |  |
+| `capabilities.configs` | boolean | yes |  |
+| `capabilities.no_links` | string | no |  |
+| `unsellable_reason` | string or null | yes | Why nothing can be sold on or moved to the server now (switched off, no subscription links for a server delivering them, configs on a connector that gives none, full, connector missing…); null when it can. |
 | `counts` | object | yes |  |
 | `counts.inbounds` | integer | yes |  |
 | `counts.selectable_inbounds` | integer | yes |  |
@@ -10723,7 +11574,7 @@ A server with its test terms (`ServerTestAccount`), and whether it would give a 
 | `test_traffic_mb` | integer | yes | A test's traffic, in MB. |
 | `test_duration_hours` | integer | yes | A test's term, in hours. |
 | `test_on_hold` | boolean | yes | The hours count from the customer's first connection; otherwise from the moment the test is made. |
-| `available` | boolean | yes | The server would give a test in this shop now: it is switched on for tests (`test_enabled`), it can take a client (switched on, serving subscription links, with room, and an inbound it sells where its panel has inbounds), and in an agent's shop the agent's bot has a test's traffic left. The shop's own rules are not counted: its switch (the bot settings' `test_enabled`), the daily cap and each customer's quota. While the shop's switch is off, no customer gets a test, whatever this says. |
+| `available` | boolean | yes | The server would give a test in this shop now: it is switched on for tests (`test_enabled`), it can take a client (switched on, able to deliver what it hands customers — subscription links, or configs from a connector that gives them —, with room, and an inbound it sells where its panel has inbounds), and in an agent's shop the agent's bot has a test's traffic left. The shop's own rules are not counted: its switch (the bot settings' `test_enabled`), the daily cap and each customer's quota. While the shop's switch is off, no customer gets a test, whatever this says. |
 
 ### TestServersResponse
 
@@ -10866,7 +11717,7 @@ A method whose driver is no longer installed. No checkout offers it, even when s
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. |
 | `config` | object | yes | Not shown, since without the driver it is unknown which settings are secrets. |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -10918,6 +11769,41 @@ An update's step: `download` (fetch and verify the files), `extract` (unpack), `
 
 String: `download`, `extract`, `preflight`, `install`, `done`, `rolled_back`.
 
+### VandarGatewayConfig
+
+A Vandar method's settings (`VandarMethodRow.config`): the gateway's API key, kept encrypted and never shown — only whether one is kept and a hint to recognise it. A test key (Vandar's support gives one, of its «سند باکس» business) is not told from a live one.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `api_key` | [SecretState](#secretstate) | yes |  |
+
+### VandarMethodRow
+
+A Vandar method (vandar.io), an online gateway: the customer pays with any bank card on the bank's page through Shaparak — reached from a page on the shop's own address — and is sent back to the shop; Vandar confirms it, with no receipt and no review.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer | yes |  |
+| `driver` | string: `vandar` | yes |  |
+| `driver_label` | string | yes |  |
+| `kind` | [GatewayKind](API-Schemas.md#gatewaykind) | yes |  |
+| `builtin` | boolean | yes |  |
+| `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
+| `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. |
+| `config` | [VandarGatewayConfig](#vandargatewayconfig) | yes |  |
+| `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
+| `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
+| `min_account_days` | integer or null | yes | «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. |
+| `enabled` | boolean | yes | Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». |
+| `sort` | integer | yes |  |
+| `counts` | object | yes |  |
+| `counts.payments` | integer | yes | The number of payments made with it. A method with payments cannot be deleted. |
+| `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
+| `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
+| `created_at` | string (date-time) or null | yes |  |
+| `updated_at` | string (date-time) or null | yes |  |
+
 ### VarizaGatewayConfig
 
 A Variza method's settings (`VarizaMethodRow.config`): the merchant's API key and the webhook's signing secret, kept encrypted and never shown — only whether each is kept and a hint to recognise it —, and the card its payments go to.
@@ -10941,7 +11827,7 @@ A Variza method (variza.ir), an online gateway: the customer transfers the exact
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. |
 | `config` | [VarizaGatewayConfig](#varizagatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -10979,7 +11865,7 @@ The wallet, the built-in method.
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. |
 | `config` | object | yes | Nothing to configure. |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
@@ -11161,8 +12047,44 @@ A Zarinpal method (zarinpal.com), an online gateway: the customer pays with any 
 | `builtin` | boolean | yes |  |
 | `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
 | `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
-| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. |
 | `config` | [ZarinpalGatewayConfig](#zarinpalgatewayconfig) | yes |  |
+| `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
+| `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
+| `min_account_days` | integer or null | yes | «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. |
+| `enabled` | boolean | yes | Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». |
+| `sort` | integer | yes |  |
+| `counts` | object | yes |  |
+| `counts.payments` | integer | yes | The number of payments made with it. A method with payments cannot be deleted. |
+| `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
+| `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
+| `created_at` | string (date-time) or null | yes |  |
+| `updated_at` | string (date-time) or null | yes |  |
+
+### ZibalGatewayConfig
+
+A Zibal method's settings (`ZibalMethodRow.config`): whether it runs on Zibal's public test account (no real money), and the gateway's merchant code, kept encrypted and never shown — only whether one is kept and a hint to recognise it (`zibal` is the test account's).
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `test_mode` | boolean | yes | Zibal's public test account (the merchant `zibal`): no money moves, while a payment there still delivers its order. The merchant code stays kept while it is on. |
+| `merchant` | [SecretState](#secretstate) | yes |  |
+
+### ZibalMethodRow
+
+A Zibal method (zibal.ir), an online gateway: the customer pays with any bank card on Zibal's page — reached from a page on the shop's own address — and is sent back to the shop; Zibal confirms it, with no receipt and no review.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer | yes |  |
+| `driver` | string: `zibal` | yes |  |
+| `driver_label` | string | yes |  |
+| `kind` | [GatewayKind](API-Schemas.md#gatewaykind) | yes |  |
+| `builtin` | boolean | yes |  |
+| `registers_webhook` | boolean | yes | Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. |
+| `label` | string | yes | The button text customers see, such as "کارت به کارت (ملت)". |
+| `summary` | string or null | yes | The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. |
+| `config` | [ZibalGatewayConfig](#zibalgatewayconfig) | yes |  |
 | `min_amount` | string or null | yes | The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. |
 | `max_amount` | string or null | yes | The most amount to pay it is offered for, in Toman; null for no most. |
 | `min_account_days` | integer or null | yes | «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. |

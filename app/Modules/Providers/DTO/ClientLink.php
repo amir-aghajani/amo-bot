@@ -24,11 +24,11 @@ final class ClientLink
      */
     public const PATTERN = '~\b(?:vless|vmess|trojan|ss|hysteria2|hy2|tuic)://[^\s<>"\']+|\bhttps?://[A-Za-z0-9\-._\~:/?#\[\]@!$&()*+,;=%]+~i';
 
+    /** The most links of one message read: a customer pastes one service, or a few of its configs. */
+    public const LINKS_MAX = 5;
+
     /** The longest value kept; anything longer is no panel's. */
     private const MAX_LENGTH = 512;
-
-    /** The most links of one message read: a customer pastes one service, or a few of its configs. */
-    private const LINKS_MAX = 5;
 
     /** Punctuation a sentence puts after a link — Persian too —, never part of it. */
     private const TRAILING = '/[.,;:!?)\]»،؛؟]+$/u';

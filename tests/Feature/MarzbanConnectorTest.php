@@ -9,6 +9,7 @@ use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Support\PanelHttp;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ProvisioningService;
+use App\Modules\Subscriptions\Services\ServiceConfigs;
 use GuzzleHttp\Psr7\Response;
 use Tests\HttpTestCase;
 
@@ -48,7 +49,7 @@ final class MarzbanConnectorTest extends HttpTestCase
         self::assertSame(201, $response->getStatusCode());
         self::assertSame('Marzban', $data['server']['driver_label']);
         self::assertSame(
-            ['auth_mode' => 'password', 'username' => 'admin', 'password' => true, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false],
+            ['auth_mode' => 'password', 'username' => 'admin', 'password' => true, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription'],
             array_map(static fn(mixed $value): mixed => is_array($value) ? $value['set'] : $value, array_diff_key($data['server']['form'], array_flip(['name', 'emoji_id', 'base_url', 'capacity', 'notes', 'is_active', 'button_style', 'button_row']))),
             'its connection as kept: the admin\'s password, never shown, and no token',
         );
@@ -217,10 +218,34 @@ final class MarzbanConnectorTest extends HttpTestCase
         self::assertNull(Subscription::query()->find($service->id));
     }
 
-    /** A Marzban server signed in to as `$admin`, its one inbound synced. */
-    private function marzbanServer(string $admin): Server
+    /**
+     * A server delivering configs: the service's are its user's links, read with the token the shop signed in for and
+     * kept on the service — what only carries a remark left out.
+     */
+    public function testAServiceOnAServerDeliveringConfigsKeepsItsUsersLinks(): void
     {
-        $server = $this->panelServer('MZ', ['driver' => 'marzban', 'base_url' => 'https://mz.example:8000', 'api_token' => null, 'username' => $admin, 'password' => 'S3cret pass', 'serves_subscriptions' => true]);
+        $server = $this->marzbanServer('admin', ['delivery' => 'configs']);
+        $service = $this->subscription($this->customer(['username' => 'amir', 'telegram_id' => 4242]), $this->plan(['traffic_gb' => 30, 'duration_hours' => 720], $server), $server, 'amir_1');
+        $config = 'vless://b1c0e3f4-0000-4000-8000-000000000000@mz.example:443?security=reality&type=tcp&sni=www.speedtest.net&pbk=pKey&sid=6ba85179#%F0%9F%9A%80%20Marz%20%28amir_1%29%20%5BVLESS%20-%20tcp%5D';
+        $this->panelHttp()->raw(
+            self::answer(['access_token' => 'jwt-1', 'token_type' => 'bearer']),
+            self::answer(self::user(['status' => 'active', 'links' => [$config, 'vless://b1c0e3f4-0000-4000-8000-000000000000@127.0.0.1:1#Note']])),
+        );
+
+        self::assertSame([$config], $this->service(ServiceConfigs::class)->refresh($service));
+
+        self::assertSame(['POST /api/admin/token', 'GET /api/user/amir_1'], $this->panelHttp()->calls());
+        self::assertSame([$config], $service->refresh()->configs);
+    }
+
+    /**
+     * A Marzban server signed in to as `$admin`, its one inbound synced.
+     *
+     * @param array<string, mixed> $meta
+     */
+    private function marzbanServer(string $admin, array $meta = []): Server
+    {
+        $server = $this->panelServer('MZ', ['driver' => 'marzban', 'base_url' => 'https://mz.example:8000', 'api_token' => null, 'username' => $admin, 'password' => 'S3cret pass', 'serves_subscriptions' => true] + ($meta !== [] ? ['meta' => $meta] : []));
         $this->inbound($server, 'VLESS TCP REALITY', ['tag' => 'VLESS TCP REALITY', 'remark' => 'VLESS TCP REALITY', 'protocol' => 'vless', 'port' => 443]);
 
         return $server;

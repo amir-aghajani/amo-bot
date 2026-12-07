@@ -92,6 +92,8 @@ final class RemnawaveContractTest extends TestCase
         yield 'findClientByLink (a link)' => [static fn(ProviderInterface $p) => $p->findClientByLink(self::link('https://sub.example.com/' . self::SHORT)), [self::answer(self::user())], ['GET /api/users/by-short-uuid/' . self::SHORT]];
         yield 'findClientByLink (a config)' => [static fn(ProviderInterface $p) => $p->findClientByLink(self::link('vless://' . self::VLESS . '@de1.example.com:443?security=reality#amir_1')), [$page, self::answer(self::user())], ['GET /api/users', 'GET /api/users/by-username/amir_1']];
         yield 'resetClientTraffic' => [static fn(ProviderInterface $p) => $p->resetClientTraffic('amir_1'), [self::answer(self::user(['status' => 'LIMITED'])), self::answer(self::user())], ['GET /api/users/by-username/amir_1', 'POST /api/users/7/actions/reset-traffic']];
+        yield 'configsOf' => [static fn(ProviderInterface $p) => $p->configsOf('amir_1'), [self::answer(self::user()), self::answer(self::subscription())], ['GET /api/users/by-username/amir_1', 'GET /api/subscriptions/by-username/amir_1']];
+        yield 'configsOf (out of time: none asked)' => [static fn(ProviderInterface $p) => $p->configsOf('amir_1'), [self::answer(self::user(['status' => 'EXPIRED']))], ['GET /api/users/by-username/amir_1']];
     }
 
     /**
@@ -414,6 +416,27 @@ final class RemnawaveContractTest extends TestCase
             'subscriptionUrl' => 'https://sub.example.com/' . self::SHORT,
             'activeInternalSquads' => [['uuid' => self::DE, 'name' => 'Germany']],
             'userTraffic' => ['usedTrafficBytes' => 1024, 'lifetimeUsedTrafficBytes' => 4096, 'onlineAt' => '2026-11-15T09:59:50.000Z', 'firstConnectedAt' => '2026-11-15T09:00:00.000Z', 'lastConnectedNodeUuid' => 'f6a7b8c9-0d1e-4f20-8132-5d6e7f8091a2'],
+        ];
+    }
+
+    /**
+     * amir_1's subscription as GET /api/subscriptions/by-username answers it (GetSubscriptionByUsernameResponseDto): active,
+     * a config of each protocol Remnawave makes.
+     *
+     * @return array<string, mixed>
+     */
+    private static function subscription(): array
+    {
+        return [
+            'isFound' => true,
+            'user' => ['shortUuid' => self::SHORT, 'daysLeft' => 30, 'trafficUsed' => '1 KiB', 'trafficLimit' => '30 GiB', 'lifetimeTrafficUsed' => '4 KiB', 'trafficUsedBytes' => '1024', 'trafficLimitBytes' => (string) (30 * self::GIB), 'lifetimeTrafficUsedBytes' => '4096', 'username' => 'amir_1', 'expiresAt' => '2026-12-15T10:00:00.000Z', 'isActive' => true, 'userStatus' => 'ACTIVE', 'trafficLimitStrategy' => 'NO_RESET'],
+            'links' => [
+                'vless://' . self::VLESS . '@de1.example.com:443?security=reality&type=tcp&flow=xtls-rprx-vision#DE%20VLESS',
+                'trojan://Tr0janPassw0rdAbCdEf12@de1.example.com:8443?security=tls&type=ws#DE%20Trojan',
+                'ss://' . base64_encode('chacha20-ietf-poly1305:Sh4d0wP4ssw0rdXyZ0123') . '@de1.example.com:8388#DE%20SS',
+            ],
+            'ssConfLinks' => [],
+            'subscriptionUrl' => 'https://sub.example.com/' . self::SHORT,
         ];
     }
 

@@ -175,6 +175,23 @@ final class MarketingWheelLotteryTest extends BotTestCase
         self::assertStringContainsString('Reza', $this->said()[0]);
     }
 
+    public function testTheDrawsTimeIsTypedAsAClockIs(): void
+    {
+        $this->lotteryOn();
+        $this->tapAs(Nav::to('lts', 'e', 1));
+        $this->send($this->message('۲۱:۳۰', chat: self::OWNER));
+        self::assertSame(21 * 60 + 30, $this->service(LotterySettings::class)->minute());
+        self::assertStringContainsString('ساعت قرعه‌کشی: <b>۲۱:۳۰</b>', implode("\n", $this->said()));
+
+        $this->tapAs(Nav::to('lts', 'e', 1));
+        $this->send($this->message('24:00', chat: self::OWNER));
+        self::assertSame(21 * 60 + 30, $this->service(LotterySettings::class)->minute(), '24:00 is no time of the day');
+        self::assertStringContainsString('ساعت قرعه‌کشی را به شکل ۲۲:۳۰ بنویسید', implode("\n", [...$this->said(), (string) $this->popup()]));
+
+        $this->tapAs(Nav::to('lt'));
+        self::assertStringContainsString('هر شب ساعت: <b>۲۱:۳۰</b>', $this->said()[0]);
+    }
+
     /** @return list<string> The window's buttons' data. */
     private function buttons(): array
     {

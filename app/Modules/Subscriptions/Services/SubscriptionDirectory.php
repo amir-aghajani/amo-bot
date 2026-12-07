@@ -6,6 +6,7 @@ namespace App\Modules\Subscriptions\Services;
 
 use App\Core\Database\Page;
 use App\Core\Database\PageRequest;
+use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Users\Models\User;
@@ -52,7 +53,8 @@ final class SubscriptionDirectory
         if ($user !== null) {
             $query->where('user_id', $user);
         }
-        $list->search($query, self::applySearch(...));
+        $typed = $list->typed();
+        $list->search($query, static fn(Builder $q, string $term, ?int $number) => self::applySearch($q, $term, $number, $typed));
 
         $sort = $list->sort([
             'created' => 'id',
@@ -64,14 +66,24 @@ final class SubscriptionDirectory
             ->with(['expiring' => Subscription::expiringWithin(self::EXPIRING_DAYS)->count(), 'expiring_days' => self::EXPIRING_DAYS]);
     }
 
-    /** @return array<string, mixed> One row of the screen. */
+    /**
+     * One row of the screen. Its link and configs are what the shop keeps of them — a gone service's too, for support to
+     * recognise one a customer pastes —, beside what its server delivers now (`delivery`).
+     *
+     * @return array<string, mixed>
+     */
     public function present(Subscription $subscription): array
     {
+        $link = $subscription->subscription_url;
+        $configs = $subscription->configs;
+
         return [
             'id' => $subscription->id,
             'status' => $subscription->status->value,
             'name' => $subscription->remote_name,
-            'link' => $subscription->subscription_url,
+            'link' => $link === null || $link === '' ? null : $link,
+            'configs' => is_array($configs) ? array_values(array_filter($configs, is_string(...))) : null,
+            'delivery' => $subscription->server->delivery()->value,
             'is_test' => $subscription->is_test,
             'claimed_at' => $subscription->claimed_at?->toIso8601String(),
             'user' => UserDirectory::presentRef($subscription->user),
@@ -135,22 +147,93 @@ final class SubscriptionDirectory
     }
 
     /**
-     * Search by a bare service number, the client's name on the panel, a piece of its link (a customer pastes theirs), or
-     * the customer (User::idsMatching()). «#12» alone is service 12: PageRequest::search().
+     * Search by a bare service number, the client's name on the panel, a piece of its link (a customer pastes theirs), a
+     * config of its — read from the box whole (`$typed`, PageRequest::typed()), not the term, for a config pasted after a
+     * sentence or longer before its host (configCredentials()) —, or the customer (User::idsMatching()). «#12» alone is
+     * service 12: PageRequest::search().
      *
      * @param Builder<Subscription> $query
      */
-    private static function applySearch(Builder $query, string $term, ?int $number): void
+    private static function applySearch(Builder $query, string $term, ?int $number, string $typed): void
     {
         $users = User::idsMatching($term);
+        $credentials = self::configCredentials($typed);
 
-        $query->where(static function (Builder $q) use ($term, $users, $number): void {
+        $query->where(static function (Builder $q) use ($term, $users, $number, $credentials): void {
             $q->whereIn('user_id', $users);
             Page::orWhereContains($q, 'remote_name', $term);
             Page::orWhereContains($q, 'subscription_url', $term);
+            foreach ($credentials as $credential) {
+                Page::orWhereContains($q, 'configs', $credential);
+            }
             if ($number !== null) {
                 $q->orWhere('id', $number);
             }
         });
+    }
+
+    /**
+     * What a config a customer pasted (`$typed`) is found by among the configs the shop keeps: its credentials
+     * (ClientLink::find(): a vless id, a trojan or hysteria password, a tuic id and password), as a config writes them —
+     * plain, or percent-encoded — and only in characters JSON writes as they are, so they read the same in the column
+     * whichever way its database keeps JSON. An id ClientLink reads in lower case is also looked for as the pasted text
+     * writes it and in upper case: MySQL's and MariaDB's JSON compares case, and a panel keeps an id as it was given. A
+     * credential is also looked for as the pasted config writes it (asPasted()). A vmess or Shadowsocks config's lie
+     * inside its base64: those are not found by them.
+     *
+     * @return list<string>
+     */
+    private static function configCredentials(string $typed): array
+    {
+        $credentials = ClientLink::find($typed)->credentials ?? [];
+        $found = self::asPasted($typed, $credentials);
+        foreach ($credentials as $credential) {
+            foreach (self::writings($credential, $typed) as $written) {
+                array_push($found, $written, rawurlencode($written));
+            }
+        }
+
+        return array_values(array_unique(array_filter(
+            $found,
+            static fn(string $value): bool => preg_match('~^[\x21-\x7E]+$~', $value) === 1 && strpbrk($value, '"\\/') === false,
+        )));
+    }
+
+    /**
+     * The part before the host of each config pasted (the links ClientLink reads), as it is written there, when it
+     * reads as one of their `$credentials`: a panel that percent-encodes a password only in part (`p%40ss!x`) writes it
+     * so, and neither the password nor its full encoding is found in that config.
+     *
+     * @param list<string> $credentials
+     * @return list<string>
+     */
+    private static function asPasted(string $typed, array $credentials): array
+    {
+        $pasted = [];
+        foreach (array_slice(ClientLink::links($typed), 0, ClientLink::LINKS_MAX) as $link) {
+            $rest = (string) preg_replace('/[?#].*$/s', '', substr($link, (int) strpos($link, '://') + 3));
+            $at = strrpos($rest, '@');
+            if ($at !== false && in_array(rawurldecode(substr($rest, 0, $at)), $credentials, true)) {
+                $pasted[] = substr($rest, 0, $at);
+            }
+        }
+
+        return $pasted;
+    }
+
+    /**
+     * A credential as ClientLink read it and, for an id (which it reads in lower case), as `$typed` writes it and in
+     * upper case too; a password only as it is — another case is another password.
+     *
+     * @return list<string>
+     */
+    private static function writings(string $credential, string $typed): array
+    {
+        if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/', $credential) !== 1) {
+            return [$credential];
+        }
+        preg_match_all('/' . preg_quote($credential, '/') . '/i', $typed, $pasted);
+
+        return [$credential, strtoupper($credential), ...$pasted[0]];
     }
 }

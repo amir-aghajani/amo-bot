@@ -6,10 +6,12 @@ namespace App\Modules\Rewards\Services;
 
 use App\Core\Forms\Fields\Amount;
 use App\Core\Forms\Fields\Choice;
+use App\Core\Forms\Fields\Clock;
 use App\Core\Forms\Fields\Number;
 use App\Core\Forms\Fields\Toggle;
 use App\Core\Forms\FieldSpec;
 use App\Core\Forms\Form;
+use App\Core\Scheduling\Scheduler;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Rewards\DTO\Reward;
 use App\Modules\Rewards\Enums\RewardKind;
@@ -18,7 +20,7 @@ use App\Modules\Settings\DeclaresSettings;
 use App\Modules\Settings\Services\Settings;
 
 /**
- * The nightly draw's settings (the `lottery` group, off by default): the hour of the shop's day, how many winners, the
+ * The nightly draw's settings (the `lottery` group, off by default): the time of the shop's day, how many winners, the
  * prize (each kind's amount is its own field, so switching kinds loses nothing typed), one entry per paid order or per
  * buyer, and whether agents are left out.
  */
@@ -32,7 +34,7 @@ final class LotterySettings implements DeclaresSettings
     public const WALLET_MAX = '100000000';
 
     private readonly Toggle $enabled;
-    private readonly Number $hour;
+    private readonly Clock $time;
     private readonly Number $winners;
     private readonly Choice $prize;
     private readonly Amount $wallet;
@@ -46,7 +48,8 @@ final class LotterySettings implements DeclaresSettings
     {
         $kinds = [RewardKind::Wallet, RewardKind::Traffic, RewardKind::Days, RewardKind::Plan];
         $this->enabled = new Toggle('lottery_enabled', 'lottery.enabled', default: false);
-        $this->hour = new Number('lottery_hour', 'lottery.hour', default: 22, label: 'ساعت قرعه‌کشی', min: 0, max: 23);
+        // Kept under the key it had while it held the hour alone (0.11.5 and before): an hour kept then reads on the dot.
+        $this->time = new Clock('lottery_time', 'lottery.hour', '22:00', 'ساعت قرعه‌کشی', 'ساعت قرعه‌کشی را به شکل ۲۲:۳۰ بنویسید، از ۰۰:۰۰ تا ۲۳:۵۹.');
         $this->winners = new Number('lottery_winners', 'lottery.winners', default: 1, label: 'تعداد برنده‌ها', min: 1, max: 20);
         $this->prize = new Choice(
             'lottery_prize',
@@ -73,7 +76,7 @@ final class LotterySettings implements DeclaresSettings
 
     public function groups(): array
     {
-        return [new Form('lottery', [$this->enabled, $this->hour, $this->winners, $this->prize, $this->wallet, $this->traffic, $this->days, $this->plan, $this->entries, $this->excludeAgents])];
+        return [new Form('lottery', [$this->enabled, $this->time, $this->winners, $this->prize, $this->wallet, $this->traffic, $this->days, $this->plan, $this->entries, $this->excludeAgents])];
     }
 
     public function enabled(): bool
@@ -81,10 +84,10 @@ final class LotterySettings implements DeclaresSettings
         return $this->settings->read($this->enabled);
     }
 
-    /** The hour of the shop's day (its zone's, 0 to 23) the night's draw is due from. */
-    public function hour(): int
+    /** The minute of the shop's day (its zone's, 0 to 1439) the night's draw is due from. */
+    public function minute(): int
     {
-        return $this->settings->read($this->hour);
+        return Scheduler::minuteOf($this->settings->read($this->time)) ?? 0;
     }
 
     /** How many winners a draw has at most. */

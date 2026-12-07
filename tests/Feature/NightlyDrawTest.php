@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Core\Scheduling\Scheduler;
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Bots\Models\Bot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Notifications\Enums\NoticeType;
 use App\Modules\Notifications\Models\Notification;
@@ -18,8 +20,10 @@ use App\Modules\Rewards\Enums\RewardKind;
 use App\Modules\Rewards\Models\LotteryDraw;
 use App\Modules\Rewards\Models\LotteryWinner;
 use App\Modules\Rewards\Services\Lottery;
+use App\Modules\Rewards\Services\LotteryBoard;
 use App\Modules\Rewards\Support\WeightedDraw;
 use App\Modules\Rewards\Tasks\NightlyDrawTask;
+use App\Modules\Settings\Services\Settings;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Telegram\Texts\BotText;
@@ -34,10 +38,12 @@ use Tests\DatabaseTestCase;
 use Tests\Fakes\FakeProvider;
 
 /**
- * The nightly draw: due once a day after the shop's hour, entries paid since the draw before it — the hour moved earlier
- * or later entering none twice and skipping none — (per order or per buyer), never admins, banned customers or
- * (optionally) agents; distinct weighted winners given the prize (one who cannot be given it passed over), told and
- * reported; a draw without entries tells nobody.
+ * The nightly draw: due once a day from the shop's time to the end of that day — a time late in it past midnight until
+ * an hour or its task's interval after it (and a few minutes' slack), at the jump for one a spring-forward skips, once
+ * for one a fall-back repeats, never for a day before one drawn —, entries paid since the draw before it — the hour
+ * moved earlier or later entering none twice and skipping none — (per order or per buyer), never admins, banned
+ * customers or (optionally) agents; distinct weighted winners given the prize (one who cannot be given it passed over),
+ * told and reported; a draw without entries tells nobody.
  */
 final class NightlyDrawTest extends DatabaseTestCase
 {
@@ -71,6 +77,116 @@ final class NightlyDrawTest extends DatabaseTestCase
         $this->lotteryOn(['lottery_enabled' => false]);
         self::assertNull($this->draw());
         self::assertSame(0, LotteryDraw::query()->count());
+    }
+
+    public function testTheDrawIsDueFromTheMinuteSet(): void
+    {
+        $this->entry($this->ali, '2026-10-10 12:00:00');
+        $this->lotteryOn(['lottery_time' => '22:45']);
+
+        Carbon::setTestNow('2026-10-10 22:44:00');
+        self::assertNull($this->draw(), 'a minute before it');
+        Carbon::setTestNow('2026-10-10 22:45:00');
+        self::assertSame('2026-10-10', ($this->draw() ?? self::fail('due from its minute'))->day);
+    }
+
+    public function testADrawLateInTheDayIsMadeByTheFirstRunAfterItPastMidnight(): void
+    {
+        $this->lotteryOn(['lottery_time' => '23:55']);
+        $this->entry($this->ali, '2026-10-10 12:00:00');
+        // The task looks every 10 minutes from 00:00: its last run of a day is at 23:50, its next at midnight.
+        self::assertSame('2026-10-10 23:50', date('Y-m-d H:i', Scheduler::slot(Carbon::parse('2026-10-10 23:59:59')->getTimestamp(), 0, Lottery::CHECK_MINUTES, LocalTime::zone())));
+
+        Carbon::setTestNow('2026-10-10 23:50:00');
+        self::assertNull($this->draw(), 'five minutes before it');
+        Carbon::setTestNow('2026-10-11 00:00:00');
+        self::assertSame('2026-10-10', ($this->draw() ?? self::fail('due at the first run after it'))->day, "the 10th's draw, past midnight");
+        Carbon::setTestNow('2026-10-11 00:10:00');
+        self::assertNull($this->draw(), 'once');
+
+        // The next night, the 11th's: the 10th's draw, made on the 11th, takes nothing from it.
+        $this->entry($this->sara, '2026-10-11 12:00:00');
+        Carbon::setTestNow('2026-10-11 23:50:00');
+        self::assertNull($this->draw());
+        Carbon::setTestNow('2026-10-12 00:00:00');
+        $next = $this->draw() ?? self::fail("the 11th's draw was due");
+        self::assertSame(['2026-10-11', [$this->sara->id]], [$next->day, $next->winners()->pluck('user_id')->all()]);
+    }
+
+    public function testTodaysDrawIsMadeHoursLateButTheDayBeforesOnlyAnHourOrTheTasksIntervalPastMidnight(): void
+    {
+        // Switched on at 15:00, or the scheduler back after a stop: today's 10:00 draw is still made.
+        $this->lotteryOn(['lottery_time' => '10:00']);
+        Carbon::setTestNow('2026-10-10 15:00:00');
+        self::assertSame('2026-10-10', ($this->draw() ?? self::fail('the same day, hours late: due'))->day);
+        Carbon::setTestNow('2026-10-11 09:59:00');
+        self::assertNull($this->draw(), "the next morning before its time: the 10th's drawn, the 11th's to come");
+
+        // A time late in the day, past midnight: an hour after it and five minutes' slack, to the minute, and no later.
+        $this->lotteryOn(['lottery_time' => '23:30']);
+        Carbon::setTestNow('2026-10-12 00:36:00');
+        self::assertNull($this->draw(), "the 11th's 23:30, an hour and six minutes ago: not drawn late");
+        Carbon::setTestNow('2026-10-13 00:35:59');
+        self::assertSame('2026-10-12', ($this->draw() ?? self::fail("the 12th's 23:30, an hour and five minutes ago to the minute: due"))->day);
+
+        // Looked at every two hours, the day before's stays due as long.
+        $this->service(Settings::class)->set('schedule.nightly_draw.minutes', 120, Bot::MAIN);
+        Carbon::setTestNow('2026-10-14 01:35:00');
+        self::assertSame('2026-10-13', ($this->draw() ?? self::fail('two hours after it, and the slack'))->day);
+        Carbon::setTestNow('2026-10-15 01:36:00');
+        self::assertNull($this->draw());
+    }
+
+    public function testATimeMovedLateJustAfterMidnightNeverGoesBackToTheDayBeforeOneDrawn(): void
+    {
+        $this->lotteryOn(['lottery_time' => '00:10']);
+        Carbon::setTestNow('2026-10-11 00:10:00');
+        self::assertSame('2026-10-11', ($this->draw() ?? self::fail("the 11th's, at its time"))->day);
+
+        // Moved to 23:55 at 00:20: the 10th's 23:55 came 25 minutes ago — due by the clock, but a later day is drawn.
+        $this->lotteryOn(['lottery_time' => '23:55']);
+        Carbon::setTestNow('2026-10-11 00:20:00');
+        self::assertSame('2026-10-10', $this->lottery()->due()['day'] ?? null);
+        self::assertNull($this->draw(), 'never back to the 10th');
+        self::assertSame(['2026-10-11'], LotteryDraw::query()->pluck('day')->all());
+        $board = $this->service(LotteryBoard::class)->for($this->ali) ?? self::fail('the draw is on');
+        self::assertSame('2026-10-12T23:55:00+00:00', $board['next_draw_at'], "the board says the next to come, the 12th's — never the 10th's, gone");
+    }
+
+    public function testOnTehransClockChangesOfOldEachDayIsDrawnOnce(): void
+    {
+        LocalTime::use('Asia/Tehran');
+        try {
+            // 22 March 2021: at 00:00 the clock went to 01:00. A draw at 00:30 is due at the jump.
+            $this->lotteryOn(['lottery_time' => '00:30']);
+            Carbon::setTestNow('2021-03-21 20:29:00');
+            self::assertSame('2021-03-21', ($this->draw() ?? self::fail("23:59 on the 21st: the 21st's, late"))->day);
+            self::assertNull($this->draw());
+            Carbon::setTestNow('2021-03-21 20:30:00');
+            self::assertSame('2021-03-22', ($this->draw() ?? self::fail('01:00 on the 22nd: due'))->day);
+
+            // 21 September 2021: at midnight the clock went back to 23:00, so 23:00 to 23:59 came twice. A draw at 23:05
+            // is made at the first 23:10, and not again at the second.
+            $this->lotteryOn(['lottery_time' => '23:05']);
+            Carbon::setTestNow('2021-09-21 18:40:00');
+            self::assertSame('2021-09-21', ($this->draw() ?? self::fail('the first 23:10: due'))->day);
+            Carbon::setTestNow('2021-09-21 19:40:00');
+            self::assertNull($this->draw(), 'the second 23:10');
+
+            // 21 September 2022, the same night: a draw at 23:55, past both 23:50s, is made at midnight, for the 21st.
+            $this->lotteryOn(['lottery_time' => '23:55']);
+            foreach (['19:20' => 'the first 23:50', '19:30' => '23:00 again', '20:20' => 'the second 23:50'] as $utc => $said) {
+                Carbon::setTestNow("2022-09-21 {$utc}:00");
+                self::assertNull($this->draw(), $said);
+            }
+            Carbon::setTestNow('2022-09-21 20:30:00');
+            self::assertSame('2022-09-21', ($this->draw() ?? self::fail('00:00 on the 22nd: due'))->day);
+            Carbon::setTestNow('2022-09-21 20:40:00');
+            self::assertNull($this->draw(), 'once');
+            self::assertSame(['2021-03-21', '2021-03-22', '2021-09-21', '2022-09-21'], LotteryDraw::query()->orderBy('id')->pluck('day')->all());
+        } finally {
+            LocalTime::use('UTC');
+        }
     }
 
     public function testADayIsDrawnOnceHoweverManyRunsAsk(): void
@@ -125,15 +241,15 @@ final class NightlyDrawTest extends DatabaseTestCase
         $first = $this->draw() ?? self::fail('the draw was due');
         self::assertSame(1, $first->entries, "the shop's first: the day before it");
 
-        // The hour moved earlier, to 20: what the last draw counted is not counted again.
-        $this->lotteryOn(['lottery_hour' => 20]);
+        // The time moved earlier, to 20:00: what the last draw counted is not counted again.
+        $this->lotteryOn(['lottery_time' => '20:00']);
         $this->entry($this->sara, '2026-10-11 10:00:00');
         Carbon::setTestNow('2026-10-11 20:10:00');
         $second = $this->draw() ?? self::fail('due at 20');
         self::assertSame([[$this->sara->id], 1], [$second->winners()->pluck('user_id')->all(), $second->entries], "Ali's order of 21:00 entered last night's draw, not this one too");
 
-        // Then later, to 23: what was paid between this one and 23:00 yesterday is not skipped.
-        $this->lotteryOn(['lottery_hour' => 23]);
+        // Then later, to 23:00: what was paid between this one and 23:00 yesterday is not skipped.
+        $this->lotteryOn(['lottery_time' => '23:00']);
         $this->entry($reza, '2026-10-11 21:00:00');
         Carbon::setTestNow('2026-10-12 23:05:00');
         $third = $this->draw() ?? self::fail('due at 23');

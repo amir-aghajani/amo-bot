@@ -171,6 +171,20 @@ final class ServicesStageTest extends ImportTestCase
         self::assertSame(['created' => 0, 'linked' => 0, 'skipped' => 6], self::counts($import)['services']);
     }
 
+    public function testAServiceWithoutALinkComesOntoAServerDeliveringConfigsAloneTheirsReadLater(): void
+    {
+        $this->server->forceFill(['meta' => ['delivery' => 'configs']])->save();
+        $this->client('no_link', null);
+        $this->migrator->services = [new ImportedService('s1', 'c1', 'p1', 'no_link')];
+
+        $import = $this->importAll($this->onServer());
+
+        $service = Subscription::query()->sole();
+        self::assertSame(['no_link', null, null], [$service->remote_name, $service->subscription_url, $service->configs]);
+        self::assertSame(['created' => 1, 'linked' => 0, 'skipped' => 0], self::counts($import)['services']);
+        self::assertSame([], FakeProvider::$configsAsked, 'not one call per service: the customer\'s first look reads them');
+    }
+
     public function testOneTheOtherBotFoundGoneFromItsPanelComesOnlyIfThePanelStillHasIt(): void
     {
         $this->client('back_1', 'https://fake.test/sub/b');

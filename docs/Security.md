@@ -183,6 +183,14 @@ logged with who asked it.
   The shop sets Rialit's webhook address itself only where the merchant's account has none: the account has one address,
   which another site may be using, so another address is replaced only when the owner asks for it — warned that the
   other site loses Rialit's webhooks —, never by a save; and Rialit tells the account's owner of every change.
+- For a gateway asked only with what the customer's return names (BitPay.ir, whose verify takes the transaction id
+  it writes in the return address), that return is not believed either: anyone may write the address, so the id is only
+  kept — when it comes with the payment's own id at the gateway, five at most a payment — and the gateway is asked with
+  it; its answer settles the payment only for the Rial asked and the payment's own invoice number, and is held for
+  support otherwise. A transaction id support types from the gateway's panel («ثبت شماره تراکنش») is believed no more
+  than a return's: it is kept and asked with the same way. A payment is asked only with the key it was opened with — the
+  payment keeps a keyed fingerprint of it, never the key —, since under another key the gateway answers "no such
+  transaction", which would read as unpaid; Zibal's merchant code is fingerprinted alike.
 - The bank SMS a phone app forwards («تایید خودکار واریز») are taken only with the shop's own key in `X-API-Key`: one
   per shop, 32 random bytes, kept encrypted under `APP_KEY`, compared in constant time (`hash_equals`) and made anew
   from the panel on request — the old one stops working at once. A wrong key, or a shop that is none, answers `401`;
@@ -219,6 +227,9 @@ logged with who asked it.
   name.
 - A server's SOCKS5 proxy carries that panel's requests alone: Telegram, mail and every other outgoing call never go
   through it.
+- A «پنل سفارشی» server's requests go to its panel's address alone: its recipe gives paths, never addresses, and
+  neither a path nor a value put into it can leave that address; the recipe holds no code and no secret, and a test
+  run shows the secrets masked ([Custom panel](Custom-Panel.md#security)).
 - An outgoing call's answer is read to a size: a panel's up to 64 MiB, a gateway's and IPPanel's up to 1 MiB. Telegram
   calls, long polls included, follow no redirect: a «آدرس API تلگرام» (`TELEGRAM_API_URL`) that redirects must be
   replaced by the address that answers.

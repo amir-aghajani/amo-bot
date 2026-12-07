@@ -1,18 +1,36 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Info, PlugZap } from 'lucide-react'
 import { toast } from 'sonner'
 import { Callout } from '@/components/callout'
-import { driverDraft, driverPayload, type DriverDraft } from '@/components/driver-form/draft'
+import { driverDraft, driverPayload, isRecipeField, type DriverDraft } from '@/components/driver-form/draft'
 import { DriverFields } from '@/components/driver-form/driver-fields'
 import { ChangedElsewhere, FormActions } from '@/components/form-footer'
+import { useHoldOpen } from '@/components/modal'
+import type { RecipeHost, TryAction } from '@/components/servers/custom-recipe/host'
 import { ProbeResult } from '@/components/servers/probe-result'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
-import type { DriverDescription, Probe, ServerRequest, ServerRow } from '@/lib/api-types'
+import type { CustomPanelTryRequest, DriverDescription, Probe, ServerCustomRequest, ServerCustomTestRequest, ServerRequest, ServerRow } from '@/lib/api-types'
+import type { Delivery } from '@/lib/config-links'
+import { trialSubject } from '@/lib/custom-panel/trial'
 import { messageOf } from '@/lib/failure'
 import { queryKeys } from '@/lib/query-keys'
 import { secretsBlank, trimmed, useForm } from '@/lib/use-form'
 import { useProbe } from '@/lib/use-probe'
+
+/**
+ * How long the form waits for a test run of «پنل سفارشی»: the server ends one within about 85 seconds (60 for its steps,
+ * 25 for removing the test user) to fit under a front proxy's cut, and never lets it run past 145 (CustomTrial's
+ * TIME_LIMIT) — past the panel's usual wait for an answer.
+ */
+const TRIAL_MS = 150_000
+
+const DELIVERIES: readonly Delivery[] = ['subscription', 'configs', 'both']
+
+/** The draft's «تحویل سرویس» (a field under «تنظیمات پیشرفته»): the subscription link while it says nothing else. */
+function deliveryOf(draft: DriverDraft): Delivery {
+  return DELIVERIES.find((delivery) => delivery === draft.delivery) ?? 'subscription'
+}
 
 interface ServerFormProps {
   /** The connector, as GET /servers/drivers describes it: a server's form on it. */
@@ -30,22 +48,95 @@ interface ServerFormProps {
  * «تست اتصال» beside it. A test of a saved server sends its id, so secrets left blank stand for the stored ones. An edit
  * follows the server's copy as the settings cards do: one saved elsewhere meanwhile (another tab, a live refresh) is
  * said over a draft, which a save puts in its place — or the newer copy is taken (ChangedElsewhere).
+ *
+ * On «پنل سفارشی» (a connector whose form has a recipe field) the form also runs the full test run on the draft and the
+ * recipe editor's tries, and keeps a passing run's token for the recipe, address and delivery it ran on: the save
+ * sends it (`recipe_pass`) while they are as they were — making the server sellable —, and says after saving what
+ * still keeps the server from selling (`unsellable_reason`).
  */
 export function ServerForm({ driver, server, onSaved, onCancel }: ServerFormProps) {
   const editing = server !== undefined
   const stored = server?.form ?? undefined
-  // What is unsaved is what a save would send: a field out of sight is not sent, a secret left blank keeps the one kept.
-  const form = useForm<DriverDraft>(driverDraft(driver, stored), { follow: true, reads: (draft) => trimmed(driverPayload(driver, draft)) })
+  // What is unsaved is what a save would send: a field out of sight is not sent, a secret left blank keeps the one kept,
+  // text is read trimmed — but for a recipe, whose every space goes to the panel and into what a test run passed.
+  const recipeField = driver.fields.find(isRecipeField)
+  const reads = (draft: DriverDraft) => Object.fromEntries(Object.entries(driverPayload(driver, draft)).map(([name, value]) => [name, name === recipeField?.name ? value : trimmed(value)]))
+  const form = useForm<DriverDraft>(driverDraft(driver, stored), { follow: true, reads })
   const { values, error, formError, busy, dirty, submit, handleSubmit } = form
   // The fields are the connector's form — the API's closed request of that connector (DriverFormsTest holds them together).
-  const request = () => ({ ...driverPayload(driver, values), driver: driver.key }) as ServerRequest
+  const draftRequest = () => ({ ...driverPayload(driver, values), driver: driver.key }) as ServerRequest
   // A refused probe is about the inputs: its field messages land where a refused save's would.
-  const probe = useProbe(() => api.post('/servers/test', server ? { ...request(), id: server.id } : request()), {
+  const probe = useProbe(() => api.post('/servers/test', server ? { ...draftRequest(), id: server.id } : draftRequest()), {
     onFailure: (failure) => {
       form.setErrors(failure.errors)
       form.setFormError(failure.status === 422 ? null : messageOf(failure))
     },
   })
+
+  // «پنل سفارشی»: the test run on the draft, and a passing run's token for what it ran on (its recipe, address and
+  // delivery) — sent with the save while the draft still says the same; and the token the last save sent.
+  const subject = recipeField ? trialSubject(driverPayload(driver, values), recipeField.name) : null
+  const [pass, setPass] = useState<{ token: string; subject: string } | null>(null)
+  const [savedPass, setSavedPass] = useState<string | null>(null)
+  // Saved with the server and nothing changed since, it stays the server's though the copy the form now follows reads
+  // its recipe or address in the server's own spelling.
+  const passToken = pass !== null && (pass.subject === subject || (pass.token === savedPass && !dirty)) ? pass.token : null
+  // The form of «پنل سفارشی», the one connector with a recipe field: the run's and the tries' request.
+  const customRequest = () => draftRequest() as ServerCustomRequest
+  const trialRequest = (): ServerCustomTestRequest => (server ? { ...customRequest(), id: server.id } : customRequest())
+  const trial = useProbe(() => api.post('/servers/custom/trial', trialRequest(), { timeoutMs: TRIAL_MS }), {
+    // A refused run is about the inputs, as a refused probe is: the recipe's problems land on the editor.
+    onFailure: (failure) => {
+      if (failure.status === 422) form.setErrors(failure.errors)
+    },
+  })
+  useHoldOpen(trial.busy)
+  const runTrial = async () => {
+    form.setErrors({})
+    form.setFormError(null)
+    const ranOn = subject ?? ''
+    const data = await trial.run()
+    if (data !== undefined) setPass(data.pass === null ? null : { token: data.pass, subject: ranOn })
+  }
+  // A try sends the draft as a run does, with the request tried; the API reads its recipe only as far as it is written.
+  // The run waits while one is under way, as a try waits for a run.
+  const [trying, setTrying] = useState(false)
+  const tryRequest = (action: TryAction, username: string) => {
+    setTrying(true)
+    // The form is the custom connector's; its recipe goes as the try takes one — always, a record read as far as it is
+    // written (an empty one while none is).
+    const { recipe, ...fields } = customRequest()
+    const body: CustomPanelTryRequest = {
+      ...fields,
+      recipe: { ...recipe },
+      ...(server ? { id: server.id } : {}),
+      request: action,
+      ...(username === '' ? {} : { user: username }),
+    }
+    return api
+      .post('/servers/custom/try', body)
+      .then(({ step }) => step)
+      .finally(() => setTrying(false))
+  }
+  const recipeHost: RecipeHost | undefined = recipeField && {
+    delivery: deliveryOf(values),
+    address: String(values.base_url ?? ''),
+    subscriptionUrl: String(values.subscription_url ?? ''),
+    serverName: String(values.name ?? ''),
+    trial: {
+      busy: trial.busy,
+      held: probe.busy || busy || trying,
+      result: trial.result,
+      failure: trial.failure,
+      pass: trial.result?.pass ? (passToken === null ? 'stale' : 'kept') : null,
+      run: () => void runTrial(),
+    },
+    tryRequest,
+    tryHeld: trial.busy || busy,
+  }
+  // A pass not saved yet is a change to save, though the draft is as it was.
+  const passToSave = passToken !== null && passToken !== savedPass
+  const request = () => (passToken === null ? draftRequest() : ({ ...draftRequest(), recipe_pass: passToken } as ServerRequest))
 
   // Opened in the picker, the form takes the focus at its first field: the card that opened it went with the picker.
   const formRef = useRef<HTMLFormElement>(null)
@@ -72,6 +163,7 @@ export function ServerForm({ driver, server, onSaved, onCancel }: ServerFormProp
   // A new server's panel is asked as it is added — the answer comes back with it; an edit asks nothing. Saved, a secret
   // typed — or its «پاک کردن» — is the server's: its field is blank again, never kept to be revealed or sent again.
   const save = handleSubmit(async () => {
+    const sentPass = passToken
     const data = await submit(
       (): Promise<{ server: ServerRow; probe: Probe | null }> =>
         server ? api.put(`/servers/${server.id}`, request()).then(({ server: saved }) => ({ server: saved, probe: null })) : api.post('/servers', request()),
@@ -79,7 +171,11 @@ export function ServerForm({ driver, server, onSaved, onCancel }: ServerFormProp
       { invalidates: [queryKeys.servers], saved: secretsBlank },
     )
     if (data) {
-      toast.success(server ? 'تنظیمات سرور ذخیره شد' : 'سرور اضافه شد')
+      if (sentPass !== null) setSavedPass(sentPass)
+      // A custom panel's server sells only once a run passed for what is saved: what still keeps it from selling is said.
+      const unsellable = recipeField ? data.server.unsellable_reason : null
+      if (unsellable) toast.warning(server ? 'تنظیمات سرور ذخیره شد، ولی هنوز قابل فروش نیست' : 'سرور اضافه شد، ولی هنوز قابل فروش نیست', { description: unsellable })
+      else toast.success(server ? 'تنظیمات سرور ذخیره شد' : 'سرور اضافه شد')
       onSaved(data.server, data.probe)
     }
   })
@@ -98,21 +194,22 @@ export function ServerForm({ driver, server, onSaved, onCancel }: ServerFormProp
 
       <ChangedElsewhere shown={form.elsewhere} onTake={revert} />
 
-      <DriverFields driver={driver} stored={stored} draft={values} set={set} error={error} idPrefix="server" />
+      <DriverFields driver={driver} stored={stored} draft={values} set={set} error={error} idPrefix="server" recipeHost={recipeHost} />
 
-      {probe.result && <ProbeResult probe={probe.result.probe} driver={driver} />}
+      {/* Read with the draft's «تحویل سرویس»; whether the draft's panel gives configs is the probe's own word. */}
+      {probe.result && <ProbeResult probe={probe.result.probe} driver={driver} delivery={deliveryOf(values)} />}
 
       <FormActions
         error={formError}
         onCancel={onCancel}
         submitLabel={editing ? 'ذخیره تغییرات' : 'افزودن سرور'}
         busy={busy}
-        disabled={probe.busy}
-        dirty={dirty}
+        disabled={probe.busy || trial.busy}
+        dirty={dirty || passToSave}
         onRevert={revert}
         start={
           // Held, not disabled, while the test or a save runs: the button pressed keeps the focus.
-          <Button variant="secondary" icon={PlugZap} busy={probe.busy} aria-disabled={busy} onClick={test}>
+          <Button variant="secondary" icon={PlugZap} busy={probe.busy} aria-disabled={busy || trial.busy} onClick={test}>
             تست اتصال
           </Button>
         }

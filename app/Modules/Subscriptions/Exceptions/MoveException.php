@@ -14,7 +14,7 @@ use App\Modules\Subscriptions\Enums\MoveStep;
  * A move to another server that did not happen, and where it stopped (`step`); nothing changed. A panel that failed is
  * a 502 under its step (`errors.previous` is the screen's cue to offer leaving that server out); the service's own state
  * is a 422 on `status`. A panel failure is worded as the summary until the caller rewords it for its reader (worded()),
- * so the owner's diagnosis never reaches anyone else.
+ * so the owner's diagnosis never reaches anyone else — after the shop's own reason, when the failure stands behind one.
  */
 final class MoveException extends DomainRuleException
 {
@@ -25,8 +25,10 @@ final class MoveException extends DomainRuleException
         string $reason,
         /** The panel's failure behind it, which worded() rewords for the reader. */
         private readonly ?ProviderException $panel = null,
+        /** The shop's own reason the panel's failure stands behind (a target that gave no configs); null for none. */
+        private readonly ?string $lead = null,
     ) {
-        parent::__construct(self::text($step, $server, $reason), 0, $panel);
+        parent::__construct(self::text($step, $server, $lead === null ? $reason : "{$lead} {$reason}"), 0, $panel);
     }
 
     public static function previousServer(Server $server, ProviderException $e): self
@@ -34,12 +36,17 @@ final class MoveException extends DomainRuleException
         return new self(MoveStep::Previous, $server->name, ProviderErrorPresenter::summary($e), $e);
     }
 
-    /** The target could not take the service: its panel failed, or another reason (`$why`). */
-    public static function targetServer(Server $server, ProviderException|string $why): self
+    /**
+     * The target could not take the service: its panel failed, or another reason (`$why`) — behind which a failure of
+     * its panel may stand (`$cause`), carried as the panel's.
+     */
+    public static function targetServer(Server $server, ProviderException|string $why, ?ProviderException $cause = null): self
     {
-        return $why instanceof ProviderException
-            ? new self(MoveStep::Target, $server->name, ProviderErrorPresenter::summary($why), $why)
-            : new self(MoveStep::Target, $server->name, $why);
+        return match (true) {
+            $why instanceof ProviderException => new self(MoveStep::Target, $server->name, ProviderErrorPresenter::summary($why), $why),
+            $cause !== null => new self(MoveStep::Target, $server->name, ProviderErrorPresenter::summary($cause), $cause, $why),
+            default => new self(MoveStep::Target, $server->name, $why),
+        };
     }
 
     public static function service(string $message): self
@@ -55,7 +62,7 @@ final class MoveException extends DomainRuleException
      */
     public function worded(\Closure $words): self
     {
-        return $this->panel === null ? $this : new self($this->step, $this->server, $words($this->panel), $this->panel);
+        return $this->panel === null ? $this : new self($this->step, $this->server, $words($this->panel), $this->panel, $this->lead);
     }
 
     public function status(): int

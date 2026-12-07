@@ -77,7 +77,8 @@ export function QrBackgroundCard({ background }: { background: QrBackgroundInfo 
       <CardContent className="flex flex-wrap items-start gap-5 pb-5">
         <img src={src} alt="پس‌زمینه فعلی کد QR" className="size-40 shrink-0 rounded-lg border border-border object-cover" />
 
-        <div className="grid min-w-0 flex-1 content-start gap-3">
+        {/* Beside the picture while it has room (14rem), under it on a phone. */}
+        <div className="grid min-w-0 flex-1 basis-56 content-start gap-3">
           <div className="flex flex-wrap items-center gap-2 text-body">
             <Badge variant="outline">{background.custom ? 'آپلودشده' : 'پیش‌فرض'}</Badge>
             <span className="text-muted-foreground">

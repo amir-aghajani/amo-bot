@@ -53,7 +53,7 @@ final class HiddifyDriverTest extends TestCase
         self::assertTrue($says('اولین اتصال', 'بین 24 تا 48 ساعت'), 'a term from the first connection: the rest of that day and whole days after');
         self::assertTrue($says('«آدرس اشتراک»', 'فروخته نمی‌شود'), 'a panel that tells no user path cannot be sold until the prefix is set');
         self::assertTrue($says('یک روز', '«بررسی اتصال»'), 'the user path kept a day: a check reads a changed one');
-        self::assertEquals((object) ['mark' => 'HD', 'vendor' => 'hiddify', 'docs_url' => 'https://github.com/hiddify/Hiddify-Manager', 'inbounds' => false, 'link_rotation' => HiddifyKeys::available(), 'no_links' => $this->driver()->capabilities()->noLinks], $card['traits']);
+        self::assertEquals((object) ['mark' => 'HD', 'vendor' => 'hiddify', 'docs_url' => 'https://github.com/hiddify/Hiddify-Manager', 'inbounds' => false, 'link_rotation' => HiddifyKeys::available(), 'configs' => true, 'no_links' => $this->driver()->capabilities()->noLinks], $card['traits']);
         self::assertStringContainsString('«آدرس اشتراک»', (string) $card['traits']->no_links, 'a panel telling no user path: the prefix filled in');
         self::assertSame(
             ['base_url', 'auth_mode', 'api_token', 'panel_timezone', 'verify_tls', 'timeout', 'subscription_url', 'proxy_enabled', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'],
@@ -73,6 +73,36 @@ final class HiddifyDriverTest extends TestCase
         $capabilities = $this->driver()->capabilities();
 
         self::assertSame([false, false, false, HiddifyKeys::available()], [$capabilities->inbounds, $capabilities->ipLimit, $capabilities->oneInbound, $capabilities->linkRotation]);
+    }
+
+    /**
+     * A server's configs come from the user API under where its links start: it gives them only while the shop knows
+     * where — its «آدرس اشتراک», or the user path its panel told at the last check — and is never offered «کانفیگ» as a
+     * way round links it cannot serve. A configs-only server without that start is not sold, said in Hiddify's words.
+     */
+    public function testAServerGivesConfigsOnlyWhereTheShopKnowsWhereItsLinksStart(): void
+    {
+        $server = static fn(array $columns): Server => new Server($columns + ['name' => 'HD', 'driver' => 'hiddify', 'base_url' => self::ADDRESS, 'api_token' => self::KEY]);
+        $driver = $this->driver();
+        self::assertTrue($driver->capabilities()->configs, 'what it can do at most, for the picker');
+
+        $told = $server(['serves_subscriptions' => true, 'meta' => ['delivery' => 'configs']]);
+        $prefixed = $server(['serves_subscriptions' => false, 'meta' => ['delivery' => 'configs', 'subscription_url' => 'https://sub.example.com/Us3rP4th']]);
+        $untold = $server(['serves_subscriptions' => false, 'meta' => ['delivery' => 'configs']]);
+        $unchecked = $server(['meta' => ['delivery' => 'configs']]);
+        self::assertSame([true, true, false, false], [$driver->capabilitiesOf($told)->configs, $driver->capabilitiesOf($prefixed)->configs, $driver->capabilitiesOf($untold)->configs, $driver->capabilitiesOf($unchecked)->configs]);
+        self::assertSame($driver->capabilities()->traits(), $driver->capabilitiesOf($told)->traits(), 'else the same connector');
+
+        self::assertNull($driver->problemOf($told));
+        self::assertNull($driver->problemOf($prefixed));
+        self::assertStringContainsString('«آدرس اشتراک»', (string) $driver->problemOf($untold), 'what the owner does');
+        self::assertStringContainsString('بررسی نشده', (string) $driver->problemOf($unchecked));
+        foreach (['subscription', 'both'] as $delivery) {
+            self::assertNull($driver->problemOf($server(['serves_subscriptions' => false, 'meta' => ['delivery' => $delivery]])), "{$delivery}: the link's own reasons");
+        }
+        foreach ([(string) $driver->problemOf($untold), (string) $driver->problemOf($unchecked)] as $text) {
+            self::assertDoesNotMatchRegularExpression('/[\x{064B}-\x{0652}\x{0654}\x{0670}]/u', $text, 'plain Persian, no diacritics');
+        }
     }
 
     public function testANameIsUpTo64LatinLettersDigitsAndSeparators(): void

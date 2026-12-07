@@ -180,7 +180,14 @@ final class BotTextsTest extends DatabaseTestCase
         yield 'a variable the text does not have' => [BotText::Welcome, 'سلام %plan%', 'متغیر %plan% در این متن وجود ندارد'];
         yield 'a variable in a text without any' => [BotText::MenuPrompt, 'سلام %name%', 'این متن متغیری ندارد'];
         yield 'the delivery without its link' => [BotText::PaySuccess, 'سرویس %client% آماده است', 'متغیر %subscription% باید در متن بماند'];
+        yield 'the configs delivery without its configs' => [BotText::PaySuccessConfigs, 'سرویس %client% آماده است', 'متغیر %configs% باید در متن بماند'];
+        yield 'the configs after the card without them' => [BotText::ConfigsFollowUp, 'کانفیگ‌های سرویس', 'متغیر %configs% باید در متن بماند'];
+        // A server delivering configs alone hands over no link: its texts have none to offer.
+        yield 'a configs text with the link' => [BotText::ConfigsRotated, '%configs% %subscription%', 'متغیر %subscription% در این متن وجود ندارد'];
         yield 'HTML Telegram would refuse' => [BotText::Welcome, '<b>سلام %name%', 'بسته نشده'];
+        // %configs% brings its own <code>: inside another it would nest there, as a tag typed there would.
+        yield 'the configs inside <code>' => [BotText::ConfigsFollowUp, 'کانفیگ‌ها: <code>%configs%</code>', 'متغیر %configs% خودش تگ دارد و داخل <code> تگ دیگری نمی‌شود گذاشت'];
+        yield 'the configs inside <pre>' => [BotText::ConfigsFollowUp, "<pre>\n%configs%\n</pre>", 'داخل <pre> تگ دیگری نمی‌شود گذاشت'];
         yield 'a button on two lines' => [BotText::Cancel, "انصراف\nلغو", 'یک خط'];
         yield 'formatting in a popup' => [BotText::Error, '<b>خطا</b>', 'قالب‌بندی ندارد'];
         // A premium emoji is the one tag a popup or a button takes, written as the picker writes it.
@@ -195,6 +202,13 @@ final class BotTextsTest extends DatabaseTestCase
         yield 'a message of emoji past its room' => [BotText::MenuPrompt, str_repeat('😀', intdiv(TextKind::Message->limit(), 2) + 1), Validation::tooLong('متن', TextKind::Message->limit())];
         // What the customer sees is counted: the tags cost nothing, the link's variable its own length.
         yield 'a caption too long' => [BotText::PaySuccess, str_repeat('ا', TextKind::Caption->limit() - 10) . ' <code>%subscription%</code>', Validation::tooLong('متن', TextKind::Caption->limit())];
+    }
+
+    public function testAPlainVariableInsideCodeIsTakenAndTheConfigsBesideIt(): void
+    {
+        $this->texts->save(BotText::ConfigsFollowUp, "<code>%client%</code>\n\n%configs%");
+
+        self::assertTrue($this->texts->isCustomized(BotText::ConfigsFollowUp), 'a name is text: one tap copies it');
     }
 
     #[DataProvider('refused')]

@@ -16,7 +16,8 @@ use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 
 /**
- * «کد QR» (`qr`): whether a delivered service comes with a QR code of its link, and the picture it is drawn on — seen (the
+ * «کد QR» (`qr`): whether a delivered service comes with a QR code of its link (and its configs with a button for one
+ * of each), and the picture it is drawn on — seen (the
  * picture sent under the card), replaced by a picture sent here (applied at once), or put back to the shipped one, asked
  * first.
  *
@@ -45,13 +46,13 @@ final class QrCard extends BotCard
 
     protected function intro(): string
     {
-        return "همراه لینک اتصال، یک تصویر کد \u{2068}QR\u{2069} هم برای مشتری فرستاده شود یا نه.";
+        return "همراه لینک اتصال یک تصویر کد \u{2068}QR\u{2069}، و زیر کانفیگ‌ها دکمه کد \u{2068}QR\u{2069} آن‌ها، برای مشتری فرستاده شود یا نه.";
     }
 
     protected function fields(): array
     {
         return [
-            FieldDef::toggle('qr_enabled', "ساخت کد \u{2068}QR\u{2069}", "روشن که باشد، سرویس تحویل‌شده، سرویس جابه‌جاشده، لینک تازه و «🔗 لینک اشتراک» با تصویر کد \u{2068}QR\u{2069} لینک اتصال روی پس‌زمینه پایین فرستاده می‌شوند و متن سرویس زیر تصویر می‌آید؛ مشتری با اسکن آن، سرویس را به برنامه اضافه می‌کند."),
+            FieldDef::toggle('qr_enabled', "ساخت کد \u{2068}QR\u{2069}", "روشن که باشد، سرویس تحویل‌شده، سرویس جابه‌جاشده، لینک تازه و «🔗 لینک اشتراک» با تصویر کد \u{2068}QR\u{2069} لینک اتصال روی پس‌زمینه پایین فرستاده می‌شوند و متن سرویس زیر تصویر می‌آید؛ مشتری با اسکن آن، سرویس را به برنامه اضافه می‌کند. زیر پیام کانفیگ‌ها هم (برای سروری که کانفیگ تحویل می‌دهد) دکمه «🔳 کد \u{2068}QR\u{2069} کانفیگ‌ها» می‌آید که برای هر کانفیگ، تا ۱۰ کانفیگ، یک تصویر کد \u{2068}QR\u{2069} می‌فرستد."),
         ];
     }
 

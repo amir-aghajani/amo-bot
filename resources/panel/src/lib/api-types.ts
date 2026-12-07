@@ -91,8 +91,8 @@ export interface AppInfo {
   timezone: string
 }
 
-/** A field's kind, which decides how a generic form draws it: a line of text, a whole number, an amount of Toman, a short list of numbers typed as text, an on/off switch, one of a few values, a secret, an email address, a web address, a file path, a few lines of text, a bank card number (drawn in groups of four and sent as digits), or a premium emoji picked from the bot's list for the name field in its `bound_to` (sent as its id; picking one puts its plain emoji at that name's start). */
-export type FieldType = 'text' | 'number' | 'amount' | 'list' | 'toggle' | 'choice' | 'secret' | 'email' | 'url' | 'path' | 'textarea' | 'card' | 'premium_emoji'
+/** A field's kind, which decides how a generic form draws it: a line of text, a whole number, an amount of Toman, a short list of numbers typed as text, an on/off switch, one of a few values, a secret, an email address, a web address, a file path, a few lines of text, a bank card number (drawn in groups of four and sent as digits), or a premium emoji picked from the bot's list for the name field in its `bound_to` (sent as its id; picking one puts its plain emoji at that name's start), or «پنل سفارشی»'s recipe (`panel_recipe`: a CustomPanelRecipe object, drawn by its own editor; the bot does not draw it). */
+export type FieldType = 'text' | 'number' | 'amount' | 'list' | 'toggle' | 'choice' | 'secret' | 'email' | 'url' | 'path' | 'textarea' | 'card' | 'premium_emoji' | 'panel_recipe'
 
 /** One field of a driver's form, described for a generic form (`Field::describe()`), so the screens need no driver-specific code. */
 export interface FieldDescription {
@@ -141,12 +141,12 @@ export interface DriverDescription {
   /** Short notes under the description, such as required versions and caveats. */
   notes: string[]
   fields: FieldDescription[]
-  /** Extra facts specific to the driver's family. A database driver: `installable` (the installer offers it). A mail driver: `sender` (which address it can send from, as text). A payment gateway: `kind` (`instant`, settling at once like the wallet; `manual`, a card transfer whose receipt a person approves; or `online`, paid on the gateway's own page and confirmed by the gateway) and `builtin` (part of every shop; never added or deleted). A panel connector: `mark` (the two letters on its card), `vendor`, `docs_url` (its project's address), `inbounds` (services are sold on inbounds the owner picks; without it a server is sold whole), `link_rotation` («تغییر لینک») and, only on a connector whose panels can serve no subscription links, `no_links` (why, and what the owner does then, as one sentence). A migrator (another bot an import reads): `mark` and `vendor` (its project's address). A captcha driver has none. */
+  /** Extra facts specific to the driver's family. A database driver: `installable` (the installer offers it). A mail driver: `sender` (which address it can send from, as text). A payment gateway: `kind` (`instant`, settling at once like the wallet; `manual`, a card transfer whose receipt a person approves; or `online`, paid on the gateway's own page and confirmed by the gateway) and `builtin` (part of every shop; never added or deleted). A panel connector: `mark` (the two letters on its card), `vendor`, `docs_url` (its project's address), `inbounds` (services are sold on inbounds the owner picks; without it a server is sold whole), `link_rotation` («تغییر لینک»), `configs` (it gives a client's config links, so a server may deliver configs) and, only on a connector whose panels can serve no subscription links, `no_links` (why, and what the owner does then, as one sentence). A migrator (another bot an import reads): `mark` and `vendor` (its project's address). A captcha driver has none. */
   traits: Record<string, string | number | boolean | (string | number | boolean)[] | null>
 }
 
-/** A driver's field values by name, as a screen shows them (`Form::present()`): the stored values, else the defaults. A secret is a SecretState, never the secret itself. */
-export type DriverValues = Record<string, string | number | boolean | number[] | SecretState>
+/** A driver's field values by name, as a screen shows them (`Form::present()`): the stored values, else the defaults. A secret is a SecretState, never the secret itself; «پنل سفارشی»'s recipe (`panel_recipe`) the CustomPanelRecipe kept. */
+export type DriverValues = Record<string, string | number | boolean | number[] | SecretState | CustomPanelRecipe>
 
 /** The database settings in config.php: the driver DB_CONNECTION names, the drivers the admin may pick (each described with its form), and the chosen driver's stored values. */
 export interface DatabaseSettings {
@@ -851,7 +851,7 @@ export interface PaymentRow {
   id: number
   status: PaymentStatus
   amount: string
-  /** Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", or "outside": money support took outside the shop for an order it made). */
+  /** Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", "zibal", "nextpay", "bitpayir", "vandar", "payping", or "outside": money support took outside the shop for an order it made). */
   gateway: string
   /** The driver's name («کارت به کارت», «کیف پول», «CubePay»); null when the driver is no longer installed. */
   gateway_label: string | null
@@ -861,9 +861,9 @@ export interface PaymentRow {
   method: string
   /** What the customer was told to pay to: a card transfer's card, the one of its method's cards it was shown («6037 •••• •••• 1119 · holder · bank») — or «کارت در پیوی پشتیبانی داده شد» for one shown none, taken in support's private chat (`BotSettingsData.card_to_support`); for any other, its method's one line as it reads now (`PaymentMethodRow.summary`: a fee passed on to customers, a test mode, Variza's card, Rikhtam's coin, NOWPayments' dollar rate and coin); null when its method has none (the wallet, an online method with none of these). */
   summary: string | null
-  /** The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid. Null when it has none (a card transfer, an online payment its gateway would not open). */
+  /** The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid; Zibal: its track id, then the bank's reference (`refNumber`) once paid; NextPay: its transaction's id (`trans_id`), then Shaparak's reference (`Shaparak_Ref_Id`) once paid; BitPay.ir: its payment's id (`id_get`), then its transaction's (`trans_id`) once paid; Vandar: its token, then its `transId` once paid; PayPing: its payment code, then the paid try's reference once paid. Null when it has none (a card transfer, an online payment its gateway would not open). */
   reference: string | null
-  /** The note on its latest decision: why it failed or was cancelled (the admin's reason or note, the gateway's refusal, an online gateway's page closed unpaid — «مهلت پرداخت در درگاه تمام شد» —, the order paid another way or left unpaid, or its service handed to another customer: «سرویس این سفارش به حساب دیگری منتقل شد»), a refund's note (also in `refund_note`), or on a payment `to_wallet` that its money went to the wallet. */
+  /** The note on its latest decision: why it failed or was cancelled (the admin's reason or note, the gateway's refusal, an online gateway's page closed unpaid — «مهلت پرداخت در درگاه تمام شد» —, or closed without its gateway ever asked, one opened in its gateway's test mode closed once its method is live — «در حالت آزمایشی باز شده بود» —, a page that opens once replaced by a new one for the order — «صفحه تازه‌ای برای این سفارش باز شد؛ …»: asked of its gateway a while yet, settled should it confirm money paid on it, and given back by its gateway if not —, the order paid another way or left unpaid, or its service handed to another customer: «سرویس این سفارش به حساب دیگری منتقل شد»), a refund's note (also in `refund_note`), or on a payment `to_wallet` that its money went to the wallet. */
   description: string | null
   user: UserRef
   order: {
@@ -898,7 +898,7 @@ export interface PaymentRow {
     sent_at: string | null
   } | null
   auto_approved: boolean
-  /** Who decided it by hand: the agent's @bot, a bot admin's @username, tg:<id> or user#<id> (in the report group or on the website), or the owner's login, which anyone but the owner sees as «پشتیبانی». */
+  /** Who decided it by hand — or who of support gave the transaction id an online payment was settled by (`POST …/transaction`): the agent's @bot, a bot admin's @username, tg:<id> or user#<id> (in the report group or on the website), or the owner's login, which anyone but the owner sees as «پشتیبانی». */
   reviewer: string | null
   /** The name of the bot admin `reviewer` is, as their account has it (their first and last name), to show beside it. Null for the owner, an agent, an admin whose account is gone or shows no name, a handle no admin of the shop has now, and while `reviewer` is null. */
   reviewer_name: string | null
@@ -906,11 +906,11 @@ export interface PaymentRow {
   paid_at: string | null
   /** An online payment's page on its gateway: until when it takes money — the gateway's own end, or the time the shop keeps its page when the gateway gives none. Null for any other payment, and for one its gateway would not open. */
   link_expires_at: string | null
-  /** An online payment: when the shop last asked its gateway what came of it — its callback, the customer's question, «استعلام از درگاه» (`POST …/check`), or the scheduler every few minutes by default while it is open. Null until asked. */
+  /** An online payment: when the shop last looked at it — asked its gateway what came of it, or found it had nothing to ask with — on its callback, the customer's question, «استعلام از درگاه» (`POST …/check`), or the scheduler every few minutes by default while it is open. Null until then. */
   checked_at: string | null
   /** Paid after its order had closed (paid another way, cancelled or expired): the online gateway took the money when the order no longer waited for it, so it went to the customer's wallet («پرداخت آنلاین #12 پس از بسته شدن سفارش #7») and `description` says so. It paid nothing of the order: it is neither retried nor refunded here. */
   to_wallet: boolean
-  /** An online payment held for support: its gateway took money on it that does not fit — for another order or amount, or less than asked that the customer accepted (AtlasPay) —, kept money on it unsettled for two days (by default) after its page closed, or closed it after saying money had come in on it (held at once). `description` says why. It is never asked about again, and only «لغو پرداخت» is offered here, once support has settled it with the customer at the gateway; while it is still waiting (pending, or failed with its page), its order never expires and nothing of it is paid any other way — cancelled, it holds nothing. One held after its order had closed (dropped unpaid, or paid another way: `status` already `cancelled`, no `reviewer`) is listed in the `held` tab and counted on the dashboard until support presses «لغو پرداخت» (`actions.cancel`): that writes support's name on it, and nothing else moves. */
+  /** An online payment held for support: its gateway took money on it that does not fit — for another order or amount, or less than asked that the customer accepted (AtlasPay) —, would not verify it for another amount or would not say whether it had (the shop never verified it: its money may go back to the payer), kept money on it unsettled for two days (by default) after its page closed, closed it or gave its money back after saying money had come in on it (held at once), named payments in its webhooks or in the customer's returns it could not say what came of by then, or its driver is no longer installed. `description` says why, and whether the gateway confirmed it. It is never asked about again, and only «لغو پرداخت» is offered here, once support has settled it with the customer at the gateway; while it is still waiting (pending, or failed with its page), its order never expires and nothing of it is paid any other way — cancelled, it holds nothing. One held after its order had closed (dropped unpaid, or paid another way: `status` already `cancelled`, no `reviewer`) is listed in the `held` tab and counted on the dashboard until support presses «لغو پرداخت» (`actions.cancel`): that writes support's name on it, and nothing else moves. */
   held: boolean
   created_at: string | null
   /** Which operations its current state allows (the server decides). */
@@ -923,6 +923,8 @@ export interface PaymentRow {
     refund: boolean
     /** Ask its online gateway what came of it (`POST …/check`): an online payment opened on its gateway and not paid — pending, its page closed, or cancelled. */
     check: boolean
+    /** Give its gateway the transaction id its panel shows (`POST …/transaction`): one `check` is offered for, of a gateway that takes such an id (BitPay.ir). */
+    transaction: boolean
     /** Attach a deposit Rikhtam holds to it (`GET`/`POST …/rikhtam`): a payment that may be approved, in a shop whose Rikhtam is connected. Refused as an approval is (on the website, a receipt in review first). */
     rikhtam: boolean
   }
@@ -969,6 +971,13 @@ export type OnlineState = 'paid' | 'waiting' | 'closed'
 export interface PaymentCheckResponse {
   payment: PaymentRow
   state: OnlineState
+  /** Whether the gateway was asked at all: false when the shop had nothing to ask it with (no customer's return named anything on the payment, for a gateway that answers only with that) — `state` then is no word of the gateway's. */
+  asked: boolean
+}
+
+export interface PaymentTransactionRequest {
+  /** The transaction id as the gateway's panel shows it for this payment (Persian digits are read as digits). */
+  transaction: string
 }
 
 /** Which receipts waiting for review to reject: the payments `ids` names, or `all` of them. One of the two; with `note`, support's note to each customer (at most 300 characters; blank for none). */
@@ -1029,7 +1038,7 @@ export interface OrderRow {
   days: number | null
   /** The devices it adds to a service's IP limit (extra devices), or a built service's limit; null otherwise. */
   devices: number | null
-  /** Why it failed or was cancelled. For a failed delivery, the owner sees the panel's full diagnosis; anyone else (an agent, a website admin) a short summary. */
+  /** Why it failed or was cancelled. For a failed delivery, the owner sees the panel's full diagnosis; anyone else (an agent, a website admin) a short summary. On a delivered order, null for anyone but the owner, who reads what it was delivered without, if anything (a server delivering «لینک اشتراک و کانفیگ» whose panel gave no configs). */
   notes: string | null
   /** An order support made by hand for the customer (`POST /users/{id}/orders`): who, how it was paid and their note. Null for an order the customer made. */
   manual: OrderManual | null
@@ -1054,14 +1063,14 @@ export interface OrderPayment {
   id: number
   status: PaymentStatus
   amount: string
-  /** Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", or "outside": money support took outside the shop for an order it made). */
+  /** Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", "zibal", "nextpay", "bitpayir", "vandar", "payping", or "outside": money support took outside the shop for an order it made). */
   gateway: string
   /** The payment method's label. A method with payments is never deleted. */
   method: string
   paid_at: string | null
   /** Paid on its online gateway after the order had closed: its money went to the customer's wallet, and it paid nothing of the order (`PaymentRow.to_wallet`). */
   to_wallet: boolean
-  /** An online payment held for support: its gateway took money on it that does not fit, kept it unsettled, or closed it after saying money had come in (`PaymentRow.held`). */
+  /** An online payment held for support: its gateway took money on it that does not fit or would not verify it, kept it unsettled, or closed it or gave it back after saying money had come in (`PaymentRow.held`). */
   held: boolean
   created_at: string | null
 }
@@ -1140,8 +1149,12 @@ export interface SubscriptionRow {
   status: SubscriptionStatus
   /** The client's name on the panel ("amir_2", "USER_7"). */
   name: string
-  /** The customer's subscription link. */
-  link: string
+  /** The client's subscription link, as the shop keeps it — a deleted service's too, which works no more. Null when its panel gave none (a server that delivers configs alone may serve no links). */
+  link: string | null
+  /** The client's config links (vless://, vmess:// …, as its panel gives them), as last read: on creation, support's «به‌روزرسانی از پنل» (`POST …/sync`; never the 15-minute sync), a move, a new link, or the customer's own read. Null until read — a server delivering the link alone never reads them, and one delivering the link and configs may hand a service over with none read yet —; empty when its panel gave none. */
+  configs: string[] | null
+  /** What its server hands its customer now («تحویل سرویس», the server's `delivery`): the link, the configs, or both. */
+  delivery: 'subscription' | 'configs' | 'both'
   /** A free test account («اکانت تست»): no plan, never renewed, never counted as ending soon (`expiring_soon`); removed by the tests' own rule (`removes_at`). */
   is_test: boolean
   /** When the customer added it by sending its link («افزودن سرویس با لینک», `claim_enabled`): a client made by hand on its panel. Null for any other service. Such a service has no plan until a renewal on one the customer picks, sold on its server (a renewal with a package built leaves it without). */
@@ -1453,7 +1466,7 @@ export interface ReviewResponse {
   review: ReviewRow
 }
 
-/** The panel connectors a server can use, in order. Each has its description and required versions (`notes`), what the add-server picker shows (`traits`: `mark`, two letters; `vendor`; `docs_url`), what its panels support (`inbounds`, `link_rotation`), what to do when one serves no subscription links (`no_links`, on 3X-UI and Hiddify Manager alone), and the whole server form for it: the name, the connector's connection fields, then the server's own fields. */
+/** The panel connectors a server can use, in order. Each has its description and required versions (`notes`), what the add-server picker shows (`traits`: `mark`, two letters; `vendor`; `docs_url`), what its panels support (`inbounds`, `link_rotation`, `configs`: it gives a client's config links, so a server may deliver configs), what to do when one serves no subscription links (`no_links`, on 3X-UI and Hiddify Manager alone), and the whole server form for it: the name, the connector's connection fields, then the server's own fields (`delivery` among them). */
 export interface ServerDriversResponse {
   drivers: DriverDescription[]
 }
@@ -1475,9 +1488,18 @@ export interface ServerRow {
   last_error: string | null
   /** The technical detail behind `last_error` (the panel's message, cURL's text, as a probe's `error_detail`), in English; null when it has none. */
   last_error_detail: string | null
-  /** Whether the panel served subscription links at the last check; null if never checked. A server without them cannot be sold. */
+  /** Whether the panel served subscription links at the last check; null if never checked («پنل سفارشی»: whether its recipe reads a link, kept as it is saved). A server delivering the link cannot be sold without them. */
   serves_subscriptions: boolean | null
-  /** Why nothing can be sold on or moved to the server now (switched off, no subscription links, full, connector missing…); null when it can. */
+  /** What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, or both. */
+  delivery: 'subscription' | 'configs' | 'both'
+  /** What this server's panel can do — its connector's, as this server's settings shape it: «پنل سفارشی» by what its recipe's requests allow, Hiddify Manager's configs once the start of its links is known, Guard's `link_rotation` false on a server whose delivery hands configs: clients on inbounds the owner picks (`inbounds`), a new link («تغییر لینک», `link_rotation`), config links (`configs`), and what to do when it serves no subscription links (`no_links`). */
+  capabilities: {
+    inbounds: boolean
+    link_rotation: boolean
+    configs: boolean
+    no_links?: string
+  }
+  /** Why nothing can be sold on or moved to the server now (switched off, no subscription links for a server delivering them, configs on a connector that gives none, full, connector missing…); null when it can. */
   unsellable_reason: string | null
   counts: {
     inbounds: number
@@ -1556,6 +1578,13 @@ export interface Probe {
   serves_subscriptions: boolean | null
   /** False when the connection worked but the subscription check failed. */
   subscription_probed: boolean
+  /** What the probed server's panel can do, as ServerRow's `capabilities` says it — the server as the form holds it (not saved yet, for a test of the form), with what this probe learned of its links: «پنل سفارشی» by its recipe, Hiddify Manager's configs once the start of its links is known (its «آدرس اشتراک», or a user path its panel told now), Guard's `link_rotation` false on a server whose delivery hands configs. Sent whether or not the connection worked. */
+  capabilities?: {
+    inbounds: boolean
+    link_rotation: boolean
+    configs: boolean
+    no_links?: string
+  }
 }
 
 export interface ServersResponse {
@@ -1597,6 +1626,8 @@ export type ServerRequest =
   | ServerNxPanelRequest
   | ServerHiddifyRequest
   | ServerSuiRequest
+  | ServerGuardRequest
+  | ServerCustomRequest
 
 /** A server on a 3X-UI panel: its API token, or an admin's username and password plus the two-factor secret when the panel asks for a code. */
 export interface ServerThreeXuiRequest {
@@ -1605,11 +1636,11 @@ export interface ServerThreeXuiRequest {
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
   emoji_id?: string
-  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. */
+  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. */
   base_url: string
   /** How to sign in: an API token, or an admin's username and password. */
   auth_mode: 'token' | 'password'
-  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. */
+  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. */
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
@@ -1617,7 +1648,7 @@ export interface ServerThreeXuiRequest {
   verify_tls: boolean
   /** Request timeout in seconds, 5 to 120. */
   timeout: WholeNumberInput
-  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
+  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
   subscription_url?: string
   /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
   proxy_enabled: boolean
@@ -1631,6 +1662,8 @@ export interface ServerThreeXuiRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1660,11 +1693,11 @@ export interface ServerPasarGuardRequest {
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
   emoji_id?: string
-  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. */
+  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. */
   base_url: string
   /** How to sign in: an API token, or an admin's username and password. */
   auth_mode: 'token' | 'password'
-  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. */
+  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. */
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
@@ -1672,7 +1705,7 @@ export interface ServerPasarGuardRequest {
   verify_tls: boolean
   /** Request timeout in seconds, 5 to 120. */
   timeout: WholeNumberInput
-  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
+  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
   subscription_url?: string
   /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
   proxy_enabled: boolean
@@ -1686,6 +1719,8 @@ export interface ServerPasarGuardRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1711,11 +1746,11 @@ export interface ServerHmPanelRequest {
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
   emoji_id?: string
-  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. */
+  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. */
   base_url: string
   /** How to sign in: HMPanel's API key, the one way its API takes. */
   auth_mode: 'token'
-  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. */
+  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. */
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
@@ -1723,7 +1758,7 @@ export interface ServerHmPanelRequest {
   verify_tls: boolean
   /** Request timeout in seconds, 5 to 120. */
   timeout: WholeNumberInput
-  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
+  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
   subscription_url?: string
   /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
   proxy_enabled: boolean
@@ -1737,6 +1772,8 @@ export interface ServerHmPanelRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1756,11 +1793,11 @@ export interface ServerRebeccaRequest {
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
   emoji_id?: string
-  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. */
+  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. */
   base_url: string
   /** How to sign in: an admin's Rebecca API key, the one way the shop takes. */
   auth_mode: 'token'
-  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. */
+  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. */
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
@@ -1768,7 +1805,7 @@ export interface ServerRebeccaRequest {
   verify_tls: boolean
   /** Request timeout in seconds, 5 to 120. */
   timeout: WholeNumberInput
-  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
+  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
   subscription_url?: string
   /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
   proxy_enabled: boolean
@@ -1782,6 +1819,8 @@ export interface ServerRebeccaRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1801,11 +1840,11 @@ export interface ServerRemnawaveRequest {
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
   emoji_id?: string
-  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. */
+  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. */
   base_url: string
   /** How to sign in: an API token made in Remnawave, the one way its API takes. */
   auth_mode: 'token'
-  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. */
+  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. */
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
@@ -1813,7 +1852,7 @@ export interface ServerRemnawaveRequest {
   verify_tls: boolean
   /** Request timeout in seconds, 5 to 120. */
   timeout: WholeNumberInput
-  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
+  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
   subscription_url?: string
   /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
   proxy_enabled: boolean
@@ -1827,6 +1866,8 @@ export interface ServerRemnawaveRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1850,11 +1891,11 @@ export interface ServerNxPanelRequest {
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
   emoji_id?: string
-  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. */
+  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. */
   base_url: string
   /** How to sign in: an API token made in NX-Panel, the one way the shop takes. */
   auth_mode: 'token'
-  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. */
+  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. */
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
@@ -1862,7 +1903,7 @@ export interface ServerNxPanelRequest {
   verify_tls: boolean
   /** Request timeout in seconds, 5 to 120. */
   timeout: WholeNumberInput
-  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
+  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
   subscription_url?: string
   /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
   proxy_enabled: boolean
@@ -1876,6 +1917,8 @@ export interface ServerNxPanelRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1895,11 +1938,11 @@ export interface ServerHiddifyRequest {
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
   emoji_id?: string
-  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. */
+  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. */
   base_url: string
   /** How to sign in: an admin's UUID (either case; sent in lower case), the API key Hiddify takes. */
   auth_mode: 'token'
-  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. */
+  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. */
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
@@ -1907,7 +1950,7 @@ export interface ServerHiddifyRequest {
   verify_tls: boolean
   /** Request timeout in seconds, 5 to 120. */
   timeout: WholeNumberInput
-  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
+  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
   subscription_url?: string
   /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
   proxy_enabled: boolean
@@ -1921,6 +1964,8 @@ export interface ServerHiddifyRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1942,11 +1987,11 @@ export interface ServerSuiRequest {
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
   emoji_id?: string
-  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. */
+  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. */
   base_url: string
   /** How to sign in: an API token, or an admin's username and password. */
   auth_mode: 'token' | 'password'
-  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. */
+  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. */
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
@@ -1954,7 +1999,7 @@ export interface ServerSuiRequest {
   verify_tls: boolean
   /** Request timeout in seconds, 5 to 120. */
   timeout: WholeNumberInput
-  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
+  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
   subscription_url?: string
   /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
   proxy_enabled: boolean
@@ -1968,6 +2013,8 @@ export interface ServerSuiRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1984,6 +2031,114 @@ export interface ServerSuiRequest {
   password?: string
   /** True empties the stored password. */
   clear_password?: boolean
+}
+
+/** A server on a Guard panel (ErfJab's Go panel, not the older GuardCore): an admin's API key from its profile, or the admin's username and password. */
+export interface ServerGuardRequest {
+  driver: 'guard'
+  /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
+  name: string
+  /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
+  emoji_id?: string
+  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. */
+  base_url: string
+  /** How to sign in: an API token, or an admin's username and password. */
+  auth_mode: 'token' | 'password'
+  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. */
+  api_token?: string
+  /** True empties the stored token. */
+  clear_api_token?: boolean
+  /** Whether to verify the panel's TLS certificate; off for a self-signed one. */
+  verify_tls: boolean
+  /** Request timeout in seconds, 5 to 120. */
+  timeout: WholeNumberInput
+  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
+  subscription_url?: string
+  /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
+  proxy_enabled: boolean
+  /** With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. */
+  proxy_host?: string
+  /** With `proxy_enabled`: the proxy's port, 1 to 65535. */
+  proxy_port?: WholeNumberInput
+  /** With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. */
+  proxy_username?: string
+  /** With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). */
+  proxy_password?: string
+  /** True empties the stored proxy password. */
+  clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
+  /** How many active services it takes. Blank for no limit; 0 for full. */
+  capacity?: WholeNumberInput
+  /** The owner's notes, at most 1000 characters. */
+  notes?: string
+  /** Off: no new service is placed on it. */
+  is_active: boolean
+  /** The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. */
+  button_style?: '' | 'primary' | 'success' | 'danger'
+  /** How many location buttons share its row in the bot. Left out: a row of its own. */
+  button_row?: '1' | '2' | '3'
+  /** For `password`: a panel admin's username. */
+  username?: string
+  /** For `password`. Left out or blank: the stored password stays. */
+  password?: string
+  /** True empties the stored password. */
+  clear_password?: boolean
+}
+
+/** A server on «پنل سفارشی»: a panel none of the connectors speaks, whose HTTP API the owner describes in `recipe` (CustomPanelRecipe). Its credentials are those the recipe's sign-in uses — the API token for `auth.mode` token, an admin's username and password for login, none for none —, each optional here and kept encrypted: the recipe is refused when its mode needs one the form does not keep. It sells only once a full test run (`POST /servers/custom/trial`) passed for the recipe, address and delivery it is saved with: send the run's `pass` as `recipe_pass` with the save. */
+export interface ServerCustomRequest {
+  driver: 'custom'
+  /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
+  name: string
+  /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
+  emoji_id?: string
+  /** The panel's address its recipe's paths are joined to (`https://panel.example.com`, a path prefix kept): http(s), without credentials, query or fragment. Every request goes to it alone. */
+  base_url: string
+  /** For a recipe signing in with a token (`auth.mode` token): the panel's API token or key, what `{{token}}` stands for; printable, without a line break. Left out or blank: the stored token stays while the panel's address stays on the same host (after a host change it must be typed again). */
+  api_token?: string
+  /** True empties the stored token. */
+  clear_api_token?: boolean
+  /** For a recipe signing in with a username and password (`auth.mode` login): a panel admin's username, what the sign-in request's `{{username}}` stands for; at most 128 characters. */
+  username?: string
+  /** For `auth.mode` login: the admin's password, what `{{password}}` stands for. Left out or blank: the stored password stays while the panel's address stays on the same host. */
+  password?: string
+  /** True empties the stored password. */
+  clear_password?: boolean
+  /** How to work the panel (CustomPanelRecipe), checked whole as it is saved — every problem at once under `recipe`, in the owner's words naming the request and field —, and kept as the check writes it. Left out: the stored recipe stays (a new server must have one). */
+  recipe?: CustomPanelRecipe
+  /** Whether to verify the panel's TLS certificate; off for a self-signed one. */
+  verify_tls: boolean
+  /** Request timeout in seconds, 5 to 120. */
+  timeout: WholeNumberInput
+  /** A base address to use before the last part of a client's subscription link (as the recipe reads it) instead of the panel's own: a full address without credentials, query or fragment. Blank: the link as read. */
+  subscription_url?: string
+  /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
+  proxy_enabled: boolean
+  /** With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. */
+  proxy_host?: string
+  /** With `proxy_enabled`: the proxy's port, 1 to 65535. */
+  proxy_port?: WholeNumberInput
+  /** With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. */
+  proxy_username?: string
+  /** With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). */
+  proxy_password?: string
+  /** True empties the stored proxy password. */
+  clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, or both. Left out: the subscription link. */
+  delivery?: 'subscription' | 'configs' | 'both'
+  /** How many active services it takes. Blank for no limit; 0 for full. */
+  capacity?: WholeNumberInput
+  /** The owner's notes, at most 1000 characters. */
+  notes?: string
+  /** Off: no new service is placed on it. */
+  is_active: boolean
+  /** The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. */
+  button_style?: '' | 'primary' | 'success' | 'danger'
+  /** How many location buttons share its row in the bot. Left out: a row of its own. */
+  button_row?: '1' | '2' | '3'
+  /** The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed. */
+  recipe_pass?: string
 }
 
 /** A server on a Marzban panel (0.8 and later): an admin's username and password, the one way in — Marzban's API has no keys. The server form's fields without the token's. */
@@ -2021,6 +2176,8 @@ export interface ServerMarzbanRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2044,6 +2201,8 @@ export type ServerTestRequest =
   | ServerNxPanelTestRequest
   | ServerHiddifyTestRequest
   | ServerSuiTestRequest
+  | ServerGuardTestRequest
+  | ServerCustomTestRequest
 
 /** A 3X-UI server to test. */
 export interface ServerThreeXuiTestRequest {
@@ -2054,11 +2213,11 @@ export interface ServerThreeXuiTestRequest {
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
   emoji_id?: string
-  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. */
+  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. */
   base_url: string
   /** How to sign in: an API token, or an admin's username and password. */
   auth_mode: 'token' | 'password'
-  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. */
+  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. */
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
@@ -2066,7 +2225,7 @@ export interface ServerThreeXuiTestRequest {
   verify_tls: boolean
   /** Request timeout in seconds, 5 to 120. */
   timeout: WholeNumberInput
-  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
+  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
   subscription_url?: string
   /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
   proxy_enabled: boolean
@@ -2080,6 +2239,8 @@ export interface ServerThreeXuiTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2111,11 +2272,11 @@ export interface ServerPasarGuardTestRequest {
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
   emoji_id?: string
-  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. */
+  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. */
   base_url: string
   /** How to sign in: an API token, or an admin's username and password. */
   auth_mode: 'token' | 'password'
-  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. */
+  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. */
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
@@ -2123,7 +2284,7 @@ export interface ServerPasarGuardTestRequest {
   verify_tls: boolean
   /** Request timeout in seconds, 5 to 120. */
   timeout: WholeNumberInput
-  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
+  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
   subscription_url?: string
   /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
   proxy_enabled: boolean
@@ -2137,6 +2298,8 @@ export interface ServerPasarGuardTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2164,11 +2327,11 @@ export interface ServerHmPanelTestRequest {
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
   emoji_id?: string
-  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. */
+  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. */
   base_url: string
   /** How to sign in: HMPanel's API key, the one way its API takes. */
   auth_mode: 'token'
-  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. */
+  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. */
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
@@ -2176,7 +2339,7 @@ export interface ServerHmPanelTestRequest {
   verify_tls: boolean
   /** Request timeout in seconds, 5 to 120. */
   timeout: WholeNumberInput
-  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
+  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
   subscription_url?: string
   /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
   proxy_enabled: boolean
@@ -2190,6 +2353,8 @@ export interface ServerHmPanelTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2211,11 +2376,11 @@ export interface ServerNxPanelTestRequest {
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
   emoji_id?: string
-  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. */
+  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. */
   base_url: string
   /** How to sign in: an API token made in NX-Panel, the one way the shop takes. */
   auth_mode: 'token'
-  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. */
+  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. */
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
@@ -2223,7 +2388,7 @@ export interface ServerNxPanelTestRequest {
   verify_tls: boolean
   /** Request timeout in seconds, 5 to 120. */
   timeout: WholeNumberInput
-  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
+  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
   subscription_url?: string
   /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
   proxy_enabled: boolean
@@ -2237,6 +2402,8 @@ export interface ServerNxPanelTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2258,11 +2425,11 @@ export interface ServerHiddifyTestRequest {
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
   emoji_id?: string
-  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. */
+  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. */
   base_url: string
   /** How to sign in: an admin's UUID (either case; sent in lower case), the API key Hiddify takes. */
   auth_mode: 'token'
-  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. */
+  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. */
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
@@ -2270,7 +2437,7 @@ export interface ServerHiddifyTestRequest {
   verify_tls: boolean
   /** Request timeout in seconds, 5 to 120. */
   timeout: WholeNumberInput
-  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
+  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
   subscription_url?: string
   /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
   proxy_enabled: boolean
@@ -2284,6 +2451,8 @@ export interface ServerHiddifyTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2307,11 +2476,11 @@ export interface ServerSuiTestRequest {
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
   emoji_id?: string
-  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. */
+  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. */
   base_url: string
   /** How to sign in: an API token, or an admin's username and password. */
   auth_mode: 'token' | 'password'
-  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. */
+  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. */
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
@@ -2319,7 +2488,7 @@ export interface ServerSuiTestRequest {
   verify_tls: boolean
   /** Request timeout in seconds, 5 to 120. */
   timeout: WholeNumberInput
-  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
+  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
   subscription_url?: string
   /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
   proxy_enabled: boolean
@@ -2333,6 +2502,63 @@ export interface ServerSuiTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
+  /** How many active services it takes. Blank for no limit; 0 for full. */
+  capacity?: WholeNumberInput
+  /** The owner's notes, at most 1000 characters. */
+  notes?: string
+  /** Off: no new service is placed on it. */
+  is_active: boolean
+  /** The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. */
+  button_style?: '' | 'primary' | 'success' | 'danger'
+  /** How many location buttons share its row in the bot. Left out: a row of its own. */
+  button_row?: '1' | '2' | '3'
+  /** For `password`: a panel admin's username. */
+  username?: string
+  /** For `password`. Left out or blank: the stored password stays. */
+  password?: string
+  /** True empties the stored password. */
+  clear_password?: boolean
+}
+
+/** A Guard server to test. */
+export interface ServerGuardTestRequest {
+  /** The saved server this form belongs to. */
+  id?: number
+  driver: 'guard'
+  /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
+  name: string
+  /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
+  emoji_id?: string
+  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. */
+  base_url: string
+  /** How to sign in: an API token, or an admin's username and password. */
+  auth_mode: 'token' | 'password'
+  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. */
+  api_token?: string
+  /** True empties the stored token. */
+  clear_api_token?: boolean
+  /** Whether to verify the panel's TLS certificate; off for a self-signed one. */
+  verify_tls: boolean
+  /** Request timeout in seconds, 5 to 120. */
+  timeout: WholeNumberInput
+  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
+  subscription_url?: string
+  /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
+  proxy_enabled: boolean
+  /** With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. */
+  proxy_host?: string
+  /** With `proxy_enabled`: the proxy's port, 1 to 65535. */
+  proxy_port?: WholeNumberInput
+  /** With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. */
+  proxy_username?: string
+  /** With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). */
+  proxy_password?: string
+  /** True empties the stored proxy password. */
+  clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2388,6 +2614,8 @@ export interface ServerMarzbanTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2409,11 +2637,11 @@ export interface ServerRebeccaTestRequest {
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
   emoji_id?: string
-  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. */
+  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. */
   base_url: string
   /** How to sign in: an admin's Rebecca API key, the one way the shop takes. */
   auth_mode: 'token'
-  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. */
+  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. */
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
@@ -2421,7 +2649,7 @@ export interface ServerRebeccaTestRequest {
   verify_tls: boolean
   /** Request timeout in seconds, 5 to 120. */
   timeout: WholeNumberInput
-  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
+  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
   subscription_url?: string
   /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
   proxy_enabled: boolean
@@ -2435,6 +2663,8 @@ export interface ServerRebeccaTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2456,11 +2686,11 @@ export interface ServerRemnawaveTestRequest {
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
   emoji_id?: string
-  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it. */
+  /** The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. */
   base_url: string
   /** How to sign in: an API token made in Remnawave, the one way its API takes. */
   auth_mode: 'token'
-  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays. */
+  /** For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays. */
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
@@ -2468,7 +2698,7 @@ export interface ServerRemnawaveTestRequest {
   verify_tls: boolean
   /** Request timeout in seconds, 5 to 120. */
   timeout: WholeNumberInput
-  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
+  /** A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell. */
   subscription_url?: string
   /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
   proxy_enabled: boolean
@@ -2482,6 +2712,8 @@ export interface ServerRemnawaveTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2496,6 +2728,446 @@ export interface ServerRemnawaveTestRequest {
   gate_key?: string
   /** True empties the stored gate key: a panel without a portal. */
   clear_gate_key?: boolean
+}
+
+/** A «پنل سفارشی» server to test. */
+export interface ServerCustomTestRequest {
+  /** The saved server this form belongs to. */
+  id?: number
+  driver: 'custom'
+  /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
+  name: string
+  /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
+  emoji_id?: string
+  /** The panel's address its recipe's paths are joined to (`https://panel.example.com`, a path prefix kept): http(s), without credentials, query or fragment. Every request goes to it alone. */
+  base_url: string
+  /** For a recipe signing in with a token (`auth.mode` token): the panel's API token or key, what `{{token}}` stands for; printable, without a line break. Left out or blank: the stored token stays while the panel's address stays on the same host (after a host change it must be typed again). */
+  api_token?: string
+  /** True empties the stored token. */
+  clear_api_token?: boolean
+  /** For a recipe signing in with a username and password (`auth.mode` login): a panel admin's username, what the sign-in request's `{{username}}` stands for; at most 128 characters. */
+  username?: string
+  /** For `auth.mode` login: the admin's password, what `{{password}}` stands for. Left out or blank: the stored password stays while the panel's address stays on the same host. */
+  password?: string
+  /** True empties the stored password. */
+  clear_password?: boolean
+  /** How to work the panel (CustomPanelRecipe), checked whole as it is saved — every problem at once under `recipe`, in the owner's words naming the request and field —, and kept as the check writes it. Left out: the stored recipe stays (a new server must have one). */
+  recipe?: CustomPanelRecipe
+  /** Whether to verify the panel's TLS certificate; off for a self-signed one. */
+  verify_tls: boolean
+  /** Request timeout in seconds, 5 to 120. */
+  timeout: WholeNumberInput
+  /** A base address to use before the last part of a client's subscription link (as the recipe reads it) instead of the panel's own: a full address without credentials, query or fragment. Blank: the link as read. */
+  subscription_url?: string
+  /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
+  proxy_enabled: boolean
+  /** With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. */
+  proxy_host?: string
+  /** With `proxy_enabled`: the proxy's port, 1 to 65535. */
+  proxy_port?: WholeNumberInput
+  /** With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. */
+  proxy_username?: string
+  /** With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). */
+  proxy_password?: string
+  /** True empties the stored proxy password. */
+  clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, or both. Left out: the subscription link. */
+  delivery?: 'subscription' | 'configs' | 'both'
+  /** How many active services it takes. Blank for no limit; 0 for full. */
+  capacity?: WholeNumberInput
+  /** The owner's notes, at most 1000 characters. */
+  notes?: string
+  /** Off: no new service is placed on it. */
+  is_active: boolean
+  /** The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. */
+  button_style?: '' | 'primary' | 'success' | 'danger'
+  /** How many location buttons share its row in the bot. Left out: a row of its own. */
+  button_row?: '1' | '2' | '3'
+  /** The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed. */
+  recipe_pass?: string
+}
+
+/**
+ * «پنل سفارشی»'s recipe, `version: 1`: how the shop works an HTTP API none of the connectors speaks — the owner's
+ * description, never code. Kept under the server's `meta.recipe` as the check writes it (the optional parts only
+ * when given, a body's other kinds and the other sign-in modes' parts left out), and never holds a secret: the
+ * token, username and password are the form's own fields.
+ *
+ * Requests are templates: `{{name}}` placeholders, only these. A client's create and update (and their `_on_hold`
+ * forms) may use `username`, `traffic_bytes`, `traffic_kb`, `traffic_mb`, `traffic_gb` (binary units; 1 GB is
+ * 1024³ bytes), `expire_unix`, `expire_unix_ms`, `expire_iso` (UTC, `2026-12-31T20:30:00Z`), `expire_date`
+ * (`Y-m-d`, UTC), `expire_days` (whole days left, rounded up, at least 1), `on_hold_seconds`, `on_hold_days`
+ * (rounded up), `ip_limit` (0 = unlimited), `telegram_id` (null without one), `comment`, `enabled` (true/false),
+ * `status` (`values.on`/`values.off`), `uuid` (a random v4, new for every request), `random` (16 hex digits),
+ * `now_unix` — and the update `id` too. get may use `username`, `uuid`, `random`, `now_unix`; delete, enable,
+ * disable, reset, rotate and configs those and `id` (the user's id on the panel, read by get first: `user.id`
+ * must be mapped, and a request using it is never sent when get read none); list and test `random` and
+ * `now_unix`; the sign-in request `username`, `password`, `uuid`, `random`, `now_unix`; `auth.token.value` and
+ * `auth.login.send.value` `token` alone. An unknown or misplaced one is refused as the recipe is saved. The
+ * server limits devices (and sells «کاربر اضافه») only when `user.ip_limit` is mapped and create and update — and
+ * their `_on_hold` forms, when the recipe has them — all send `{{ip_limit}}`.
+ *
+ * In a JSON body (`body.json`, text: placeholders inside its strings, never in a key) a string that is one
+ * placeholder alone becomes the typed value — a number, true/false, null, text; `status` true/false when its word
+ * is "true"/"false", a number when it is digits — and inside a longer string it is written as text. A quota of
+ * none and a term without end are sent as `values` says: `zero` 0, `null` null, `omit` the key holding such a
+ * placeholder left out (a list's item too; a query or form parameter that is such a placeholder alone too) — safe
+ * for create; on an update the panel then keeps its old quota or end. A
+ * path's values are URL-encoded; a header's may hold no line break; query and form values are text.
+ *
+ * A term waiting for the first connection is sent by `create_on_hold`/`update_on_hold` when the recipe has them
+ * (its deadline then "never", `on_hold_*` its length; `user.on_hold` must then be mapped, or the recipe is
+ * refused), else as a deadline that far from now (`on_hold_*` 0). Without `enable`/`disable` a switch is the
+ * update sent with the client's values as get read them and the switch changed: its comment and Telegram id are
+ * left out as `omit` leaves a value out (the panel keeps them), and so is its device limit when get reads none. A
+ * create or update that leaves the user switched otherwise than asked is followed by the switch. Without `reset` a
+ * traffic reset is not possible (a renewal that resets counters fails); without `rotate` no «تغییر لینک»; without
+ * `list` the sync reads client by client; without `test` the connection test reads a name that cannot exist and
+ * expects `errors.not_found`.
+ *
+ * Paths into answers (`user.*`, `list.*`, `errors.message`, `ok.path`, a match's `path`): dot segments, a segment
+ * of digits an item of a list (`data.users.0.name`), "" the whole answer. No wildcards, no expressions.
+ */
+export interface CustomPanelRecipe {
+  version: 1
+  auth: CustomPanelAuth
+  names: CustomPanelNames
+  values: CustomPanelValues
+  requests: CustomPanelRequests
+  user: CustomPanelUser
+  list?: CustomPanelList
+  configs_answer?: CustomPanelConfigsAnswer
+  errors: CustomPanelErrors
+}
+
+/** How the shop signs in: `none`; `token` — the form's `api_token`, sent as `token` says; `login` — the form's username and password traded by `login.request` for a token at `login.token_path` in its answer, sent with every request as `login.send` says, or (`token_path` "") for the session cookies its answer sets, sent back with every request. Only the part of the mode chosen is read and kept. A sign-in is kept `login.minutes` long; an answer of 401 or 403 — or, to a kept session of cookies, a redirect — forgets it and signs in once more. The sign-in's own `ok` test is applied to its 2xx answer; a 404, a 5xx or a web page answering the sign-in is reported as a wrong address or path, not a wrong password. */
+export interface CustomPanelAuth {
+  mode: 'none' | 'token' | 'login'
+  token?: CustomPanelTokenAttach
+  login?: CustomPanelLogin
+}
+
+/** How every request carries the API token: `header` — a header `name` with `value`, which must hold `{{token}}` (`Authorization`: `Bearer {{token}}`); `query` — a query parameter `name` that is the token itself (`value` not read, and kept as `{{token}}`). */
+export interface CustomPanelTokenAttach {
+  in: 'header' | 'query'
+  /** English letters, digits and `_ . -`; at most 100 characters. */
+  name: string
+  /** A template holding `{{token}}`; at most 500 characters. */
+  value: string
+}
+
+/** The sign-in by the form's username and password. */
+export interface CustomPanelLogin {
+  request: CustomPanelRequest
+  /** Where the token is in its answer (`access_token`); "" for a session the answer sets as cookies (Set-Cookie), sent back as they are. */
+  token_path: string
+  send?: CustomPanelSend
+  /** How long a sign-in is kept and reused, 1 to 1440 minutes (a token whose JWT ends sooner is kept until shortly before its end). */
+  minutes: number
+}
+
+/** How every request carries the token the sign-in gave (required while `token_path` is not ""): a header, a query parameter or a cookie `name` with `value`, which must hold `{{token}}` (a query parameter is the token itself, `value` not read, and kept as `{{token}}`). */
+export interface CustomPanelSend {
+  in: 'header' | 'query' | 'cookie'
+  /** English letters, digits and `_ . -`; at most 100 characters. */
+  name: string
+  /** A template holding `{{token}}`; at most 500 characters. */
+  value: string
+}
+
+/** What the panel takes as a user's name: its length, characters and case. The shop makes its names fit; a name a buyer types is held to it. */
+export interface CustomPanelNames {
+  /** At most 32: what a buyer can type. */
+  min: number
+  /** Not less than `min`. */
+  max: number
+  /** The characters it takes, as a character class. */
+  chars: 'a-z0-9_' | 'a-zA-Z0-9_' | 'a-zA-Z0-9_-' | 'a-zA-Z0-9_.-'
+  /** Lower-case letters alone: the shop's names are lowered, and so is a typed one. */
+  lowercase: boolean
+}
+
+/** How the panel is told what has no word of its own. */
+export interface CustomPanelValues {
+  /** How a quota of none is sent: 0, null, or left out (see CustomPanelRecipe). */
+  unlimited_traffic: 'zero' | 'null' | 'omit'
+  /** How a term without end is sent. */
+  never_expires: 'zero' | 'null' | 'omit'
+  /** What `{{status}}` becomes for a client switched on (`active`; may be "true"); at most 100 characters. */
+  on: string
+  /** What it becomes for one switched off (`disabled`); not the same as `on`. */
+  off: string
+}
+
+/** The request for each action: `create`, `get`, `update`, `delete` always; the others when the panel has them (CustomPanelRecipe says what the shop does without each). The answer of create, update and rotate is not read: the client is read again with get. */
+export interface CustomPanelRequests {
+  create: CustomPanelRequest
+  get: CustomPanelRequest
+  update: CustomPanelRequest
+  delete: CustomPanelRequest
+  enable?: CustomPanelRequest
+  disable?: CustomPanelRequest
+  reset?: CustomPanelRequest
+  list?: CustomPanelRequest
+  rotate?: CustomPanelRequest
+  configs?: CustomPanelRequest
+  test?: CustomPanelRequest
+  create_on_hold?: CustomPanelRequest
+  update_on_hold?: CustomPanelRequest
+}
+
+/** One HTTP request to the panel. Kept with every part present (a body's other kinds empty). */
+export interface CustomPanelRequest {
+  /** get, list, configs and test only read: GET or POST, never PUT, PATCH or DELETE. */
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  /** A template from `/`, joined to the server's address (`/api/user/{{username}}`): never a scheme, a host, a `.` or `..` segment (written `%2e` or not), `//`, a space, `?` or `#`; at most 1000 characters. A value put into it is URL-encoded, and one that comes out empty or only dots (an `{{id}}` not read) fails the request before it is sent. */
+  path: string
+  /** Query parameters: [name, template]. */
+  query: CustomPanelPair[]
+  /** Headers: [name, template]; never Host, Content-Length, Transfer-Encoding or Connection. */
+  headers: CustomPanelPair[]
+  body: CustomPanelBody
+  ok?: CustomPanelOk
+}
+
+/** A row of a query, the headers or a form: its name (at most 200 characters, no placeholder) and its value's template. */
+export type CustomPanelPair = string[]
+
+/** `none`; `json` — `json`, a JSON object's or list's text (at most 20000 characters) with placeholders inside its strings; `form` — `form` rows, sent form-encoded. The other kinds' parts are kept empty. */
+export interface CustomPanelBody {
+  type: 'none' | 'json' | 'form'
+  json: string
+  form: CustomPanelPair[]
+}
+
+/** An extra test of a 2xx answer: the value at `path` equals `equals` (1 and "1", true and "true" the same) — else it is a refusal. */
+export interface CustomPanelOk {
+  path: string
+  equals: CustomPanelScalar
+}
+
+/** A JSON scalar. */
+export type CustomPanelScalar = string | number | boolean | null
+
+/** Where an amount of traffic is, in bytes, kb, mb or gb (binary units). A quota of 0, null, missing or below 0 is none. */
+export interface CustomPanelTraffic {
+  path: string
+  unit: 'bytes' | 'kb' | 'mb' | 'gb'
+}
+
+/** Where the deadline is: unix seconds, unix milliseconds, ISO 8601, or days left. 0, null, "" or missing is never — so on a panel that counts its days left down to 0 when a user ends, an ended user reads as never ending, and a switch made through the update sends at least one whole day: map the panel's own deadline (unix, ISO) where it gives one. */
+export interface CustomPanelMoment {
+  path: string
+  unit: 'unix' | 'unix_ms' | 'iso' | 'days_left'
+}
+
+/** Where a term waiting for the first connection is, in seconds or days; read only while the deadline is never. Required when the recipe has `create_on_hold` or `update_on_hold`. */
+export interface CustomPanelTerm {
+  path: string
+  unit: 'seconds' | 'days'
+}
+
+/** Where presence is: true/false, or the moment last seen (unix seconds or milliseconds, ISO 8601) — online when within 120 seconds. */
+export interface CustomPanelPresence {
+  path: string
+  unit: 'bool' | 'unix' | 'unix_ms' | 'iso'
+}
+
+/** Where a count is (the IP limit; 0 unlimited). */
+export interface CustomPanelCount {
+  path: string
+}
+
+/** Where a user is in get's answer (`root`; with `many`, a list in which the user is the item whose name equals the username — none is no user, two are a failure) and where each of its values is in it; the same paths read each item of the list request's answer. Traffic used is `used`, or `upload` and `download`. */
+export interface CustomPanelUser {
+  root: string
+  many: boolean
+  /** Where the user's name is (required). */
+  name: string
+  /** Where its id on the panel is: what `{{id}}` stands for. */
+  id?: string
+  used?: CustomPanelTraffic
+  upload?: CustomPanelTraffic
+  download?: CustomPanelTraffic
+  limit: CustomPanelTraffic
+  expire: CustomPanelMoment
+  on_hold?: CustomPanelTerm
+  /** Where its switch is, and the values (JSON scalars, 1 to 20) that mean switched on. */
+  enabled: {
+    path: string
+    on: CustomPanelScalar[]
+  }
+  /** Where its subscription link is (without it, the server delivers no link); a relative one is put after `prefix` (an http(s) address), else after the panel's address's origin. */
+  link?: {
+    path: string
+    prefix?: string
+  }
+  /** Where its config links are: a list of links, or one text of lines (or base64 of them). */
+  configs?: {
+    path: string
+  }
+  online?: CustomPanelPresence
+  ip_limit?: CustomPanelCount
+}
+
+/** Where the users are in the list request's answer (required with `requests.list`), and how many there are in all when the panel says it: a total above the users given is a list not read at once (the sync then reads client by client). */
+export interface CustomPanelList {
+  items: string
+  total?: string
+}
+
+/** Where a client's config links are in the configs request's answer (required with `requests.configs`): `json` — the value at `path`, a list of links or a text of lines; `text` — the whole body, its lines or base64 of them (`path` ""). */
+export interface CustomPanelConfigsAnswer {
+  path: string
+  format: 'json' | 'text'
+}
+
+/** How the panel says what went wrong: how get says there is no such user (required), how create says the name is taken (the shop then tries its next name), and where its own words of a refusal are. */
+export interface CustomPanelErrors {
+  not_found: CustomPanelMatch
+  taken?: CustomPanelMatch
+  /** Where the panel's words of a refusal are (shown, cut to 200 characters). */
+  message?: string
+}
+
+/** An answer says it when its status is one in `status`, and/or the value at `path` holds `contains` (any case; path "" the whole answer, its text when it is no JSON; `contains` given without `path` is looked for in the whole answer). At least one of the two; given both, both must hold. A `path` without `contains` beside a `status` is not kept. A web page (a body whose first non-blank character is `<`: a web server's or a proxy's error page) is never the panel's word: it matches nothing and reads as an unexpected answer — the panel unreachable —, never as no such user. */
+export interface CustomPanelMatch {
+  status?: number[]
+  path?: string
+  contains?: string
+}
+
+/** One read-only request to try on a «پنل سفارشی» draft, to see a real answer to map fields from: the server form as for `POST /servers/custom/trial` (`recipe` as far as it is written: only the sign-in and the request tried are read), and which request — `login` (the sign-in itself), `get` and `configs` (of the user `user` names; one using `{{id}}` reads it by get first, unseen), `list`, `test`. None of the recipe's writes is sent, and get, list, configs and test are a GET or a POST. */
+export interface CustomPanelTryRequest {
+  driver: 'custom'
+  /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
+  name?: string
+  /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
+  emoji_id?: string
+  /** The panel's address its recipe's paths are joined to (`https://panel.example.com`, a path prefix kept): http(s), without credentials, query or fragment. Every request goes to it alone. */
+  base_url: string
+  /** For a recipe signing in with a token (`auth.mode` token): the panel's API token or key, what `{{token}}` stands for; printable, without a line break. Left out or blank: the stored token stays while the panel's address stays on the same host (after a host change it must be typed again). */
+  api_token?: string
+  /** True empties the stored token. */
+  clear_api_token?: boolean
+  /** For a recipe signing in with a username and password (`auth.mode` login): a panel admin's username, what the sign-in request's `{{username}}` stands for; at most 128 characters. */
+  username?: string
+  /** For `auth.mode` login: the admin's password, what `{{password}}` stands for. Left out or blank: the stored password stays while the panel's address stays on the same host. */
+  password?: string
+  /** True empties the stored password. */
+  clear_password?: boolean
+  /** The recipe as far as it is written (CustomPanelRecipe, parts of it left out or unfinished): its sign-in and the request tried are checked as a save checks them; the user, list, configs and errors parts are read when they are whole (the step's `read`), else left. */
+  recipe: Record<string, unknown>
+  /** Whether to verify the panel's TLS certificate; off for a self-signed one. */
+  verify_tls: boolean
+  /** Request timeout in seconds, 5 to 120. */
+  timeout: WholeNumberInput
+  /** A base address to use before the last part of a client's subscription link (as the recipe reads it) instead of the panel's own: a full address without credentials, query or fragment. Blank: the link as read. */
+  subscription_url?: string
+  /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
+  proxy_enabled: boolean
+  /** With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. */
+  proxy_host?: string
+  /** With `proxy_enabled`: the proxy's port, 1 to 65535. */
+  proxy_port?: WholeNumberInput
+  /** With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. */
+  proxy_username?: string
+  /** With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). */
+  proxy_password?: string
+  /** True empties the stored proxy password. */
+  clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, or both. Left out: the subscription link. */
+  delivery?: 'subscription' | 'configs' | 'both'
+  /** How many active services it takes. Blank for no limit; 0 for full. */
+  capacity?: WholeNumberInput
+  /** The owner's notes, at most 1000 characters. */
+  notes?: string
+  /** Off: no new service is placed on it. */
+  is_active?: boolean
+  /** The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. */
+  button_style?: '' | 'primary' | 'success' | 'danger'
+  /** How many location buttons share its row in the bot. Left out: a row of its own. */
+  button_row?: '1' | '2' | '3'
+  /** The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed. */
+  recipe_pass?: string
+  /** The saved server this form belongs to: its kept secrets fill in blank ones while the address stays on the same host. */
+  id?: number
+  request: 'login' | 'get' | 'list' | 'configs' | 'test'
+  /** For `get` and `configs`: the name of the user to read, as it is on the panel. */
+  user?: string
+}
+
+/** A full test run of a «پنل سفارشی» draft on its panel. `ok` when every step that ran passed; then `pass` is what `recipe_pass` takes with the save (for this recipe, address and delivery alone). `test_user` is the name of the user the run made (null when none was made): it is deleted whatever happened, and a delete that failed says so in its step — remove it on the panel by hand. */
+export interface CustomPanelTrialResponse {
+  ok: boolean
+  test_user: string | null
+  steps: CustomPanelStep[]
+  pass: string | null
+}
+
+export interface CustomPanelTryResponse {
+  step: CustomPanelStep
+}
+
+/**
+ * One step of a test run, or a request tried. `step`: `login` (the sign-in), `create` (the test user: a name that
+ * fits the recipe's rule, `amotest` and random characters, the random part kept under a short longest name; 1 GB,
+ * a deadline a day ahead, an IP limit of 1 when the recipe keeps a device limit — `user.ip_limit` mapped, and every create and update sending `{{ip_limit}}`), `get` (every mapped value read —
+ * the id too when `user.id` is mapped; the quota and deadline as sent, the deadline within a day's rounding;
+ * switched on; that IP limit; a link when the delivery has one, configs when it has them), `configs` (the configs
+ * request, for a delivery of configs whose configs get does not read), `update` (2 GB, two days ahead, an IP limit
+ * of 2 when sent) and `get_updated` (those read back, still switched on), `disable` and `get_disabled` (switched
+ * off), `enable` and `get_enabled`, `reset`, `rotate` and `get_rotated` (the link changed, or else the configs'
+ * credentials — those of the configs request read again when they come from it), `list` (holds the test user,
+ * unless its total says more users than it gave: then the sync reads the rest one by one, `one_by_one`), `delete`
+ * and `get_deleted` (not found); `test` for a tried connection test. `ok` it ran and passed; `skipped` it did not
+ * run (the recipe has no such request, or a step before it failed — a failure stops the run but for the test
+ * user's delete: a create answered by a 2xx its `ok` test fails, by a 2xx that is no JSON or by a redirect may
+ * have made the user, which is then looked for and deleted, and an error no step expects deletes it too before it
+ * shows). `request` is what was sent (null when nothing was: a token sign-in, a step skipped, a request whose time
+ * was gone or that a value would break): the address, every header and the body as text, secrets masked (••••).
+ * `status` and `answer` are the panel's (null when no answer came): the body as text, secrets masked — a JSON one
+ * past 16 KB shortened and still JSON (lists keep their first items, long strings their start: `cut`). `read` is
+ * what the shop read from it (a user's `name`, `id`, `used`, `upload`, `download`, `limit` in bytes, `expire` an
+ * ISO moment or null for never, `on_hold` seconds, `enabled`, `link`, `configs`, `online`, `last_online`,
+ * `ip_limit` — a number too large for its column read as no limit or never; a sign-in's `session`, what it
+ * kept: `token` or `cookie`; a list's `count`, `total`, `holds_test_user` and `one_by_one`; for a tried get or
+ * configs that found no such user, `found` false; for a tried list, `first`, its first item read as a user; null
+ * when nothing). `problem` says why it failed, in the owner's words, with the panel's own after it — anything
+ * secret in them shown as •••• —; null when it did not.
+ */
+export interface CustomPanelStep {
+  step:
+    | 'login'
+    | 'create'
+    | 'get'
+    | 'configs'
+    | 'update'
+    | 'get_updated'
+    | 'disable'
+    | 'get_disabled'
+    | 'enable'
+    | 'get_enabled'
+    | 'reset'
+    | 'rotate'
+    | 'get_rotated'
+    | 'list'
+    | 'delete'
+    | 'get_deleted'
+    | 'test'
+  ok: boolean
+  skipped: boolean
+  request: {
+    method: string
+    url: string
+    headers: CustomPanelPair[]
+    body: string | null
+  } | null
+  status: number | null
+  answer: string | null
+  cut: boolean
+  read: Record<string, unknown> | null
+  problem: string | null
 }
 
 /** Whether an inbound is sold on plans that sell the whole server. */
@@ -2594,7 +3266,7 @@ export interface ServerGrantRequest {
 /** How the services move. `migrate` («مهاجرت»), while the source's panel answers: each client is read there, made on the target with what it has left, and deleted there. `rescue` («نجات»), when it does not: each is made on the target from the shop's own last copy (its last sync), the source is never asked, and the old client is kept on a list to remove once that panel answers again. */
 export type ServerMigrationMode = 'migrate' | 'rescue'
 
-/** `queued` until its first turn, `running`, and `paused` by the owner are the open ones: a server is the source of one at a time. Then `done`, `cancelled` by the owner, or `failed`: the target could take no more (full, switched off, no subscription links; see `reason`). */
+/** `queued` until its first turn, `running`, and `paused` by the owner are the open ones: a server is the source of one at a time. Then `done`, `cancelled` by the owner, or `failed`: the target could take no more (full, switched off, no subscription links or configs to hand over; see `reason`). */
 export type ServerMigrationStatus = 'queued' | 'running' | 'paused' | 'done' | 'cancelled' | 'failed'
 
 /** A move of a server's services, every shop's, to another server («انتقال سرویس‌ها»). It covers the services on the server when it started and goes one service at a time: the page works it while open, the scheduler every minute by default («زمان‌بندی کارها»). Each customer gets the new link in their shop's bot, as for a single move. */
@@ -3208,7 +3880,7 @@ export interface PlanServerRef {
   id: number
   name: string
   is_active: boolean
-  /** As on the servers screen: null if never checked, false if it serves no subscription links. Either way customers are not offered the entry. */
+  /** As on the servers screen: null if never checked, false if it serves no subscription links. Either way customers are not offered the entry while the server hands them the link (a server delivering configs alone needs none: `unsellable_reason` says what holds it back). */
   serves_subscriptions: boolean | null
 }
 
@@ -3230,7 +3902,7 @@ export interface PlanServerEntry {
   /** The server's panel has no inbounds (its connector's `inbounds` trait false): a purchase gets everything it serves, `inbounds` is empty and the entry is the whole server. False for a connector this install lacks. */
   sold_whole: boolean
   inbounds: PlanInboundRef[]
-  /** Why customers are not offered this entry now (the server is switched off, serves no subscription links, is full, has no sellable inbound…); null when they are. */
+  /** Why customers are not offered this entry now (the server is switched off, serves no subscription links while it hands customers the link, delivers configs on a connector that gives none, is full, has no sellable inbound…); null when they are. */
   unsellable_reason: string | null
 }
 
@@ -3312,13 +3984,13 @@ export interface PlanOptionServer {
   id: number
   name: string
   is_active: boolean
-  /** As on the servers screen: null if never checked, false if it serves no subscription links. Either way customers are not offered the entry. */
+  /** As on the servers screen: null if never checked, false if it serves no subscription links. Either way customers are not offered the entry while the server hands them the link (a server delivering configs alone needs none: `unsellable_reason` says what holds it back). */
   serves_subscriptions: boolean | null
   driver_label: string
   /** The server's panel has no inbounds (its connector's `inbounds` trait false): a sale gets everything it serves, and an entry on it takes `all_inbounds: true`. False for a connector this install lacks. */
   sold_whole: boolean
   inbounds: PlanInboundRef[]
-  /** Why nothing can be sold on the server now (switched off, no subscription links, full…); null when it can. */
+  /** Why nothing can be sold on the server now (switched off, no subscription links for a server delivering them, configs on a connector that gives none, full…); null when it can. */
   unsellable_reason: string | null
 }
 
@@ -3466,9 +4138,14 @@ export type PaymentMethodRow =
   | WalletMethodRow
   | CubePayMethodRow
   | ZarinpalMethodRow
+  | ZibalMethodRow
   | AtlasPayMethodRow
   | AbanMethodRow
   | AqayePardakhtMethodRow
+  | BitPayIrMethodRow
+  | PayPingMethodRow
+  | NextPayMethodRow
+  | VandarMethodRow
   | VarizaMethodRow
   | BluepalMethodRow
   | RialitMethodRow
@@ -3487,7 +4164,7 @@ export interface WalletMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
   summary: string | null
   /** Nothing to configure. */
   config: Record<string, never>
@@ -3523,7 +4200,7 @@ export interface ManualMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
   summary: string | null
   config: ManualGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -3562,7 +4239,7 @@ export interface CubePayMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
   summary: string | null
   config: CubePayGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -3597,9 +4274,44 @@ export interface ZarinpalMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
   summary: string | null
   config: ZarinpalGatewayConfig
+  /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
+  min_amount: string | null
+  /** The most amount to pay it is offered for, in Toman; null for no most. */
+  max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
+  enabled: boolean
+  sort: number
+  counts: {
+    /** The number of payments made with it. A method with payments cannot be deleted. */
+    payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
+  }
+  created_at: string | null
+  updated_at: string | null
+}
+
+/** A Zibal method (zibal.ir), an online gateway: the customer pays with any bank card on Zibal's page — reached from a page on the shop's own address — and is sent back to the shop; Zibal confirms it, with no receipt and no review. */
+export interface ZibalMethodRow {
+  id: number
+  driver: 'zibal'
+  driver_label: string
+  kind: GatewayKind
+  builtin: boolean
+  /** Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. */
+  registers_webhook: boolean
+  /** The button text customers see, such as "کارت به کارت (ملت)". */
+  label: string
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  summary: string | null
+  config: ZibalGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
   min_amount: string | null
   /** The most amount to pay it is offered for, in Toman; null for no most. */
@@ -3632,7 +4344,7 @@ export interface AtlasPayMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
   summary: string | null
   config: AtlasPayGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -3667,7 +4379,7 @@ export interface AbanMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
   summary: string | null
   config: AbanGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -3702,9 +4414,149 @@ export interface AqayePardakhtMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
   summary: string | null
   config: AqayePardakhtGatewayConfig
+  /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
+  min_amount: string | null
+  /** The most amount to pay it is offered for, in Toman; null for no most. */
+  max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
+  enabled: boolean
+  sort: number
+  counts: {
+    /** The number of payments made with it. A method with payments cannot be deleted. */
+    payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
+  }
+  created_at: string | null
+  updated_at: string | null
+}
+
+/** A BitPay.ir method (bitpay.ir, «بیت‌پی» — not bitpay.com), an online gateway: the customer pays with any bank card on BitPay's and the bank's pages and is sent back to the shop with the transaction's id, which the shop verifies with BitPay — no receipt and no review. */
+export interface BitPayIrMethodRow {
+  id: number
+  driver: 'bitpayir'
+  driver_label: string
+  kind: GatewayKind
+  builtin: boolean
+  /** Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. */
+  registers_webhook: boolean
+  /** The button text customers see, such as "کارت به کارت (ملت)". */
+  label: string
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  summary: string | null
+  config: BitPayIrGatewayConfig
+  /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
+  min_amount: string | null
+  /** The most amount to pay it is offered for, in Toman; null for no most. */
+  max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
+  enabled: boolean
+  sort: number
+  counts: {
+    /** The number of payments made with it. A method with payments cannot be deleted. */
+    payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
+  }
+  created_at: string | null
+  updated_at: string | null
+}
+
+/** A PayPing method (payping.ir), an online gateway: the customer pays with any bank card on PayPing's page and is sent back to the shop; PayPing confirms it, with no receipt and no review. */
+export interface PayPingMethodRow {
+  id: number
+  driver: 'payping'
+  driver_label: string
+  kind: GatewayKind
+  builtin: boolean
+  /** Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. */
+  registers_webhook: boolean
+  /** The button text customers see, such as "کارت به کارت (ملت)". */
+  label: string
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  summary: string | null
+  config: PayPingGatewayConfig
+  /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
+  min_amount: string | null
+  /** The most amount to pay it is offered for, in Toman; null for no most. */
+  max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
+  enabled: boolean
+  sort: number
+  counts: {
+    /** The number of payments made with it. A method with payments cannot be deleted. */
+    payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
+  }
+  created_at: string | null
+  updated_at: string | null
+}
+
+/** A NextPay method (nextpay.org), an online gateway: the customer pays with any Shetab bank card on the bank's page through Shaparak and is sent back to the shop; NextPay confirms it, with no receipt and no review. */
+export interface NextPayMethodRow {
+  id: number
+  driver: 'nextpay'
+  driver_label: string
+  kind: GatewayKind
+  builtin: boolean
+  /** Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. */
+  registers_webhook: boolean
+  /** The button text customers see, such as "کارت به کارت (ملت)". */
+  label: string
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  summary: string | null
+  config: NextPayGatewayConfig
+  /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
+  min_amount: string | null
+  /** The most amount to pay it is offered for, in Toman; null for no most. */
+  max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
+  enabled: boolean
+  sort: number
+  counts: {
+    /** The number of payments made with it. A method with payments cannot be deleted. */
+    payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
+  }
+  created_at: string | null
+  updated_at: string | null
+}
+
+/** A Vandar method (vandar.io), an online gateway: the customer pays with any bank card on the bank's page through Shaparak — reached from a page on the shop's own address — and is sent back to the shop; Vandar confirms it, with no receipt and no review. */
+export interface VandarMethodRow {
+  id: number
+  driver: 'vandar'
+  driver_label: string
+  kind: GatewayKind
+  builtin: boolean
+  /** Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. */
+  registers_webhook: boolean
+  /** The button text customers see, such as "کارت به کارت (ملت)". */
+  label: string
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  summary: string | null
+  config: VandarGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
   min_amount: string | null
   /** The most amount to pay it is offered for, in Toman; null for no most. */
@@ -3737,7 +4589,7 @@ export interface VarizaMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
   summary: string | null
   config: VarizaGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -3772,7 +4624,7 @@ export interface BluepalMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
   summary: string | null
   config: BluepalGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -3807,7 +4659,7 @@ export interface RialitMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
   summary: string | null
   config: RialitGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -3842,7 +4694,7 @@ export interface RikhtamMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
   summary: string | null
   config: RikhtamGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -3877,7 +4729,7 @@ export interface NowPaymentsMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
   summary: string | null
   config: NowPaymentsGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -3913,7 +4765,7 @@ export interface UnregisteredMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
   summary: string | null
   /** Not shown, since without the driver it is unknown which settings are secrets. */
   config: Record<string, never>
@@ -3961,6 +4813,13 @@ export interface ZarinpalGatewayConfig {
   sandbox: boolean
 }
 
+/** A Zibal method's settings (`ZibalMethodRow.config`): whether it runs on Zibal's public test account (no real money), and the gateway's merchant code, kept encrypted and never shown — only whether one is kept and a hint to recognise it (`zibal` is the test account's). */
+export interface ZibalGatewayConfig {
+  /** Zibal's public test account (the merchant `zibal`): no money moves, while a payment there still delivers its order. The merchant code stays kept while it is on. */
+  test_mode: boolean
+  merchant: SecretState
+}
+
 /** An AtlasPay method's settings (`AtlasPayMethodRow.config`): the merchant's API key, kept encrypted and never shown — only whether one is kept and a hint to recognise it. */
 export interface AtlasPayGatewayConfig {
   api_key: SecretState
@@ -3996,6 +4855,28 @@ export interface RialitGatewayConfig {
 /** An AqayePardakht method's settings (`AqayePardakhtMethodRow.config`): the gateway's pin, kept encrypted and never shown — only whether one is kept and a hint to recognise it (`sandbox` is its test service). */
 export interface AqayePardakhtGatewayConfig {
   pin: SecretState
+}
+
+/** A BitPay.ir method's settings (`BitPayIrMethodRow.config`): the gateway's API key, kept encrypted and never shown — only whether one is kept and a hint to recognise it (BitPay's published test key is its test service). */
+export interface BitPayIrGatewayConfig {
+  api: SecretState
+}
+
+/** A PayPing method's settings (`PayPingMethodRow.config`): the merchant's token, kept encrypted and never shown — only whether one is kept and a hint to recognise it —, and whether the shop calls PayPing's server abroad. */
+export interface PayPingGatewayConfig {
+  token: SecretState
+  /** Whether the shop calls PayPing's server abroad (api.payping.io) rather than its home one (api.payping.ir): for a shop hosted outside Iran. One service: a payment is asked of whichever the method calls now. */
+  foreign_server: boolean
+}
+
+/** A NextPay method's settings (`NextPayMethodRow.config`): the gateway's api_key, kept encrypted and never shown — only whether one is kept and a hint to recognise it. */
+export interface NextPayGatewayConfig {
+  api_key: SecretState
+}
+
+/** A Vandar method's settings (`VandarMethodRow.config`): the gateway's API key, kept encrypted and never shown — only whether one is kept and a hint to recognise it. A test key (Vandar's support gives one, of its «سند باکس» business) is not told from a live one. */
+export interface VandarGatewayConfig {
+  api_key: SecretState
 }
 
 /** A NOWPayments method's settings (`NowPaymentsMethodRow.config`): the merchant's API key and IPN secret, kept encrypted and never shown — only whether each is kept and a hint to recognise it —, how many Toman a US dollar is, and the one coin its page asks for. */
@@ -4163,7 +5044,27 @@ export interface ZarinpalMethodRequest {
   sandbox: boolean
 }
 
-/** An AtlasPay or Rialit method's form — the two drivers' forms are alike —: the label customers pick it by, its switch, the amounts it is offered for (Rialit takes 50,000 to 10,000,000 Toman), and the merchant's API key from AtlasPay, or from Rialit's dashboard. It names `api_key` (blank keeps the kept one) or `clear_api_key`, as the panels' form does with every save: a body of the label, the switch and the bounds alone is the wallet's form. */
+/** A Zibal method's form: the label customers pick it by, its switch, the amounts it is offered for (Zibal takes 100 to 400,000,000 Toman, or less if it set the gateway a lower limit), the test switch, and — while it is off — the gateway's merchant code from Zibal's panel. It names `merchant` (blank keeps the kept one) or `clear_merchant` while the test switch is off, as the panels' form does with every save. */
+export interface ZibalMethodRequest {
+  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  label?: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** Zibal's public test account (the merchant `zibal`): no money moves — a payment there still delivers its order. Only for trying it out; while it is on, `merchant` is neither read nor required, and the kept code stays. */
+  test_mode: boolean
+  /** The gateway's merchant code as Zibal's panel shows it once the gateway is made: 4 to 64 Latin letters, digits, `_` and `-`; `zibal` is its public test account, where no money moves. Read only while `test_mode` is off. Kept encrypted, never shown back. Left blank or out: the kept one stays; a method with none kept is refused without one while `test_mode` is off (a 422 on `merchant`). */
+  merchant?: string
+  /** True empties the kept code, which is refused while `test_mode` is off: a live Zibal method cannot go without one (type another instead). Not read while `test_mode` is on. */
+  clear_merchant?: boolean
+}
+
+/** An AtlasPay, Rialit, NextPay or Vandar method's form — the drivers' forms are alike —: the label customers pick it by, its switch, the amounts it is offered for (Rialit takes 50,000 to 10,000,000 Toman; Vandar at least 100 Toman, at most what the business's level there allows), and the merchant's API key from AtlasPay, or from Rialit's dashboard, or the gateway's api_key from NextPay's panel, or the gateway's API key from Vandar's dashboard. It names `api_key` (blank keeps the kept one) or `clear_api_key`, as the panels' form does with every save: a body of the label, the switch and the bounds alone is the wallet's form. */
 export interface AtlasPayMethodRequest {
   /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
   label?: string
@@ -4175,9 +5076,9 @@ export interface AtlasPayMethodRequest {
   max_amount?: AmountInput | null
   /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
   min_account_days?: WholeNumberInput | null
-  /** The API key as AtlasPay (or Rialit's dashboard) gives it: 8 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). */
+  /** The API key as AtlasPay (or Rialit's dashboard) gives it: 8 to 255 Latin letters, digits and signs, no spaces — NextPay's, its panel's 36-character key (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx). Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). */
   api_key?: string
-  /** True empties the kept key, which is refused: an AtlasPay or Rialit method cannot go without one (type another instead). */
+  /** True empties the kept key, which is refused: an AtlasPay, Rialit, NextPay or Vandar method cannot go without one (type another instead). */
   clear_api_key?: boolean
 }
 
@@ -4261,6 +5162,44 @@ export interface AqayePardakhtMethodRequest {
   pin?: string
   /** True empties the kept pin, which is refused: an AqayePardakht method cannot go without one (type another instead). */
   clear_pin?: boolean
+}
+
+/** A BitPay.ir method's form: the label customers pick it by, its switch, the amounts it is offered for (BitPay takes 500 Toman and more), and the gateway's API key from BitPay's panel. It names `api` (blank keeps the kept one) or `clear_api`, as the panels' form does with every save: a body of the label, the switch and the bounds alone is the wallet's form. */
+export interface BitPayIrMethodRequest {
+  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  label?: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The gateway's 52-character API key as BitPay's panel shows it (at the bottom of «مدیریت درگاه»); BitPay's published test key (adxcv-zzadq-polkjsad-opp13opoz-1sdf455aadzmck1244567) for its test service, where no money moves — a payment there still delivers its order. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api`). */
+  api?: string
+  /** True empties the kept key, which is refused: a BitPay.ir method cannot go without one (type another instead). */
+  clear_api?: boolean
+}
+
+/** A PayPing method's form: the label customers pick it by, its switch, the amounts it is offered for (PayPing takes 1,000 to 400,000,000 Toman), the merchant's token from PayPing's panel, and whether the shop calls PayPing's server abroad. It names `token` (blank keeps the kept one) or `clear_token`, as the panels' form does with every save. */
+export interface PayPingMethodRequest {
+  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  label?: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The token PayPing's panel shows once as it makes it (its «اتصالات», «توسعه‌دهندگان», «ایجاد توکن»), with access to make, verify and read payments: 16 to 4,096 Latin letters, digits and signs, no spaces — no `Bearer` before it. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `token`). */
+  token?: string
+  /** True empties the kept token, which is refused: a PayPing method cannot go without one (type another instead). */
+  clear_token?: boolean
+  /** PayPing's server abroad (api.payping.io), for a shop hosted outside Iran; off, its home one (api.payping.ir). */
+  foreign_server: boolean
 }
 
 /** A NOWPayments method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's API key and IPN secret from NOWPayments' dashboard (Settings › Payments), how many Toman a dollar is, and the one coin its page asks for. It names each secret (blank keeps the kept one) or its `clear_*`, as the panels' form does with every save. */
@@ -4377,6 +5316,28 @@ export interface ZarinpalMethodCreateRequest {
   sandbox: boolean
 }
 
+/** A new Zibal method: its driver and its form (ZibalMethodRequest), with the label and the test switch required — and the merchant code while the switch is off. */
+export interface ZibalMethodCreateRequest {
+  /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
+  driver: 'zibal'
+  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  label: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** Zibal's public test account (the merchant `zibal`): no money moves — a payment there still delivers its order. Only for trying it out; while it is on, `merchant` is neither read nor required, and the kept code stays. */
+  test_mode: boolean
+  /** The gateway's merchant code as Zibal's panel shows it once the gateway is made: 4 to 64 Latin letters, digits, `_` and `-`; `zibal` is its public test account, where no money moves. Read only while `test_mode` is off. Kept encrypted, never shown back. Left blank or out: the kept one stays; a method with none kept is refused without one while `test_mode` is off (a 422 on `merchant`). */
+  merchant?: string
+  /** True empties the kept code, which is refused while `test_mode` is off: a live Zibal method cannot go without one (type another instead). Not read while `test_mode` is on. */
+  clear_merchant?: boolean
+}
+
 /** A new AtlasPay method: its driver and its form (AtlasPayMethodRequest), with the label and the API key required. */
 export interface AtlasPayMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
@@ -4391,9 +5352,9 @@ export interface AtlasPayMethodCreateRequest {
   max_amount?: AmountInput | null
   /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
   min_account_days?: WholeNumberInput | null
-  /** The API key as AtlasPay (or Rialit's dashboard) gives it: 8 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). */
+  /** The API key as AtlasPay (or Rialit's dashboard) gives it: 8 to 255 Latin letters, digits and signs, no spaces — NextPay's, its panel's 36-character key (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx). Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). */
   api_key?: string
-  /** True empties the kept key, which is refused: an AtlasPay or Rialit method cannot go without one (type another instead). */
+  /** True empties the kept key, which is refused: an AtlasPay, Rialit, NextPay or Vandar method cannot go without one (type another instead). */
   clear_api_key?: boolean
 }
 
@@ -4485,6 +5446,88 @@ export interface AqayePardakhtMethodCreateRequest {
   clear_pin?: boolean
 }
 
+/** A new BitPay.ir method: its driver and its form (BitPayIrMethodRequest), with the label and the API key required. */
+export interface BitPayIrMethodCreateRequest {
+  /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
+  driver: 'bitpayir'
+  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  label: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The gateway's 52-character API key as BitPay's panel shows it (at the bottom of «مدیریت درگاه»); BitPay's published test key (adxcv-zzadq-polkjsad-opp13opoz-1sdf455aadzmck1244567) for its test service, where no money moves — a payment there still delivers its order. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api`). */
+  api?: string
+  /** True empties the kept key, which is refused: a BitPay.ir method cannot go without one (type another instead). */
+  clear_api?: boolean
+}
+
+/** A new PayPing method: its driver and its form (PayPingMethodRequest), with the label, the token and the server switch required. */
+export interface PayPingMethodCreateRequest {
+  /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
+  driver: 'payping'
+  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  label: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The token PayPing's panel shows once as it makes it, with access to make, verify and read payments: 16 to 4,096 Latin letters, digits and signs, no spaces — no `Bearer` before it. Kept encrypted, never shown back. Required: a new method is refused without one (a 422 on `token`). */
+  token?: string
+  /** True empties the token, which is refused: a PayPing method cannot go without one. */
+  clear_token?: boolean
+  /** PayPing's server abroad (api.payping.io), for a shop hosted outside Iran; off, its home one (api.payping.ir). */
+  foreign_server: boolean
+}
+
+/** A new NextPay method: its driver and its form (the one AtlasPayMethodRequest describes), with the label and the api_key required. */
+export interface NextPayMethodCreateRequest {
+  /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
+  driver: 'nextpay'
+  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  label: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The gateway's api_key as NextPay's panel shows it: 36 characters, xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx. Kept encrypted, never shown back. Required: a new method is refused without one, or with one of another shape (a 422 on `api_key`). */
+  api_key?: string
+  /** True empties the key, which is refused: a NextPay method cannot go without one. */
+  clear_api_key?: boolean
+}
+
+/** A new Vandar method: its driver and its form (the one AtlasPayMethodRequest describes), with the label and the API key required. */
+export interface VandarMethodCreateRequest {
+  /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
+  driver: 'vandar'
+  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  label: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The gateway's API key as Vandar's dashboard shows it (its payment gateway's details): 8 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Required: a new method is refused without one (a 422 on `api_key`). */
+  api_key?: string
+  /** True empties the key, which is refused: a Vandar method cannot go without one. */
+  clear_api_key?: boolean
+}
+
 /** A new NOWPayments method: its driver and its form (NowPaymentsMethodRequest), with the label, both secrets and the dollar's rate required. */
 export interface NowPaymentsMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
@@ -4562,9 +5605,14 @@ export type PaymentMethodCreateRequest =
   | ManualMethodCreateRequest
   | CubePayMethodCreateRequest
   | ZarinpalMethodCreateRequest
+  | ZibalMethodCreateRequest
   | AtlasPayMethodCreateRequest
   | AbanMethodCreateRequest
   | AqayePardakhtMethodCreateRequest
+  | BitPayIrMethodCreateRequest
+  | PayPingMethodCreateRequest
+  | NextPayMethodCreateRequest
+  | VandarMethodCreateRequest
   | VarizaMethodCreateRequest
   | RikhtamMethodCreateRequest
   | BluepalMethodCreateRequest
@@ -4577,9 +5625,12 @@ export type PaymentMethodUpdateRequest =
   | WalletMethodRequest
   | CubePayMethodRequest
   | ZarinpalMethodRequest
+  | ZibalMethodRequest
   | AtlasPayMethodRequest
   | AbanMethodRequest
   | AqayePardakhtMethodRequest
+  | BitPayIrMethodRequest
+  | PayPingMethodRequest
   | VarizaMethodRequest
   | RikhtamMethodRequest
   | BluepalMethodRequest
@@ -5409,7 +6460,7 @@ export interface TestServerRow {
   test_duration_hours: number
   /** The hours count from the customer's first connection; otherwise from the moment the test is made. */
   test_on_hold: boolean
-  /** The server would give a test in this shop now: it is switched on for tests (`test_enabled`), it can take a client (switched on, serving subscription links, with room, and an inbound it sells where its panel has inbounds), and in an agent's shop the agent's bot has a test's traffic left. The shop's own rules are not counted: its switch (the bot settings' `test_enabled`), the daily cap and each customer's quota. While the shop's switch is off, no customer gets a test, whatever this says. */
+  /** The server would give a test in this shop now: it is switched on for tests (`test_enabled`), it can take a client (switched on, able to deliver what it hands customers — subscription links, or configs from a connector that gives them —, with room, and an inbound it sells where its panel has inbounds), and in an agent's shop the agent's bot has a test's traffic left. The shop's own rules are not counted: its switch (the bot settings' `test_enabled`), the daily cap and each customer's quota. While the shop's switch is off, no customer gets a test, whatever this says. */
   available: boolean
 }
 
@@ -5923,8 +6974,8 @@ export interface BotSettingsData {
   report_backups: boolean
   /** «گزارش روزانه»: once a day, the shop's day before in figures — its income (money that came in, as the dashboard counts it) by payment method and against the day before, its sales by kind of order (wallet-paid ones too; a service given free — a prize, a referral's gift, support's free order — is no sale), the plans and servers sold most, new customers, buyers and free tests, the services running and what waits on support; in the main shop's group, what each agent's bot sold, in an agent's its traffic left. A day with no sale says so, its income still shown. */
   report_daily: boolean
-  /** The hour (0 to 23, in the shop's time zone) from which the daily report of the day before is sent; 0, just after midnight, by default. The `daily_report` task looks every 10 minutes by default: an interval over an hour may let the day pass with no look after this hour, and that report is not sent. */
-  daily_report_hour: number
+  /** "HH:MM" on the shop's clock from which the daily report of the day before is sent; 00:00, just after midnight, by default (a whole hour an older version kept reads on the dot: 9 as 09:00). The `daily_report` task looks every 10 minutes by default: the report goes at its first look from this time that day, or later that day after a stop; a time whose next look falls after midnight is still sent then, within an hour of it (or the task's interval, when longer) plus 5 minutes — an hour the clock repeats that night not counted —, and not later. */
+  daily_report_time: string
   /** «کد هدیه»: customers can redeem gift codes, with the bot's «🎁 کد هدیه» button or on the website. Codes can be created either way. */
   gift_codes_enabled: boolean
   /** «گردونه شانس»: customers can spin the lucky wheel with the bot's «🎡 گردونه شانس» button. */
@@ -5939,8 +6990,8 @@ export interface BotSettingsData {
   cashback_enabled: boolean
   /** «قرعه‌کشی شبانه»: whether a draw among buyers runs every night. */
   lottery_enabled: boolean
-  /** The hour (0 to 23, in the shop's time zone) from which the night's draw runs. */
-  lottery_hour: number
+  /** "HH:MM" on the shop's clock from which the night's draw runs; 22:00 by default (a whole hour an older version kept reads on the dot: 21 as 21:00). The `nightly_draw` task looks every 10 minutes by default: the draw is made at its first look from this time that day, or later that day after a stop; a time whose next look falls after midnight is still drawn then, for its own day, within an hour of it (or the task's interval, when longer) plus 5 minutes — an hour the clock repeats that night not counted —, and not later; never for a day before one already drawn. */
+  lottery_time: string
   /** Winners per draw, 1 to 20. */
   lottery_winners: number
   lottery_prize: LotteryPrizeKind
@@ -6180,8 +7231,8 @@ export interface BotCashbackSettingsRequest {
 /** «قرعه‌کشی شبانه»: only the amount field of the chosen prize kind is read; the other prize fields keep their values. */
 export interface BotLotterySettingsRequest {
   lottery_enabled: boolean
-  /** 0 to 23. */
-  lottery_hour: WholeNumberInput
+  /** "HH:MM" from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "9:5" is 09:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused). */
+  lottery_time: string
   /** 1 to 20. */
   lottery_winners: WholeNumberInput
   lottery_prize: LotteryPrizeKind
@@ -6524,8 +7575,8 @@ export interface BotReportsSettingsRequest {
   report_reviews: boolean
   report_backups: boolean
   report_daily: boolean
-  /** 0 to 23. */
-  daily_report_hour: WholeNumberInput
+  /** "HH:MM" from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "9:5" is 09:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused). */
+  daily_report_time: string
 }
 
 export interface BotQrSettingsRequest {
@@ -8647,7 +9698,7 @@ export interface StoreWheelSpinResponse {
 }
 
 export interface StoreLotteryResponse {
-  /** When the next draw is: the shop's hour today, or tomorrow once today's is drawn. */
+  /** When the next draw is: the time a draw came due while it is not drawn yet — today's, or just after midnight the day before's —, else the draw time of the next day to come (today's while it is ahead, tomorrow's once today's is drawn). */
   next_draw_at: string
   /** How many customers each draw picks. */
   winners: number
@@ -8659,7 +9710,7 @@ export interface StoreLotteryResponse {
   entries: number
   /** The last draw's winners; null before the first. */
   last_draw: {
-    /** When it was drawn (a draw written outside AmoBot without a time: the shop's draw hour on its day). */
+    /** When it was drawn (a draw written outside AmoBot without a time: the shop's draw time on its day). */
     drawn_at: string
     winners: {
       /** The winner's first name with the rest hidden: «علی ر***», «کاربر ***». */
@@ -8696,7 +9747,7 @@ export interface StoreStatusResponse {
   servers: {
     id: number
     name: string
-    /** It takes new customers now: switched on, serving subscription links, and not full. */
+    /** It takes new customers now: switched on, able to deliver what it hands customers (its subscription links, or its configs), and not full. */
     available: boolean
     /** When the shop last reached it; null if never. */
     checked_at: string | null
@@ -8719,8 +9770,12 @@ export interface StoreSubscription {
   plan: NamedRef | null
   /** The server it is on («لوکیشن» in the bot). */
   server: NamedRef
-  /** The subscription link; null once the panel no longer has the service (deleted). */
+  /** The subscription link, while its server hands customers one (`delivery` `subscription` or `both`): one link that carries every config and follows the panel's changes, for the customer to add to their VPN app (`GET …/qr` draws its card). Null when its server delivers configs alone, when its panel gave none, and once the panel no longer has the service (deleted). */
   link: string | null
+  /** The client's config links (vless://, vmess://, trojan://, ss://, hysteria2:// …, as its panel gives them, at most 30), each to add on its own (`GET …/qr?config=N` draws the N-th one's card, from 0); a config's name is its `#…` part decoded, or a vmess config's `ps`. Null when its server delivers the link alone, once the panel no longer has the service, and when they could not be read yet (`POST …/refresh` reads them again: say they are not available now); empty when its panel gave none. */
+  configs: string[] | null
+  /** What its server hands the customer for it («تحویل سرویس»): the subscription link (`link`), the client's configs each on its own (`configs`), or both. */
+  delivery: 'subscription' | 'configs' | 'both'
   traffic: StoreServiceTraffic
   term: StoreServiceTerm
   /** When it ended: its end date passed, its traffic ran out, or its panel no longer has it. Null while it runs, and after its end date until the shop next reads its panel (`term.expires_at` says when). */
@@ -8863,13 +9918,15 @@ export interface StorePayment {
   receipt: {
     sent_at: string
   } | null
-  /** The note on its latest decision, as the bot shows it to the customer: support's (a rejection's reason, or a cancellation or refund note) or the shop's own (the order paid another way, left unpaid, or its service handed to another customer; an online payment whose page closed unpaid, or that came in once its order had closed and went to the wallet; for one held for support, whatever its status, that it is with support and not to be paid again — in place of the shop's words to support on why); null if none. */
+  /** The note on its latest decision, as the bot shows it to the customer: support's (a rejection's reason, or a cancellation or refund note) or the shop's own (the order paid another way, left unpaid, or its service handed to another customer; an online payment whose page closed unpaid, or that came in once its order had closed and went to the wallet; one whose page opens once (Vandar) replaced by a new one for the order — «صفحه تازه‌ای برای این سفارش باز شد؛ …»: paid on it after all, it is settled once its gateway confirms it, else the gateway gives the money back —; for one held for support, whatever its status, that it is with support and not to be paid again — or, its gateway handing the money back, that the money is on its way back — in place of the shop's words to support on why); null if none. */
   note: string | null
-  /** An online payment's tracking code at its gateway, as the gateway gave it — its invoice once opened, or what settled it (Zarinpal's ref_id, AtlasPay's tracking code): what the customer quotes to the gateway or to support. Null for every other payment, and before its page is opened. */
+  /** An online payment's tracking code at its gateway, as the gateway gave it — its invoice once opened, or what settled it (Zarinpal's ref_id, AtlasPay's tracking code; Zibal's track id, then refNumber; NextPay's trans_id, then Shaparak_Ref_Id; BitPay.ir's id_get, then trans_id; Vandar's token, then transId; PayPing's payment code, then the paid try's reference): what the customer quotes to the gateway or to support. Null for every other payment, and before its page is opened. */
   reference: string | null
-  /** An online payment held for support that support has not settled yet (its `note` says so) — its order still waiting, or closed since with money the gateway reported: its order is paid no more meanwhile — send the customer to support. False otherwise. */
+  /** An online payment held for support that support has not settled yet (its `note` says so) — its order still waiting, or closed since with money the gateway reported or a payment opened under a merchant code or key changed since, which may have been paid: its order is paid no more meanwhile — send the customer to support. False otherwise. */
   held: boolean
-  /** An online payment still waiting on its gateway (`pending`), while its page takes money: where to pay it, as the checkout gave it. Null for any other payment, once `expires_at` has passed, and for one held for support (`POST /payments/{id}/check` says so): its order is paid no more meanwhile. */
+  /** An online payment whose page closed without its gateway ever being asked what came of it (its `note` says so): a gateway that answers only with what the customer's return from its page names (BitPay.ir), and none came. It is no word that nothing was paid: tell the customer the gateway was not asked (not that no payment was made), and send one who paid to support rather than pay again. False otherwise — and once a return from its page, or support, named something on it since, asked about or not yet. */
+  unasked: boolean
+  /** An online payment still waiting on its gateway (`pending`), while its page takes money: where to pay it, as the checkout gave it. Null for any other payment, once `expires_at` has passed, for one held for support (`POST /payments/{id}/check` says so): its order is paid no more meanwhile, and for one its checkout would not offer again — opened in the other mode, test or live, than its method is in now, or under another credential. */
   link: StorePayLink | null
 }
 
@@ -8877,15 +9934,15 @@ export interface StorePayment {
 export interface StorePayLink {
   /** The payment it pays: the one to ask about (`POST /payments/{id}/check`). */
   payment_id: number
-  /** The gateway's page: open it (a link or a redirect) for the customer to pay there. For AqayePardakht, a page on the shop's own address that leads on to the bank's (the bank opens its page only for a visitor coming from the gateway's verified address). */
+  /** The gateway's page: open it (a link or a redirect) for the customer to pay there. For AqayePardakht, Zibal and Vandar, a page on the shop's own address that leads on to the gateway's (the gateway opens its page only for a visitor coming from the gateway's verified address). */
   url: string
-  /** Until when the page takes money: the gateway's own end, or the time the shop keeps its page when the gateway gives none. A request made again with its `Idempotency-Key` answers the same page while it has more than 3 minutes left, else a new one. */
+  /** Until when the page takes money: the gateway's own end, or the time the shop keeps its page when the gateway gives none. A request made again with its `Idempotency-Key` answers the same page while it has more than 3 minutes left, else a new one — a new one too for a page that opens once (Vandar) the customer was led on to, and for one opened in another mode or under another credential than its method has now. */
   expires_at: string | null
-  /** The sum to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell transfers apart (CubePay, AbanGateway) or the customer pays the gateway's fee (`fee`). Show this one as what to pay. A page may still ask it otherwise: Variza's asks a few Toman more of its own, and NOWPayments' the same in a coin the customer picks there (at the shop's dollar rate), Rikhtam's in the coin set or picked there (at Rikhtam's rate). */
+  /** The sum to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell transfers apart (CubePay, AbanGateway) or the customer pays the gateway's fee (`fee`). Show this one as what to pay. A page may still ask it otherwise: Variza's asks a few Toman more of its own; NextPay's, BitPay.ir's and Vandar's add their fee when the merchant has the payer pay it; NOWPayments' asks the sum in a coin the customer picks there (at the shop's dollar rate), Rikhtam's in the coin set or picked there (at Rikhtam's rate). */
   amount: string
   /** `amount` in Rial — ten to the Toman, as Iran's banks count —: whole, in Latin digits, no separators. What a banking app takes: the digits to copy for a transfer to `card`. */
   amount_rial: string
-  /** Of `amount`, the gateway's fee the customer pays: the one the shop passes on (CubePay), Zarinpal's or Rialit's when its merchant set the payer to pay it, or what AtlasPay puts on the order's amount; null for none. The order is still paid, delivered and credited at its own amount. */
+  /** Of `amount`, the gateway's fee the customer pays: the one the shop passes on (CubePay), Zarinpal's, Rialit's or PayPing's when its merchant set the payer to pay it, or what AtlasPay puts on the order's amount; null for none. The order is still paid, delivered and credited at its own amount. */
   fee: string | null
   /** The card that sum goes to, when the gateway gave one to show (CubePay's «🤖 نمایش کارت در ربات», AtlasPay's «نمایش مستقیم اطلاعات پرداخت», AbanGateway's «نمایش کارت در ربات و سایت» in the shop): the customer may transfer the exact `amount` to it rather than open the page. Null otherwise. */
   card: {
@@ -9248,8 +10305,10 @@ export interface StoreCheckoutResponse {
 
 /** What an online gateway says of a payment now, and its order as it stands after the shop acted on it. */
 export interface StorePaymentCheck {
-  /** `paid`: the money came in. The order is paid and delivered as a checkout's would be (`fulfilled`, with the service in `subscription`; `failed`, for support to finish; `paid` or `processing` while it is under way) — or, its order closed before the money came (paid another way, cancelled or expired), the payment is `paid` with a note saying it went to the wallet. `waiting`: nothing yet, and its page still takes money. `closed`: its page closed with nothing paid — a payment still waiting is `failed` then (its note says so), and its order, while open, may be paid again: a new attempt. Should the gateway take the money later after all, the shop still settles it. */
+  /** `paid`: the money came in. The order is paid and delivered as a checkout's would be (`fulfilled`, with the service in `subscription`; `failed`, for support to finish; `paid` or `processing` while it is under way) — or, its order closed before the money came (paid another way, cancelled or expired), the payment is `paid` with a note saying it went to the wallet. `waiting`: nothing yet, and its page still takes money. `closed`: its page closed with nothing paid — a payment still waiting is `failed` then (its note says so), and its order, while open, may be paid again: a new attempt. Should the gateway take the money later after all, the shop still settles it. With `asked` false, `waiting` and `closed` are no word of the gateway's: it was not asked at all. */
   state: 'paid' | 'waiting' | 'closed'
+  /** Whether the gateway was asked at all: false when the shop had nothing to ask it with — a gateway that answers only with what the customer's return from its page names (BitPay.ir), and no return reached the shop. The customer who paid is then to write to support, who look the payment up in the gateway's panel, rather than pay again: `closed` fails the payment all the same (its note says why), and a payment support finds paid there still settles — into its order, or the wallet once the order closed. */
+  asked: boolean
   order: StoreOrder
   /** Once delivered: the service the order created, renewed or added extras to, while it is still the customer's; null otherwise. */
   subscription: StoreSubscription | null
@@ -9473,7 +10532,7 @@ export interface StoreReferralResponse {
   rewards: number
 }
 
-/** The kind of notice; one for each message the bot sends a customer on its own. Payments: approved (the service delivered or the wallet charged, or the delivery failed and support will finish it), an online payment that came in once its order had closed (its money put in the wallet), one that reached the shop once its order had closed with an answer support must check (held for support: not to pay again), receipt rejected, order cancelled by support, payment refunded to the wallet, wallet top-up refunded, payment reminder. «انتقال موجودی»: money they sent another customer from their wallet (kept here whichever door they used; in Telegram only when they sent it from the website), money another customer sent them. Services: switched off, back on, deleted, moved (with its new link), given away by support («انتقال سرویس», to its previous owner) or received from another customer (to its new one), given days or traffic; reminders («یادآوری») of a service ending soon or running low on traffic; auto-renewal («تمدید خودکار») done, short of money, or paid but not delivered. Referrals: a new customer joined through their link, a commission, a commission taken back (the wallet top-up that earned it refunded), a start gift («هدیه شروع», for the referrer or the new customer), a free service for invitations («جایزه دعوت»). Agency: request approved or rejected, agency changed or ended, the bot's traffic too low for an order. Account security: two-factor sign-in turned off (by support or by them) or on, a way in added or removed, a password set, another account merged into it, the second step locked after failed codes, emailed codes locked after failures (these go to every channel they have: Telegram and email). Tickets: support's answer, and closing. Rewards: moved up a loyalty tier («سطح وفاداری»), cashback earned («کش‌بک»), won the nightly draw («قرعه‌کشی شبانه»). Support: a message support wrote by hand («ارسال پیام»). */
+/** The kind of notice; one for each message the bot sends a customer on its own. Payments: approved (the service delivered or the wallet charged, or the delivery failed and support will finish it), an online payment that came in once its order had closed (its money put in the wallet), one held for support once its order had closed — an answer support must check (not to pay again; never one opened under a merchant code or key changed since, nor one its gateway gives the money back on), receipt rejected, order cancelled by support, payment refunded to the wallet, wallet top-up refunded, payment reminder. «انتقال موجودی»: money they sent another customer from their wallet (kept here whichever door they used; in Telegram only when they sent it from the website), money another customer sent them. Services: switched off, back on, deleted, moved (with its new link), given away by support («انتقال سرویس», to its previous owner) or received from another customer (to its new one), given days or traffic; reminders («یادآوری») of a service ending soon or running low on traffic; auto-renewal («تمدید خودکار») done, short of money, or paid but not delivered. Referrals: a new customer joined through their link, a commission, a commission taken back (the wallet top-up that earned it refunded), a start gift («هدیه شروع», for the referrer or the new customer), a free service for invitations («جایزه دعوت»). Agency: request approved or rejected, agency changed or ended, the bot's traffic too low for an order. Account security: two-factor sign-in turned off (by support or by them) or on, a way in added or removed, a password set, another account merged into it, the second step locked after failed codes, emailed codes locked after failures (these go to every channel they have: Telegram and email). Tickets: support's answer, and closing. Rewards: moved up a loyalty tier («سطح وفاداری»), cashback earned («کش‌بک»), won the nightly draw («قرعه‌کشی شبانه»). Support: a message support wrote by hand («ارسال پیام»). */
 export type StoreNoticeType =
   | 'payment_settled'
   | 'payment_credited'
@@ -9761,6 +10820,10 @@ export type PanelWrite =
   | { method: 'POST'; path: '/servers'; body: ServerRequest; answer: ServerCreatedResponse }
   /** Test a connection before saving it. With `id`, blank secrets are taken from that saved server. */
   | { method: 'POST'; path: '/servers/test'; body: ServerTestRequest; answer: ProbeResponse }
+  /** Run «آزمایش کامل» of a «پنل سفارشی» draft on its panel: sign in, make a test user, read it, change it, switch it off and on, reset, rotate and list it when the recipe can, delete it and read it gone — every step's request and answer shown, secrets masked. All passed: `pass`, which the save takes as `recipe_pass` to let the server sell. */
+  | { method: 'POST'; path: '/servers/custom/trial'; body: ServerCustomTestRequest; answer: CustomPanelTrialResponse }
+  /** Send one read-only request of a «پنل سفارشی» draft to its panel — the sign-in, get or configs of a user, the list, the connection test — and answer what came back as a test run's step: the editor maps fields from a real answer. None of the recipe's writes is sent; get, list, configs and test are a GET or a POST. */
+  | { method: 'POST'; path: '/servers/custom/try'; body: CustomPanelTryRequest; answer: CustomPanelTryResponse }
   /** Update a server. */
   | { method: 'PUT'; path: `/servers/${number}`; body: ServerRequest; answer: ServerResponse }
   /** Delete a server. Only a server with no service on it, nor a move of services from or to it under way (409). */
@@ -9885,11 +10948,13 @@ export type PanelWrite =
   | { method: 'POST'; path: `/payments/${number}/remind`; body: undefined; answer: ReminderResponse }
   /** Ask an online payment's gateway what came of it, and act on its word: paid, the payment settles — its order delivered, or, the order closed, the money into the customer's wallet — and the customer is told; its page closed unpaid, the payment fails; still waiting, nothing changes. `state` says which. Nobody decides it by hand: only the gateway's word moves it. */
   | { method: 'POST'; path: `/payments/${number}/check`; body: undefined; answer: PaymentCheckResponse }
+  /** Give an online payment's gateway the transaction id its own panel shows for this payment, for a customer who paid and never came back to the shop: it is kept on the payment and asked of the gateway as the customer's return would have been, and the gateway's answer acts as in `POST …/check` — paid (for this payment's amount and number only), it settles, into its order or, the order closed, the customer's wallet, and the customer is told. Nobody decides it by hand: only the gateway's word moves it — settled by it, the payment names who of support gave the id (`reviewer`), and the log says so. `asked` is true. */
+  | { method: 'POST'; path: `/payments/${number}/transaction`; body: PaymentTransactionRequest; answer: PaymentCheckResponse }
   /** Retry the delivery of what a paid payment bought. */
   | { method: 'POST'; path: `/payments/${number}/retry`; body: undefined; answer: PaymentResponse }
   /** Refund a paid payment. For a purchase, a renewal or an agent's traffic, the amount goes to the customer's wallet; a wallet top-up is taken back out of the wallet, and the commission it earned the customer's referrer out of theirs (any other refund's commission stands: its money stays in the shop). What the order gave a service is taken back first: a purchase's service removed (its client off its panel, the service off the shop), a renewal's or an extra's term and traffic taken off the service and its device limit put back (an extra's devices while their period lasts), once; in an agent's shop the traffic it drew goes back to the agent. A 422 on `note` over 190 characters (it becomes the wallet line's description) or on `status`, and also when what the order added is gone or cannot be taken back (a top-up already spent, or its commission by the referrer, an agent's traffic already sold, a service whose panel fails, a purchase's service another paid or open order holds, a service handed to another customer since): then nothing is refunded. Refused (422 on `status`) for an order of a service support deleted giving money back (`SubscriptionDeleteRequest.refund_amount`): part of it went back then («بخشی از این سفارش با حذف سرویسش برگردانده شده است.»), or — an order that delete did not count — it was closed with the service («این سفارش با حذف سرویسش بسته شده است؛ بازپرداخت کامل آن ممکن نیست.»). A service switched off stays off. The service's own refusals (busy, too many panel operations) come as they are. */
   | { method: 'POST'; path: `/payments/${number}/refund`; body: RefundRequest; answer: PaymentResponse }
-  /** Refresh a service's usage and term from its panel. */
+  /** Refresh a service from its panel: its usage, term and link, and — on a server that hands configs — its configs read again (one that could not be read keeps the configs read last). */
   | { method: 'POST'; path: `/subscriptions/${number}/sync`; body: undefined; answer: SubscriptionResponse }
   /** Add days and traffic to a service, on top of what it has. */
   | { method: 'POST'; path: `/subscriptions/${number}/extend`; body: SubscriptionExtensionRequest; answer: SubscriptionResponse }
@@ -9897,7 +10962,7 @@ export type PanelWrite =
   | { method: 'POST'; path: `/subscriptions/${number}/disable`; body: NoteRequest; answer: SubscriptionResponse }
   /** Switch a service back on. */
   | { method: 'POST'; path: `/subscriptions/${number}/enable`; body: undefined; answer: SubscriptionResponse }
-  /** Move a service to another server. It keeps its remaining days and traffic. */
+  /** Move a service to another server. It keeps its remaining days and traffic. A target delivering configs alone that gives the new client none, or fails to, has that client taken back and the service stays: a 502 under `target` («سرور مقصد «…»: … کانفیگی نداد؛ …», then the panel's reason in the reader's words). A target delivering the link and configs takes the service without them; they are read when it is next opened. */
   | { method: 'POST'; path: `/subscriptions/${number}/move`; body: SubscriptionMoveRequest; answer: SubscriptionResponse }
   /** Delete a service from its panel and from the shop. With `refund_amount` above 0, that much of what was paid for its current period goes to the customer's wallet in the same commit as the delete takes the service off the shop — a wallet line naming the service and what was paid, «بازگشت وجه سرویس amir_1 (از ۳۰۰٬۰۰۰ تومان پرداختی دوره فعلی)» — and the delete notice says so; each counted order keeps its share (`orders.refunded_amount`), in an agent's shop the traffic left of what the counted orders delivered goes back to the agent's pool — unless the client stays on its panel (`leave_panel`): it goes on using that traffic —, and a full refund of their payments, and of the service's other standing orders, is refused after. What was paid is worked out again at the delete, as `GET /subscriptions/{id}/refund-quote` does: a 422 on `refund_amount` for one that is no whole Toman, above what was paid («… بیشتر است»), above 0 for a service with nothing paid or one that ended, or when the quote is no longer the one `refund_fingerprint` names — the quote's `fingerprint` the amount was chosen from: a renewal delivered or a payment refunded since, another order counted in place of one of the same price, the same orders counting otherwise, or the shop's rule or fee changed (`PUT /bot/settings/refunds`); the message names what was paid now and the amount worked out now, and the amount is to be chosen again (found as the service is removed, after its panel took the delete, the service stays in the shop, marked deleted when its client is gone). A 422 on `refund_fingerprint` for a `refund_amount` above 0 sent without one. On the website's admin API a `refund_amount` above 0 asks the `refunds` grant too (403 without). A 422 on `status` while an order of the service is not finished with — unpaid, being delivered, or failed and waiting for a retry (`pending`, `paid`, `processing`, `failed`) —, which it names: «سفارش #142 این سرویس هنوز تمام نشده است …»; deliver, cancel or refund that order first. A 403 for a shop admin's own service. */
   | { method: 'POST'; path: `/subscriptions/${number}/delete`; body: SubscriptionDeleteRequest; answer: void }
@@ -10225,9 +11290,9 @@ export type StoreWrite =
   | { method: 'POST'; path: '/subscriptions/claim'; body: StoreClaimRequest; answer: StoreSubscriptionResponse }
   /** Switch the service's auto-renewal («تمدید خودکار») on or off, give it the customer's own name («نام دلخواه», `label`), or both — both judged before either changes. When on, the service is renewed from the wallet before it ends; it may always be switched off, offered or not. The name is trimmed and cleared when blank or null; the bot shows it beside the service's name. A 422 when neither is sent; on `auto_renew` for switching it on while auto-renewal is not offered (`auto_renew.offered`) — switching it off is always taken —, or for anything but a boolean; on `label` for a name over 32 characters, anything but text, or one holding a line break or another control character. */
   | { method: 'PATCH'; path: `/subscriptions/${number}`; body: StoreSubscriptionRequest; answer: StoreSubscriptionResponse }
-  /** Read the service from its panel now, with whether it is connected (`presence`). A client the panel no longer has comes back as deleted. A 502 when the panel cannot be read now (unreachable, or skipped for a while after a failure); the shop's stored copy is not returned instead. At most 10 reads a minute per customer, then a 429 with `Retry-After`. */
+  /** Read the service from its panel now, with whether it is connected (`presence`) — and, on a server that delivers configs, its configs read again (`configs`; a panel that fails that leaves the ones last read). A client the panel no longer has comes back as deleted. A 502 when the panel cannot be read now (unreachable, or skipped for a while after a failure); the shop's stored copy is not returned instead. At most 10 reads a minute per customer, then a 429 with `Retry-After`. */
   | { method: 'POST'; path: `/subscriptions/${number}/refresh`; body: undefined; answer: StoreSubscriptionResponse }
-  /** Change the service's subscription link (`link_rotation`). Every device on the old link is disconnected; the bot sends no message about it. A 422 on `status` when the service is not active or its server cannot rotate links; a 409 while another change to it is running; a 502 when the server failed. At most 5 an hour per customer, then a 429 with `Retry-After`. */
+  /** Change the service's subscription link (`link_rotation`) — and with it its configs, on a server that delivers them (`configs` read anew; null when its panel did not give them now: `POST …/refresh` reads them again). Every device on the old link or configs is disconnected; the bot sends no message about it. A 422 on `status` when the service is not active or its server cannot rotate links; a 409 while another change to it is running; a 502 when the server failed. At most 5 an hour per customer, then a 429 with `Retry-After`. */
   | { method: 'POST'; path: `/subscriptions/${number}/rotate-link`; body: undefined; answer: StoreSubscriptionResponse }
   /** «انتقال سرویس»: hand the service to another customer of the shop, found by their numeric Telegram id, for free — as the bot does it. Only while the shop lets customers (`shop.service_transfers` of `GET /`, off by default). The service keeps its link, term and traffic and is the recipient's from now on (this customer's `GET /subscriptions/{id}` is a 404 after it); its «تمدید خودکار» goes off; the link goes with it, so this customer's devices stay connected until the recipient changes it (`POST /subscriptions/{id}/rotate-link`); the recipient is told in the bot and among their notices (`service_received`, which says so where the link can change) — this customer is not: the answer is theirs; the report group hears of it. A 403 when the session's sign-in is not recent (call `POST /me/reauthenticate` first): a bearer token alone gives no service away. A 422 on `status` while the shop does not offer it, for a free test account, a service gone from its panel or being changed on it right then (try again in a moment), or one with an order this customer made not finished with (a renewal or an extra awaiting its payment or receipt, or being delivered; an unpaid one is dropped by itself after 48 hours, unless its card transfer went to support's private chat, which support approves or cancels; one whose delivery failed waits for support, and its message says to ask them); on `telegram_id` for an id that is no number, that names no customer of this shop (they must have started the bot once), the customer themselves, or a banned account. It looks the recipient up as `GET` does (one of its 10 in 10 minutes); at most 5 services handed on an hour per customer, then a 429 with `Retry-After`. */
   | { method: 'POST'; path: `/subscriptions/${number}/transfer`; body: SubscriptionTransferRequest; answer: StoreTransferRecipientResponse }
@@ -10243,7 +11308,7 @@ export type StoreWrite =
   | { method: 'POST'; path: '/orders'; body: StoreOrderRequest; answer: StoreCheckoutResponse }
   /** Upload the receipt of a card transfer. For the payment the checkout returned (`transfer.payment_id`): a picture, with an optional note from the customer. Support reviews it (in the panel or the report group); a card method's automatic approval window («تایید خودکار») takes an upload by itself only when the customer's account is a Telegram account (signed in with Telegram, as every mini app customer is) — never one only an email or a mobile number vouches for, nor a customer on the method's block list. Returns the order, with the payment awaiting review. A 404 for another customer's payment; a 422 on `status` while the payment awaits no receipt (one was already sent, or it was rejected, paid, cancelled, or is not a card transfer) — its order dropped unpaid once its time ran out: «مهلت پرداخت این فاکتور تمام شده بود؛ اگر واریز کرده‌اید، رسید را در «پشتیبانی» بفرستید تا بررسی شود.» —, for a payment whose method support blocked for the customer (send them to support), or while the shop takes one receipt at a time and another receipt of the customer's is still in review (the message names its order), on `file` when it is not a JPEG, PNG or WebP of at most 10 MB, or on `note` when it is too long. A 429 with `Retry-After` past 10 pictures in an hour (receipts and ticket pictures share this budget). A 503 while the host has less than 200 MB of free disk, once the shop's uploads for the day reach 1024 MB, or while the shop takes no orders (its bot is switched off). A form larger than PHP accepts is a 413; a form field that is not UTF-8 is a 422 on that field. */
   | { method: 'POST'; path: `/payments/${number}/receipt`; body: StoreReceiptRequest; answer: StoreOrderResponse }
-  /** Ask an online payment's gateway what came of it now — when the customer comes back from the gateway's page, or presses a «I paid» button. The gateway tells the shop by itself as well, and the shop asks it every few minutes until its page has been closed a while (by default; «زمان‌بندی کارها»): this only makes it sooner. A payment the gateway says was paid is settled at once — its order paid and delivered (or, its order closed meanwhile, the money put in the wallet) — and the customer gets the notice of it; one whose page closed unpaid fails, its order left open to pay again. Answers what the gateway said, the order as it stands now and, once delivered, its service. A 404 for another customer's payment; a 422 on `status` for a payment that is not an online one (a card transfer, the wallet), and for one held for support and still waiting, before or by this very ask — the gateway's answer did not fit it (another order or amount), it kept money on it unsettled for two days by default, or it closed it after saying money had come in on it —, the message naming its order: tell the customer not to pay again but to write to support. A 503 while the gateway cannot be asked, saying so (nothing changed: if they paid, ask again a little later). At most 10 a minute per customer, then a 429 with `Retry-After`. */
+  /** Ask an online payment's gateway what came of it now — when the customer comes back from the gateway's page, or presses a «I paid» button. The gateway tells the shop by itself as well, and the shop asks it every few minutes until its page has been closed a while (by default; «زمان‌بندی کارها»): this only makes it sooner. A payment the gateway says was paid is settled at once — its order paid and delivered (or, its order closed meanwhile, the money put in the wallet) — and the customer gets the notice of it; one whose page closed unpaid fails, its order left open to pay again. Answers what the gateway said — or, for a gateway that answers only with what the customer's return from its page names and none reached the shop, that it was not asked at all (`asked` false: tell a customer who paid to write to support rather than pay again) —, the order as it stands now and, once delivered, its service. A 404 for another customer's payment; a 422 on `status` for a payment that is not an online one (a card transfer, the wallet), and for one held for support and still waiting, before or by this very ask — the gateway's answer did not fit it (another order or amount), it kept money on it unsettled for two days by default, or it closed it or gave its money back after saying money had come in on it; or it was opened under a merchant code or key changed since, and the shop's asks of it ended —, the message naming its order: tell the customer not to pay again but to write to support. A 503 while the gateway cannot be asked, saying so (nothing changed: if they paid, ask again a little later) — or, for a payment opened under a merchant code or key its method has changed since, which the shop will not ask its gateway about, «فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ اگر پرداخت کرده‌اید دوباره پرداخت نکنید و به پشتیبانی پیام بدهید.»: asking again brings nothing, support checks it. At most 10 a minute per customer, then a 429 with `Retry-After`. */
   | { method: 'POST'; path: `/payments/${number}/check`; body: undefined; answer: StorePaymentCheckResponse }
   /** Top up the wallet by `amount`, paid with `method_id`. The amount must be within the `top_up` limits of `GET /wallet` (else a 422 on `amount` stating them). Any method but the wallet itself (else a 422 on `method_id`). A card waits for its receipt (`POST /payments/{id}/receipt`); an online gateway answers its page (`link`). Once paid, the amount is added to the balance. Refused like `POST /orders` for too many unpaid orders or a receipt still in review (422), past the checkout's rate limit (429) and while the shop takes no orders (503). Repeated with the same `Idempotency-Key`, it returns the top-up that key made, as it is now. */
   | { method: 'POST'; path: '/wallet/top-up'; body: StoreTopUpRequest; answer: StoreCheckoutResponse }

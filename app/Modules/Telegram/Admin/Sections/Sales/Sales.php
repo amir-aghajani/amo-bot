@@ -41,6 +41,7 @@ final class Sales
     public const REJECT = '❌';
     public const CANCEL = '🚫';
     public const CHECK = '🔍';
+    public const TRANSACTION = '🔢';
     public const RETRY = '🔁';
     public const REMIND = '📨';
     public const REFUND = '↩️';

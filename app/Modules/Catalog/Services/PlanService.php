@@ -941,7 +941,7 @@ final class PlanService
      */
     private function soldWhole(Server $server): bool
     {
-        return $this->providers->has($server->driver) && !$this->providers->capabilities($server->driver)->inbounds;
+        return $this->providers->has($server->driver) && !$this->providers->capabilities($server)->inbounds;
     }
 
     /**

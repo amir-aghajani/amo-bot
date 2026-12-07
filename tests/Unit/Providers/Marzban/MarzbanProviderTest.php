@@ -962,6 +962,40 @@ final class MarzbanProviderTest extends TestCase
         self::assertSame('https://mz.example:8000/sub/bmV3LXRva2VuLXNpZ25lZDI', $client->subscriptionUrl);
     }
 
+    public function testTheConfigsAreTheUsersLinksAsThePanelGivesThemWithItsExternalConfigLast(): void
+    {
+        $vmess = 'vmess://' . base64_encode((string) json_encode(['add' => 'mz.example', 'aid' => '0', 'host' => '', 'id' => 'c2d1f4a5-1234-4abc-8def-0123456789ab', 'net' => 'ws', 'path' => '/ws', 'port' => 8080, 'ps' => 'VMess WS', 'scy' => 'auto', 'tls' => 'none', 'type' => '', 'v' => '2']));
+        $links = [
+            'vless://b1c0e3f4-1234-4abc-8def-0123456789ab@mz.example:443?security=reality&type=tcp&headerType=&flow=xtls-rprx-vision&fp=chrome&sni=www.speedtest.net&pbk=pKey&sid=6ba85179#%F0%9F%9A%80%20Marz%20%28amir_1%29%20%5BVLESS%20-%20tcp%5D',
+            ' ' . $vmess . ' ',
+            'vless://b1c0e3f4-1234-4abc-8def-0123456789ab@mz.example:443?security=reality&type=tcp&headerType=&flow=xtls-rprx-vision&fp=chrome&sni=www.speedtest.net&pbk=pKey&sid=6ba85179#%F0%9F%9A%80%20Marz%20%28amir_1%29%20%5BVLESS%20-%20tcp%5D',
+            '',
+            'trojan://Ext-Pass-123456@extra.example:443?security=tls&sni=extra.example#Extra',
+        ];
+        $provider = $this->provider([self::json(200, self::user(['status' => 'disabled', 'links' => $links]))]);
+
+        self::assertSame([$links[0], $vmess, $links[4]], $provider->configsOf('amir_1'), 'trimmed, once each, the admin\'s EXTERNAL_CONFIG kept last; a switched-off user\'s too');
+        self::assertSame(['GET /api/user/amir_1'], $this->sent(), 'the user read, never its subscription route');
+    }
+
+    public function testAnExternalConfigThatIsAWebAddressIsNoConfig(): void
+    {
+        $provider = $this->provider([self::json(200, self::user(['links' => ['vless://b1c0e3f4-0000-4000-8000-000000000000@mz.example:443?security=reality#amir_1', 'https://sub.other.example/sub/abc']]))]);
+
+        self::assertSame(['vless://b1c0e3f4-0000-4000-8000-000000000000@mz.example:443?security=reality#amir_1'], $provider->configsOf('amir_1'));
+    }
+
+    public function testAUserWithoutLinksHasNoConfigsAndAMissingOneIsNotFound(): void
+    {
+        $provider = $this->provider([self::json(200, self::user(['links' => []])), self::json(200, self::user(['username' => 'amir_2', 'links' => null])), self::json(404, ['detail' => 'User not found'])]);
+
+        self::assertSame([], $provider->configsOf('amir_1'));
+        self::assertSame([], $provider->configsOf('amir_2'), 'none at all');
+        self::assertSame(['GET /api/user/amir_1', 'GET /api/user/amir_2'], $this->sent());
+        $this->expectException(NotFoundException::class);
+        $provider->configsOf('gone_1');
+    }
+
     public function testTheServersPrefixReplacesWhateverComesBeforeTheToken(): void
     {
         $provider = $this->provider([self::json(200, self::inbounds()), self::json(200, self::user(['subscription_url' => 'http://10.0.0.5:8000/sub/dGVzdC10b2tlbi1zaWduZWQx']))], ['subscription_url' => 'https://sub.example.com/s']);

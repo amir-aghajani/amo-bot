@@ -16,6 +16,7 @@ use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
+use App\Modules\Providers\Support\ConfigLinks;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\Raw;
 
@@ -39,7 +40,8 @@ use App\Modules\Providers\Support\Raw;
  *
  * The subscription link is the user's `subscriptionUrl` (the panel's subscription domain and the user's short id), or
  * the server's own prefix before the short id. Revoking it gives the user a new short id, uuid and passwords: every
- * link and config handed out before stops working.
+ * link and config handed out before stops working. Its configs are the links the admin API gives for its subscription,
+ * those of an active user that carry its own credentials (configsOf()).
  */
 final class RemnawaveProvider implements ProviderInterface
 {
@@ -50,6 +52,7 @@ final class RemnawaveProvider implements ProviderInterface
     private const MAX_PAGES = 50;
 
     private const USERS = '/api/users';
+    private const SUBSCRIPTIONS = '/api/subscriptions';
 
     /** Remnawave's statuses: on, off by an admin, out of traffic, out of time — the last two its own to set. */
     private const ACTIVE = 'ACTIVE';
@@ -272,9 +275,9 @@ final class RemnawaveProvider implements ProviderInterface
             }
         }
 
-        $uuids = array_map(self::vlessKey(...), array_values(array_filter($link->credentials, static fn(string $credential): bool => preg_match(self::UUID, $credential) === 1)));
+        $uuids = self::uuidKeys($link);
         foreach ($link->credentials === [] ? [] : $this->users() as $user) {
-            if (in_array(self::vlessKey(Raw::string($user, 'vlessUuid')), $uuids, true) || $link->hasCredential(...self::passwordsOf($user))) {
+            if (self::carries($link, $uuids, $user)) {
                 return $this->findClient(Raw::string($user, 'username'));
             }
         }
@@ -286,6 +289,43 @@ final class RemnawaveProvider implements ProviderInterface
     public function resetClientTraffic(string $name): void
     {
         $this->client->post($this->path($this->userBefore($name)) . '/actions/reset-traffic');
+    }
+
+    /**
+     * The user read (its credentials), then its subscription as the admin API gives it (GET by-username, which skips the
+     * public route's device check): its `links`, only while the user is ACTIVE — Remnawave gives another status (its
+     * custom remarks on) and a user without hosts placeholder configs in place of its own; the answer's own word for it
+     * (`userStatus`, else `isActive`; with neither, the user read just before) —, and of those the ones that carry the
+     * user's own credentials (carries()). An answer without its user is no subscription's. Remnawave 2.8 and later want
+     * the token's `subscriptions:read` there: a token made without it is refused, and the owner told which scope to add
+     * (RemnawaveClient).
+     */
+    public function configsOf(string $name): array
+    {
+        $user = $this->user($name);
+        if (Raw::string($user, 'status') !== self::ACTIVE) {
+            return [];
+        }
+
+        $subscription = $this->client->get(self::SUBSCRIPTIONS . '/by-username/' . rawurlencode($name));
+        $owner = Raw::nullableArray($subscription, 'user') ?? throw new UnexpectedResponseException(200, 'an answer without its user');
+        if (!in_array(Raw::string($owner, 'username'), ['', $name], true)) {
+            throw new UnexpectedResponseException(200, 'an answer about another user than the one asked for');
+        }
+        $active = match (true) {
+            isset($owner['userStatus']) => Raw::string($owner, 'userStatus') === self::ACTIVE,
+            isset($owner['isActive']) => Raw::bool($owner, 'isActive'),
+            default => true,
+        };
+        if (!$active) {
+            return [];
+        }
+
+        return ConfigLinks::clean(array_filter(Raw::stringsOf($subscription['links'] ?? null), static function (string $config) use ($user): bool {
+            $link = ClientLink::find($config);
+
+            return $link !== null && self::carries($link, self::uuidKeys($link), $user);
+        }));
     }
 
     /**
@@ -536,6 +576,32 @@ final class RemnawaveProvider implements ProviderInterface
         }
 
         return str_starts_with($url, '/') ? $this->connection->baseUrl . $url : $url;
+    }
+
+    /**
+     * Whether a config (as ClientLink reads it, its uuids as `$uuids`: uuidKeys()) carries the user's own credentials:
+     * its VLESS uuid — matched by vlessKey(), as a host's route id may have replaced its third group (Hysteria's auth is
+     * that uuid too) —, its Trojan password, its Shadowsocks password. A user without a uuid matches by its passwords
+     * alone.
+     *
+     * @param list<string> $uuids
+     * @param array<string, mixed> $user
+     */
+    private static function carries(ClientLink $link, array $uuids, array $user): bool
+    {
+        $key = self::vlessKey(Raw::string($user, 'vlessUuid'));
+
+        return ($key !== '' && in_array($key, $uuids, true)) || $link->hasCredential(...self::passwordsOf($user));
+    }
+
+    /**
+     * The uuids a config carries, each as vlessKey() matches it: worked out once for a link matched against every user.
+     *
+     * @return list<string>
+     */
+    private static function uuidKeys(ClientLink $link): array
+    {
+        return array_map(self::vlessKey(...), array_values(array_filter($link->credentials, static fn(string $credential): bool => preg_match(self::UUID, $credential) === 1)));
     }
 
     /**

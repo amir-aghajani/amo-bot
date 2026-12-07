@@ -1,0 +1,52 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Api;
+
+use App\Core\Http\ApiController;
+use App\Core\Http\LongRunning;
+use App\Core\Session\Session;
+use App\Modules\Auth\Principal;
+use App\Modules\Providers\Drivers\Custom\Trial\CustomTrial;
+use App\Modules\Providers\Drivers\Custom\Trial\CustomTry;
+use Psr\Http\Message\ResponseInterface as Response;
+use Psr\Http\Message\ServerRequestInterface as Request;
+
+/**
+ * «پنل سفارشی»'s tries on its panel before a server is saved (the owner's): the full test run whose pass lets the server
+ * sell, and one read-only request the recipe editor maps fields from. Nothing is saved; secrets never come back. Each
+ * waits on the panel, so it lets go of the session first: the owner's other requests do not wait behind it.
+ */
+final class CustomPanelsController extends ApiController
+{
+    /** The time limit a try's request is given (LongRunning): its own time and some to answer in. */
+    private const TRY_LIMIT = CustomTry::SECONDS + 30;
+
+    public function __construct(
+        private readonly CustomTrial $trial,
+        private readonly CustomTry $try,
+        private readonly Session $session,
+    ) {}
+
+    /**
+     * POST /servers/custom/trial — the draft run step by step; every step passed: its `pass`. It keeps going when the
+     * caller hangs up, so the test user is always deleted.
+     */
+    public function trial(Request $request, Response $response): Response
+    {
+        $this->session->release();
+        LongRunning::keepGoing(CustomTrial::TIME_LIMIT);
+
+        return $this->json($response, $this->trial->run($this->input($request), Principal::of($request)->name));
+    }
+
+    /** POST /servers/custom/try — one read-only request of the draft, answered as a step. */
+    public function try(Request $request, Response $response): Response
+    {
+        $this->session->release();
+        LongRunning::keepGoing(self::TRY_LIMIT);
+
+        return $this->json($response, $this->try->run($this->input($request), Principal::of($request)->name));
+    }
+}

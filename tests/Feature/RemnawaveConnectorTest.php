@@ -10,6 +10,7 @@ use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ProvisioningService;
+use App\Modules\Subscriptions\Services\ServiceConfigs;
 use App\Modules\Users\Services\WalletService;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\Request;
@@ -55,7 +56,7 @@ final class RemnawaveConnectorTest extends HttpTestCase
         self::assertSame(201, $response->getStatusCode());
         self::assertSame('Remnawave', $data['server']['driver_label']);
         self::assertSame(
-            ['auth_mode' => 'token', 'api_token' => true, 'gate_key' => true, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false],
+            ['auth_mode' => 'token', 'api_token' => true, 'gate_key' => true, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription'],
             array_map(static fn(mixed $value): mixed => is_array($value) ? $value['set'] : $value, array_diff_key($data['server']['form'], array_flip(['name', 'emoji_id', 'base_url', 'capacity', 'notes', 'is_active', 'button_style', 'button_row']))),
             'its connection as kept: its token and gate key, never shown, and no username or password',
         );
@@ -256,9 +257,60 @@ final class RemnawaveConnectorTest extends HttpTestCase
         self::assertStringContainsString("\u{2068}users:*\u{2069}", (string) $order->diagnosis, 'the owner reads which scopes the token needs');
     }
 
-    private function remnawaveServer(): Server
+    /**
+     * A server delivering configs («تحویل سرویس» «کانفیگ»): a running service's configs are read by the admin API — the
+     * user for its credentials, then its subscription — and kept on its row, the panel's placeholder and another user's
+     * config left out. A token made without subscriptions:read is refused there: the configs read before stay, and the
+     * server is not marked down for it — its users and links work all the same.
+     */
+    public function testAServiceOnAServerDeliveringConfigsGetsItsOwnConfigsFromTheAdminApi(): void
     {
-        return $this->panelServer('RW', ['driver' => 'remnawave', 'base_url' => 'https://rw.example', 'api_token' => self::TOKEN, 'serves_subscriptions' => true]);
+        $server = $this->remnawaveServer(['delivery' => 'configs']);
+        $subscription = $this->subscription($this->customer(['username' => 'amir', 'telegram_id' => 4242]), $this->plan(['traffic_gb' => 30, 'duration_hours' => 720]), $server, 'amir_1');
+        $own = 'vless://3c5e7f9a-1b2d-4e6f-8a0b-2c4d6e8f0a1b@de1.example.com:443?security=reality&type=tcp&sni=www.example.org#DE%20Reality';
+        $trojan = 'trojan://Tr0janPassw0rdAbCdEf12@de1.example.com:8443?security=tls&type=ws#DE%20Trojan';
+        $this->panelHttp()->raw(self::answer(self::user()), self::answer(self::subscriptionInfo([
+            $own,
+            'vless://3c5e7f9a-1b2d-4e6f-8a0b-2c4d6e8f0a1b@0.0.0.0:1?encryption=none#No%20hosts',
+            'vless://0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d@de1.example.com:443?security=reality#Another%20user',
+            $trojan,
+        ])));
+
+        $configs = $this->service(ServiceConfigs::class)->refresh($subscription);
+
+        self::assertSame([$own, $trojan], $configs);
+        self::assertSame([$own, $trojan], $subscription->refresh()->configs, 'kept on the service');
+        self::assertSame(['GET /api/users/by-username/amir_1', 'GET /api/subscriptions/by-username/amir_1'], $this->panelHttp()->calls(), 'the admin API, never the customer\'s link');
+
+        $this->panelHttp()->reset();
+        $this->panelHttp()->raw(self::answer(self::user()), self::reply(403, ['message' => 'Forbidden resource', 'error' => 'Forbidden', 'statusCode' => 403]));
+
+        self::assertSame([$own, $trojan], $this->service(ServiceConfigs::class)->refresh($subscription->refresh()), 'the ones read before');
+        self::assertNull($server->refresh()->last_error, 'no server down: every other call works');
+        self::assertFalse($server->isBackingOff(), 'its services\' screens still read the panel');
+    }
+
+    /** @param array<string, mixed> $meta */
+    private function remnawaveServer(array $meta = []): Server
+    {
+        return $this->panelServer('RW', ['driver' => 'remnawave', 'base_url' => 'https://rw.example', 'api_token' => self::TOKEN, 'serves_subscriptions' => true] + ($meta !== [] ? ['meta' => $meta] : []));
+    }
+
+    /**
+     * amir_1's subscription as GET /api/subscriptions/by-username answers it: active, with `$links`.
+     *
+     * @param list<string> $links
+     * @return array<string, mixed>
+     */
+    private static function subscriptionInfo(array $links): array
+    {
+        return [
+            'isFound' => true,
+            'user' => ['shortUuid' => self::SHORT, 'daysLeft' => 30, 'trafficUsed' => '0 B', 'trafficLimit' => '30 GiB', 'lifetimeTrafficUsed' => '0 B', 'trafficUsedBytes' => '0', 'trafficLimitBytes' => (string) (30 * self::GIB), 'lifetimeTrafficUsedBytes' => '0', 'username' => 'amir_1', 'expiresAt' => '2026-12-15T10:00:00.000Z', 'isActive' => true, 'userStatus' => 'ACTIVE', 'trafficLimitStrategy' => 'NO_RESET'],
+            'links' => $links,
+            'ssConfLinks' => [],
+            'subscriptionUrl' => 'https://sub.example.com/' . self::SHORT,
+        ];
     }
 
     /**

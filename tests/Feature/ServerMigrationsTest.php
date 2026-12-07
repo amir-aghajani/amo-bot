@@ -21,6 +21,7 @@ use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\MigrationLeftover;
 use App\Modules\Subscriptions\Models\ServerMigration;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Services\ServerMigrations;
 use App\Modules\Subscriptions\Tasks\MigrationsTask;
 use App\Modules\Telegram\Messages;
@@ -487,6 +488,47 @@ final class ServerMigrationsTest extends HttpTestCase
         self::assertSame([['sara_1', $why, 'فروشگاه اصلی'], ['ali_1', $why, 'فروشگاه اصلی']], array_map(static fn(array $row): array => [$row['client'], $row['reason'], $row['shop']['name'] ?? null], $failures), 'the latest first, with why');
         self::assertSame([], FakeProvider::$deleted, 'nothing moved, nothing deleted');
         self::assertSame([], $this->telegram()->sentTo(1001));
+    }
+
+    public function testAMigrationOntoAServerDeliveringConfigsCarriesThemAndCountsOneItGaveNoneForAsFailed(): void
+    {
+        // Configs alone, its subscription server off: no reason to hold the job back.
+        $this->target->forceFill(['meta' => ['delivery' => 'configs'], 'serves_subscriptions' => false])->save();
+        $ali = $this->mirrored($this->subscription($this->ali, $this->plan, $this->source, 'ali_1'));
+        $sara = $this->mirrored($this->subscription($this->sara, $this->plan, $this->source, 'sara_1'));
+        FakeProvider::$mintsSubId = false;
+        $vless = 'vless://b1c0e3f4-1234-4abc-8def-0123456789ab@nl.example.com:443#NL';
+        FakeProvider::$configs[$this->target->id] = ['ali_1' => [$vless], 'sara_1' => []];
+
+        $job = $this->work($this->decode($this->start(['target_server_id' => $this->target->id, 'mode' => 'migrate', 'notify' => false]))['migration']['id']);
+
+        self::assertSame(['done', 1, 1], [$job['status'], $job['moved'], $job['failed']]);
+        self::assertSame('سرویس sara_1: سرور مقصد «هلند»: ' . ProvisioningService::NO_CONFIGS, $job['last_failure']);
+        $ali->refresh();
+        self::assertSame([$this->target->id, null, [$vless]], [$ali->server_id, $ali->subscription_url, $ali->configs], 'the target\'s configs, no link of the old server\'s');
+        self::assertSame($this->source->id, $sara->refresh()->server_id, 'the one it gave none for stays where it was');
+        self::assertContains(['server' => $this->target->id, 'name' => 'sara_1'], FakeProvider::$deleted, 'its new client taken back');
+        self::assertArrayHasKey('sara_1', FakeProvider::$clients[$this->source->id]);
+    }
+
+    public function testATargetDeliveringConfigsWhoseConfigsTimeOutHoldsTheJobUntilItAnswers(): void
+    {
+        $this->target->forceFill(['meta' => ['delivery' => 'configs']])->save();
+        $ali = $this->mirrored($this->subscription($this->ali, $this->plan, $this->source, 'ali_1'));
+        FakeProvider::$failing[$this->target->id] = ['configsOf' => ConnectionFailure::Timeout];
+        $id = $this->decode($this->start(['target_server_id' => $this->target->id, 'mode' => 'migrate', 'notify' => false]))['migration']['id'];
+
+        $job = $this->work($id);
+        self::assertSame(['running', 0, 0], [$job['status'], $job['moved'], $job['failed']], 'not counted failed');
+        $why = ProvisioningService::NO_CONFIGS . ' ' . ProviderErrorPresenter::describe(new ConnectionException(ConnectionFailure::Timeout, 'Connection failed'));
+        self::assertSame('سرور مقصد «هلند»: ' . $why, $job['waiting_reason'], "why, in the owner's words");
+        self::assertSame([['server' => $this->target->id, 'name' => 'ali_1']], FakeProvider::$deleted, 'its new client taken back, the old one untouched');
+
+        FakeProvider::$failing = [];
+        Carbon::setTestNow(now()->addMinutes(Server::BACKOFF_MINUTES));
+        $this->service(MigrationsTask::class)->run();
+        self::assertSame([MigrationStatus::Done, 1], [ServerMigration::query()->findOrFail($id)->status, ServerMigration::query()->findOrFail($id)->moved], 'carried on once it answers');
+        self::assertSame($this->target->id, $ali->refresh()->server_id);
     }
 
     public function testEndedServicesStayAndSwitchedOffOnesMoveSwitchedOffWhenTicked(): void

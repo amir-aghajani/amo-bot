@@ -28,5 +28,8 @@
              console, which costs a process on Windows): the console application asks both as it runs. -->
         <env name="COLUMNS" value="120" force="true"/>
         <env name="LINES" value="50" force="true"/>
+        <!-- The whole suite runs in one process and nears PHP's common 512 MB limit by its end (the dump reader's
+             large-value tests take a hundred more at their peak): run late, they would stop it. -->
+        <ini name="memory_limit" value="1G"/>
     </php>
 </phpunit>

@@ -109,7 +109,7 @@ function ApproveForm({ request, defaultCredit, defaultLevel, defaultTermDays, de
 }
 
 /**
- * A renewal's new end as the form holds it: a Jalali day and an hour on the shop's clock — a blank day is nothing chosen
+ * A renewal's new end as the form holds it: a Jalali day and a time on the shop's clock — a blank day is nothing chosen
  * yet —, or «بدون پایان» ticked, the one way to give none. Keyed `expires_at`, so the server's refusal of it stays under
  * its field.
  */
@@ -127,13 +127,13 @@ function renewalEnd(values: RenewalDraft): string | null | undefined {
 /**
  * Approving an agent's renewal request: their new end, starting from the one the program's term gives (`term_end`), or
  * none at all — only with «بدون پایان» ticked: a blank day holds the submit until a day is typed. The end goes as the form
- * shows it, to the hour; the submit says when it gives no end. An agent no more (their agency ended since) has nothing to
+ * shows it, to the minute; the submit says when it gives no end. An agent no more (their agency ended since) has nothing to
  * renew: said, and the submit held.
  */
 function RenewalForm({ request, onClose, onDone }: { request: AgencyRequestRow; onClose: () => void; onDone: (request: AgencyRequestRow) => void }) {
   const hint = useId()
   const queryClient = useQueryClient()
-  const { values, set, error, formError, busy, dirty, submit, handleSubmit } = useForm<RenewalDraft>(() => ({ expires_at: windowEnd(request.term_end, '23'), endless: false }), {
+  const { values, set, error, formError, busy, dirty, submit, handleSubmit } = useForm<RenewalDraft>(() => ({ expires_at: windowEnd(request.term_end, '23:00'), endless: false }), {
     // «بدون پایان» ticked over a blank day is a change too (null and nothing chosen read alike).
     reads: (draft) => ({ endless: draft.endless, expires_at: renewalEnd(draft) }),
   })

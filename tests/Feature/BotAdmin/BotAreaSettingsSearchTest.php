@@ -134,12 +134,21 @@ final class BotAreaSettingsSearchTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('ss'), chat: self::OWNER));
         $this->send($this->message('ساعت گزارش روزانه', chat: self::OWNER));
-        self::assertSame(Nav::to('rgt', 'f', 'daily_report_hour'), $this->callbacks($this->windowCall())[0] ?? null, 'first: the field, on «بخش‌های گزارش»');
-        $this->send($this->tap(Nav::to('rgt', 'f', 'daily_report_hour'), chat: self::OWNER));
+        self::assertSame(Nav::to('rgt', 'f', 'daily_report_time'), $this->callbacks($this->windowCall())[0] ?? null, 'first: the field, on «بخش‌های گزارش»');
+        $this->send($this->tap(Nav::to('rgt', 'f', 'daily_report_time'), chat: self::OWNER));
         self::assertStringContainsString('<b>✍️ ساعت گزارش روزانه</b>', $this->said()[0], 'asked at once');
-        self::assertStringContainsString(Words::LIMITS . ': از ۰ تا ۲۳', $this->said()[0]);
-        $this->send($this->message('۸', chat: self::OWNER));
-        self::assertSame(8, $this->settings()['daily_report_hour']);
+        self::assertStringContainsString(Words::LIMITS . ': از ۰۰:۰۰ تا ۲۳:۵۹', $this->said()[0]);
+        $this->send($this->message('۸:۱۵', chat: self::OWNER));
+        self::assertSame('08:15', $this->settings()['daily_report_time']);
+
+        // A search result an older version sent names the hour's old field: it opens the card, changing nothing.
+        $this->send($this->tap(Nav::to('rgt', 'f', 'daily_report_hour'), chat: self::OWNER));
+        self::assertStringContainsString('ساعت گزارش روزانه: <b>۰۸:۱۵</b>', implode("\n", $this->said()));
+        self::assertSame('08:15', $this->settings()['daily_report_time']);
+        // The draw's too, once `lottery_hour`.
+        $this->send($this->tap(Nav::to('lts', 'f', 'lottery_hour'), chat: self::OWNER));
+        self::assertStringContainsString('قرعه‌کشی شبانه فعال باشد', implode("\n", $this->said()));
+        self::assertSame('22:00', $this->settings()['lottery_time']);
 
         // The words owners look for it by: the report group, and the schedule's start time beside its own.
         $screens = static fn(string $query): array => array_map(static fn(SettingsEntry $entry): string => $entry->screen, SettingsIndex::find($query, static fn(): bool => true));

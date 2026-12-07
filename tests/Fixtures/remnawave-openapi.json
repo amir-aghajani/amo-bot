@@ -1,5 +1,5 @@
 {
-    "x-trimmed-from": "Remnawave 3.4.11 (https://github.com/remnawave/backend/tree/3.4.11): the official OpenAPI description published at https://cdn.docs.rw (openapi.json, \"Remnawave API v3.4.11\"). Only the operations the AmoBot connector (app/Modules/Providers/Drivers/Remnawave) calls are kept — their parameters, request bodies, responses and security —, with the schemas they reference; documentation strings and every other route are dropped. x-body-optional and x-refinements say what the backend's zod schemas take beyond what the description can say.",
+    "x-trimmed-from": "Remnawave 3.4.11 (https://github.com/remnawave/backend/tree/3.4.11): the official OpenAPI description published at https://cdn.docs.rw (openapi.json, \"Remnawave API v3.4.11\"). Only the operations the AmoBot connector (app/Modules/Providers/Drivers/Remnawave) calls are kept — their parameters, request bodies, responses and security —, with the schemas they reference; documentation strings and every other route are dropped. x-body-optional and x-refinements say what the backend's zod schemas take beyond what the description can say; x-from-contract marks an operation written from the backend's own contract of that release.",
     "openapi": "3.0.0",
     "info": {
         "title": "Remnawave API v3.4.11",
@@ -777,6 +777,75 @@
                 "x-body-optional": "RevokeUserSubscriptionCommand.RequestBodySchema is z.preprocess((val) => val || {}, z.object({revokeOnlyPasswords?, shortUuid?})): a request without a body is taken as {} — a new short id, uuid and passwords."
             }
         },
+        "/api/subscriptions/by-username/{username}": {
+            "get": {
+                "operationId": "SubscriptionsController_getSubscriptionByUsername",
+                "parameters": [
+                    {
+                        "name": "username",
+                        "required": true,
+                        "in": "path",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/GetSubscriptionByUsernameResponseDto"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/RemnawaveBadRequestErrorDto"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/RemnawaveValidationErrorDto"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RemnawaveNotFoundErrorDto"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RemnawaveInternalServerErrorDto"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Authorization": []
+                    }
+                ],
+                "tags": [
+                    "Subscriptions Controller"
+                ],
+                "x-from-contract": "Written from the backend's own 3.4.11 contract (libs/contract/commands/subscriptions/get-by/get-subscription-by-username.command.ts, its response libs/contract/models/subscription-info.schema.ts) in the published description's form; the endpoint scope by-username, read (subscriptions:by-username, subscriptions:read, subscriptions:* or *)."
+            }
+        },
         "/api/internal-squads": {
             "get": {
                 "operationId": "InternalSquadController_getInternalSquads",
@@ -1258,6 +1327,117 @@
                             "users",
                             "onlineStats",
                             "nodes"
+                        ]
+                    }
+                },
+                "required": [
+                    "response"
+                ]
+            },
+            "GetSubscriptionByUsernameResponseDto": {
+                "type": "object",
+                "properties": {
+                    "response": {
+                        "type": "object",
+                        "properties": {
+                            "isFound": {
+                                "type": "boolean"
+                            },
+                            "user": {
+                                "type": "object",
+                                "properties": {
+                                    "shortUuid": {
+                                        "type": "string"
+                                    },
+                                    "daysLeft": {
+                                        "type": "number"
+                                    },
+                                    "trafficUsed": {
+                                        "type": "string"
+                                    },
+                                    "trafficLimit": {
+                                        "type": "string"
+                                    },
+                                    "lifetimeTrafficUsed": {
+                                        "type": "string"
+                                    },
+                                    "trafficUsedBytes": {
+                                        "type": "string"
+                                    },
+                                    "trafficLimitBytes": {
+                                        "type": "string"
+                                    },
+                                    "lifetimeTrafficUsedBytes": {
+                                        "type": "string"
+                                    },
+                                    "username": {
+                                        "type": "string"
+                                    },
+                                    "expiresAt": {
+                                        "type": "string",
+                                        "format": "date-time"
+                                    },
+                                    "isActive": {
+                                        "type": "boolean"
+                                    },
+                                    "userStatus": {
+                                        "type": "string",
+                                        "enum": [
+                                            "ACTIVE",
+                                            "DISABLED",
+                                            "LIMITED",
+                                            "EXPIRED"
+                                        ]
+                                    },
+                                    "trafficLimitStrategy": {
+                                        "type": "string",
+                                        "enum": [
+                                            "NO_RESET",
+                                            "DAY",
+                                            "WEEK",
+                                            "MONTH",
+                                            "MONTH_ROLLING"
+                                        ]
+                                    }
+                                },
+                                "required": [
+                                    "shortUuid",
+                                    "daysLeft",
+                                    "trafficUsed",
+                                    "trafficLimit",
+                                    "lifetimeTrafficUsed",
+                                    "trafficUsedBytes",
+                                    "trafficLimitBytes",
+                                    "lifetimeTrafficUsedBytes",
+                                    "username",
+                                    "expiresAt",
+                                    "isActive",
+                                    "userStatus",
+                                    "trafficLimitStrategy"
+                                ]
+                            },
+                            "links": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "ssConfLinks": {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "string"
+                                }
+                            },
+                            "subscriptionUrl": {
+                                "type": "string"
+                            }
+                        },
+                        "required": [
+                            "isFound",
+                            "user",
+                            "links",
+                            "ssConfLinks",
+                            "subscriptionUrl"
                         ]
                     }
                 },

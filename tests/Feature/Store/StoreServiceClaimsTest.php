@@ -78,8 +78,8 @@ final class StoreServiceClaimsTest extends HttpTestCase
         $shown = $this->decode($response)['subscription'];
         self::assertSame(['subscription' => $shown], $this->decode($this->get($this->storeApi($this->website, "/subscriptions/{$claimed->id}"))), 'as the service is shown');
         self::assertSame(
-            [$claimed->id, 'friend_7', '2026-10-12T12:00:00+00:00', null, ['id' => $this->server->id, 'name' => 'Berlin'], self::LINK, false],
-            [$shown['id'], $shown['name'], $shown['claimed_at'], $shown['plan'], $shown['server'], $shown['link'], $shown['is_test']],
+            [$claimed->id, 'friend_7', '2026-10-12T12:00:00+00:00', null, ['id' => $this->server->id, 'name' => 'Berlin'], self::LINK, null, 'subscription', false],
+            [$shown['id'], $shown['name'], $shown['claimed_at'], $shown['plan'], $shown['server'], $shown['link'], $shown['configs'], $shown['delivery'], $shown['is_test']],
         );
         self::assertSame(['limit_bytes' => 50 * Traffic::GIGABYTE, 'used_bytes' => 5 * Traffic::GIGABYTE, 'remaining_bytes' => 45 * Traffic::GIGABYTE], $shown['traffic'], 'as its panel has it');
         self::assertSame([false, true], [$shown['renewable'], $shown['picks_plan']], 'no plan of its own: renewed on one picked among those sold on its server');
@@ -87,6 +87,19 @@ final class StoreServiceClaimsTest extends HttpTestCase
         $reports = ReportMessage::query()->where('topic', Topic::Purchases)->pluck('text')->all();
         self::assertCount(1, $reports, 'the report group hears of it');
         self::assertStringContainsString('friend_7', $reports[0]);
+    }
+
+    public function testOnAServerDeliveringConfigsTheClaimedServiceShowsItsConfigsInPlaceOfItsLink(): void
+    {
+        $this->server->forceFill(['meta' => ['delivery' => 'configs'] + ($this->server->meta ?? [])])->save();
+        $configs = ['vless://' . self::UUID . '@berlin.example:443?type=tcp&security=reality#friend', 'trojan://' . self::UUID . '@berlin.example:8443#friend'];
+        FakeProvider::$configs[$this->server->id]['friend_7'] = $configs;
+
+        $response = $this->claim(self::LINK);
+
+        self::assertSame(201, $response->getStatusCode(), (string) $response->getBody());
+        $shown = $this->decode($response)['subscription'];
+        self::assertSame(['configs', null, $configs], [$shown['delivery'], $shown['link'], $shown['configs']], 'read once it is theirs; the link the panel serves is not handed over');
     }
 
     public function testAConfigOfTheServiceFindsItToo(): void

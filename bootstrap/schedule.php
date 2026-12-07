@@ -11,6 +11,7 @@ use App\Modules\Orders\Tasks\ExpireOrdersTask;
 use App\Modules\Orders\Tasks\ResumeDeliveriesTask;
 use App\Modules\Payments\Tasks\AutoApproveReceiptsTask;
 use App\Modules\Payments\Tasks\OnlinePaymentsTask;
+use App\Modules\Rewards\Services\Lottery;
 use App\Modules\Rewards\Tasks\NightlyDrawTask;
 use App\Modules\Subscriptions\Tasks\AutoRenewTask;
 use App\Modules\Subscriptions\Tasks\CleanupServicesTask;
@@ -20,6 +21,7 @@ use App\Modules\Subscriptions\Tasks\NextPeriodTask;
 use App\Modules\Subscriptions\Tasks\SendRemindersTask;
 use App\Modules\Subscriptions\Tasks\SyncSubscriptionsTask;
 use App\Modules\Support\Tasks\PruneTicketsTask;
+use App\Modules\Telegram\Reports\DailyReport;
 use App\Modules\Telegram\Tasks\DailyReportTask;
 use App\Modules\Telegram\Tasks\PruneUpdatesTask;
 use App\Modules\Telegram\Tasks\SendBroadcastsTask;
@@ -74,16 +76,18 @@ return static function (Scheduler $schedule): void {
     // The tickets' housekeeping, each shop's: the pictures uploaded to tickets closed a month ago, and the group's week-old
     // reports of tickets that are closed.
     $schedule->everyMinutes(60, PruneTicketsTask::class, eachBot: true, at: '00:55');
-    // «قرعه‌کشی شبانه», each shop's: once its clock passed the hour of the draw, the day's draw among its buyers, once.
-    $schedule->everyMinutes(10, NightlyDrawTask::class, eachBot: true);
+    // «قرعه‌کشی شبانه», each shop's: once its clock passed the draw's time (a late one, past midnight too), the day's draw
+    // among its buyers, once.
+    $schedule->everyMinutes(Lottery::CHECK_MINUTES, NightlyDrawTask::class, eachBot: true);
     // Each shop's backup to its report group's «پشتیبان‌گیری» topic: the main shop's group the whole installation's, an
     // agent's group its own shop's alone.
     $schedule->everyMinutes(24 * 60, SendBackupsTask::class, eachBot: true, at: '00:00');
     // «انتقال از ربات دیگر»: an import left open a week cancelled, and what an ended one still keeps of the other bot's
     // data (its staged rows and uploaded file hold its panels' passwords) deleted.
     $schedule->everyMinutes(24 * 60, PruneImportsTask::class, at: '03:00');
-    // «گزارش روزانه», each shop's: once its clock passed the report's hour, its day before in figures to its report group, once.
-    $schedule->everyMinutes(10, DailyReportTask::class, eachBot: true);
+    // «گزارش روزانه», each shop's: once its clock passed the report's time (a late one, past midnight too), its day before
+    // in figures to its report group, once.
+    $schedule->everyMinutes(DailyReport::CHECK_MINUTES, DailyReportTask::class, eachBot: true);
     // AmoBot's newest release read from GitHub once a day, so the owner's dashboard says when one is out.
     $schedule->everyMinutes(24 * 60, CheckReleasesTask::class, at: '03:30');
     // The report groups: what the panel and the tasks above queued, at Telegram's pace. Last, so a tick's own reports go in them.

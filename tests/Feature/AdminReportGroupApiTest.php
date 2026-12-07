@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Modules\Settings\Services\Settings;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Models\ReportTopic;
 use App\Modules\Telegram\Reports\GroupProblem;
@@ -24,7 +25,7 @@ use Tests\Support\FakeTelegram;
  */
 final class AdminReportGroupApiTest extends HttpTestCase
 {
-    private const SWITCHES = ['report_purchases' => true, 'report_renewals' => true, 'report_tests' => true, 'report_deletions' => true, 'report_wallet' => true, 'report_receipts' => true, 'report_users' => true, 'report_errors' => true, 'report_agency' => true, 'report_tickets' => true, 'report_reviews' => true, 'report_backups' => true, 'report_daily' => true, 'daily_report_hour' => 0];
+    private const SWITCHES = ['report_purchases' => true, 'report_renewals' => true, 'report_tests' => true, 'report_deletions' => true, 'report_wallet' => true, 'report_receipts' => true, 'report_users' => true, 'report_errors' => true, 'report_agency' => true, 'report_tickets' => true, 'report_reviews' => true, 'report_backups' => true, 'report_daily' => true, 'daily_report_time' => '00:00'];
 
     protected function setUp(): void
     {
@@ -177,10 +178,33 @@ final class AdminReportGroupApiTest extends HttpTestCase
 
         $refused = $this->unchecked()->putJson('/api/admin/bot/settings/reports', ['report_purchases' => 'maybe']);
         self::assertSame(422, $refused->getStatusCode());
-        self::assertSame(['report_purchases', 'report_renewals', 'report_tests', 'report_deletions', 'report_wallet', 'report_receipts', 'report_users', 'report_errors', 'report_agency', 'report_tickets', 'report_reviews', 'report_backups', 'report_daily', 'daily_report_hour'], array_keys($this->decode($refused)['errors']), 'every switch must be sent, and the hour');
-        $late = $this->putJson('/api/admin/bot/settings/reports', ['daily_report_hour' => 24] + self::SWITCHES);
-        self::assertSame(['daily_report_hour'], array_keys($this->decode($late)['errors']), 'an hour of the day: 0 to 23');
+        self::assertSame(['report_purchases', 'report_renewals', 'report_tests', 'report_deletions', 'report_wallet', 'report_receipts', 'report_users', 'report_errors', 'report_agency', 'report_tickets', 'report_reviews', 'report_backups', 'report_daily', 'daily_report_time'], array_keys($this->decode($refused)['errors']), 'every switch must be sent, and the time');
+        $late = $this->putJson('/api/admin/bot/settings/reports', ['daily_report_time' => '24:00'] + self::SWITCHES);
+        self::assertSame(['daily_report_time'], array_keys($this->decode($late)['errors']), 'a time of the day: 00:00 to 23:59');
         self::assertFalse($this->service(ReportSettings::class)->enabled(Topic::Users), 'nothing stored');
+    }
+
+    public function testTheDailyReportsTimeTakesAnyMinuteAndReadsAnHourKeptBefore(): void
+    {
+        // Typed as a clock is: Persian digits, one digit for the hour — kept as the server answers it.
+        $saved = $this->putJson('/api/admin/bot/settings/reports', ['daily_report_time' => '۹:۳۰'] + self::SWITCHES);
+        self::assertSame(200, $saved->getStatusCode(), (string) $saved->getBody());
+        self::assertSame('09:30', $this->decode($saved)['settings']['daily_report_time']);
+        self::assertSame(9 * 60 + 30, $this->service(ReportSettings::class)->dailyMinute());
+
+        foreach (['9:60', 'noon', '', '09:30:00'] as $typed) {
+            $refused = $this->putJson('/api/admin/bot/settings/reports', ['daily_report_time' => $typed] + self::SWITCHES);
+            self::assertSame(['daily_report_time'], array_keys($this->decode($refused)['errors']), "«{$typed}» is no time of the day");
+        }
+        self::assertSame('09:30', $this->decode($this->get('/api/admin/bot/settings'))['settings']['daily_report_time'], 'nothing refused is kept');
+
+        // The hour alone an older version kept reads on the dot; a kept value that is no time reads as the default.
+        $settings = $this->service(Settings::class);
+        foreach ([[7, '07:00', 420], [0, '00:00', 0], [24, '00:00', 0], ['25:00', '00:00', 0], ['7', '00:00', 0]] as [$kept, $reads, $minute]) {
+            $settings->set('reports.daily_hour', $kept);
+            self::assertSame($reads, $this->decode($this->get('/api/admin/bot/settings'))['settings']['daily_report_time'], var_export($kept, true) . ' kept');
+            self::assertSame($minute, $this->service(ReportSettings::class)->dailyMinute());
+        }
     }
 
     /** @return array<string, mixed> The group a 200 answered with */

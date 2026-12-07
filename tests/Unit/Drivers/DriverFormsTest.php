@@ -24,10 +24,10 @@ use Tests\TestCase;
 final class DriverFormsTest extends TestCase
 {
     /**
-     * What a server's form has beside its connector's: the server's own columns, and its button among a plan's locations
-     * in the bot (Providers\Services\ServerService).
+     * What a server's form has beside its connector's: the server's own columns, what its customers get («تحویل سرویس»),
+     * and its button among a plan's locations in the bot (Providers\Services\ServerService).
      */
-    private const SERVER = ['name', 'emoji_id', 'capacity', 'notes', 'is_active', 'button_style', 'button_row'];
+    private const SERVER = ['name', 'emoji_id', 'delivery', 'capacity', 'notes', 'is_active', 'button_style', 'button_row'];
 
     /**
      * Each request a family's drivers are saved by — a oneOf of a shape per driver — with its registry's container entry,
@@ -43,6 +43,12 @@ final class DriverFormsTest extends TestCase
         'ServerRequest' => ['entry' => 'panel.drivers', 'names' => 'driver', 'beside' => self::SERVER, 'none' => []],
         'ServerTestRequest' => ['entry' => 'panel.drivers', 'names' => 'driver', 'beside' => ['id', ...self::SERVER], 'none' => []],
     ];
+
+    /**
+     * What a connector's request has beyond its form, by its key: «پنل سفارشی»'s pass of a test run, which a save keeps
+     * beside the form's fields (Providers\Contracts\KeepsBesideItsForm).
+     */
+    private const BEYOND = ['custom' => ['recipe_pass']];
 
     /**
      * What a payment method's form has beside its driver's: the label the customer picks it by, its switch, its bounds and
@@ -63,6 +69,7 @@ final class DriverFormsTest extends TestCase
             foreach ($drivers as $driver) {
                 $shape = $shapes[$driver->key()] ?? self::fail("{$request} has no shape for the driver {$driver->key()}.");
                 [$fields, $required] = self::form($driver);
+                $fields = [...$fields, ...(self::BEYOND[$driver->key()] ?? [])];
 
                 self::assertEqualsCanonicalizing($fields, array_values(array_diff(array_keys($shape->properties), [$names, ...$beside])), "{$request}: {$driver->key()}'s fields are its form's, both ways");
                 self::assertEqualsCanonicalizing($required, array_values(array_diff($shape->required ?? [], [$names, ...$beside])), "{$request}: what {$driver->key()}'s form cannot leave out");
@@ -225,7 +232,8 @@ final class DriverFormsTest extends TestCase
 
     /**
      * What a driver's request carries by its form — every field, a secret's clear flag beside it — and what it cannot
-     * leave out: a required field that is no secret (a blank secret keeps the stored one) and shown always.
+     * leave out: a required field that is no secret (a blank secret keeps the stored one) nor a custom panel's recipe (one
+     * left out keeps the stored one too), and shown always.
      *
      * @return array{list<string>, list<string>}
      */
@@ -237,7 +245,7 @@ final class DriverFormsTest extends TestCase
             $fields[] = $field->name;
             if ($field->type() === FieldType::Secret) {
                 $fields[] = 'clear_' . $field->name;
-            } elseif ($field->required() && ($field->spec->when ?? []) === []) {
+            } elseif ($field->required() && ($field->spec->when ?? []) === [] && $field->type() !== FieldType::Recipe) {
                 $required[] = $field->name;
             }
         }

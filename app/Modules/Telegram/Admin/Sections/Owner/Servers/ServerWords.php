@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Owner\Servers;
 
+use App\Modules\Providers\Enums\Delivery;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Json;
@@ -24,6 +25,9 @@ final class ServerWords
 
     /** A server sold whole, in a word (a row of the list, a check's verdict). */
     public const WHOLE = 'کل سرور';
+
+    /** The subscription links of a server delivering configs alone («تحویل سرویس»: «کانفیگ»): it sells without them. */
+    public const LINKS_UNNEEDED = 'لازم نیست؛ «تحویل سرویس» این سرور «کانفیگ» است و مشتری کانفیگ‌ها را جدا می‌گیرد';
 
     /** The panel's core («هسته»), in a word. */
     private const CORE_STATES = ['running' => 'در حال اجرا', 'stopped' => 'متوقف', 'error' => 'خطا', 'unknown' => 'نامشخص'];
@@ -93,6 +97,17 @@ final class ServerWords
     }
 
     /**
+     * Whether connector `$driver` (driver()) reads a client's configs, so its servers may deliver them («تحویل سرویس»):
+     * its description's `configs` (Capabilities::$configs).
+     *
+     * @param array<string, mixed>|null $driver
+     */
+    public static function givesConfigs(?array $driver): bool
+    {
+        return is_array($driver['traits'] ?? null) && ($driver['traits']['configs'] ?? null) === true;
+    }
+
+    /**
      * Why a panel on connector `$driver` serves no subscription links and what to do, in its connector's words (its
      * description's `no_links`: Capabilities::$noLinks); null for a connector that says nothing.
      *
@@ -149,13 +164,18 @@ final class ServerWords
     /**
      * What a connection test found (ProbeResult): a verdict line, the host's vitals, the inbounds on offer — or, on a
      * connector without them (`$driver`, driver()), that the server is sold whole —, and whether subscription links are
-     * served, with what to do in the connector's words when they are not — HTML lines.
+     * served — what the customer gets then —, with what to do in the connector's words when they are not, and that a
+     * server giving configs could deliver those instead; or, for a server delivering configs alone (`$delivery`, the
+     * form's draft or the server's; null: the link's), that it needs none. Whether it gives configs is the probe's own
+     * word on the server it tested (its `capabilities`), else `$configs` (the server's own), else its connector's
+     * (givesConfigs(); unknown while it is not described): a server delivering configs that gives none is said to be
+     * unsellable so. HTML lines; the panel's ProbeResult says the same.
      *
      * @param array<string, mixed> $probe
      * @param array<string, mixed>|null $driver
      * @return list<string>
      */
-    public static function probe(array $probe, ?array $driver = null): array
+    public static function probe(array $probe, ?array $driver = null, ?Delivery $delivery = null, ?bool $configs = null): array
     {
         if (($probe['ok'] ?? false) !== true) {
             $lines = ['❌ <b>اتصال برقرار نشد</b>', Fmt::e(is_string($probe['error'] ?? null) ? $probe['error'] : '')];
@@ -191,9 +211,16 @@ final class ServerWords
             $lines[] = 'و ' . Fmt::number(count($inbounds) - self::PROBE_INBOUNDS) . ' اینباند دیگر…';
         }
         $advice = self::noLinks($driver);
+        $probed = is_array($probe['capabilities'] ?? null) && is_bool($probe['capabilities']['configs'] ?? null) ? $probe['capabilities']['configs'] : null;
+        $givesConfigs = $probed ?? $configs ?? ($driver === null ? null : self::givesConfigs($driver));
         $lines[] = match (true) {
-            ($probe['serves_subscriptions'] ?? null) === true => "سرور اشتراک (\u{2068}Subscription\u{2069}) پنل فعال است؛ مشتری لینک اشتراک می‌گیرد.",
-            Json::on($probe, 'subscription_probed') => '⚠️ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست.' . ($advice !== null ? ' ' . Fmt::e($advice) : ''),
+            $delivery !== null && $delivery->configs() && $givesConfigs === false => '⚠️ پنل این سرور کانفیگ نمی‌دهد و با «تحویل سرویس» «' . Fmt::e($delivery->label()) . '» قابل فروش نیست.',
+            $delivery !== null && !$delivery->link() => '📄 «تحویل سرویس» این سرور «کانفیگ» است: مشتری کانفیگ‌ها را جدا می‌گیرد و لینک اشتراک لازم نیست.',
+            ($probe['serves_subscriptions'] ?? null) === true => "سرور اشتراک (\u{2068}Subscription\u{2069}) پنل فعال است؛ مشتری " . ($delivery === Delivery::Both ? 'لینک اشتراک و کانفیگ‌ها را' : 'لینک اشتراک') . ' می‌گیرد.',
+            Json::on($probe, 'subscription_probed') => '⚠️ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست.'
+                . ($advice !== null ? ' ' . Fmt::e($advice) : '')
+                // Another way to sell, where the server gives configs: «تحویل سرویس».
+                . ($givesConfigs === true ? ' به جای آن می‌توانید «تحویل سرویس» را «کانفیگ» کنید.' : ''),
             default => "⚠️ وضعیت سرور اشتراک (\u{2068}Subscription\u{2069}) مشخص نشد؛ سرور را دوباره بررسی کنید.",
         };
 

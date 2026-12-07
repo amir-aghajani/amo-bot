@@ -11,7 +11,6 @@ use App\Core\Scheduling\Intervals;
 use App\Core\Scheduling\Scheduler;
 use App\Modules\Bots\Models\Bot;
 use App\Support\Input;
-use App\Support\Persian;
 
 /**
  * «زمان‌بندی کارها», the owner's — one for the whole installation, kept with the main shop, since one scheduler runs
@@ -67,10 +66,10 @@ final class ScheduleSettings implements Intervals
         'prune_updates' => ['پاک‌سازی سابقه پیام‌های ربات', 'سابقه پیام‌هایی که ربات گرفته، بعد از گذشتن زمانی که تلگرام ممکن است دوباره بفرستدشان، پاک می‌شود.'],
         'prune_accounts' => ['پاک‌سازی حساب‌های وب‌سایت', 'ورودهای تمام‌شده وب‌سایت، کدهای ورود منقضی و اعلان‌های قدیمی پاک می‌شوند.'],
         'prune_tickets' => ['پاک‌سازی تیکت‌ها', 'تصویرهای تیکت‌های بسته‌شده و گزارش‌های قدیمی تیکت‌ها در گروه گزارش‌ها پاک می‌شوند.'],
-        'nightly_draw' => ['قرعه‌کشی شبانه', 'بعد از رسیدن ساعت قرعه‌کشی، قرعه‌کشی همان روز یک بار انجام می‌شود. ساعتش «ساعت قرعه‌کشی» است؛ این‌جا فقط تعیین می‌شود هر چند وقت یک بار بررسی شود که موعدش رسیده است یا نه. فاصله را یک ساعت یا کمتر نگه دارید: با فاصله بیشتر ممکن است هیچ اجرایی بین «ساعت قرعه‌کشی» و پایان روز نیفتد و قرعه‌کشی آن روز انجام نشود.'],
+        'nightly_draw' => ['قرعه‌کشی شبانه', 'بعد از رسیدن ساعت قرعه‌کشی، قرعه‌کشی همان روز یک بار انجام می‌شود. ساعتش «ساعت قرعه‌کشی» است؛ این‌جا فقط تعیین می‌شود هر چند وقت یک بار بررسی شود که موعدش رسیده است یا نه. قرعه‌کشی در اولین بررسی از آن ساعت به بعد انجام می‌شود؛ اگر اجرای کارها مدتی متوقف بوده، تا پایان همان روز هنوز انجام می‌شود. ساعتی نزدیک پایان روز که بررسی بعدی‌اش بعد از نیمه‌شب است هم انجام می‌شود، اگر تا یک ساعت بعد از آن (یا به اندازه فاصله اجرا، اگر بیشتر است) بررسی‌ای برسد؛ وگرنه قرعه‌کشی آن روز انجام نمی‌شود.'],
         'send_backups' => ['ارسال پشتیبان به گروه', 'فایل پشتیبان به تاپیک «پشتیبان‌گیری» گروه گزارش‌های هر فروشگاه فرستاده می‌شود: گروه فروشگاه اصلی پشتیبان کل نصب را می‌گیرد، گروه هر نماینده پشتیبان فروشگاه خودش را.'],
         'prune_imports' => ['پاک‌سازی انتقال‌ها', 'انتقالی که یک هفته باز و دست‌نخورده مانده لغو می‌شود، و داده‌هایی که از ربات قبلی برای انتقال خوانده شده و فایل پشتیبانش، بعد از پایان انتقال پاک می‌شوند.'],
-        'daily_report' => ['گزارش روزانه', 'بعد از رسیدن «ساعت گزارش روزانه» هر فروشگاه، آمار روزی که گذشت یک بار به تاپیک «گزارش روزانه» گروه گزارش‌هایش فرستاده می‌شود. ساعتش «ساعت گزارش روزانه» است؛ این‌جا فقط تعیین می‌شود هر چند وقت یک بار بررسی شود که موعدش رسیده است یا نه. فاصله را یک ساعت یا کمتر نگه دارید: با فاصله بیشتر ممکن است هیچ اجرایی بین «ساعت گزارش روزانه» و پایان روز نیفتد و گزارش روز قبل فرستاده نشود.'],
+        'daily_report' => ['گزارش روزانه', 'بعد از رسیدن «ساعت گزارش روزانه» هر فروشگاه، آمار روزی که گذشت یک بار به تاپیک «گزارش روزانه» گروه گزارش‌هایش فرستاده می‌شود. ساعتش «ساعت گزارش روزانه» است؛ این‌جا فقط تعیین می‌شود هر چند وقت یک بار بررسی شود که موعدش رسیده است یا نه. گزارش در اولین بررسی از آن ساعت به بعد فرستاده می‌شود؛ اگر اجرای کارها مدتی متوقف بوده، تا پایان همان روز هنوز فرستاده می‌شود. ساعتی نزدیک پایان روز که بررسی بعدی‌اش بعد از نیمه‌شب است هم فرستاده می‌شود، اگر تا یک ساعت بعد از آن (یا به اندازه فاصله اجرا، اگر بیشتر است) بررسی‌ای برسد؛ وگرنه آن گزارش فرستاده نمی‌شود.'],
         'check_releases' => ['بررسی نسخه تازه', 'آخرین نسخه AmoBot از GitHub خوانده می‌شود تا داشبورد بگوید نسخه تازه‌ای آمده است.'],
         'send_reports' => ['ارسال گزارش‌ها', 'گزارش‌هایی که در صف مانده‌اند، با سرعتی که تلگرام می‌پذیرد، به گروه گزارش‌ها فرستاده می‌شوند.'],
     ];
@@ -89,9 +88,9 @@ final class ScheduleSettings implements Intervals
     {
         // Its name is not `expire_orders_minutes`: that is the task's interval (intervalField()).
         $this->orderMinutes = self::number('expire_orders_after_minutes', self::ORDER_MINUTES, 'مهلت سفارش پرداخت‌نشده', 10, 30 * 24 * 60, 'دقیقه', 'سفارش پرداخت‌نشده‌ای که این مدت دست‌نخورده مانده کنار گذاشته می‌شود؛ سفارشی که پولش در دست پشتیبانی است، یا درگاه پولی از پرداختش دارد ولی تسویه نکرده، هیچ‌وقت؛ و سفارشی که صفحه پرداخت آنلاینش هنوز باز است، یا پس از بسته شدن صفحه هنوز از درگاهش پرسیده می‌شود («پرسیدن پس از بسته شدن صفحه»)، تا وقتی پرسیدن تمام شود. این بررسی هر بار که «کنار گذاشتن سفارش‌های رهاشده» اجرا می‌شود انجام می‌شود (به‌طور پیش‌فرض هر ۱۰ دقیقه)، پس سفارش تا همان اندازه دیرتر کنار گذاشته می‌شود. ۱٬۴۴۰ دقیقه یک روز است.');
-        $this->checkMinutes = self::number('online_payments_check_minutes', self::CHECK_MINUTES, 'فاصله پرسیدن، صفحه پرداخت باز', 1, 60, 'دقیقه', 'تا وقتی صفحه پرداخت درگاه باز است، هر این چند دقیقه یک بار از درگاه پرسیده می‌شود.');
+        $this->checkMinutes = self::number('online_payments_check_minutes', self::CHECK_MINUTES, 'فاصله پرسیدن، صفحه پرداخت باز', 1, 60, 'دقیقه', 'تا وقتی صفحه پرداخت درگاه باز است، هر این چند دقیقه یک بار از درگاه پرسیده می‌شود؛ برای درگاهی که پول تاییدنشده را پس از چند دقیقه به پرداخت‌کننده برمی‌گرداند (نکست‌پی، پی‌پینگ، وندار)، تا پایان همان مهلت پس از بسته شدن صفحه هم.');
         $this->lateHours = self::number('online_payments_late_hours', self::LATE_HOURS, 'پرسیدن پس از بسته شدن صفحه', 0, 72, 'ساعت', 'تا این مدت پس از بسته شدن صفحه پرداخت هنوز پرسیده می‌شود؛ درگاه ممکن است پول را دیرتر بگیرد.');
-        $this->lateCheckMinutes = self::number('online_payments_late_check_minutes', self::LATE_CHECK_MINUTES, 'فاصله پرسیدن، صفحه بسته', 1, 24 * 60, 'دقیقه', 'پس از بسته شدن صفحه پرداخت، هر این چند دقیقه یک بار پرسیده می‌شود.');
+        $this->lateCheckMinutes = self::number('online_payments_late_check_minutes', self::LATE_CHECK_MINUTES, 'فاصله پرسیدن، صفحه بسته', 1, 24 * 60, 'دقیقه', 'پس از بسته شدن صفحه پرداخت (و پایان مهلت تایید درگاهی که پول تاییدنشده را برمی‌گرداند)، هر این چند دقیقه یک بار پرسیده می‌شود.');
         $this->reviewHours = self::number('online_payments_review_hours', self::REVIEW_HOURS, 'مهلت پول تسویه‌نشده', 1, 30 * 24, 'ساعت', 'پرداختی که درگاه پولی از آن دارد ولی تسویه نکرده، تا این مدت پس از بسته شدن صفحه پرسیده می‌شود و بعد برای پشتیبانی نگه داشته می‌شود.', atLeast: $this->lateHours);
         $this->noticeDays = self::number('notices_keep_days', self::NOTICE_DAYS, 'نگه‌داری اعلان‌های وب‌سایت', 1, 3650, 'روز', 'اعلان‌های مشتری در وب‌سایت تا این مدت نگه داشته و بعد پاک می‌شوند.');
         $this->pictureDays = self::number('ticket_pictures_keep_days', self::PICTURE_DAYS, 'نگه‌داری تصویرهای تیکت بسته', 1, 3650, 'روز', 'تصویرهایی که در تیکت‌ها بارگذاری شده، تا این مدت پس از بسته شدن تیکت نگه داشته می‌شوند.');
@@ -115,12 +114,12 @@ final class ScheduleSettings implements Intervals
     {
         $kept = $this->settings->get(self::startKey($key), null, Bot::MAIN);
 
-        return (is_string($kept) ? Scheduler::minuteOf(self::typedClock($kept)) : null) ?? $default;
+        return (is_string($kept) ? Scheduler::minuteOf(Scheduler::typedClock($kept)) : null) ?? $default;
     }
 
     /**
      * The field a task's start is set by, "HH:MM" on the shop's clock (Scheduler::CLOCK_PATTERN), its default
-     * `$default` (the schedule's). What is typed is read first (typedClock()): Persian digits («۰۰:۰۳» is 00:03), one
+     * `$default` (the schedule's). What is typed is read first (Scheduler::typedClock()): Persian digits («۰۰:۰۳» is 00:03), one
      * digit for the hour or the minute ("3:5" is 03:05, "0:03" 00:03), a bare hour ("3" is 03:00), «٫», ".", "：", ","
      * or «،» for the colon, any space left out; then "24:00", "3:60", "9:30am" or anything else that is no time of day
      * is refused in the field's words (`mismatch`) — only past sixteen characters for its length.
@@ -137,7 +136,7 @@ final class ScheduleSettings implements Intervals
             required: true,
             pattern: Scheduler::CLOCK_PATTERN,
             mismatch: 'ساعت شروع را به شکل ۰۰:۰۳ بنویسید، از ۰۰:۰۰ تا ۲۳:۵۹.',
-            normalize: self::typedClock(...),
+            normalize: Scheduler::typedClock(...),
             spec: new FieldSpec('ساعت شروع', hint: self::START_HINT),
         );
     }
@@ -256,22 +255,6 @@ final class ScheduleSettings implements Intervals
     private static function startKey(string $key): string
     {
         return "schedule.{$key}.start";
-    }
-
-    /**
-     * A time of day as typed — Persian digits, «٫», ".", "：", "," or «،» for the colon, any space left out (a tab, a
-     * non-breaking one, as the panel's clockOf()), one digit for an hour or a minute, a bare hour — as "HH:MM"; anything
-     * else, so tidied, left for the field's pattern to refuse.
-     */
-    private static function typedClock(string $typed): string
-    {
-        $latin = Persian::latinDigits(trim($typed));
-        $typed = str_replace(['٫', '.', '：', ',', '،'], ':', preg_replace('/\s+/u', '', $latin) ?? $latin);
-        if (preg_match('/^(\d{1,2})(?::(\d{1,2}))?$/', $typed, $parts) === 1) {
-            return sprintf('%02d:%02d', (int) $parts[1], (int) ($parts[2] ?? 0));
-        }
-
-        return $typed;
     }
 
     private static function number(string $name, int $default, string $label, int $min, int $max, string $unit, string $hint, ?Number $atLeast = null): Number

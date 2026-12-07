@@ -39,7 +39,7 @@ final class SuiDriverTest extends TestCase
         self::assertStringContainsString('محدودیت دستگاه', $notes);
         self::assertStringContainsString('روزشمار', $notes, 'a term from the first connection in whole days');
         self::assertDoesNotMatchRegularExpression('/[\x{064B}-\x{0652}\x{0654}\x{0670}]/u', $notes . $card['description'], 'plain Persian, without diacritics');
-        self::assertEquals((object) ['mark' => 'SU', 'vendor' => 'alireza0', 'docs_url' => 'https://github.com/alireza0/s-ui', 'inbounds' => true, 'link_rotation' => true], $card['traits']);
+        self::assertEquals((object) ['mark' => 'SU', 'vendor' => 'alireza0', 'docs_url' => 'https://github.com/alireza0/s-ui', 'inbounds' => true, 'link_rotation' => true, 'configs' => true], $card['traits']);
         self::assertSame(['base_url', 'auth_mode', 'api_token', 'username', 'password', 'verify_tls', 'timeout', 'subscription_url', 'proxy_enabled', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'], array_column($card['fields'], 'name'));
         self::assertSame(['token' => 'توکن API', 'password' => 'نام کاربری و رمز'], array_column(array_column($card['fields'], null, 'name')['auth_mode']['options'], 'label', 'value'));
     }
@@ -49,6 +49,7 @@ final class SuiDriverTest extends TestCase
         $capabilities = (new SuiDriver())->capabilities();
 
         self::assertSame([true, true, false, false], [$capabilities->inbounds, $capabilities->linkRotation, $capabilities->ipLimit, $capabilities->oneInbound]);
+        self::assertTrue($capabilities->configs, 'the links on a client\'s own row');
     }
 
     /** With its tail (13 more), the name S-UI gets is at most 64 characters. */

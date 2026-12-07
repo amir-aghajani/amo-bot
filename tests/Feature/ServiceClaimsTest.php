@@ -10,9 +10,11 @@ use App\Modules\Bots\Models\Bot;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Providers\Drivers\Custom\CustomDriver;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\DTO\Expiry;
+use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Settings\Services\BotSettingsScreen;
 use App\Modules\Settings\Services\Settings;
@@ -97,6 +99,7 @@ final class ServiceClaimsTest extends DatabaseTestCase
         self::assertFalse($claimed->auto_renew);
         self::assertSame([$this->germany->id], $this->asked);
         self::assertSame([[], [], [], []], [FakeProvider::$created, FakeProvider::$enabled, FakeProvider::$deleted, FakeProvider::$trafficReset], 'nothing made, switched, deleted or reset');
+        self::assertSame([[], null], [FakeProvider::$configsAsked, $claimed->configs], 'a server delivering the link alone: no configs read');
     }
 
     public function testItsClientOnThePanelNamesTheCustomerAsATransferredOnesDoesItsTermsUnchanged(): void
@@ -313,6 +316,38 @@ final class ServiceClaimsTest extends DatabaseTestCase
         self::assertSame([$this->germany->id, $this->france->id], $this->asked);
     }
 
+    public function testACustomPanelIsNeverAskedAndKeepsNoAnswerFromComing(): void
+    {
+        // «پنل سفارشی» finds no client by a link: one in backoff, and one whose last failure is long past.
+        $resting = $this->fakeServer('سفارشی ۱', ['sort' => 0, 'driver' => CustomDriver::KEY, 'last_error' => 'Connection timed out', 'last_checked_at' => now()->subMinute()]);
+        $failed = $this->fakeServer('سفارشی ۲', ['sort' => 0, 'driver' => CustomDriver::KEY, 'last_error' => 'Connection timed out', 'last_checked_at' => now()->subDay()]);
+        self::assertTrue($resting->isBackingOff());
+
+        $refused = $this->refused(fn() => $this->claims()->claim($this->ali, self::LINK));
+
+        self::assertSame(ClaimRefusal::NotFound, $refused->reason, 'not "try again later": it could never have had it');
+        self::assertSame([$this->germany->id, $this->france->id], $this->asked);
+        self::assertSame(['Connection timed out', 'Connection timed out'], [$resting->refresh()->last_error, $failed->refresh()->last_error], 'nothing was asked of their panels: neither recorded as answering again');
+    }
+
+    public function testAPanelThatCannotReadItsClientsForALinkIsNoAnswer(): void
+    {
+        // Germany's list is past what its connector reads (a Marzban of more pages than it pages through).
+        FakeProvider::$onCall = function (int $server, string $call): void {
+            if ($call === 'findClientByLink') {
+                $this->asked[] = $server;
+                if ($server === $this->germany->id) {
+                    throw new UnsupportedOperationException('The panel has more users than are read.');
+                }
+            }
+        };
+
+        $refused = $this->refused(fn() => $this->claims()->claim($this->ali, self::LINK));
+
+        self::assertSame(ClaimRefusal::Unavailable, $refused->reason, 'it might have been there');
+        self::assertSame([$this->germany->id, $this->france->id], $this->asked);
+    }
+
     public function testAPanelInBackoffIsNotAskedAndThenNothingFoundIsNoAnswer(): void
     {
         $this->germany->forceFill(['last_error' => 'Connection timed out', 'last_checked_at' => now()->subMinutes(2)])->save();
@@ -524,6 +559,18 @@ final class ServiceClaimsTest extends DatabaseTestCase
 
         self::assertSame(ClaimRefusal::NoLink, $this->refused(fn() => $this->claims()->claim($this->ali, 'vless://' . self::UUID . '@de.example.com:443'))->reason);
         self::assertSame(0, Subscription::query()->count());
+    }
+
+    public function testAClientWithoutALinkIsAddedOntoAServerDeliveringConfigsAloneEvenWhileItsConfigsCannotBeRead(): void
+    {
+        $this->germany->forceFill(['meta' => ['delivery' => 'configs']])->save();
+        $this->client($this->germany, 'manual_1', link: false);
+        FakeProvider::$credentials[$this->germany->id]['manual_1'] = [self::UUID];
+        FakeProvider::$refusing[$this->germany->id] = ['configsOf'];
+
+        $claimed = $this->claims()->claim($this->ali, 'vless://' . self::UUID . '@de.example.com:443')->refresh();
+
+        self::assertSame(['manual_1', $this->ali->id, null, null], [$claimed->remote_name, $claimed->user_id, $claimed->subscription_url, $claimed->configs], 'claimed all the same: its configs are read when the customer looks');
     }
 
     public function testOfTwoClaimsAtOnceTheFirstToWriteWins(): void

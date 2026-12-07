@@ -17,8 +17,9 @@ use App\Support\Unit;
 /**
  * A driver's form as the API describes it (Core\Forms\Form::describe(): GET /servers/drivers, GET
  * /payment-methods/drivers), and a draft of it as the bot holds it (DescribedFields): a secret is sent only when typed,
- * else the kept one stays — unless cleared (`clear_<name>`). A screen may add fields of its own in the same shape (a
- * payment method's label).
+ * else the kept one stays — unless cleared (`clear_<name>`). A field only its own editor in the web panel draws («پنل
+ * سفارشی»'s recipe) is left out: never drawn nor sent, so a save keeps what is kept of it. A screen may add fields of
+ * its own in the same shape (a payment method's label).
  */
 final class DescribedForm
 {
@@ -27,13 +28,38 @@ final class DescribedForm
     /** A secret kept, as the API says it (Secret::KEPT): nothing of it to show. */
     private const DOTS = '••••••••';
 
+    /** The kinds of field only the web panel draws (Core\Forms\FieldType::Recipe). */
+    private const UNDRAWN = ['panel_recipe'];
+
+    /** @var list<array<string, mixed>> The fields the bot draws, each as Field::describe() gives it */
+    public readonly array $fields;
+
     /**
      * @param list<array<string, mixed>> $fields Each as Field::describe() gives it
      */
     public function __construct(
-        public readonly array $fields,
+        array $fields,
         private readonly Encrypter $crypt,
-    ) {}
+    ) {
+        $this->fields = array_values(array_filter($fields, static fn(array $field): bool => !self::undrawn($field)));
+    }
+
+    /**
+     * Whether `$fields` (as Field::describe() gives them) has one only the web panel draws: a server of such a form is
+     * added there, and its card says that part is edited there.
+     *
+     * @param list<array<string, mixed>> $fields
+     */
+    public static function webOnly(array $fields): bool
+    {
+        return array_filter($fields, self::undrawn(...)) !== [];
+    }
+
+    /** @param array<string, mixed> $field */
+    private static function undrawn(array $field): bool
+    {
+        return in_array($field['type'] ?? null, self::UNDRAWN, true);
+    }
 
     /**
      * A field of a screen's own, in the API's shape — with what the API's have not: `walk` false keeps it out of a new

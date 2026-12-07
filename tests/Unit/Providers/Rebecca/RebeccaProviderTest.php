@@ -419,6 +419,46 @@ final class RebeccaProviderTest extends TestCase
         $provider->findClient('someone_else');
     }
 
+    /**
+     * The configs are the `links` of the user's detail (user_get.go BuildConfigLinks), its info hosts' — written to host
+     * `x`, a vmess one inside its JSON — left out as the panel's own subscription leaves them out
+     * (subscription.go connectableConfigLinks).
+     */
+    public function testTheConfigsAreTheLinksOfTheUsersDetailWithoutItsInfoHosts(): void
+    {
+        $real = 'vless://' . self::UUID . '@de1.example.com:443?security=reality&type=tcp&headerType=none&flow=xtls-rprx-vision&sni=www.speedtest.net&fp=chrome&pbk=pKey&sid=6ba85179#Germany%20%F0%9F%87%A9%F0%9F%87%AA';
+        $vmess = 'vmess://' . base64_encode((string) json_encode(['add' => 'de2.example.com', 'aid' => '0', 'host' => '', 'id' => self::UUID, 'net' => 'ws', 'path' => '/ws', 'port' => '8080', 'ps' => 'Germany WS', 'scy' => 'auto', 'tls' => '', 'type' => 'none', 'v' => '2']));
+        $links = [
+            'vless://' . self::UUID . '@x:443?encryption=none#%F0%9F%93%8A%20Traffic%3A%200%20%2F%2030%20GB',
+            $real,
+            'vmess://' . base64_encode((string) json_encode(['add' => 'x', 'aid' => '0', 'id' => self::UUID, 'net' => 'tcp', 'port' => '443', 'ps' => 'Expires: 30 days', 'v' => '2'])),
+            $vmess,
+        ];
+        $provider = $this->provider([self::json(200, self::user(['status' => 'active', 'links' => $links]))]);
+
+        self::assertSame([$real, $vmess], $provider->configsOf('amir_1'));
+        self::assertSame(['GET /api/user/amir_1'], $this->panel->calls(), 'the user\'s own read: its subscription route is never asked');
+    }
+
+    public function testAUserWhoseServiceHasNoHostHasNoConfigsAndAMissingOneIsNotFound(): void
+    {
+        $provider = $this->provider([self::json(200, self::user(['links' => []])), self::json(404, ['detail' => 'User not found'])]);
+
+        self::assertSame([], $provider->configsOf('amir_1'));
+
+        $this->expectException(NotFoundException::class);
+        $provider->configsOf('gone_1');
+    }
+
+    /** One host the panel cannot build fails the user's whole read (a 502): a failure as any read's, never "no configs". */
+    public function testAReadThePanelCannotBuildFailsAsAnyRead(): void
+    {
+        $provider = $this->provider([self::json(502, ['detail' => 'failed to build config links'])]);
+
+        $this->expectException(RebeccaApiException::class);
+        $provider->configsOf('amir_1');
+    }
+
     /** Presence is the panel's own window (users.go handleOnlineUsers), asked about the name it gave, whatever its case. */
     public function testFindClientAsksThePanelWhoIsOnlineWhenAsked(): void
     {

@@ -45,6 +45,17 @@ final class PasarGuardProviderTest extends TestCase
         'hysteria2' => ['auth' => 'Hy2-Auth-Secret-1'],
     ];
 
+    /** A user's proxy settings as PasarGuard 5.6 answers them (models/proxy.py ProxyTable): each protocol's secret. */
+    private const PROXY_SETTINGS = [
+        'vmess' => ['id' => 'c2d1f4a5-1234-4abc-8def-0123456789ab'],
+        'vless' => ['id' => 'b1c0e3f4-1234-4abc-8def-0123456789ab', 'flow' => ''],
+        'trojan' => ['password' => 'Tr0jan-Pass-1xYz'],
+        'shadowsocks' => ['password' => 'q2W_e4R-t6Y8u0I2o4P6a8S0d2F4g6H8', 'method' => 'chacha20-ietf-poly1305'],
+        'wireguard' => ['private_key' => 'mK3n+q0Zp/LkJ8w2vR7xT1yU5bN9cD4eF6gH0iJ2kL4=', 'public_key' => 'Pub1icKeyOfTheUserXyZ0123456789abcdefghijk=', 'peer_ips' => ['10.0.0.2/32']],
+        'hysteria' => ['auth' => 'Hy-Auth-Secret-123'],
+        'masque' => ['password' => 'Masque-Pass-12345', 'peer_ips' => []],
+    ];
+
     /** A subscription token as PasarGuard signs one (a payload and its signature), and one it no longer takes. */
     private const TOKEN = 'YW1pcl8xLDE3NjAyNjI0MDA.c2lnbmF0dXJlLTE';
     private const REVOKED = 'cmV2b2tlZF8xLDE3NjAyNjI0MDA.c2lnbmF0dXJlLTI';
@@ -715,6 +726,93 @@ final class PasarGuardProviderTest extends TestCase
         self::assertSame('https://pg.example:8000/sub/bmV3.sig', $client->subscriptionUrl);
     }
 
+    /**
+     * The configs are the user's subscription as lines from the admin API (subscription.py user_subscription_by_id), its
+     * header lines (5.5's body placement) left out — every kind the panel writes (links.py) kept by the credentials it
+     * carries: a host's VLESS route in the id's third group, a Shadowsocks 2022 user key made of the password, a
+     * WireGuard private key. The panel's EXTERNAL_CONFIG carries none of the user's: left out with the rest.
+     */
+    public function testTheConfigsAreTheUsersSubscriptionAsLinesFromTheAdminApi(): void
+    {
+        $links = self::configs();
+        $body = "#profile-title: base64:QW1vQm90\n#subscription-userinfo: upload=0; download=0; total=32212254720; expire=0\n"
+            . implode("\n", [...array_values($links), 'vless://99999999-8888-4777-8666-555555555555@ext.example:443?security=tls#External']);
+        $provider = $this->provider([self::json(200, self::user(['status' => 'active', 'proxy_settings' => self::PROXY_SETTINGS])), self::lines($body)]);
+
+        self::assertSame(array_values($links), $provider->configsOf('amir_1'));
+        self::assertSame(['GET /api/user/by-username/amir_1', 'GET /api/user/7/subscription/links'], $this->panel->calls(), 'by the id its read gave, never the customer\'s link');
+        self::assertSame(self::KEY, $this->panel->request(1)->getHeaderLine('X-Api-Key'), 'an admin route');
+    }
+
+    /**
+     * From 5.4 the panel keeps a rendered subscription 15 seconds under a key without the credentials (config_cache.py):
+     * right after a new link it may answer the old credentials' configs — none of which carries the user's now.
+     */
+    public function testConfigsOfCredentialsTheUserNoLongerHasAreLeftOut(): void
+    {
+        $old = "vless://0a0b0c0d-1111-4222-8333-444455556666@pg.example:443?security=reality&type=tcp#Germany\ntrojan://Old-Trojan-Pass-1@pg.example:8443?security=tls&type=ws#Trojan";
+        $provider = $this->provider([self::json(200, self::user(['status' => 'active', 'proxy_settings' => self::PROXY_SETTINGS])), self::lines($old)]);
+
+        self::assertSame([], $provider->configsOf('amir_1'));
+    }
+
+    /** A host may be shown to users of some statuses only (an admin's "service ended" notice): another status gives none. */
+    public function testOnlyAnActiveOrOnHoldUsersConfigsAreAsked(): void
+    {
+        foreach (['limited', 'expired', 'disabled'] as $status) {
+            $provider = $this->provider([self::json(200, self::user(['status' => $status, 'proxy_settings' => self::PROXY_SETTINGS]))]);
+
+            self::assertSame([], $provider->configsOf('amir_1'), $status);
+            self::assertSame(['GET /api/user/by-username/amir_1'], $this->panel->calls(), "{$status}: nothing more asked");
+        }
+
+        $config = 'vless://b1c0e3f4-1234-4abc-8def-0123456789ab@pg.example:443?security=reality&type=tcp#Germany';
+        $provider = $this->provider([self::json(200, self::user(['status' => 'on_hold', 'proxy_settings' => self::PROXY_SETTINGS])), self::lines($config . "\n")]);
+        self::assertSame([$config], $provider->configsOf('amir_1'), 'a term waiting for its first connection is a service');
+    }
+
+    public function testAUserWithoutHostsHasNoConfigsAndAMissingOneIsNotFound(): void
+    {
+        $provider = $this->provider([self::json(200, self::user(['status' => 'active'])), self::lines('')]);
+        self::assertSame([], $provider->configsOf('amir_1'));
+
+        $provider = $this->provider([self::json(404, ['detail' => 'User not found'])]);
+        try {
+            $provider->configsOf('gone_1');
+            self::fail('no such user');
+        } catch (NotFoundException) {
+            self::assertSame(['GET /api/user/by-username/gone_1'], $this->panel->calls());
+        }
+
+        // Deleted between the two reads.
+        $provider = $this->provider([self::json(200, self::user(['status' => 'active'])), self::json(404, ['detail' => 'User not found'])]);
+        $this->expectException(NotFoundException::class);
+        $provider->configsOf('amir_1');
+    }
+
+    public function testAUserAnswerWithoutItsIdIsNoAnswerOfThePanel(): void
+    {
+        $user = self::user(['status' => 'active']);
+        unset($user['id']);
+        $provider = $this->provider([self::json(200, $user)]);
+
+        $this->expectException(UnexpectedResponseException::class);
+        $provider->configsOf('amir_1');
+    }
+
+    public function testAWebPageInPlaceOfTheLinesIsNoAnswerAndQuotesNothing(): void
+    {
+        $provider = $this->provider([self::json(200, self::user(['status' => 'active'])), new Response(200, ['Content-Type' => 'text/html; charset=utf-8'], '<html><body>vless://b1c0e3f4-0000-4000-8000-000000000000@pg.example:443</body></html>')]);
+
+        try {
+            $provider->configsOf('amir_1');
+            self::fail('a page is no subscription');
+        } catch (UnexpectedResponseException $e) {
+            self::assertSame(200, $e->httpStatus);
+            self::assertStringNotContainsString('b1c0e3f4', $e->getMessage(), 'a body may hold the user\'s credentials');
+        }
+    }
+
     public function testTheServersPrefixReplacesWhateverComesBeforeTheToken(): void
     {
         $provider = $this->provider([self::json(201, self::user(['subscription_url' => 'http://10.0.0.5:8000/sub/dGVzdA.sig']))], ['subscription_url' => 'https://sub.example.com/s']);
@@ -885,6 +983,38 @@ final class PasarGuardProviderTest extends TestCase
     private static function json(int $status, mixed $body): Response
     {
         return new Response($status, ['Content-Type' => 'application/json'], (string) json_encode($body));
+    }
+
+    /** A user's subscription as GET /api/user/{id}/subscription/links answers it: lines, not JSON. */
+    private static function lines(string $body): Response
+    {
+        return new Response(200, ['Content-Type' => 'text/plain; charset=utf-8', 'Content-Disposition' => 'attachment; filename="amir_1.txt"'], $body);
+    }
+
+    /**
+     * A config of each kind PasarGuard writes (links.py StandardLinks) for PROXY_SETTINGS, as it writes it.
+     *
+     * @return array<string, string>
+     */
+    private static function configs(): array
+    {
+        $settings = self::PROXY_SETTINGS;
+        $hash = hash('sha256', $settings['shadowsocks']['password'], true);
+        $vmess = ['add' => 'pg.example', 'aid' => '0', 'host' => '', 'id' => $settings['vmess']['id'], 'net' => 'ws', 'path' => '/ws', 'port' => 8080, 'ps' => '🇩🇪 Germany WS', 'scy' => 'auto', 'tls' => 'none', 'type' => 'none', 'v' => '2'];
+
+        return [
+            'vless' => 'vless://' . $settings['vless']['id'] . '@pg.example:443?encryption=none&security=reality&type=tcp&headerType=none&sni=www.speedtest.net&fp=chrome&pbk=pKey&sid=6ba85179#%F0%9F%87%A9%F0%9F%87%AA%20Germany',
+            // A host's VLESS route ("1a2b") stands in the id's third group.
+            'vless (routed)' => 'vless://b1c0e3f4-1234-1a2b-8def-0123456789ab@de2.example:443?encryption=none&security=tls&type=ws&path=%2Fvl#Routed',
+            'vmess' => 'vmess://' . base64_encode((string) json_encode($vmess, JSON_UNESCAPED_UNICODE)),
+            'trojan' => 'trojan://' . $settings['trojan']['password'] . '@pg.example:8443?security=tls&type=ws&path=%2Ftr&sni=pg.example#Trojan',
+            'shadowsocks' => 'ss://' . base64_encode('chacha20-ietf-poly1305:' . $settings['shadowsocks']['password']) . '@pg.example:1080#SS',
+            // 2022: the inbound's key, then the user's — a SHA-256 of its password, as long as the method's key.
+            'shadowsocks 2022' => 'ss://' . base64_encode('2022-blake3-aes-256-gcm:c2VydmVyLWtleS1vZi10aGUtaW5ib3VuZC0zMmI=:' . base64_encode($hash)) . '@pg.example:1443#SS2022',
+            'shadowsocks 2022 (128)' => 'ss://' . base64_encode('2022-blake3-aes-128-gcm:c2VydmVyLWtleS0xNmI=:' . base64_encode(substr($hash, 0, 16))) . '@pg.example:1444#SS2022-128',
+            'hysteria' => 'hysteria2://' . $settings['hysteria']['auth'] . '@pg.example:8443?sni=pg.example&obfs=salamander&obfs-password=ob#Hysteria',
+            'wireguard' => 'wireguard://' . rawurlencode($settings['wireguard']['private_key']) . '@pg.example:51820/?publickey=c2VydmVyLXB1YmxpYy1rZXk%3D&address=10.0.0.2%2F32#WireGuard',
+        ];
     }
 
     private static function link(string $text): ClientLink

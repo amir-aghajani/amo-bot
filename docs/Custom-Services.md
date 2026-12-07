@@ -22,8 +22,8 @@ with the number of devices you set. The main shop's alone, and off until you swi
   - **the buttons** («دکمه‌های پیشنهادی»): up to eight amounts offered as buttons; the customer may type any other amount
     within the bounds. A button outside the bounds is not shown.
 - **سرور و کاربر** — «تعداد کاربر هم‌زمان», the devices at once on a built service (0 for unlimited), and the servers
-  it is built on. A server switched off, full or without subscription links is not offered until it can take a client
-  again.
+  it is built on. A server switched off, full, or without the subscription links or configs it hands over
+  ([what customers get](Servers.md#what-customers-get)) is not offered until it can take a client again.
 - **ماشین حساب قیمت** — type a GB and a number of days: the price a customer sees for them, before their discounts, from
   the tiers as typed — before you save, too.
 

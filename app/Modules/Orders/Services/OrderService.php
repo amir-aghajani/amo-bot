@@ -669,7 +669,8 @@ final class OrderService
             self::assertFirstPurchase($order);
             match ($order->type) {
                 // The panel is talked to outside any transaction: a slow panel must not hold locks.
-                OrderType::Purchase => $this->withTraffic($order, fn() => $this->provisioning->provision($order, fn() => $this->fulfilled($order))),
+                // What a sale handed over without (configs its panel did not give, beside the link) is the owner's to know.
+                OrderType::Purchase => $this->withTraffic($order, fn() => $this->provisioning->provision($order, fn(Subscription $subscription, ?string $shortfall = null) => $this->fulfilled($order, $shortfall))),
                 OrderType::Renewal => $this->withTraffic($order, fn() => $this->provisioning->renew($order, fn() => $this->fulfilled($order))),
                 OrderType::ExtraTraffic => $this->withTraffic($order, fn() => $this->provisioning->addExtra($order, fn() => $this->fulfilled($order))),
                 // Days and devices cost an agent's pool nothing (as support's extension of a service does not).
@@ -700,7 +701,10 @@ final class OrderService
             return true;
         } catch (DomainRuleException $e) {
             $this->logger->warning('Delivery of order {id} failed: {message}', ['id' => $order->id, 'message' => $e->getMessage()]);
-            $this->failed($order, $e->getMessage(), $e);
+            // A panel's failure behind the shop's reason (a server that gave no configs, its client taken back): the reason,
+            // then the panel's words, are the owner's diagnosis.
+            $panel = $e->getPrevious();
+            $this->failed($order, $e->getMessage(), $e, $panel instanceof ProviderException ? $e->getMessage() . ' ' . ProviderErrorPresenter::describe($panel) : null);
 
             return true;
         } catch (\Throwable $e) {
@@ -755,10 +759,13 @@ final class OrderService
         return $purchases->where('user_id', $order->user_id)->whereKeyNot($order->id)->whereIn('id', $before)->exists();
     }
 
-    /** Inside the transaction that wrote what was delivered: marks the order fulfilled and reports it. */
-    private function fulfilled(Order $order): void
+    /**
+     * Inside the transaction that wrote what was delivered: marks the order fulfilled and reports it — with the owner's
+     * `$diagnosis` of what it was delivered without, when it was (ProvisioningService::provision()).
+     */
+    private function fulfilled(Order $order, ?string $diagnosis = null): void
     {
-        if (!Transitions::move($order, 'status', [OrderStatus::Processing], OrderStatus::Fulfilled, ['fulfilled_at' => now()])) {
+        if (!Transitions::move($order, 'status', [OrderStatus::Processing], OrderStatus::Fulfilled, ['fulfilled_at' => now()] + ($diagnosis === null ? [] : ['diagnosis' => $diagnosis]))) {
             throw new \LogicException("Order #{$order->id} left processing while it was being delivered.");
         }
         $this->reports->orderDelivered($order);

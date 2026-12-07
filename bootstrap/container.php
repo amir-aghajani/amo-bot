@@ -66,19 +66,26 @@ use App\Modules\Payments\Contracts\RefundedOrders;
 use App\Modules\Payments\Drivers\Aban\AbanDriver;
 use App\Modules\Payments\Drivers\AqayePardakht\AqayePardakhtDriver;
 use App\Modules\Payments\Drivers\AtlasPay\AtlasPayDriver;
+use App\Modules\Payments\Drivers\BitPayIr\BitPayIrDriver;
 use App\Modules\Payments\Drivers\Bluepal\BluepalDriver;
 use App\Modules\Payments\Drivers\CubePay\CubePayDriver;
 use App\Modules\Payments\Drivers\Manual\ManualDriver;
+use App\Modules\Payments\Drivers\NextPay\NextPayDriver;
 use App\Modules\Payments\Drivers\NowPayments\NowPaymentsDriver;
 use App\Modules\Payments\Drivers\Outside\OutsideDriver;
+use App\Modules\Payments\Drivers\PayPing\PayPingDriver;
 use App\Modules\Payments\Drivers\Rialit\RialitDriver;
 use App\Modules\Payments\Drivers\Rikhtam\RikhtamDriver;
+use App\Modules\Payments\Drivers\Vandar\VandarDriver;
 use App\Modules\Payments\Drivers\Variza\VarizaDriver;
 use App\Modules\Payments\Drivers\Wallet\WalletDriver;
 use App\Modules\Payments\Drivers\Zarinpal\ZarinpalDriver;
+use App\Modules\Payments\Drivers\Zibal\ZibalDriver;
 use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Payments\Services\PaymentSettings;
+use App\Modules\Providers\Drivers\Custom\CustomDriver;
+use App\Modules\Providers\Drivers\Guard\GuardDriver;
 use App\Modules\Providers\Drivers\Hiddify\HiddifyDriver;
 use App\Modules\Providers\Drivers\HmPanel\HmPanelDriver;
 use App\Modules\Providers\Drivers\Marzban\MarzbanDriver;
@@ -327,9 +334,9 @@ return [
     // --- Domain registries: register additional drivers here ---------------------------------
     // The panel connectors, by what servers.driver holds (Providers\Drivers) — and, on them, the client of each
     // server's panel, kept a while (ProviderRegistry).
-    'panel.drivers' => factory(static fn(ContainerInterface $c): Registry => new Registry([$c->get(ThreeXuiDriver::class), $c->get(PasarGuardDriver::class), $c->get(HmPanelDriver::class), $c->get(MarzbanDriver::class), $c->get(RebeccaDriver::class), $c->get(RemnawaveDriver::class), $c->get(NxPanelDriver::class), $c->get(HiddifyDriver::class), $c->get(SuiDriver::class)])),
-    // The bearer tokens a panel signed in with gives, kept encrypted across requests (Marzban's: MarzbanTokens), and what
-    // else a panel tells that outlives a request.
+    'panel.drivers' => factory(static fn(ContainerInterface $c): Registry => new Registry([$c->get(ThreeXuiDriver::class), $c->get(PasarGuardDriver::class), $c->get(HmPanelDriver::class), $c->get(MarzbanDriver::class), $c->get(RebeccaDriver::class), $c->get(RemnawaveDriver::class), $c->get(NxPanelDriver::class), $c->get(HiddifyDriver::class), $c->get(SuiDriver::class), $c->get(GuardDriver::class), $c->get(CustomDriver::class)])),
+    // What a panel's sign-in gives, kept encrypted across requests (MarzbanTokens: Marzban's bearer tokens, Guard's API
+    // keys or tokens, and «پنل سفارشی»'s tokens or session cookies), and what else a panel tells that outlives a request.
     'panel.tokens' => factory(fn(Application $app) => $app->storagePath('cache/panel-tokens')),
     MarzbanTokens::class => autowire()->constructorParameter('directory', get('panel.tokens')),
     // Hiddify keeps the user path its panel tells for the links beside them (Drivers\Hiddify\HiddifyPaths).
@@ -344,7 +351,7 @@ return [
     }),
 
     // The ways the shop takes money, by what payment_methods.driver holds (Payments\Drivers).
-    'payment.drivers' => factory(static fn(ContainerInterface $c): Registry => new Registry([$c->get(WalletDriver::class), $c->get(OutsideDriver::class), $c->get(ManualDriver::class), $c->get(CubePayDriver::class), $c->get(ZarinpalDriver::class), $c->get(AtlasPayDriver::class), $c->get(AbanDriver::class), $c->get(AqayePardakhtDriver::class), $c->get(VarizaDriver::class), $c->get(BluepalDriver::class), $c->get(RialitDriver::class), $c->get(RikhtamDriver::class), $c->get(NowPaymentsDriver::class)])),
+    'payment.drivers' => factory(static fn(ContainerInterface $c): Registry => new Registry([$c->get(WalletDriver::class), $c->get(OutsideDriver::class), $c->get(ManualDriver::class), $c->get(CubePayDriver::class), $c->get(ZarinpalDriver::class), $c->get(AtlasPayDriver::class), $c->get(AbanDriver::class), $c->get(AqayePardakhtDriver::class), $c->get(VarizaDriver::class), $c->get(BluepalDriver::class), $c->get(RialitDriver::class), $c->get(RikhtamDriver::class), $c->get(NowPaymentsDriver::class), $c->get(NextPayDriver::class), $c->get(VandarDriver::class), $c->get(PayPingDriver::class), $c->get(BitPayIrDriver::class), $c->get(ZibalDriver::class)])),
     GatewayRegistry::class => autowire()->constructorParameter('drivers', get('payment.drivers')),
     // The other bots an import reads, by what imports.migrator holds (Imports\Migrators).
     'import.migrators' => factory(static fn(ContainerInterface $c): Registry => new Registry([$c->get(FaoximaMigrator::class), $c->get(MirzaBotMigrator::class)])),

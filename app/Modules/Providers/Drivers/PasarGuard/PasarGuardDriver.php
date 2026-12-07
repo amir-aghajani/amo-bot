@@ -73,12 +73,13 @@ final class PasarGuardDriver implements PanelDriver
 
     /**
      * Groups are what a plan picks from (inbounds); revoking a subscription gives new secrets and a new link
-     * (rotation). No IP limit (PasarGuardProvider): no extra devices are sold on it. A username is 3 to 128 letters,
-     * digits and `_ - . @`, never two of those side by side — the panel refuses any other.
+     * (rotation); its admin API gives a user's config links (configs). No IP limit (PasarGuardProvider): no extra devices
+     * are sold on it. A username is 3 to 128 letters, digits and `_ - . @`, never two of those side by side — the panel
+     * refuses any other.
      */
     public function capabilities(): Capabilities
     {
-        return new Capabilities(inbounds: true, linkRotation: true, names: new ClientNameRule(min: 3, max: 128, characters: 'A-Za-z0-9_.@-', separatorRuns: false));
+        return new Capabilities(inbounds: true, linkRotation: true, names: new ClientNameRule(min: 3, max: 128, characters: 'A-Za-z0-9_.@-', separatorRuns: false), configs: true);
     }
 
     public function connect(Server $server, PanelHttp $http): ProviderInterface

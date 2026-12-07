@@ -183,8 +183,10 @@ the shop's pattern (`amir_3`, [Bot settings](Bot-Settings.md#service-usernames))
 - `random` — a name of six letters and digits, worked out from the request's key as the order is made; the delivered
   service (`subscription.name`) says it.
 - `custom` — `client_name`, the name the customer typed (Persian digits read as Latin ones): 3 to 32 English letters,
-  digits, `_` and `-`, one that server's panel takes (on a PasarGuard server, never two of `_` and `-` side by side),
-  and that no service on that server has.
+  digits, `_` and `-`, one that server's panel takes (on a PasarGuard server, never two of `_` and `-` side by side; on
+  a Guard server, 3 to 30 letters, digits and `_`, its letters made lower case — `Amir` is `amir` there; on a «پنل
+  سفارشی» server, the length, characters and case its recipe's names rule takes, `lowercase` making its letters lower
+  case), and that no service on that server has.
 
 Made again with its key, the request asks the name its order was made with, and is not refused for what changed since.
 
@@ -568,7 +570,7 @@ Which services take them: an active or ended one — not one support switched of
 while it has a quota and its time has not run out — one whose traffic ran out runs again with it; time while it has a
 term and its traffic has not run out — one whose time ran out starts again, its days counted from its next connection.
 Devices while it has a device limit (its `devices` above 0) and neither its time nor its traffic has run out, on a
-server whose panel enforces the limit — not on Marzban, PasarGuard, Hiddify Manager or S-UI —; they last until the period in use ends (`days`), and a
+server whose panel enforces the limit — not on Marzban, PasarGuard, Hiddify Manager, S-UI or Guard, nor on a custom panel whose recipe keeps none —; they last until the period in use ends (`days`), and a
 renewal brings its plan's limit. One that ran out on both counts is a [renewal](#a-renewal)'s.
 
 Then `POST /subscriptions/{id}/extra-traffic` `{ gb, method_id, discount_code?, expected_amount? }`,
@@ -589,7 +591,7 @@ time, in this order, each a `422` on its field (but the `409` of step 5):
    gone from its server), `حجم این سرویس نامحدود است.`, `زمان این سرویس نامحدود است.`, `زمان این سرویس تمام شده است؛
    اول زمانش را بخرید یا سرویس را تمدید کنید.` (traffic or devices for one whose time ran out), `حجم این سرویس تمام شده
    است؛ اول حجمش را بخرید یا سرویس را تمدید کنید.` (time for one whose traffic ran out), `تعداد کاربر این سرویس نامحدود
-   است.`, `سرور این سرویس تعداد کاربر را محدود نمی‌کند؛ کاربر اضافه برایش فروخته نمی‌شود.` (devices on a Marzban, PasarGuard, Hiddify Manager or S-UI server).
+   است.`, `سرور این سرویس تعداد کاربر را محدود نمی‌کند؛ کاربر اضافه برایش فروخته نمی‌شود.` (devices on a Marzban, PasarGuard, Hiddify Manager, S-UI or Guard server, or on a custom panel whose recipe keeps no limit).
 2. `gb`, `days` or `devices` — none sold for this service now (`این فروشگاه برای این سرویس حجم اضافه نمی‌فروشد.`, or
    `زمان اضافه`, `کاربر اضافه`); no whole number (`تعداد گیگابایت را با عدد و بدون اعشار بنویسید.`, or `روز`, `کاربر`);
    or an amount not on offer, with what is, each at what the customer's order is charged for it (`این مقدار فروخته
@@ -700,7 +702,7 @@ the whole of it lands on the balance once approved.
 
 Paid online, the gateway's page may ask more than `amount` — a few Toman of the gateway's own, to tell its transfers
 apart, and the gateway's fee the shop passes on to customers (`link.fee`): show `link.amount` as what to pay (Variza's,
-NOWPayments' and Rikhtam's pages ask in their own terms: [paying online](#paying-online)). `amount` — the order's, and its
+NextPay's, BitPay.ir's, Vandar's, NOWPayments' and Rikhtam's pages ask in their own terms: [paying online](#paying-online)). `amount` — the order's, and its
 payment's — is what lands on the balance once the gateway says it was paid; the rest is the gateway's.
 
 ## What a checkout answers
@@ -709,7 +711,7 @@ Every ordering request answers `{ "checkout": { outcome, order, transfer, link, 
 
 | `outcome` | `order.status` | Meaning | The site |
 |---|---|---|---|
-| `settled` | `fulfilled` | paid from the wallet and delivered | show `subscription` — for a purchase the new service, for a renewal the renewed one, for extra traffic, time or devices the service with it: its link and a QR code of it |
+| `settled` | `fulfilled` | paid from the wallet and delivered | show `subscription` — for a purchase the new service, for a renewal the renewed one, for extra traffic, time or devices the service with it: its link and a QR code of it, or its configs, whichever its server delivers ([services](Store-API-After-Buying.md#services)) |
 | `settled` | `failed` | paid, but not delivered: `order.failure` says why ([below](#why-an-order-failed)) — a failed delivery support finishes (the money is not lost), or an order never to be delivered whose payment support settles | by `order.failure`: "Paid — support is finishing your order", or that it will not be delivered and support will settle the payment; with a link to the order |
 | `transfer` | `pending` | pay by card: `transfer` says where | show the card and the receipt upload for `transfer.payment_id` ([the receipt](#card-transfer-and-the-receipt)) |
 | `link` | `pending` | pay on an online gateway's page: `link` says where | send the customer to `link.url`, then wait for the gateway's word ([paying online](#paying-online)) |
@@ -1099,12 +1101,15 @@ gateway's own page, and the gateway tells the shop. Its checkout answers `link`,
 ```
 
 - `url` — where the customer pays. Open it for them in a new tab, so the order's page stays behind it. It is one of:
-  - the gateway's own page (CubePay, Zarinpal, AbanGateway, Variza, Bluepal, Rialit, Rikhtam's crypto, NOWPayments);
-  - for AqayePardakht, a short page on the shop's own address, whose button leads on to the bank's page: the bank opens
-    its page only for a visitor coming from the domain registered for the gateway — the shop's —, which your site is not;
+  - the gateway's own page (CubePay, Zarinpal, AbanGateway, Variza, Bluepal, Rialit, Rikhtam's crypto, NOWPayments,
+    NextPay, BitPay.ir, PayPing);
+  - for AqayePardakht, Zibal and Vandar, a short page on the shop's own address, whose button leads on to the
+    gateway's page: the gateway opens its page only for a visitor coming from the domain registered for it — the
+    shop's —, which your site is not;
   - a Telegram link (`https://t.me/…`, AtlasPay's mini app): the customer pays in Telegram.
 
-  Once they have paid (or given up), Zarinpal, AqayePardakht, Variza and Bluepal — and AbanGateway,
+  Once they have paid (or given up), Zarinpal, AqayePardakht, Variza, Bluepal, Zibal, NextPay, BitPay.ir, Vandar and
+  PayPing — and AbanGateway,
   NOWPayments (which takes only such a shop) and Rikhtam's crypto, on a shop served over `https://` — send the customer's browser back to the shop's own address (by
   a link or a posted form alike), never to a page of your choosing (Rialit sends them back nowhere: your page, behind,
   is where they return). That
@@ -1112,13 +1117,13 @@ gateway's own page, and the gateway tells the shop. Its checkout answers `link`,
   to look at their account on the site, and given no link. Your own page, behind, learns the outcome with
   `POST /payments/{id}/check` or `GET /orders/{id}`.
 - `amount` — what to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell its transfers
-  apart (above: 37) or passes on its fee (`fee`). Show this one as what they pay. Three gateways' pages ask in their own
-  terms: Variza's asks a few Toman more of its own, and NOWPayments' and Rikhtam's ask the sum in the coin the customer
-  picks. The order's
+  apart (above: 37) or passes on its fee (`fee`). Show this one as what they pay. Some gateways' pages ask in their own
+  terms: Variza's asks a few Toman more of its own; NextPay's, BitPay.ir's and Vandar's add their fee when the merchant
+  has the payer pay it; and NOWPayments' and Rikhtam's ask the sum in the coin the customer picks. The order's
   `amount` is what they bought, and what a top-up adds to the wallet. `amount_rial` is the same in Rial (ten to the Toman),
   the digits a banking app takes: copy it for a transfer to `card`.
 - `fee` — of `amount`, the gateway's fee the customer pays, in Toman (`null` for none): the one the shop passes on
-  (CubePay), Zarinpal's or Rialit's when the merchant set the payer to pay it, or AtlasPay's markup on the order's
+  (CubePay), Zarinpal's, Rialit's or PayPing's when the merchant set the payer to pay it, or AtlasPay's markup on the order's
   amount. Say it
   beside the sum, as the bot does: «شامل ۲٬۰۰۰ تومان کارمزد درگاه».
 - `expires_at` — until when the page takes money: the gateway's own end, or the time the shop keeps its page when the
@@ -1133,7 +1138,8 @@ gateway's own page, and the gateway tells the shop. Its checkout answers `link`,
 **The outcome.** The gateway tells the shop by itself once the customer paid; the shop then asks the gateway what came
 of the payment — it never takes the call's word for it —, and asks it every few minutes too, until two hours after the
 page closed (48 hours while the gateway says money came in on it that it has not settled yet: a receipt in review, a
-sum paid in part) — the defaults of the owner's [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule). Variza
+sum paid in part; for NextPay, PayPing and Vandar, counted from the end of the minutes they give the shop to verify a
+payment) — the defaults of the owner's [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule). Variza
 answers no question: its word is its webhook, which the shop believes only when it is signed
 with the merchant's secret; Rialit's webhook, which nothing signs, only makes the shop ask it. A payment the gateway says was paid is settled at once — the order paid and delivered, as a card
 payment approved is ([the review](#the-review)) — and the customer gets a `payment_settled` notice. Meanwhile read
@@ -1146,6 +1152,7 @@ customer comes back:
 {
   "check": {
     "state": "paid",
+    "asked": true,
     "order": { "id": 53, "type": "purchase", "status": "fulfilled", "…": "…" },
     "subscription": { "id": 18, "name": "ali_3", "…": "…" }
   }
@@ -1160,22 +1167,40 @@ customer comes back:
 
 `subscription` is the order's service once delivered, as a checkout's
 ([what a checkout answers](#what-a-checkout-answers)). A payment already paid answers `paid` without asking the
-gateway. Refusals: a `404` for a payment that is not the customer's; a `422` on `status` for one that is no online
+gateway.
+
+**`asked` false: the gateway was not asked.** BitPay.ir answers only with the transaction id its return to the shop
+carries ([Payment methods](Payment-Methods.md#bitpayir)); while no return of the customer's reached the shop, there is
+nothing to ask it with, and the check answers `asked: false` — `waiting` while the page is open, `closed` after —:
+neither is the gateway's word that nothing was paid. Tell the customer the gateway was not asked, and send one who paid
+to support rather than to pay again: support reads the transaction id in the gateway's panel and gives it to the shop,
+and a payment found paid there still settles — into its order, or the wallet once the order closed. Such a page closed
+fails all the same, its `note` saying why (`مهلت پرداخت در درگاه تمام شد و بازگشتی از صفحه درگاه به فروشگاه نرسید؛ …`),
+and the order's payment says `unasked: true` from then on (`GET /orders/{id}`); `unasked` is false for every other
+payment. Refusals: a `404` for a payment that is not the customer's; a `422` on `status` for one that is no online
 payment (`بررسی پرداخت فقط برای پرداخت آنلاین است.`), or for one [held for support](#a-payment-held-for-support)
 (`پرداخت سفارش #53 برای بررسی به پشتیبانی رسیده است؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.`); a
 `503` while the gateway cannot be asked (`الان نمی‌شود از درگاه پرسید؛ اگر پرداخت کرده‌اید کمی بعد دوباره بررسی کنید.`
-— nothing changed: ask again later); a `429` with `Retry-After` past 10 a minute per customer (`پرداخت را زیاد بررسی
+— nothing changed: ask again later), or for a payment opened under a merchant code or key its method has changed since,
+which the shop will not ask its gateway about (`فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ اگر پرداخت کرده‌اید
+دوباره پرداخت نکنید و به پشتیبانی پیام بدهید.` — asking again brings nothing: send a customer who paid to support, who
+checks it at the gateway; it is held for support once the shop's asks of it end); a `429` with `Retry-After` past 10 a minute per customer (`پرداخت را زیاد بررسی
 کرده‌اید؛ …`).
 
 **Coming back to it.** While the payment waits and its page takes money, the order shows the page too: its payment's
-`link` (`GET /orders`, `GET /orders/{id}`; `null` for any other payment, once `expires_at` has passed, and for one held
-for support) — a "go on paying" button. The request made again with its `Idempotency-Key` answers the same page while
-it has more than 3 minutes left; after that, the gateway is asked about the old page first — paid there, the answer is
-the order as it stands (`settled` or `processing`) and no new page opens —, else a new payment and a new page — the old
-one is still settled should the gateway take money on it after all.
+`link` (`GET /orders`, `GET /orders/{id}`; `null` for any other payment, once `expires_at` has passed, for one held for
+support, and for one its checkout would not offer again — opened in the other mode, test or live, than its method is in
+now, or under another credential) — a "go on paying" button. The request made again with its `Idempotency-Key` answers
+the same page while it has more than 3 minutes left; after that, the gateway is asked about the old page first — paid
+there, the answer is the order as it stands (`settled` or `processing`) and no new page opens —, else a new payment and
+a new page — the old one is still settled should the gateway take money on it after all. A page opened in the other mode
+or under another credential is never answered again: the request gets a new one. Vandar's bank page opens once: once the
+shop's page has sent the customer on to it, the request made again gets a new payment and page at once, the old one
+still asked of Vandar.
 
 **Its tracking code.** Once its page opened, the payment's `reference` is its tracking code at the gateway, as the
-gateway gave it — its invoice, then what settled it once paid (Zarinpal's `ref_id`, AtlasPay's tracking code) —: show it
+gateway gave it — its invoice, then what settled it once paid (Zarinpal's `ref_id`, AtlasPay's tracking code, Zibal's
+bank reference, NextPay's Shaparak reference, BitPay.ir's `trans_id`, Vandar's `transId`, PayPing's paid try's reference) —: show it
 on the order, for the customer to quote to the gateway or to support. Only an online payment has one: `null` for every
 other way to pay (the wallet, a card transfer), and before its page opened.
 
@@ -1191,13 +1216,16 @@ closed.
 
 ### A payment held for support
 
-The shop does not settle a payment it cannot take at its gateway's word — one the gateway confirmed for another order
-or amount, or on which it kept money unsettled for 48 hours by default —: the payment is held for support
-([Payment methods](Payment-Methods.md#a-payment-held-for-you)), and nothing more is asked of the gateway about it. Its
-`note` says so in the customer's words, whatever its `status` — `پرداخت سفارش #53 برای بررسی به پشتیبانی رسیده است؛ …`,
-in place of the shop's words to support on why. While it still waits — `pending`, or `failed` with its page — its
-`held` is `true` (`false` for every other payment, and for this one once support cancelled it), and its order stays
-`pending` and never expires. Branch on `held`, not on the words. Meanwhile:
+The shop does not settle a payment it cannot take at its gateway's word — one the gateway confirmed for another order or
+amount, one paid another amount that the gateway would not verify, one on which it kept money unsettled for 48 hours by
+default, or one opened under a merchant code or key changed since, once the shop's asks of it end —: the payment is held
+for support ([Payment methods](Payment-Methods.md#a-payment-held-for-you)), and nothing more is asked of the gateway
+about it. Its `note` says so in the customer's words, whatever its `status` — `پرداخت سفارش #53 برای بررسی به پشتیبانی
+رسیده است؛ …`, or, for one its gateway never verified and gives the money back, `درگاه پرداخت سفارش #53 را تایید نکرد و
+مبلغ آن را به حساب شما برمی‌گرداند؛ …` (the check's and the checkout's `422` below say the same) —, in place of the
+shop's words to support on why. While it still waits — `pending`, or `failed` with its page — its `held` is `true`
+(`false` for every other payment, and for this one once support cancelled it), and its order stays `pending` and never
+expires. Branch on `held`, not on the words. Meanwhile:
 
 - `POST /payments/{id}/check` is a `422` on `status`: `پرداخت سفارش #53 برای بررسی به پشتیبانی رسیده است؛ دوباره
   پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.`;
@@ -1209,7 +1237,11 @@ Show the message and send the customer to support with the order's number; suppo
 support cancelled it, it holds nothing more: its check answers as for any closed page.
 
 **Held after its order closed.** The gateway may report money on a payment whose order had closed already — dropped
-unpaid, or paid another way —, so that the payment is `cancelled` with the order `cancelled` (or paid). It is held all
-the same: its `held` is `true` and its `note` the same words until support settles it, and the customer gets a
-`payment_held` notice ([notifications](Store-API-Notifications.md)) — their money reached the shop and support is
-checking it. Nothing is paid by it: show the note and send them to support.
+unpaid, or paid another way —, so that the payment is `cancelled` with the order `cancelled` (or paid); a payment
+opened under a merchant code or key changed since, which the shop never asked about, may be so too when its asks end. It
+is held all the same: its `held` is `true` and its `note` the same words until support settles it, and the customer gets a
+`payment_held` notice ([notifications](Store-API-Notifications.md)) — their payment reached support's review. Nothing is
+paid by it: show the note and send them to support. One the gateway gives the money back on — never verified (Vandar,
+NextPay or PayPing paid another amount), or given back by PayPing after it said money came in — brings no notice: none
+of the customer's money reached the shop. Nor does one opened under a merchant code or key changed since: most such
+customers never paid that page, and support looks it up at the gateway.

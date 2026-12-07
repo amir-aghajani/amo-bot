@@ -9,13 +9,14 @@ import { SectionCard } from '@/components/section-card'
 import { useSectionShown } from '@/components/sectioned-page'
 import { TextLink } from '@/components/text-link'
 import { TimeAgo } from '@/components/time-ago'
+import { TimePicker } from '@/components/time-picker'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
 import type { Schedule, ScheduleField, ScheduleRequest, ScheduleResponse, ScheduleStart, ScheduleTask } from '@/lib/api-types'
-import { formatNumber, toLatinDigits, toPersianDigits, wholeNumberOf } from '@/lib/format'
+import { formatNumber, toPersianDigits, wholeNumberOf } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { asNumbers, asWhole } from '@/lib/use-form'
 import { useSettingsGroup } from '@/lib/use-settings-group'
@@ -24,7 +25,7 @@ import { useSettingsGroup } from '@/lib/use-settings-group'
 export const SCHEDULE_DESCRIPTION =
   'هر کار زمان‌بندی‌شده هر چند وقت یک بار اجرا شود، از چه ساعتی («ساعت شروع»: اجراها از این ساعت شمرده می‌شوند)، و زمان‌هایی که بر اساسشان تصمیم می‌گیرد. برای همه فروشگاه‌ها یکی است و در دیتابیس ذخیره می‌شود؛ پیش‌فرض‌ها همان‌هایی هستند که فروشگاه تا امروز با آن‌ها کار می‌کرد.'
 
-/** The schedule as the form holds it: every field's number and every task's start as typed, by its name. */
+/** The schedule as the form holds it: every field's number as typed and every task's start ("HH:MM"), by its name. */
 type Draft = Record<string, string>
 
 /** The form's start: each field and each task's start as the shop runs with it. */
@@ -38,28 +39,12 @@ function defaultsOf(schedule: Schedule): Draft {
 }
 
 /**
- * A typed time of day as the server reads it (ScheduleSettings::typedClock): Persian digits, «٫», ".", "," or «،» for the
- * colon, one digit for the hour or the minute — "HH:MM" —, or the text trimmed, for the server to refuse.
- */
-function clockOf(typed: string): string {
-  const latin = toLatinDigits(typed.trim())
-    .replace(/\s/g, '')
-    .replace(/[٫.：,،]/g, ':')
-  const parts = /^(\d{1,2})(?::(\d{1,2}))?$/.exec(latin)
-  return parts ? `${(parts[1] ?? '').padStart(2, '0')}:${(parts[2] ?? '0').padStart(2, '0')}` : latin
-}
-
-/**
- * The request: every field, whole — a number as its digits read, a start as a time of day, else the text, for the server
- * to refuse. The names are the server's own (each ScheduleField's and ScheduleStart's), so the request's are all there.
+ * The request: every field, whole — a number as its digits read (else the text, for the server to refuse), a start as its
+ * clock holds it, "HH:MM". The names are the server's own (each ScheduleField's and ScheduleStart's), so the request's
+ * are all there.
  */
 function requestOf(values: Draft, starts: ReadonlySet<string>): ScheduleRequest {
-  return Object.fromEntries(Object.entries(values).map(([name, typed]) => [name, starts.has(name) ? clockOf(typed) : asWhole(typed)])) as unknown as ScheduleRequest
-}
-
-/** The draft as the server reads it, for `dirty`: numbers by their digits, starts as times of day. */
-function readsOf(starts: ReadonlySet<string>): (values: Draft) => unknown {
-  return (values) => asNumbers(Object.fromEntries(Object.entries(values).map(([name, typed]) => [name, starts.has(name) ? clockOf(typed) : typed])))
+  return Object.fromEntries(Object.entries(values).map(([name, typed]) => [name, starts.has(name) ? typed : asWhole(typed)])) as unknown as ScheduleRequest
 }
 
 /** Whether a field's typed value is its default, read as the server reads it (Persian digits, separators). */
@@ -67,9 +52,9 @@ function atDefault(field: ScheduleField, typed: string | undefined): boolean {
   return wholeNumberOf(typed ?? '') === field.default
 }
 
-/** Whether a start's typed time is its default, read as the server reads it. */
-function startAtDefault(start: ScheduleStart, typed: string | undefined): boolean {
-  return clockOf(typed ?? '') === start.default
+/** Whether a start is its default. */
+function startAtDefault(start: ScheduleStart, time: string | undefined): boolean {
+  return time === start.default
 }
 
 /** A moment still ahead; null for one past, or none — a task that is due already. */
@@ -113,7 +98,8 @@ function ScheduleForm({ schedule }: { schedule: Schedule }) {
     apply: (_current, result) => result,
     initial: draftOf(schedule),
     saved: 'زمان‌بندی ذخیره شد',
-    reads: readsOf(starts),
+    // The draft as the server reads it, for `dirty`: numbers by their digits.
+    reads: asNumbers,
   })
   const { values, set, patch, error } = group
   const fields = schedule.tasks.flatMap((task) => task.fields)
@@ -280,11 +266,11 @@ interface StartFieldProps {
 }
 
 /**
- * A task's start, "HH:MM" on the shop's clock: the input, its default beside it — and, while the value is another, a press
- * that puts the default back —, then its hint or the server's refusal.
+ * A task's start, "HH:MM" on the shop's clock picked on a clock: the picker, its default beside it — and, while the value
+ * is another, a press that puts the default back —, then its hint or the server's refusal.
  */
 function StartField({ start, value, error, onChange }: StartFieldProps) {
-  const input = useRef<HTMLInputElement>(null)
+  const picker = useRef<HTMLButtonElement>(null)
   const id = `schedule_${start.name}`
   const usual = `${id}-default`
 
@@ -293,17 +279,7 @@ function StartField({ start, value, error, onChange }: StartFieldProps) {
       {(control) => (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
           <span className="text-body">از ساعت</span>
-          <Input
-            {...control}
-            ref={input}
-            aria-describedby={[usual, control['aria-describedby']].filter(Boolean).join(' ')}
-            dir="ltr"
-            autoComplete="off"
-            placeholder="00:00"
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            className="w-24"
-          />
+          <TimePicker {...control} ref={picker} aria-describedby={[usual, control['aria-describedby']].filter(Boolean).join(' ')} value={value} onChange={onChange} />
           <span id={usual} className="ms-1 text-footnote text-faint">
             پیش‌فرض: {toPersianDigits(start.default)}
           </span>
@@ -315,7 +291,7 @@ function StartField({ start, value, error, onChange }: StartFieldProps) {
               aria-label={`بازگرداندن ${start.label} به پیش‌فرض`}
               onClick={() => {
                 onChange(start.default)
-                input.current?.focus()
+                picker.current?.focus()
               }}
             >
               پیش‌فرض

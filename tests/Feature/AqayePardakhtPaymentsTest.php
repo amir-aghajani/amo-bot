@@ -140,6 +140,8 @@ final class AqayePardakhtPaymentsTest extends HttpTestCase
             self::assertTrue($e->held);
         }
         self::assertSame(PaymentStatus::Pending, $other->refresh()->status);
+        // Verify refused it (-10): never said to be confirmed.
+        $this->assertHeldUnder(PaymentService::NOTE_HELD_UNCONFIRMED, $other);
     }
 
     public function testNotPaidWaitsWhileItsPageIsOpenThenCloses(): void
@@ -179,11 +181,15 @@ final class AqayePardakhtPaymentsTest extends HttpTestCase
         self::assertTrue($tried->invoice['sandbox']);
         self::assertSame(OnlineState::Waiting, $online->check($tried));
 
-        // And back: the live transaction is verified, and paid; the sandbox's is not asked of the live pin.
+        // And back: the live transaction is verified, and paid; the sandbox's is closed at once, never asked of the live
+        // pin — no money moved on it —, in its own words.
         $this->setPin(FakeAqayePardakht::PIN);
         self::assertSame(OnlineState::Paid, $online->check($live->refresh()->load('method')));
         self::assertSame(PaymentStatus::Paid, $live->refresh()->status);
-        $this->assertNotVerified($tried, "Payment #{$tried->id} was opened on AqayePardakht's sandbox, and its method now has a live pin: it is not verified while the method has that pin; put the sandbox pin back, then ask the gateway again («استعلام از درگاه»)");
+        $verifies = count($this->aqaye->callsTo('/verify'));
+        self::assertSame(OnlineState::Closed, $online->check($tried->refresh()->load('method')));
+        self::assertSame([PaymentStatus::Failed, PaymentService::NOTE_OPENED_IN_TEST], [$tried->refresh()->status, $tried->note]);
+        self::assertCount($verifies, $this->aqaye->callsTo('/verify'), 'nothing asked');
     }
 
     public function testAWrongPinOrAnotherDomainOpensNothing(): void

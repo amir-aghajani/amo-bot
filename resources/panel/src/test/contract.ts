@@ -31,6 +31,7 @@ interface Schema {
   maxLength?: number
   minLength?: number
   minimum?: number
+  maximum?: number
   description?: string
 }
 
@@ -196,6 +197,7 @@ const KEYWORDS = new Set([
   'maxLength',
   'minLength',
   'minimum',
+  'maximum',
   'description',
 ])
 
@@ -217,6 +219,7 @@ function check(value: unknown, given: Schema, where: string): string[] {
   if (schema.maxLength !== undefined && typeof value === 'string' && [...value].length > schema.maxLength) problems.push(`${where}: ${[...value].length} characters, more than ${schema.maxLength}`)
   if (schema.minLength !== undefined && typeof value === 'string' && [...value].length < schema.minLength) problems.push(`${where}: ${[...value].length} characters, fewer than ${schema.minLength}`)
   if (schema.minimum !== undefined && typeof value === 'number' && value < schema.minimum) problems.push(`${where}: ${value}, below ${schema.minimum}`)
+  if (schema.maximum !== undefined && typeof value === 'number' && value > schema.maximum) problems.push(`${where}: ${value}, above ${schema.maximum}`)
   if (typeof value === 'string' && schema.format !== undefined && !formatOf(schema.format, where).test(value)) problems.push(`${where}: ${shown(value)}, not a ${schema.format}`)
   if (isObject(value)) problems.push(...objectProblems(value, schema, where))
   if (Array.isArray(value) && schema.minItems !== undefined && value.length < schema.minItems) problems.push(`${where}: ${value.length} items, fewer than ${schema.minItems}`)

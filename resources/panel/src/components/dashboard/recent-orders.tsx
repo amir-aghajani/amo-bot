@@ -49,8 +49,8 @@ export function RecentOrders({ orders, loading }: { orders: RecentOrder[] | unde
               <TableRow>
                 <TableHead>سفارش</TableHead>
                 <TableHead className="hidden md:table-cell">مشتری</TableHead>
-                {/* From `lg`: a tablet's card beside the rail has no room for it. */}
-                <TableHead className="hidden lg:table-cell">پلن</TableHead>
+                {/* From `xl`: a tablet's card beside the rail, and a laptop's beside the sidebar, have no room for it. */}
+                <TableHead className="hidden xl:table-cell">پلن</TableHead>
                 <TableHead className="hidden md:table-cell">وضعیت</TableHead>
                 <TableHead className="text-end">مبلغ</TableHead>
                 <TableHead className="hidden text-end sm:table-cell">زمان</TableHead>
@@ -74,7 +74,7 @@ export function RecentOrders({ orders, loading }: { orders: RecentOrder[] | unde
                       <UserLabel user={order.user} />
                     </Link>
                   </TableCell>
-                  <TableCell className="hidden text-muted-foreground lg:table-cell">
+                  <TableCell className="hidden text-muted-foreground xl:table-cell">
                     <span className="block max-w-48 truncate">{onWhat(order)}</span>
                   </TableCell>
                   <TableCell className="hidden md:table-cell">

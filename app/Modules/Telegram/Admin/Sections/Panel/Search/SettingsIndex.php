@@ -224,7 +224,7 @@ final class SettingsIndex
         ],
         '/bot-settings/reports' => [
             'بخش-های-گزارش' => ['s' => 'rgt'],
-            'daily_report_hour' => ['s' => 'rgt', 'f' => 'daily_report_hour'],
+            'daily_report_time' => ['s' => 'rgt', 'f' => 'daily_report_time'],
         ],
         '/bot-settings/service-claims' => [
             'مشتری-ها-بتوانند-سرویس-را-با-لینکش-اضافه-کنند' => ['f' => 'claim_enabled'],
@@ -284,7 +284,7 @@ final class SettingsIndex
         ],
         '/lottery' => [
             'قرعه-کشی-شبانه-فعال-باشد' => ['f' => 'lottery_enabled'],
-            'lottery_hour' => ['f' => 'lottery_hour'],
+            'lottery_time' => ['f' => 'lottery_time'],
             'lottery_winners' => ['f' => 'lottery_winners'],
             'جایزه-هر-برنده' => ['f' => 'lottery_prize'],
             'lottery_prize_amount' => ['f' => 'lottery_prize'],

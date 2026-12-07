@@ -80,11 +80,12 @@ final class SuiDriver implements PanelDriver
      * more) it is S-UI's name — the subscription link's last part, sing-box's user name and the socks family's username —
      * of at most 64, the longest name the shop makes, and never a path's own `.` or `..`; and with no `~` of its own, its
      * tail is never mistaken. Its term from the first connection is whole days (wholeDayTerms), but its deadlines are
-     * exact: no wholeDays, so a timed-out write is held to them.
+     * exact: no wholeDays, so a timed-out write is held to them. Configs: the links on the client's own row
+     * (SuiProvider::configsOf()).
      */
     public function capabilities(): Capabilities
     {
-        return new Capabilities(inbounds: true, linkRotation: true, names: new ClientNameRule(min: 1, max: 64 - SuiName::TAIL_LENGTH - 1, characters: 'A-Za-z0-9._-'), wholeDayTerms: true);
+        return new Capabilities(inbounds: true, linkRotation: true, names: new ClientNameRule(min: 1, max: 64 - SuiName::TAIL_LENGTH - 1, characters: 'A-Za-z0-9._-'), wholeDayTerms: true, configs: true);
     }
 
     public function connect(Server $server, PanelHttp $http): ProviderInterface

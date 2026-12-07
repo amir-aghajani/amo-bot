@@ -38,7 +38,7 @@ function PickerCard({ mark, title, meta, description, notes, disabledReason, onP
   return (
     <div
       className={cn(
-        'group relative grid gap-3 rounded-xl border border-border bg-card p-4 transition-colors duration-150',
+        'group relative grid min-w-0 gap-3 rounded-xl border border-border bg-card p-4 transition-colors duration-150',
         available ? 'hover:border-border-strong hover:bg-fill has-[button:focus-visible]:focus-ring' : 'opacity-55',
       )}
     >

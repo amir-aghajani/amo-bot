@@ -679,11 +679,11 @@ String or null.
 | `id` | integer | yes |  |
 | `status` | [PaymentStatus](#paymentstatus) | yes |  |
 | `amount` | string | yes |  |
-| `gateway` | string | yes | Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", or "outside": money support took outside the shop for an order it made). |
+| `gateway` | string | yes | Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", "zibal", "nextpay", "bitpayir", "vandar", "payping", or "outside": money support took outside the shop for an order it made). |
 | `method` | string | yes | The payment method's label. A method with payments is never deleted. |
 | `paid_at` | string (date-time) or null | yes |  |
 | `to_wallet` | boolean | yes | Paid on its online gateway after the order had closed: its money went to the customer's wallet, and it paid nothing of the order (`PaymentRow.to_wallet`). |
-| `held` | boolean | yes | An online payment held for support: its gateway took money on it that does not fit, kept it unsettled, or closed it after saying money had come in (`PaymentRow.held`). |
+| `held` | boolean | yes | An online payment held for support: its gateway took money on it that does not fit or would not verify it, kept it unsettled, or closed it or gave it back after saying money had come in (`PaymentRow.held`). |
 | `created_at` | string (date-time) or null | yes |  |
 
 ### OrderPricing
@@ -725,7 +725,7 @@ An order, as a row of the orders screen: what the customer asked for, and how fa
 | `traffic_bytes` | integer or null | yes | The traffic it adds, in bytes: an agent's traffic, a service's extra traffic, or a built service's traffic; null otherwise. |
 | `days` | integer or null | yes | The days it adds to a service (extra time), or a built service's term; null otherwise. |
 | `devices` | integer or null | yes | The devices it adds to a service's IP limit (extra devices), or a built service's limit; null otherwise. |
-| `notes` | string or null | yes | Why it failed or was cancelled. For a failed delivery, the owner sees the panel's full diagnosis; anyone else (an agent, a website admin) a short summary. |
+| `notes` | string or null | yes | Why it failed or was cancelled. For a failed delivery, the owner sees the panel's full diagnosis; anyone else (an agent, a website admin) a short summary. On a delivered order, null for anyone but the owner, who reads what it was delivered without, if anything (a server delivering «لینک اشتراک و کانفیگ» whose panel gave no configs). |
 | `manual` | [OrderManual](#ordermanual) or null | yes | An order support made by hand for the customer (`POST /users/{id}/orders`): who, how it was paid and their note. Null for an order the customer made. |
 | `payments` | list of [OrderPayment](#orderpayment) | yes | The payment attempts, newest first. |
 | `paid_at` | string (date-time) or null | yes |  |
@@ -790,6 +790,7 @@ A paged list's position: its page, the rows a page holds (25), how many rows the
 |---|---|---|---|
 | `payment` | [PaymentRow](#paymentrow) | yes |  |
 | `state` | [OnlineState](#onlinestate) | yes |  |
+| `asked` | boolean | yes | Whether the gateway was asked at all: false when the shop had nothing to ask it with (no customer's return named anything on the payment, for a gateway that answers only with that) — `state` then is no word of the gateway's. |
 
 ### PaymentResponse
 
@@ -821,13 +822,13 @@ A payment, as a row of the payments screen.
 | `id` | integer | yes |  |
 | `status` | [PaymentStatus](#paymentstatus) | yes |  |
 | `amount` | string | yes |  |
-| `gateway` | string | yes | Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", or "outside": money support took outside the shop for an order it made). |
+| `gateway` | string | yes | Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", "zibal", "nextpay", "bitpayir", "vandar", "payping", or "outside": money support took outside the shop for an order it made). |
 | `gateway_label` | string or null | yes | The driver's name («کارت به کارت», «کیف پول», «CubePay»); null when the driver is no longer installed. |
 | `kind` | [GatewayKind](#gatewaykind) or null | yes | How the driver settles; null when the driver is no longer installed. |
 | `method` | string | yes | The payment method's label ("کارت به کارت (ملت)"). A method with payments is never deleted. |
 | `summary` | string or null | yes | What the customer was told to pay to: a card transfer's card, the one of its method's cards it was shown («6037 •••• •••• 1119 · holder · bank») — or «کارت در پیوی پشتیبانی داده شد» for one shown none, taken in support's private chat (`BotSettingsData.card_to_support`); for any other, its method's one line as it reads now (`PaymentMethodRow.summary`: a fee passed on to customers, a test mode, Variza's card, Rikhtam's coin, NOWPayments' dollar rate and coin); null when its method has none (the wallet, an online method with none of these). |
-| `reference` | string or null | yes | The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid. Null when it has none (a card transfer, an online payment its gateway would not open). |
-| `description` | string or null | yes | The note on its latest decision: why it failed or was cancelled (the admin's reason or note, the gateway's refusal, an online gateway's page closed unpaid — «مهلت پرداخت در درگاه تمام شد» —, the order paid another way or left unpaid, or its service handed to another customer: «سرویس این سفارش به حساب دیگری منتقل شد»), a refund's note (also in `refund_note`), or on a payment `to_wallet` that its money went to the wallet. |
+| `reference` | string or null | yes | The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid; Zibal: its track id, then the bank's reference (`refNumber`) once paid; NextPay: its transaction's id (`trans_id`), then Shaparak's reference (`Shaparak_Ref_Id`) once paid; BitPay.ir: its payment's id (`id_get`), then its transaction's (`trans_id`) once paid; Vandar: its token, then its `transId` once paid; PayPing: its payment code, then the paid try's reference once paid. Null when it has none (a card transfer, an online payment its gateway would not open). |
+| `description` | string or null | yes | The note on its latest decision: why it failed or was cancelled (the admin's reason or note, the gateway's refusal, an online gateway's page closed unpaid — «مهلت پرداخت در درگاه تمام شد» —, or closed without its gateway ever asked, one opened in its gateway's test mode closed once its method is live — «در حالت آزمایشی باز شده بود» —, a page that opens once replaced by a new one for the order — «صفحه تازه‌ای برای این سفارش باز شد؛ …»: asked of its gateway a while yet, settled should it confirm money paid on it, and given back by its gateway if not —, the order paid another way or left unpaid, or its service handed to another customer: «سرویس این سفارش به حساب دیگری منتقل شد»), a refund's note (also in `refund_note`), or on a payment `to_wallet` that its money went to the wallet. |
 | `user` | [UserRef](#userref) | yes |  |
 | `order` | object | yes |  |
 | `order.id` | integer | yes |  |
@@ -848,14 +849,14 @@ A payment, as a row of the payments screen.
 | `receipt.note` | string or null | yes |  |
 | `receipt.sent_at` | string (date-time) or null | yes |  |
 | `auto_approved` | boolean | yes |  |
-| `reviewer` | string or null | yes | Who decided it by hand: the agent's @bot, a bot admin's @username, tg:&lt;id&gt; or user#&lt;id&gt; (in the report group or on the website), or the owner's login, which anyone but the owner sees as «پشتیبانی». |
+| `reviewer` | string or null | yes | Who decided it by hand — or who of support gave the transaction id an online payment was settled by (`POST …/transaction`): the agent's @bot, a bot admin's @username, tg:&lt;id&gt; or user#&lt;id&gt; (in the report group or on the website), or the owner's login, which anyone but the owner sees as «پشتیبانی». |
 | `reviewer_name` | string or null | yes | The name of the bot admin `reviewer` is, as their account has it (their first and last name), to show beside it. Null for the owner, an agent, an admin whose account is gone or shows no name, a handle no admin of the shop has now, and while `reviewer` is null. |
 | `refund_note` | string or null | yes |  |
 | `paid_at` | string (date-time) or null | yes |  |
 | `link_expires_at` | string (date-time) or null | yes | An online payment's page on its gateway: until when it takes money — the gateway's own end, or the time the shop keeps its page when the gateway gives none. Null for any other payment, and for one its gateway would not open. |
-| `checked_at` | string (date-time) or null | yes | An online payment: when the shop last asked its gateway what came of it — its callback, the customer's question, «استعلام از درگاه» (`POST …/check`), or the scheduler every few minutes by default while it is open. Null until asked. |
+| `checked_at` | string (date-time) or null | yes | An online payment: when the shop last looked at it — asked its gateway what came of it, or found it had nothing to ask with — on its callback, the customer's question, «استعلام از درگاه» (`POST …/check`), or the scheduler every few minutes by default while it is open. Null until then. |
 | `to_wallet` | boolean | yes | Paid after its order had closed (paid another way, cancelled or expired): the online gateway took the money when the order no longer waited for it, so it went to the customer's wallet («پرداخت آنلاین #12 پس از بسته شدن سفارش #7») and `description` says so. It paid nothing of the order: it is neither retried nor refunded here. |
-| `held` | boolean | yes | An online payment held for support: its gateway took money on it that does not fit — for another order or amount, or less than asked that the customer accepted (AtlasPay) —, kept money on it unsettled for two days (by default) after its page closed, or closed it after saying money had come in on it (held at once). `description` says why. It is never asked about again, and only «لغو پرداخت» is offered here, once support has settled it with the customer at the gateway; while it is still waiting (pending, or failed with its page), its order never expires and nothing of it is paid any other way — cancelled, it holds nothing. One held after its order had closed (dropped unpaid, or paid another way: `status` already `cancelled`, no `reviewer`) is listed in the `held` tab and counted on the dashboard until support presses «لغو پرداخت» (`actions.cancel`): that writes support's name on it, and nothing else moves. |
+| `held` | boolean | yes | An online payment held for support: its gateway took money on it that does not fit — for another order or amount, or less than asked that the customer accepted (AtlasPay) —, would not verify it for another amount or would not say whether it had (the shop never verified it: its money may go back to the payer), kept money on it unsettled for two days (by default) after its page closed, closed it or gave its money back after saying money had come in on it (held at once), named payments in its webhooks or in the customer's returns it could not say what came of by then, or its driver is no longer installed. `description` says why, and whether the gateway confirmed it. It is never asked about again, and only «لغو پرداخت» is offered here, once support has settled it with the customer at the gateway; while it is still waiting (pending, or failed with its page), its order never expires and nothing of it is paid any other way — cancelled, it holds nothing. One held after its order had closed (dropped unpaid, or paid another way: `status` already `cancelled`, no `reviewer`) is listed in the `held` tab and counted on the dashboard until support presses «لغو پرداخت» (`actions.cancel`): that writes support's name on it, and nothing else moves. |
 | `created_at` | string (date-time) or null | yes |  |
 | `actions` | object | yes | Which operations its current state allows (the server decides). |
 | `actions.approve` | boolean | yes |  |
@@ -865,6 +866,7 @@ A payment, as a row of the payments screen.
 | `actions.retry` | boolean | yes |  |
 | `actions.refund` | boolean | yes |  |
 | `actions.check` | boolean | yes | Ask its online gateway what came of it (`POST …/check`): an online payment opened on its gateway and not paid — pending, its page closed, or cancelled. |
+| `actions.transaction` | boolean | yes | Give its gateway the transaction id its panel shows (`POST …/transaction`): one `check` is offered for, of a gateway that takes such an id (BitPay.ir). |
 | `actions.rikhtam` | boolean | yes | Attach a deposit Rikhtam holds to it (`GET`/`POST …/rikhtam`): a payment that may be approved, in a shop whose Rikhtam is connected. Refused as an approval is (on the website, a receipt in review first). |
 
 ### PaymentSort
@@ -954,11 +956,11 @@ A plan category.
 | `id` | integer | yes |  |
 | `name` | string | yes |  |
 | `is_active` | boolean | yes |  |
-| `serves_subscriptions` | boolean or null | yes | As on the servers screen: null if never checked, false if it serves no subscription links. Either way customers are not offered the entry. |
+| `serves_subscriptions` | boolean or null | yes | As on the servers screen: null if never checked, false if it serves no subscription links. Either way customers are not offered the entry while the server hands them the link (a server delivering configs alone needs none: `unsellable_reason` says what holds it back). |
 | `driver_label` | string | yes |  |
 | `sold_whole` | boolean | yes | The server's panel has no inbounds (its connector's `inbounds` trait false): a sale gets everything it serves, and an entry on it takes `all_inbounds: true`. False for a connector this install lacks. |
 | `inbounds` | list of [PlanInboundRef](#planinboundref) | yes |  |
-| `unsellable_reason` | string or null | yes | Why nothing can be sold on the server now (switched off, no subscription links, full…); null when it can. |
+| `unsellable_reason` | string or null | yes | Why nothing can be sold on the server now (switched off, no subscription links for a server delivering them, configs on a connector that gives none, full…); null when it can. |
 
 ### PlanOptions
 
@@ -1040,7 +1042,7 @@ A server a plan is sold on. `inbounds` is what a purchase gets today (resolved f
 | `all_inbounds` | boolean | yes |  |
 | `sold_whole` | boolean | yes | The server's panel has no inbounds (its connector's `inbounds` trait false): a purchase gets everything it serves, `inbounds` is empty and the entry is the whole server. False for a connector this install lacks. |
 | `inbounds` | list of [PlanInboundRef](#planinboundref) | yes |  |
-| `unsellable_reason` | string or null | yes | Why customers are not offered this entry now (the server is switched off, serves no subscription links, is full, has no sellable inbound…); null when they are. |
+| `unsellable_reason` | string or null | yes | Why customers are not offered this entry now (the server is switched off, serves no subscription links while it hands customers the link, delivers configs on a connector that gives none, is full, has no sellable inbound…); null when they are. |
 
 ### PlanServerEntryInput
 
@@ -1061,7 +1063,7 @@ A server, as the plan form and the plans table show it.
 | `id` | integer | yes |  |
 | `name` | string | yes |  |
 | `is_active` | boolean | yes |  |
-| `serves_subscriptions` | boolean or null | yes | As on the servers screen: null if never checked, false if it serves no subscription links. Either way customers are not offered the entry. |
+| `serves_subscriptions` | boolean or null | yes | As on the servers screen: null if never checked, false if it serves no subscription links. Either way customers are not offered the entry while the server hands them the link (a server delivering configs alone needs none: `unsellable_reason` says what holds it back). |
 
 ### PlansResponse
 
@@ -1407,7 +1409,9 @@ A service, as a row of the subscriptions screen: a client on a panel, as last re
 | `id` | integer | yes |  |
 | `status` | [SubscriptionStatus](#subscriptionstatus) | yes |  |
 | `name` | string | yes | The client's name on the panel ("amir_2", "USER_7"). |
-| `link` | string | yes | The customer's subscription link. |
+| `link` | string or null | yes | The client's subscription link, as the shop keeps it — a deleted service's too, which works no more. Null when its panel gave none (a server that delivers configs alone may serve no links). |
+| `configs` | list of string or null | yes | The client's config links (vless://, vmess:// …, as its panel gives them), as last read: on creation, support's «به‌روزرسانی از پنل» (`POST …/sync`; never the 15-minute sync), a move, a new link, or the customer's own read. Null until read — a server delivering the link alone never reads them, and one delivering the link and configs may hand a service over with none read yet —; empty when its panel gave none. |
+| `delivery` | string: `subscription`, `configs`, `both` | yes | What its server hands its customer now («تحویل سرویس», the server's `delivery`): the link, the configs, or both. |
 | `is_test` | boolean | yes | A free test account («اکانت تست»): no plan, never renewed, never counted as ending soon (`expiring_soon`); removed by the tests' own rule (`removes_at`). |
 | `claimed_at` | string (date-time) or null | yes | When the customer added it by sending its link («افزودن سرویس با لینک», `claim_enabled`): a client made by hand on its panel. Null for any other service. Such a service has no plan until a renewal on one the customer picks, sold on its server (a renewal with a package built leaves it without). |
 | `user` | [UserRef](#userref) | yes |  |

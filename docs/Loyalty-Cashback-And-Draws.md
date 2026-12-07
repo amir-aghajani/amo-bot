@@ -99,7 +99,8 @@ paid less the cashback (its wallet line says «(منهای کش‌بک)», and t
 The «قرعه‌کشی» page opens with the card «قرعه‌کشی شبانه»; its switch, «قرعه‌کشی شبانه فعال باشد», is off until you turn
 it on:
 
-- «ساعت قرعه‌کشی» — the hour of the shop's day (its time zone, `APP_TIMEZONE`), 0 to 23, 22 by default;
+- «ساعت قرعه‌کشی» — the time of the shop's day (its time zone, `APP_TIMEZONE`), any hour and minute picked on a clock
+  (typed in the bot: «۲۱:۳۰»), 22:00 by default;
 - «تعداد برنده‌ها» — 1 to 20; a customer wins once at most;
 - «جایزه هر برنده»:
   - «شارژ کیف پول» — Toman, 1,000 to 100,000,000;
@@ -111,10 +112,14 @@ it on:
 
 ### Each night
 
-Once the shop's clock has passed the hour, the day's draw is made — once a day, however many runs come. The scheduler
-looks every 10 minutes by default ([the task schedule](Running-In-Production.md#the-task-schedule)), so a draw comes
-at most that long after its hour. Keep that interval at an hour or less: a longer one may leave no look between the hour
-and midnight, and that day's draw does not happen.
+Once the shop's clock has passed that time, the day's draw is made — once a day, however many runs come. The scheduler
+looks every 10 minutes by default ([the task schedule](Running-In-Production.md#the-task-schedule)), so a draw comes at
+most that long after its time. After a stop it is made at the next look, until the day ends. A draw late in the day
+whose next look falls after midnight (23:55, looked at every 10 minutes) is made then, for its own day, if that look
+comes within an hour of its time (or the task's interval, when longer) plus 5 minutes — an hour the clock repeats that
+night not counted; missed past midnight by more, that day's draw does not happen. A draw is never made for a day before
+one already drawn (a time moved late just after midnight). The website's and the mini app's next draw follow the same
+rule.
 
 - **The entries** are the orders paid since the draw before: the purchases, renewals and extras paid and not given
   back, at a price — one whose service was deleted with all of it given back enters no draw. Each draw's time ends a
@@ -143,7 +148,7 @@ to the service a prize went to).
 | Bot settings group | Fields |
 | --- | --- |
 | `cashback` | `cashback_enabled` |
-| `lottery` | `lottery_enabled`, `lottery_hour`, `lottery_winners`, `lottery_prize`, `lottery_wallet`, `lottery_traffic_gb`, `lottery_days`, `lottery_plan_id`, `lottery_entries`, `lottery_exclude_agents` |
+| `lottery` | `lottery_enabled`, `lottery_time`, `lottery_winners`, `lottery_prize`, `lottery_wallet`, `lottery_traffic_gb`, `lottery_days`, `lottery_plan_id`, `lottery_entries`, `lottery_exclude_agents` |
 
 The tiers are `/api/{panel}/loyalty/tiers`, the cashback rules `/api/{panel}/cashback/rules` and the draws
 `/api/{panel}/lottery/draws` — both panels', never the website's admins' ([Panels' API reference](Panels-API-Reference.md)).

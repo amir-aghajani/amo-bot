@@ -19,9 +19,10 @@ import { api, ApiError } from '@/lib/api'
 import type { SubscriptionRefundQuoteResponse, SubscriptionRow } from '@/lib/api-types'
 import { useMainShop } from '@/lib/auth'
 import { copyText } from '@/lib/clipboard'
+import { configProtocol, configsText, configTitle, handsConfigs, handsLink } from '@/lib/config-links'
 import { idLabel, isolate } from '@/lib/direction'
 import { messageOf } from '@/lib/failure'
-import { formatBytes, formatDate, formatDevices, formatDuration, formatMoney, timeAgo } from '@/lib/format'
+import { formatBytes, formatDate, formatDevices, formatDuration, formatMoney, formatNumber, timeAgo } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { SUBSCRIPTION_STATUS } from '@/lib/statuses'
 import { cn } from '@/lib/utils'
@@ -116,7 +117,7 @@ interface SubscriptionModalProps {
   traffic?: number
 }
 
-/** A service as the admin manages it: its link, the facts, and every operation its state allows. */
+/** A service as the admin manages it: its link and configs, the facts, and every operation its state allows. */
 export function SubscriptionModal({ subscription, gone, onClose, onChanged, onDeleted, onStale, onMove, serverPage, traffic }: SubscriptionModalProps) {
   return (
     <DetailModal subject={subscription} gone={gone} title={(subject) => <bdi dir="ltr">{subject.name}</bdi>} description={(subject) => `اشتراک ${idLabel(subject.id)}`} onClose={onClose}>
@@ -276,10 +277,14 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
     return amount === false || amount === null || quoted === undefined ? null : { amount, fingerprint: quoted.fingerprint }
   }
   const giving = refundToSend()?.amount ?? null
+  const dead = gone || subscription.status === 'deleted'
+  // What a link or configs not read yet may point at: «به‌روزرسانی از پنل», where this service offers it.
+  const syncable = subscription.actions.sync && !gone
 
   return (
     <div className="grid gap-5">
-      <LinkBox link={subscription.link} dead={gone || subscription.status === 'deleted'} />
+      {(subscription.link !== null || handsLink(subscription.delivery)) && <LinkBox link={subscription.link} dead={dead} handed={handsLink(subscription.delivery)} syncable={syncable} />}
+      {handsConfigs(subscription.delivery) && <ConfigsBox configs={subscription.configs} dead={dead} syncable={syncable} />}
       <Facts subscription={subscription} serverPage={serverPage} />
       <OperationsSection
         ops={ops}
@@ -360,9 +365,23 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
 
 /**
  * The customer's subscription link: a click selects it, the button copies it. A dead link (client or service gone) is
- * still shown — a customer may paste it to support — but marked dead and not copyable.
+ * still shown — a customer may paste it to support — but marked dead and not copyable. One the server does not hand its
+ * customers (`handed` false: it delivers configs alone) is said to be the panel's alone. None kept while the server hands
+ * it (its panel gave none — a server that delivered configs alone until now) is said to be so, pointing at
+ * «به‌روزرسانی از پنل», which reads it, where the service offers it (`syncable`).
  */
-function LinkBox({ link, dead }: { link: string; dead: boolean }) {
+function LinkBox({ link, dead, handed, syncable }: { link: string | null; dead: boolean; handed: boolean; syncable: boolean }) {
+  if (link === null) {
+    return (
+      <div className="grid gap-1.5">
+        <span className="text-footnote text-muted-foreground">لینک اشتراک</span>
+        <div className="rounded-lg border border-dashed border-border p-3 text-footnote text-muted-foreground">
+          {dead ? 'پنل لینک اشتراکی برای این سرویس نداده بود.' : `پنل هنوز لینک اشتراکی برای این کلاینت نداده است${syncable ? '؛ «به‌روزرسانی از پنل» را بزنید.' : '.'}`}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="grid gap-1.5">
       <span className="text-footnote text-muted-foreground">لینک اشتراک</span>
@@ -376,7 +395,67 @@ function LinkBox({ link, dead }: { link: string; dead: boolean }) {
           </Button>
         )}
       </div>
-      {dead && <span className="text-footnote text-muted-foreground">این لینک دیگر کار نمی‌کند.</span>}
+      {dead ? (
+        <span className="text-footnote text-muted-foreground">این لینک دیگر کار نمی‌کند.</span>
+      ) : (
+        !handed && <span className="text-footnote text-muted-foreground">مشتری این لینک را نمی‌گیرد: «تحویل سرویس» سرورش «کانفیگ» است.</span>
+      )}
+    </div>
+  )
+}
+
+/**
+ * The client's configs, for a server that hands them to its customers: each under its name and protocol, a click selects
+ * it, its button copies it; all of them at once beside the title (a line each, as an app imports them). Configs never
+ * read — or not now — are said to be so, pointing at «به‌روزرسانی از پنل», which reads them, where the service offers it
+ * (`syncable`); a gone service's are marked dead, and one gone before they were read says so.
+ */
+function ConfigsBox({ configs, dead, syncable }: { configs: string[] | null; dead: boolean; syncable: boolean }) {
+  return (
+    <div className="grid gap-1.5">
+      <div className="flex min-h-7 items-center justify-between gap-2">
+        <span className="text-footnote text-muted-foreground">کانفیگ‌ها{configs !== null && configs.length > 0 && ` (${formatNumber(configs.length)})`}</span>
+        {!dead && configs !== null && configs.length > 1 && (
+          <Button size="sm" variant="ghost" icon={Copy} onClick={() => void copyText(configsText(configs), 'همه کانفیگ‌ها کپی شد')}>
+            کپی همه
+          </Button>
+        )}
+      </div>
+      {configs === null || configs.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-border p-3 text-footnote text-muted-foreground">
+          {configs !== null
+            ? 'پنل برای این کلاینت کانفیگی نداد.'
+            : dead
+              ? 'کانفیگ‌های این سرویس از پنل خوانده نشده بود.'
+              : `کانفیگ‌ها هنوز از پنل خوانده نشده یا الان در دسترس نیست${syncable ? '؛ «به‌روزرسانی از پنل» را بزنید.' : '.'}`}
+        </div>
+      ) : (
+        <ul className="grid max-h-80 gap-1.5 overflow-y-auto">
+          {configs.map((config, index) => (
+            <li key={`${index}:${config}`} className="flex items-center gap-2 rounded-lg border border-border bg-fill p-2 ps-3">
+              <span className="grid min-w-0 flex-1 gap-0.5">
+                <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+                  <bdi className="truncate">{configTitle(config, index)}</bdi>
+                  {configProtocol(config) !== '' && (
+                    <span dir="ltr" className="shrink-0">
+                      · {configProtocol(config)}
+                    </span>
+                  )}
+                </span>
+                <span dir="ltr" className={cn('line-clamp-2 text-footnote break-all select-all', dead && 'text-muted-foreground')}>
+                  {config}
+                </span>
+              </span>
+              {!dead && (
+                <Button size="sm" variant="secondary" icon={Copy} aria-label={`کپی ${configTitle(config, index)}`} onClick={() => void copyText(config, 'کانفیگ کپی شد')}>
+                  کپی
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {dead && configs !== null && configs.length > 0 && <span className="text-footnote text-muted-foreground">این کانفیگ‌ها دیگر کار نمی‌کنند.</span>}
     </div>
   )
 }

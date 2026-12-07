@@ -153,6 +153,70 @@ final class DailyReportTest extends DatabaseTestCase
         self::assertSame('daily:2026-11-26', ReportMessage::query()->where('topic', Topic::Daily->value)->sole()->ref);
     }
 
+    public function testTheReportIsDueFromTheMinuteSet(): void
+    {
+        $this->paid(OrderType::Purchase, '100000', '10:00');
+        $this->reportGroup();
+        $this->service(Settings::class)->set('reports.daily_hour', '09:30');
+
+        $this->tehran('1405-09-06', '09:29');
+        self::assertFalse($this->daily()->sendIfDue(), 'a minute before it');
+        $this->tehran('1405-09-06', '09:30');
+        self::assertTrue($this->daily()->sendIfDue(), 'from its minute');
+        self::assertSame('daily:2026-11-26', ReportMessage::query()->where('topic', Topic::Daily->value)->sole()->ref);
+    }
+
+    public function testAReportLateInTheDayGoesAtTheFirstRunAfterItPastMidnight(): void
+    {
+        $this->paid(OrderType::Purchase, '100000', '10:00');
+        $this->reportGroup();
+        $this->service(Settings::class)->set('reports.daily_hour', '23:55');
+
+        // The task looks every 10 minutes from 00:00: its last run of the 6th is at 23:50, its next at midnight.
+        $this->tehran('1405-09-06', '23:50');
+        self::assertFalse($this->daily()->sendIfDue(), 'five minutes before it');
+        Carbon::setTestNow($this->at('1405-09-06', '23:50')->addMinutes(10));
+        self::assertTrue($this->daily()->sendIfDue(), 'at the first run after it, on the 7th');
+        $report = ReportMessage::query()->where('topic', Topic::Daily->value)->sole();
+        self::assertSame('daily:2026-11-26', $report->ref, "the day before the 6th's time: the 5th");
+        self::assertStringContainsString('💰 <b>درآمد: ۱۰۰٬۰۰۰ تومان</b>', $report->text);
+        Carbon::setTestNow($this->at('1405-09-06', '23:50')->addMinutes(20));
+        self::assertFalse($this->daily()->sendIfDue(), 'once');
+    }
+
+    public function testAMidnightTheClockSkippedIsDueAtTheJump(): void
+    {
+        $this->reportGroup();
+        // 22 March 2021 in Tehran: at 00:00 the clock went to 01:00 — the report's default time never came that night.
+        Carbon::setTestNow('2021-03-21 20:29:00');
+        self::assertTrue($this->daily()->sendIfDue(), "23:59 on the 21st: the 21st's own, late");
+        self::assertFalse($this->daily()->sendIfDue());
+        Carbon::setTestNow('2021-03-21 20:30:00');
+        self::assertTrue($this->daily()->sendIfDue(), '01:00 on the 22nd, the jump: due');
+        self::assertSame(['daily:2021-03-20', 'daily:2021-03-21'], ReportMessage::query()->where('topic', Topic::Daily->value)->orderBy('id')->pluck('ref')->all());
+    }
+
+    public function testTodaysReportGoesHoursLateButTheDayBeforesOnlyAnHourPastMidnight(): void
+    {
+        $this->reportGroup();
+        $settings = $this->service(Settings::class);
+
+        // A time late in the day, past midnight: an hour after it and five minutes' slack, to the minute, and no later.
+        $settings->set('reports.daily_hour', '23:30');
+        Carbon::setTestNow($this->at('1405-09-04', '23:30')->addMinutes(66));
+        self::assertFalse($this->daily()->sendIfDue(), "the 4th's 23:30, an hour and six minutes ago: the 3rd's report not sent late");
+        Carbon::setTestNow($this->at('1405-09-05', '23:30')->addMinutes(65));
+        self::assertTrue($this->daily()->sendIfDue(), "the 5th's 23:30, an hour and five minutes ago to the minute: due");
+
+        // Switched on at 15:00, or the scheduler back after a stop: today's 09:00 report still goes.
+        $settings->set('reports.daily_hour', '09:00');
+        $this->tehran('1405-09-06', '15:00');
+        self::assertTrue($this->daily()->sendIfDue(), 'the same day, hours late: due');
+        Carbon::setTestNow($this->at('1405-09-06', '08:59')->addDay());
+        self::assertFalse($this->daily()->sendIfDue(), 'the next morning before its time: sent already, the next to come');
+        self::assertSame(['daily:2026-11-25', 'daily:2026-11-26'], ReportMessage::query()->where('topic', Topic::Daily->value)->orderBy('id')->pluck('ref')->all());
+    }
+
     public function testAGiftIsNoSale(): void
     {
         $this->reportGroup();

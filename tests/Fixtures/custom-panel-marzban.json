@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "auth": {
+    "mode": "login",
+    "login": {
+      "request": {
+        "method": "POST",
+        "path": "/api/admin/token",
+        "query": [],
+        "headers": [],
+        "body": { "type": "form", "json": "", "form": [["username", "{{username}}"], ["password", "{{password}}"]] }
+      },
+      "token_path": "access_token",
+      "send": { "in": "header", "name": "Authorization", "value": "Bearer {{token}}" },
+      "minutes": 60
+    }
+  },
+  "names": { "min": 3, "max": 32, "chars": "a-zA-Z0-9_", "lowercase": false },
+  "values": { "unlimited_traffic": "zero", "never_expires": "zero", "on": "active", "off": "disabled" },
+  "requests": {
+    "create": {
+      "method": "POST",
+      "path": "/api/user",
+      "query": [],
+      "headers": [],
+      "body": {
+        "type": "json",
+        "json": "{\n  \"username\": \"{{username}}\",\n  \"proxies\": {\"vless\": {}},\n  \"inbounds\": {},\n  \"expire\": \"{{expire_unix}}\",\n  \"data_limit\": \"{{traffic_bytes}}\",\n  \"data_limit_reset_strategy\": \"no_reset\",\n  \"status\": \"{{status}}\",\n  \"note\": \"{{comment}}\"\n}",
+        "form": []
+      }
+    },
+    "create_on_hold": {
+      "method": "POST",
+      "path": "/api/user",
+      "query": [],
+      "headers": [],
+      "body": {
+        "type": "json",
+        "json": "{\n  \"username\": \"{{username}}\",\n  \"proxies\": {\"vless\": {}},\n  \"inbounds\": {},\n  \"data_limit\": \"{{traffic_bytes}}\",\n  \"status\": \"on_hold\",\n  \"on_hold_expire_duration\": \"{{on_hold_seconds}}\",\n  \"note\": \"{{comment}}\"\n}",
+        "form": []
+      }
+    },
+    "get": { "method": "GET", "path": "/api/user/{{username}}", "query": [], "headers": [], "body": { "type": "none", "json": "", "form": [] } },
+    "update": {
+      "method": "PUT",
+      "path": "/api/user/{{username}}",
+      "query": [],
+      "headers": [],
+      "body": {
+        "type": "json",
+        "json": "{\"expire\": \"{{expire_unix}}\", \"data_limit\": \"{{traffic_bytes}}\", \"data_limit_reset_strategy\": \"no_reset\", \"status\": \"{{status}}\", \"note\": \"{{comment}}\"}",
+        "form": []
+      }
+    },
+    "delete": { "method": "DELETE", "path": "/api/user/{{username}}", "query": [], "headers": [], "body": { "type": "none", "json": "", "form": [] } },
+    "reset": { "method": "POST", "path": "/api/user/{{username}}/reset", "query": [], "headers": [], "body": { "type": "none", "json": "", "form": [] } },
+    "rotate": { "method": "POST", "path": "/api/user/{{username}}/revoke_sub", "query": [], "headers": [], "body": { "type": "none", "json": "", "form": [] } },
+    "list": { "method": "GET", "path": "/api/users", "query": [["offset", "0"], ["limit", "500"]], "headers": [], "body": { "type": "none", "json": "", "form": [] } }
+  },
+  "user": {
+    "root": "",
+    "many": false,
+    "name": "username",
+    "used": { "path": "used_traffic", "unit": "bytes" },
+    "limit": { "path": "data_limit", "unit": "bytes" },
+    "expire": { "path": "expire", "unit": "unix" },
+    "on_hold": { "path": "on_hold_expire_duration", "unit": "seconds" },
+    "enabled": { "path": "status", "on": ["active", "on_hold"] },
+    "link": { "path": "subscription_url" },
+    "configs": { "path": "links" },
+    "online": { "path": "online_at", "unit": "iso" }
+  },
+  "list": { "items": "users", "total": "total" },
+  "errors": {
+    "not_found": { "status": [404], "path": "detail", "contains": "user not found" },
+    "taken": { "status": [409] },
+    "message": "detail"
+  }
+}

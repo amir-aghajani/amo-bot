@@ -111,8 +111,8 @@ Your own gifts — a server's, the mass gift — draw nothing from it.
 
 Each agent may have:
 
-- **an end** — «پایان نمایندگی»: a Jalali day and an hour on the shop's clock; none: never. A day typed for an agent who
-  had no end ends at 23:00 of it unless you pick another hour. It may fall on 17 January 2038 («۲۸ دی ۱۴۱۶») at most,
+- **an end** — «پایان نمایندگی»: a Jalali day and a time (any hour and minute, picked on a clock) on the shop's clock;
+  none: never. A day typed for an agent who had no end ends at 23:00 of it unless you pick another time. It may fall on 17 January 2038 («۲۸ دی ۱۴۱۶») at most,
   the last day the shop can keep;
 - **a monthly minimum** — «کف خرید ماهانه (تومان)»: the Toman of traffic they buy in the main bot each Jalali month —
   traffic orders delivered, a refunded one not counted; 0: none, as in the program's setting.

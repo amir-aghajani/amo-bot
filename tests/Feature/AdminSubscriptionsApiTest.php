@@ -20,6 +20,7 @@ use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Exceptions\ServiceBusyException;
 use App\Modules\Subscriptions\Models\MigrationLeftover;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Subscriptions\Tasks\MigrationsTask;
 use App\Modules\Subscriptions\Tasks\SyncSubscriptionsTask;
@@ -96,6 +97,98 @@ final class AdminSubscriptionsApiTest extends HttpTestCase
         self::assertSame([$expired->id, $waiting->id], $ids('search=1002'), 'by Telegram id');
         self::assertSame([$waiting->id], $ids('search=' . rawurlencode('https://fake.test/sub/USER_1')), 'by a link the customer pasted');
         self::assertSame([$running->id], $ids("search=%23{$running->id}"), 'by "#id"');
+    }
+
+    public function testARowCarriesTheLinkAndConfigsTheShopKeepsBesideWhatItsServerDelivers(): void
+    {
+        $configs = ['vless://0d1f-uuid@de.example.com:443?security=reality#DE%20VLESS', 'trojan://secret@de.example.com:8443#DE%20Trojan'];
+        $onConfigs = $this->fakeServer('پاریس', ['meta' => ['delivery' => 'configs']]);
+        $onBoth = $this->fakeServer('رم', ['meta' => ['delivery' => 'both']]);
+        $this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1');
+        $this->subscription($this->ali, $this->plan, $onConfigs, 'ali_r_2', ['subscription_url' => null, 'configs' => $configs]);
+        $this->subscription($this->ali, $this->plan, $onBoth, 'ali_r_3');
+        $this->subscription($this->ali, $this->plan, $onBoth, 'ali_r_4', ['status' => SubscriptionStatus::Deleted, 'configs' => $configs]);
+
+        $rows = array_column($this->decode($this->get('/api/admin/subscriptions'))['subscriptions'], null, 'name');
+        $kept = static fn(array $row): array => [$row['delivery'], $row['link'], $row['configs']];
+
+        self::assertSame(['subscription', 'https://fake.test/sub/ali_r_1', null], $kept($rows['ali_r_1']));
+        self::assertSame(['configs', null, $configs], $kept($rows['ali_r_2']), 'a panel that served no link: none kept');
+        self::assertSame(['both', 'https://fake.test/sub/ali_r_3', null], $kept($rows['ali_r_3']), 'configs never read');
+        self::assertSame(['both', 'https://fake.test/sub/ali_r_4', $configs], $kept($rows['ali_r_4']), 'a gone service keeps what it had, for support to recognise');
+        self::assertSame(['ali_r_4'], array_column($this->decode($this->get('/api/admin/subscriptions?search=' . rawurlencode('https://fake.test/sub/ali_r_4')))['subscriptions'], 'name'), 'found by its link still');
+    }
+
+    public function testAPastedConfigFindsTheServiceWhoseKeptConfigsCarryItsCredential(): void
+    {
+        $onConfigs = $this->fakeServer('پاریس', ['meta' => ['delivery' => 'configs']]);
+        $vless = 'vless://b1c0e3f4-1234-4abc-8def-0123456789ab@de.example.com:443?type=tcp&security=reality&pbk=Zx9kQ2mN7pL4rT1vW8yB3cF6hJ0sD5gK&sni=www.example.com&fp=chrome#' . rawurlencode('آلمان ۱');
+        $trojan = 'trojan://k7m2p9qa4Xz@de.example.com:8443?security=tls&sni=de.example.com#DE%20Trojan';
+        $vmess = 'vmess://' . base64_encode((string) json_encode(['v' => '2', 'ps' => 'DE', 'add' => 'de.example.com', 'port' => '443', 'id' => '0f7c2b1e-5a4d-4c3b-9e8f-7a6b5c4d3e2f', 'net' => 'ws']));
+        $carriesVless = $this->subscription($this->ali, $this->plan, $onConfigs, 'ali_r_1', ['subscription_url' => null, 'configs' => ['trojan://zz8w3n5q1Lb@de.example.com:8443#DE', $vless]]);
+        $carriesTrojan = $this->subscription($this->ali, $this->plan, $onConfigs, 'ali_r_2', ['subscription_url' => null, 'configs' => [$trojan], 'status' => SubscriptionStatus::Deleted]);
+        $this->subscription($this->ali, $this->plan, $onConfigs, 'ali_r_3', ['subscription_url' => null, 'configs' => [$vmess]]);
+        $this->subscription($this->ali, $this->plan, $onConfigs, 'ali_r_4', ['subscription_url' => null, 'configs' => [str_replace('0123456789ab', '0123456789ac', $vless)]]);
+
+        $ids = fn(string $search): array => array_column($this->decode($this->get('/api/admin/subscriptions?search=' . rawurlencode($search)))['subscriptions'], 'id');
+
+        self::assertSame([$carriesVless->id], $ids($vless), 'by the id in the config the customer pasted, however much of it the box keeps');
+        self::assertSame([$carriesTrojan->id], $ids("این کانفیگ کار نمی‌کند: {$trojan}"), 'by its password, in a sentence too — a gone service\'s as well, for support to recognise');
+        self::assertSame([], $ids($vmess), 'a vmess config carries its id inside its base64: not found by it');
+    }
+
+    /** A config pasted after a long sentence, or longer before its host than the search box's term: read whole. */
+    public function testAConfigPastedLongerThanTheSearchTermIsReadWhole(): void
+    {
+        $onConfigs = $this->fakeServer('پاریس', ['meta' => ['delivery' => 'configs']]);
+        $vless = 'vless://b1c0e3f4-1234-4abc-8def-0123456789ab@de.example.com:443?type=tcp&security=reality#DE';
+        $tuic = 'tuic://0f7c2b1e-5a4d-4c3b-9e8f-7a6b5c4d3e2f:Zx9kQ2mN7pL4rT1vW8yB@de.example.com:443?alpn=h3#DE';
+        $carriesVless = $this->subscription($this->ali, $this->plan, $onConfigs, 'ali_r_1', ['subscription_url' => null, 'configs' => [$vless]]);
+        $carriesTuic = $this->subscription($this->ali, $this->plan, $onConfigs, 'ali_r_2', ['subscription_url' => null, 'configs' => [$tuic]]);
+
+        $ids = fn(string $search): array => array_column($this->decode($this->get('/api/admin/subscriptions?search=' . rawurlencode($search)))['subscriptions'], 'id');
+
+        self::assertSame([$carriesVless->id], $ids("سلام، این کانفیگ از دیروز وصل نمی‌شود، لطفا بررسی کنید: {$vless}"), 'after a sentence');
+        self::assertSame([$carriesTuic->id], $ids($tuic), 'a tuic id and password longer than the term before its host');
+    }
+
+    /** A password a panel percent-encoded only in part is found as the pasted config writes it. */
+    public function testAPastedConfigsPasswordIsFoundAsItIsWritten(): void
+    {
+        $onConfigs = $this->fakeServer('پاریس', ['meta' => ['delivery' => 'configs']]);
+        $trojan = 'trojan://p%40ssw0rd!x9Lb@de.example.com:8443?security=tls#DE';
+        $carriesTrojan = $this->subscription($this->ali, $this->plan, $onConfigs, 'ali_r_1', ['subscription_url' => null, 'configs' => [$trojan]]);
+        $this->subscription($this->ali, $this->plan, $onConfigs, 'ali_r_2', ['subscription_url' => null, 'configs' => ['trojan://p%40ssw0rd!x9Lc@de.example.com:8443#DE']]);
+
+        $ids = fn(string $search): array => array_column($this->decode($this->get('/api/admin/subscriptions?search=' . rawurlencode($search)))['subscriptions'], 'id');
+
+        self::assertSame([$carriesTrojan->id], $ids($trojan), 'neither p@ssw0rd!x9Lb nor its full encoding is in the kept config');
+    }
+
+    /**
+     * A kept config's id is matched as the pasted text writes it, and in lower and upper case: the configs column compares
+     * case on MySQL and MariaDB (their JSON is binary), as SQLite does here under case_sensitive_like.
+     */
+    public function testAPastedConfigsIdIsFoundWhateverCaseThePanelWroteItIn(): void
+    {
+        $onConfigs = $this->fakeServer('پاریس', ['meta' => ['delivery' => 'configs']]);
+        $id = 'b1c0e3f4-1234-4abc-8def-0123456789ab';
+        $config = static fn(string $id): string => "vless://{$id}@de.example.com:443?type=tcp#DE";
+        $upper = $this->subscription($this->ali, $this->plan, $onConfigs, 'ali_r_1', ['subscription_url' => null, 'configs' => [$config(strtoupper($id))]]);
+        $mixed = $this->subscription($this->ali, $this->plan, $onConfigs, 'ali_r_2', ['subscription_url' => null, 'configs' => [$config('0F7c2B1e-5a4d-4c3b-9e8f-7a6b5c4d3e2f')]]);
+        $lower = $this->subscription($this->ali, $this->plan, $onConfigs, 'ali_r_3', ['subscription_url' => null, 'configs' => [$config('aaaaaaaa-1234-4abc-8def-0123456789ab')]]);
+
+        $ids = fn(string $search): array => array_column($this->decode($this->get('/api/admin/subscriptions?search=' . rawurlencode($search)))['subscriptions'], 'id');
+
+        $this->db()->statement('PRAGMA case_sensitive_like = ON');
+        try {
+            self::assertSame([$upper->id], $ids($config(strtoupper($id))), 'as pasted');
+            self::assertSame([$upper->id], $ids($config($id)), 'pasted in lower case, kept in upper');
+            self::assertSame([$mixed->id], $ids($config('0F7c2B1e-5a4d-4c3b-9e8f-7a6b5c4d3e2f')), 'as pasted, in neither case');
+            self::assertSame([$lower->id], $ids($config('AAAAAAAA-1234-4ABC-8DEF-0123456789AB')), 'pasted in upper case, kept in lower');
+        } finally {
+            $this->db()->statement('PRAGMA case_sensitive_like = OFF');
+        }
     }
 
     public function testAHashAndANumberIsTheServiceNumberedSoAlone(): void
@@ -229,6 +322,33 @@ final class AdminSubscriptionsApiTest extends HttpTestCase
 
         self::assertSame('deleted', $row['status'], 'the panel no longer has it');
         self::assertSame(['sync' => false, 'disable' => false, 'enable' => false, 'move' => false, 'transfer' => false, 'delete' => true, 'extend' => false], $row['actions'], 'only deleting it is left');
+    }
+
+    public function testSyncReadsTheConfigsWhereTheServerDeliversThemAndKeepsTheLastOnesWhenThePanelFailsThem(): void
+    {
+        $this->server->forceFill(['meta' => ['delivery' => 'configs']])->save();
+        $subscription = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1'));
+        $vless = 'vless://b1c0e3f4-1234-4abc-8def-0123456789ab@de.example.com:443#DE';
+        FakeProvider::$configs[$this->server->id]['ali_r_1'] = [$vless];
+        // A while after the row was written: the sync's read of the client stamps it anew before the configs.
+        Carbon::setTestNow(now()->addMinute());
+
+        self::assertSame(200, $this->postJson("/api/admin/subscriptions/{$subscription->id}/sync")->getStatusCode());
+        self::assertSame([$vless], $subscription->refresh()->configs, 'read with the client');
+
+        FakeProvider::$refusing[$this->server->id] = ['configsOf'];
+        self::assertSame(200, $this->postJson("/api/admin/subscriptions/{$subscription->id}/sync")->getStatusCode(), 'the client read: the sync stands');
+        self::assertSame([$vless], $subscription->refresh()->configs, 'the last ones kept');
+    }
+
+    public function testSyncReadsNoConfigsForAServerDeliveringTheLinkAlone(): void
+    {
+        $subscription = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1'));
+
+        self::assertSame(200, $this->postJson("/api/admin/subscriptions/{$subscription->id}/sync")->getStatusCode());
+
+        self::assertSame([], FakeProvider::$configsAsked);
+        self::assertNull($subscription->refresh()->configs);
     }
 
     public function testAPanelOutOfReachIsNamedInTheAdminsWordsAndNothingChanges(): void
@@ -672,6 +792,35 @@ final class AdminSubscriptionsApiTest extends HttpTestCase
         self::assertArrayHasKey('ali_r_1', FakeProvider::$clients[$this->server->id], 'the previous one is untouched');
         self::assertSame($this->server->id, $subscription->refresh()->server_id);
         self::assertSame([], $this->telegram()->calls());
+    }
+
+    public function testATargetDeliveringConfigsThatGivesNoneHasItsClientTakenBackAndTheServiceStays(): void
+    {
+        $target = $this->movingTarget(['meta' => ['delivery' => 'configs']]);
+        $subscription = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1'));
+        FakeProvider::$configs[$target->id]['ali_r_1'] = [];
+
+        $response = $this->move($subscription, $target);
+
+        self::assertSame(502, $response->getStatusCode());
+        self::assertSame(['سرور مقصد «هلند»: ' . ProvisioningService::NO_CONFIGS], $this->decode($response)['errors']['target']);
+        self::assertSame([['server' => $target->id, 'name' => 'ali_r_1']], FakeProvider::$deleted, 'the new client is taken back');
+        self::assertArrayHasKey('ali_r_1', FakeProvider::$clients[$this->server->id], 'the previous one is untouched');
+        self::assertSame([$this->server->id, null], [$subscription->refresh()->server_id, $subscription->configs]);
+        self::assertSame([], $this->telegram()->calls());
+    }
+
+    public function testAMoveOntoATargetDeliveringConfigsKeepsTheirs(): void
+    {
+        $target = $this->movingTarget(['meta' => ['delivery' => 'both']]);
+        $subscription = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1'));
+        $vless = 'vless://b1c0e3f4-1234-4abc-8def-0123456789ab@nl.example.com:443#NL';
+        FakeProvider::$configs[$target->id]['ali_r_1'] = [$vless];
+
+        $this->move($subscription, $target);
+
+        $subscription->refresh();
+        self::assertSame([$target->id, 'https://fake.test/sub/sub-1', [$vless]], [$subscription->server_id, $subscription->subscription_url, $subscription->configs]);
     }
 
     public function testATargetThatRefusesTheClientIsNamedInTheOwnersWords(): void

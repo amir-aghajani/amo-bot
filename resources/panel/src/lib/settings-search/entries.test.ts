@@ -126,6 +126,13 @@ describe('searching a panel’s index', () => {
     expect(found).not.toContain('section:/bot-settings/general')
   })
 
+  it('finds the servers by «پنل سفارشی» and its recipe, and by what their customers get («تحویل سرویس», the configs)', () => {
+    for (const query of ['پنل سفارشی', 'custom panel', 'دستورها', 'recipe', 'تحویل سرویس', 'delivery', 'vless']) expect(first(query), query).toBe('page:/servers')
+    // «custom» alone is still the custom services' first, the servers among what it finds.
+    expect(first('custom')).toBe('page:/custom-services')
+    expect(searchSettings(ADMIN, 'custom').map((match) => match.entry.id)).toContain('page:/servers')
+  })
+
   it('finds a schedule task the server names, and a report topic', () => {
     expect(first('همگام سازی سرویس ها')).toBe('section:/settings/schedule')
     expect(searchSettings(ADMIN, 'تاپیک').map((match) => match.entry.id)).toContain('section:/bot-settings/reports')

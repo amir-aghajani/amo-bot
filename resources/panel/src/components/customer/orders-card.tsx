@@ -53,7 +53,7 @@ export function OrdersCard({ customer }: { customer: UserRow }) {
                     <StatusBadge status={ORDER_STATUS[order.status]} />
                   </PhoneFacts>
                 </TableCell>
-                <TableCell className="hidden md:table-cell">
+                <TableCell className="hidden whitespace-normal md:table-cell">
                   <OrderSubject order={order} />
                 </TableCell>
                 <TableCell className="tabular max-md:whitespace-normal">

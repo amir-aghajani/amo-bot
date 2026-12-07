@@ -326,10 +326,13 @@ final class OnlinePaymentsTest extends HttpTestCase
 
         // Support's «استعلام از درگاه», offered still: one closed already is answered closed.
         self::assertTrue($this->service(PaymentActions::class)->allowed($closed->refresh())['check']);
-        self::assertSame(OnlineState::Closed, $this->service(PaymentActions::class)->check($closed));
+        self::assertSame([OnlineState::Closed, true], $this->service(PaymentActions::class)->check($closed));
         self::assertSame(PaymentStatus::Failed, $closed->refresh()->status);
         self::assertSame($calls, count($this->cubePay->calls), 'no gateway asked');
         self::assertSame($sent, count($this->telegram()->sentTo((int) $this->customer->telegram_id)), 'the customer told nothing unprompted');
+        // «ثبت شماره تراکنش» refused in the words of a gateway gone — never «not opened on its gateway».
+        self::assertFalse($this->service(PaymentActions::class)->allowed($closed)['transaction']);
+        self::assertSame('درایور درگاه این پرداخت دیگر در فروشگاه نصب نیست و شماره تراکنش نمی‌گیرد؛ پرداخت را در خود درگاه بررسی کنید.', $this->service(PaymentActions::class)->refusal($closed, 'transaction'));
     }
 
     public function testAGatewayThatWillNotOpenItFailsThePaymentAndLeavesTheOrderOpen(): void
@@ -653,6 +656,92 @@ final class OnlinePaymentsTest extends HttpTestCase
         self::assertFalse($logs->hasWarningThatContains('could not be asked about'));
     }
 
+    public function testAPaymentWithinItsGatewaysAskUntilIsAskedAtTheOpenPaceAfterItsPageThenAtTheLateOne(): void
+    {
+        // A gateway that hands back money not verified in time keeps how long to ask at the open pace (NextPay, PayPing, Vandar).
+        $payment = $this->topUp('50000')->payment()->refresh();
+        $end = $payment->link_expires_at ?? throw new \LogicException('no page end');
+        $this->askUntil($payment, $end->copy()->addMinutes(12));
+        $task = $this->service(OnlinePaymentsTask::class);
+        $verifies = fn(): int => count($this->cubePay->callsTo(CubePayGateway::VERIFY));
+
+        Carbon::setTestNow($end->copy()->addMinute());
+        $task->run();
+        self::assertSame(1, $verifies());
+        Carbon::setTestNow($end->copy()->addMinutes(1 + ScheduleSettings::CHECK_MINUTES));
+        $task->run();
+        self::assertSame(2, $verifies(), 'its page closed, its gateway\'s window open: asked at the open pace, not the late one');
+
+        Carbon::setTestNow($end->copy()->addMinutes(13));
+        $task->run();
+        self::assertSame(2, $verifies(), 'past its ask_until: the late pace, counted from its last ask');
+        Carbon::setTestNow($end->copy()->addMinutes(1 + ScheduleSettings::CHECK_MINUTES + ScheduleSettings::LATE_CHECK_MINUTES));
+        $task->run();
+        self::assertSame(3, $verifies());
+    }
+
+    public function testWithNoLateHoursAPaymentIsNotGivenUpOnWithinItsGatewaysAskUntil(): void
+    {
+        $this->service(Settings::class)->set('schedule.online_payments_late_hours', 0, Bot::MAIN);
+        $payment = $this->topUp('50000')->payment()->refresh();
+        $end = $payment->link_expires_at ?? throw new \LogicException('no page end');
+        $this->askUntil($payment, $end->copy()->addMinutes(12));
+        $task = $this->service(OnlinePaymentsTask::class);
+        $verifies = fn(): int => count($this->cubePay->callsTo(CubePayGateway::VERIFY));
+        $this->cubePay->down();
+
+        Carbon::setTestNow($end->copy()->addMinute());
+        $task->run();
+        self::assertSame(PaymentStatus::Pending, $payment->refresh()->status, 'its page closed and no late hours, but its gateway may still verify it');
+        Carbon::setTestNow($end->copy()->addMinutes(1 + ScheduleSettings::CHECK_MINUTES));
+        $task->run();
+        self::assertSame([2, PaymentStatus::Pending], [$verifies(), $payment->refresh()->status], 'asked on at the open pace');
+
+        // Past its ask_until with no late hours: its next ask, at the late pace, is its last.
+        Carbon::setTestNow($end->copy()->addMinutes(1 + ScheduleSettings::CHECK_MINUTES + ScheduleSettings::LATE_CHECK_MINUTES));
+        $task->run();
+        self::assertSame([3, PaymentStatus::Failed], [$verifies(), $payment->refresh()->status]);
+    }
+
+    public function testPaymentsWithinTheirGatewaysAskUntilGoFirstInABusyRun(): void
+    {
+        // More late ones than a run asks about, never asked: the longest unasked, as a run orders them.
+        foreach (range(1, 10) as $i) {
+            $this->topUp((string) (60000 + $i * 1000));
+        }
+        $within = $this->topUp('50000')->payment()->refresh();
+        $end = $within->link_expires_at ?? throw new \LogicException('no page end');
+        $this->askUntil($within, $end->copy()->addMinutes(12));
+        // Asked last before its page closed: by how long unasked alone, after every never-asked late one.
+        $within->forceFill(['checked_at' => $end->copy()->subMinutes(10)])->save();
+        $this->cubePay->pay((string) $within->reference);
+
+        Carbon::setTestNow($end->copy()->addMinutes(5));
+        $this->service(OnlinePaymentsTask::class)->run();
+
+        self::assertSame(PaymentStatus::Paid, $within->refresh()->status, 'asked first: its gateway hands the money back soon');
+        self::assertCount(10, $this->cubePay->callsTo(CubePayGateway::VERIFY), 'a run\'s ten, the late ones in what was left');
+    }
+
+    public function testARunFullOfOpenPagesStillAsksAFewLateOnes(): void
+    {
+        $late = $this->topUp('50000')->payment()->refresh();
+        $this->cubePay->pay((string) $late->reference);
+        Carbon::setTestNow(now()->addMinutes(31));
+        // More open pages than a run asks about, never asked.
+        foreach (range(1, 10) as $i) {
+            $this->topUp((string) (60000 + $i * 1000));
+        }
+
+        $this->service(OnlinePaymentsTask::class)->run();
+
+        self::assertSame(PaymentStatus::Paid, $late->refresh()->status, 'its page closed, its callback lost: found all the same');
+        $verifies = $this->cubePay->callsTo(CubePayGateway::VERIFY);
+        self::assertCount(10, $verifies, 'a run\'s ten, the open pages in the rest');
+        // Asked right after the first two open pages, never last: a run its time cuts short (Budget) still reaches it.
+        self::assertSame($late->invoice['authority'], $verifies[2]['body']['authority'] ?? null);
+    }
+
     public function testMoneyInAtTheGatewayIsAskedOnUntilItsReviewHoursThenHeldForSupport(): void
     {
         $this->reportGroup();
@@ -908,6 +997,12 @@ final class OnlinePaymentsTest extends HttpTestCase
         $orders = $this->service(OrderService::class);
 
         return $this->service(Checkout::class)->pay($this->customer, $method ?? $this->method, OrderType::WalletTopUp, $amount, fn(?OrderKey $key): Order => $orders->openTopUp($this->customer, (int) $amount, $key));
+    }
+
+    /** What a gateway's open() keeps when it hands back money not verified in time: how long to ask at the open pace. */
+    private function askUntil(Payment $payment, \DateTimeInterface $until): void
+    {
+        $payment->forceFill(['invoice' => [OnlinePaymentsTask::ASK_UNTIL => $until->getTimestamp()] + ($payment->invoice ?? [])])->save();
     }
 
     private function callbackPath(Payment $payment): string

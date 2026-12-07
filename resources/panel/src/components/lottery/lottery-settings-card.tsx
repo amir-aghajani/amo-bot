@@ -1,10 +1,10 @@
 import { useBotSettingsGroup, useHeldWhile } from '@/components/bot/settings/use-bot-settings-group'
 import { Field, FieldGroup } from '@/components/field'
-import { HourSelect } from '@/components/hour-select'
 import { PageTabs, type PageTab } from '@/components/page-tabs'
 import { PrizeAmountField } from '@/components/rewards/prize-fields'
 import { SectionCard } from '@/components/section-card'
 import { SwitchRow } from '@/components/switch-row'
+import { TimePicker } from '@/components/time-picker'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import type { BotLotterySettingsRequest, BotSettingsData, LotteryPrizeKind } from '@/lib/api-types'
@@ -23,7 +23,7 @@ const ENTRIES: PageTab<BotLotterySettingsRequest['lottery_entries']>[] = [
 
 interface Draft {
   lottery_enabled: boolean
-  lottery_hour: string
+  lottery_time: string
   lottery_winners: string
   lottery_prize: LotteryPrizeKind
   lottery_wallet: string
@@ -68,7 +68,7 @@ function requestOf(values: Draft): BotLotterySettingsRequest {
 function draftOf(settings: BotSettingsData): Draft {
   return {
     lottery_enabled: settings.lottery_enabled,
-    lottery_hour: String(settings.lottery_hour),
+    lottery_time: settings.lottery_time,
     lottery_winners: String(settings.lottery_winners),
     lottery_prize: settings.lottery_prize,
     lottery_wallet: amountDraft(settings.lottery_wallet),
@@ -81,7 +81,7 @@ function draftOf(settings: BotSettingsData): Draft {
 }
 
 /**
- * The `lottery` bot-settings group: whether the nightly draw runs, its hour, its winners and prize, how entries count
+ * The `lottery` bot-settings group: whether the nightly draw runs, its time, its winners and prize, how entries count
  * (one per paid order or one per buyer) and whether agents take part.
  */
 export function LotterySettingsCard({ settings }: { settings: BotSettingsData }) {
@@ -110,12 +110,12 @@ export function LotterySettingsCard({ settings }: { settings: BotSettingsData })
 
       <div className="grid gap-5 sm:grid-cols-2">
         <Field
-          id="lottery_hour"
+          id="lottery_time"
           label="ساعت قرعه‌کشی"
-          error={error('lottery_hour')}
-          hint="به وقت منطقه زمانی فروشگاه؛ شانس‌ها خریدهای پرداخت‌شده از قرعه‌کشی قبلی تا همین ساعت است، پس با عوض کردن ساعت هیچ خریدی جا نمی‌ماند یا دو بار حساب نمی‌شود."
+          error={error('lottery_time')}
+          hint="به وقت منطقه زمانی فروشگاه، هر ساعت و دقیقه‌ای که بخواهید؛ شانس‌ها خریدهای پرداخت‌شده از قرعه‌کشی قبلی تا همین زمان است، پس با عوض کردن آن هیچ خریدی جا نمی‌ماند یا دو بار حساب نمی‌شود."
         >
-          {(control) => <HourSelect {...control} value={values.lottery_hour} onChange={(hour) => set('lottery_hour', hour)} disabled={held('lottery_hour')} className="w-full sm:max-w-40" />}
+          {(control) => <TimePicker {...control} value={values.lottery_time} onChange={(time) => set('lottery_time', time)} disabled={held('lottery_time')} />}
         </Field>
         <Field id="lottery_winners" label="تعداد برنده‌ها" error={error('lottery_winners')} hint={`بین 1 تا ${LOTTERY_SETTINGS.WINNERS_MAX}؛ هر مشتری حداکثر یک بار برنده می‌شود.`}>
           <Input dir="ltr" inputMode="numeric" value={values.lottery_winners} onChange={(e) => set('lottery_winners', e.target.value)} disabled={held('lottery_winners')} className="sm:max-w-28" />

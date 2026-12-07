@@ -18,9 +18,9 @@ use App\Modules\Telegram\Admin\Ui\Words;
 use App\Support\Persian;
 
 /**
- * «⚙️ تنظیمات قرعه‌کشی» (the panel's «قرعه‌کشی شبانه» card, `lottery`), reached from the draws' list: the switch, the hour,
+ * «⚙️ تنظیمات قرعه‌کشی» (the panel's «قرعه‌کشی شبانه» card, `lottery`), reached from the draws' list: the switch, the time,
  * the winners, the prize — each kind's amount its own field, a plan prize's plan said with it and picked among the
- * shop's («✏️ پلن جایزه») —, how entries count and, in the main shop, whether agents take part. The hour, the winners and
+ * shop's («✏️ پلن جایزه») —, how entries count and, in the main shop, whether agents take part. The time, the winners and
  * the prize's amount are held while the draw is off, as the panel holds them. A plan prize chosen while no plan is kept
  * asks for the plan first, and saves both at once (the group refuses a plan prize without its plan).
  *
@@ -116,7 +116,8 @@ final class LotterySettingsScreen extends BotCard
         $on = ['lottery_enabled', [true]];
         $fields = [
             FieldDef::toggle('lottery_enabled', 'قرعه‌کشی شبانه فعال باشد'),
-            FieldDef::number('lottery_hour', 'ساعت قرعه‌کشی', '', 'به وقت منطقه زمانی فروشگاه؛ شانس‌ها خریدهای پرداخت‌شده از قرعه‌کشی قبلی تا همین ساعت است، پس با عوض کردن ساعت هیچ خریدی جا نمی‌ماند یا دو بار حساب نمی‌شود.')->example('۲۱')->when(...$on),
+            FieldDef::text('lottery_time', 'ساعت قرعه‌کشی', 'به وقت منطقه زمانی فروشگاه، هر ساعت و دقیقه‌ای که بخواهید؛ شانس‌ها خریدهای پرداخت‌شده از قرعه‌کشی قبلی تا همین زمان است، پس با عوض کردن آن هیچ خریدی جا نمی‌ماند یا دو بار حساب نمی‌شود.')
+                ->example('۲۱:۳۰')->limits('از ۰۰:۰۰ تا ۲۳:۵۹')->when(...$on),
             FieldDef::number('lottery_winners', 'تعداد برنده‌ها', '', 'هر مشتری حداکثر یک بار برنده می‌شود.')->example('۳')->when(...$on),
             FieldDef::choice('lottery_prize', 'جایزه هر برنده', self::PRIZES),
             FieldDef::money('lottery_wallet', 'مبلغ جایزه', 'به کیف پول برنده اضافه می‌شود.')->when('lottery_prize', ['wallet'])->when(...$on),
@@ -131,12 +132,15 @@ final class LotterySettingsScreen extends BotCard
         return $this->described($fields);
     }
 
-    /** The hour as a clock says it; a plan prize with its plan's name. */
+    /** The time in Persian digits, as a clock says it. */
+    protected function shows(FieldDef $field, mixed $value): ?string
+    {
+        return $field->name === 'lottery_time' && is_string($value) ? Persian::digits($value) : null;
+    }
+
+    /** A plan prize with its plan's name. */
     protected function value(FieldDef $field, array $values): string
     {
-        if ($field->name === 'lottery_hour' && is_numeric($values['lottery_hour'] ?? null)) {
-            return self::clock((int) $values['lottery_hour']);
-        }
         if ($field->name === 'lottery_prize' && ($values['lottery_prize'] ?? null) === 'plan') {
             return Fmt::e(self::PRIZES['plan'] . ' «' . $this->planName($values) . '»');
         }
@@ -169,12 +173,6 @@ final class LotterySettingsScreen extends BotCard
             'plan' => self::PRIZES['plan'] . ' «' . ($plans[$id] ?? ($id > 0 ? 'پلن حذف‌شده' : Fmt::NONE)) . '»',
             default => Fmt::NONE,
         };
-    }
-
-    /** The draw's hour as a clock says it: «۲۱:۰۰». */
-    public static function clock(int $hour): string
-    {
-        return Persian::digits(sprintf('%02d:00', $hour));
     }
 
     /** Whether the shop worked is the main one: only there may agents be left out. */

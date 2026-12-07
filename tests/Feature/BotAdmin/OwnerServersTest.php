@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Feature\BotAdmin;
 
+use App\Modules\Providers\Drivers\Custom\Recipe\Recipe;
+use App\Modules\Providers\Enums\Delivery;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Models\ServerInbound;
 use App\Modules\Providers\ProviderRegistry;
@@ -18,7 +20,9 @@ use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Users\Enums\UserRole;
 use App\Support\Persian;
+use GuzzleHttp\Psr7\Response;
 use Tests\BotTestCase;
+use Tests\Unit\Providers\Custom\RecipeTest;
 
 /**
  * «🖥 سرورها» in the bot (Telegram\Admin\Sections\Owner\Servers): the owner's list and a server's page, a check, its
@@ -469,9 +473,125 @@ final class OwnerServersTest extends BotTestCase
         self::assertStringContainsString('لینک اشتراک: <b>⛔️ ساخته نمی‌شود</b> — ' . Fmt::e($fillIn), $this->said()[0]);
 
         $probe = ['ok' => true, 'status' => null, 'inbounds' => [], 'serves_subscriptions' => false, 'subscription_probed' => true];
-        self::assertSame('⚠️ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست. ' . Fmt::e($fillIn), ServerWords::probe($probe, $this->described('hiddify'))[1]);
-        self::assertSame('⚠️ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست. ' . Fmt::e($turnOn), ServerWords::probe($probe, $this->described('3x-ui'))[1]);
+        // Both connectors say they give configs: as the panel says it, those could be delivered instead — unless the
+        // server's own capabilities, where known (its page, its saved form), say it gives none.
+        $instead = ' به جای آن می‌توانید «تحویل سرویس» را «کانفیگ» کنید.';
+        self::assertSame('⚠️ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست. ' . Fmt::e($fillIn) . $instead, ServerWords::probe($probe, $this->described('hiddify'))[1]);
+        self::assertSame('⚠️ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست. ' . Fmt::e($turnOn) . $instead, ServerWords::probe($probe, $this->described('3x-ui'))[1]);
+        self::assertSame('⚠️ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست. ' . Fmt::e($fillIn), ServerWords::probe($probe, $this->described('hiddify'), configs: false)[1], "a server that cannot give them (a Hiddify one whose links' start is unknown) is not told so");
         self::assertSame('⚠️ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست.', ServerWords::probe($probe)[1], 'no connector described: no advice of another\'s');
+        self::assertStringEndsWith('مشتری لینک اشتراک و کانفیگ‌ها را می‌گیرد.', ServerWords::probe(['serves_subscriptions' => true] + $probe, null, Delivery::Both)[1], 'what a customer gets, delivering both');
+        self::assertStringEndsWith('مشتری لینک اشتراک می‌گیرد.', ServerWords::probe(['serves_subscriptions' => true] + $probe)[1]);
+    }
+
+    public function testTheFormsConnectionTestIsReadWithTheDraftsDelivery(): void
+    {
+        // Its panel's subscription service is off: no links — which a server delivering configs needs none of.
+        $this->panelHttp()->healthyPanel(subscriptions: false);
+        $server = $this->panelServer('DE-1', ['serves_subscriptions' => false, 'meta' => ['delivery' => 'configs']]);
+
+        $this->send($this->tap(Nav::to('svf', 'edit', $server->id), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('svf', 'test'), chat: self::OWNER));
+
+        $card = implode("\n", $this->said());
+        self::assertStringContainsString('🧪 نتیجه تست اتصال', $card);
+        self::assertStringContainsString('لینک اشتراک لازم نیست', $card, "the draft's «تحویل سرویس», as the panel reads it");
+        self::assertStringNotContainsString('قابل فروش نیست', $card);
+
+        // Delivering the link, it is not sellable — and, the server giving configs, told it could deliver those instead.
+        $this->panelHttp()->healthyPanel(subscriptions: false);
+        $server->update(['meta' => ['delivery' => 'subscription']]);
+        $this->send($this->tap(Nav::to('svf', 'edit', $server->id), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('svf', 'test'), chat: self::OWNER));
+        $card = implode("\n", $this->said());
+        self::assertStringContainsString('قابل فروش نیست', $card);
+        self::assertStringContainsString('به جای آن می‌توانید «تحویل سرویس» را «کانفیگ» کنید.', $card);
+    }
+
+    public function testTheFormsConnectionTestReadsWhetherTheTestedServerGivesConfigsFromTheProbe(): void
+    {
+        // Its last check found where its links start; its panel tells none now (an admin, not its super admin).
+        $server = $this->hiddifyServer('HD', ['serves_subscriptions' => true]);
+        $fillIn = Fmt::e((string) ServerWords::noLinks($this->described('hiddify')));
+        $tellsNone = fn() => $this->panelHttp()->raw(
+            self::answer(['name' => 'Owner', 'uuid' => '0f1e2d3c-4b5a-4968-8776-655443322110', 'mode' => 'admin']),
+            self::answer(['version' => '14.2.0']),
+            self::answer(['stats' => ['system' => ['cpu_percent' => 6.25, 'num_cpus' => 4, 'ram_used' => 1.0, 'ram_total' => 4.0, 'disk_used' => 8.0, 'disk_total' => 40.0, 'total_connections' => 12], 'top5' => []], 'usage_history' => []]),
+            self::answer(['users' => [], 'me_uuid' => '0f1e2d3c-4b5a-4968-8776-655443322110']),
+        );
+
+        $tellsNone();
+        $this->send($this->tap(Nav::to('svf', 'edit', $server->id), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('svf', 'test'), chat: self::OWNER));
+        $card = implode("\n", $this->said());
+        self::assertStringContainsString('⚠️ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست. ' . $fillIn, $card);
+        self::assertStringNotContainsString('به جای آن', $card, 'its configs come from under its links: no way round them');
+
+        // Delivering configs: a panel that tells no links gives none either — unsellable so, as the web panel says it.
+        $server->update(['meta' => ['delivery' => 'configs']]);
+        $tellsNone();
+        $this->send($this->tap(Nav::to('svf', 'edit', $server->id), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('svf', 'test'), chat: self::OWNER));
+        $card = implode("\n", $this->said());
+        self::assertStringContainsString('⚠️ پنل این سرور کانفیگ نمی‌دهد و با «تحویل سرویس» «کانفیگ» قابل فروش نیست.', $card);
+        self::assertStringNotContainsString('لینک اشتراک لازم نیست', $card);
+    }
+
+    public function testATestedServerThatGivesNoConfigsIsUnsellableDeliveringThem(): void
+    {
+        $probe = ['ok' => true, 'status' => null, 'inbounds' => [], 'serves_subscriptions' => false, 'subscription_probed' => true];
+        $none = ['capabilities' => ['inbounds' => false, 'link_rotation' => true, 'configs' => false]] + $probe;
+        $some = ['capabilities' => ['configs' => true] + $none['capabilities']] + $probe;
+        $unsellable = static fn(string $label): string => "⚠️ پنل این سرور کانفیگ نمی‌دهد و با «تحویل سرویس» «{$label}» قابل فروش نیست.";
+
+        self::assertSame($unsellable('کانفیگ'), ServerWords::probe($none, $this->described('hiddify'), Delivery::Configs)[1]);
+        self::assertSame($unsellable('لینک اشتراک و کانفیگ'), ServerWords::probe(['serves_subscriptions' => true] + $none, $this->described('hiddify'), Delivery::Both)[1], 'both: the configs are half of it');
+        self::assertSame($unsellable('کانفیگ'), ServerWords::probe($none, $this->described('3x-ui'), Delivery::Configs, configs: true)[1], 'the probe\'s word on the server it tested first');
+        self::assertStringContainsString('لینک اشتراک لازم نیست', ServerWords::probe($some, $this->described('3x-ui'), Delivery::Configs, configs: false)[1]);
+        self::assertStringEndsWith('به جای آن می‌توانید «تحویل سرویس» را «کانفیگ» کنید.', ServerWords::probe($some, $this->described('hiddify'))[1]);
+        self::assertSame($unsellable('کانفیگ'), ServerWords::probe($probe, $this->described('nxpanel'), Delivery::Configs, configs: false)[1], 'none in the probe: the server\'s own');
+        self::assertStringContainsString('لینک اشتراک لازم نیست', ServerWords::probe($probe, null, Delivery::Configs)[1], 'nothing known: nothing said against it');
+    }
+
+    public function testACustomServersCardSaysHowItsRecipeSignsIn(): void
+    {
+        $recipe = Recipe::parse(RecipeTest::marzban())->toArray();
+        $server = $this->panelServer('CP', ['driver' => 'custom', 'base_url' => 'https://panel.example', 'api_token' => null, 'username' => 'admin', 'meta' => ['recipe' => $recipe]]);
+
+        foreach (['login' => "احراز هویت: <b>نام کاربری و رمز (\u{2068}admin\u{2069})</b>", 'token' => "احراز هویت: <b>توکن \u{2068}API\u{2069}</b>", 'none' => 'احراز هویت: <b>بدون ورود</b>'] as $mode => $said) {
+            $server->update(['meta' => ['recipe' => ['auth' => ['mode' => $mode]] + $recipe]]);
+            $this->send($this->tap(Nav::to('svv', 'show', $server->id), chat: self::OWNER));
+            self::assertStringContainsString($said, $this->said()[0], "a recipe signing in by {$mode}");
+        }
+    }
+
+    public function testAServerDeliveringConfigsSaysSoAndSellsWithoutSubscriptionLinks(): void
+    {
+        $this->fakePanel();
+        $server = $this->fakeServer('آلمان', ['serves_subscriptions' => false, 'meta' => ['delivery' => 'configs']]);
+
+        $this->send($this->tap(Nav::to('svv', 'show', $server->id), chat: self::OWNER));
+        $page = $this->said()[0];
+        self::assertStringContainsString('تحویل سرویس: <b>کانفیگ</b>', $page);
+        self::assertStringContainsString('لینک اشتراک: <b>' . Fmt::e(ServerWords::LINKS_UNNEEDED) . '</b>', $page);
+        self::assertStringNotContainsString('فعلا چیزی روی این سرور فروخته', $page, 'a panel serving no links costs it nothing');
+
+        $probe = ['ok' => true, 'status' => null, 'inbounds' => [], 'serves_subscriptions' => false, 'subscription_probed' => true];
+        self::assertStringContainsString('لینک اشتراک لازم نیست', ServerWords::probe($probe, null, Delivery::Configs)[1]);
+        self::assertSame('⚠️ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست.', ServerWords::probe($probe, null, Delivery::Both)[1], 'both needs the link');
+
+        // Delivering both, a panel serving no links is unsellable again — and the card says why.
+        $server->update(['meta' => ['delivery' => 'both']]);
+        $this->send($this->tap(Nav::to('svv', 'show', $server->id), chat: self::OWNER));
+        self::assertStringContainsString('تحویل سرویس: <b>لینک اشتراک و کانفیگ</b>', $this->said()[0]);
+        self::assertStringContainsString('لینک اشتراک: <b>⛔️ ساخته نمی‌شود</b>', $this->said()[0]);
+
+        // The connection's form offers «تحویل سرویس» among its advanced settings (the described form draws it).
+        $this->send($this->tap(Nav::to('svf', 'edit', $server->id), chat: self::OWNER));
+        $advanced = array_values(array_filter(array_merge(...$this->inlineKeyboard($this->buttonsCall())), static fn(array $button): bool => str_contains((string) $button['text'], 'تنظیمات پیشرفته')));
+        self::assertCount(1, $advanced);
+        $this->send($this->tap((string) $advanced[0]['callback_data'], chat: self::OWNER));
+        self::assertStringContainsString('تحویل سرویس', implode("\n", [...$this->said(), ...$this->buttonLabels($this->buttonsCall())]));
     }
 
     public function testAShopsAdminWorksTheServersAsTheOwnerDoes(): void
@@ -502,6 +622,12 @@ final class OwnerServersTest extends BotTestCase
             'base_url' => 'https://hd.example/AdminPath',
             'api_token' => '0f1e2d3c-4b5a-4968-8776-655443322110',
         ]);
+    }
+
+    /** A Hiddify panel's answer: JSON, as every answer of its API is. */
+    private static function answer(mixed $body): Response
+    {
+        return new Response(200, ['Content-Type' => 'application/json'], (string) json_encode($body));
     }
 
     /**

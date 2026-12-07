@@ -12,6 +12,7 @@ use App\Modules\Payments\Drivers\Manual\ManualGateway;
 use App\Modules\Payments\Drivers\Wallet\WalletGateway;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Services\OnlinePayments;
+use App\Modules\Payments\Tasks\OnlinePaymentsTask;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -31,8 +32,8 @@ use Illuminate\Support\Carbon;
  * @property string|null $reference The gateway's id of it: an online gateway's invoice, once opened; what settled it
  * @property string|null $link An online gateway's page the customer pays it on (GatewayKind::Online), once opened
  * @property Carbon|null $link_expires_at Until when that page takes money: set with `link` — the gateway's end, or the time the shop keeps its page when the gateway gives none (Services\OnlineInvoices)
- * @property array<string, mixed>|null $invoice The online gateway's own details of its invoice, as its gateway keeps them — and the shop's marks: `to_wallet` (wentToWallet()), `held` (Services\OnlinePayments::isHeld()), `money_in` (Services\OnlinePayments::hasMoneyIn()), a card payment's `shared_sum` (sharesSum()), `by_hand` (byHandOnly()) and `deposit_held` (DEPOSIT_HELD), a receipt's `by_hand` (byHandOnly())
- * @property Carbon|null $checked_at When the shop last asked the online gateway about it (Services\OnlinePayments)
+ * @property array<string, mixed>|null $invoice The online gateway's own details of its invoice, as its gateway's open() keeps them (each driver's class comment names its own: its id there, the sum asked, the order id sent…) — the engine reads a few of them: `page` (the gateway's page the shop's own leads on to, Controllers\CallbackController), `sandbox` or `test` (opened in its test mode), `ask_until` (Tasks\OnlinePaymentsTask::ASK_UNTIL: asked at the open pace until then — NextPay, PayPing, Vandar); `credential_print` (Contracts\CredentialBound: Zibal, BitPay.ir) a keyed fingerprint of the code or key it was opened with, never the credential — and the shop's marks: `heard` (Services\OnlinePayments::hear(), heardReturn(): a signed webhook's word, or the list of words its webhooks or its customer's returns named — the return ids a NamingReturn gateway asks with, support's «ثبت شماره تراکنش» among them; the newest RETURNS_MOST kept, `heard_dropped` counting those dropped for newer ones), `led` (its customer led on to a page that opens once, Contracts\SingleUsePage), `to_wallet` (wentToWallet()), `held` (Services\OnlinePayments::isHeld()), `money_in` (Services\OnlinePayments::hasMoneyIn()), `credential_moved` (Services\OnlinePayments::foundMoved(): not asked under its method's other credential, held when its asks end), `closed_unpaid` (Services\OnlinePayments::CLOSED_UNPAID: failed or cancelled already, then closed by its gateway's word), a card payment's `shared_sum` (sharesSum()), `by_hand` (byHandOnly()) and `deposit_held` (DEPOSIT_HELD), a receipt's `by_hand` (byHandOnly())
+ * @property Carbon|null $checked_at When the shop last asked the online gateway about it — or looked, and had nothing to ask it with (Services\OnlinePayments)
  * @property string|null $receipt_file_id The receipt's Telegram file id — Telegram keeps the picture (Services\Receipts)
  * @property string|null $receipt_path The receipt uploaded from the website: its name in the uploads folder (Services\Receipts)
  * @property string|null $receipt_name Its file name, when the picture was sent as a file
@@ -177,16 +178,22 @@ class Payment extends Model
     {
         $now = now();
         $waiting = [PaymentStatus::Pending->value, PaymentStatus::Failed->value];
+        // Its page's end, or its gateway's ASK_UNTIL when later (OnlinePaymentsTask::askedUntil()), after a moment: a Unix
+        // time bound as an int, as the task binds it.
+        $until = 'invoice->' . OnlinePaymentsTask::ASK_UNTIL;
+        $endsAfter = static fn(\DateTimeInterface $moment): \Closure => static fn(Builder $ends) => $ends
+            ->where('link_expires_at', '>', $moment)
+            ->orWhere($until, '>', $moment->getTimestamp());
 
         return $payments->where(static fn(Builder $query) => $query
             ->where(static fn(Builder $support) => self::whereWithSupport($support))
             ->orWhere(static fn(Builder $online) => $online->whereIn('status', $waiting)->where(static fn(Builder $settles) => $settles
                 ->whereNotNull('invoice->money_in')
                 ->orWhere(static fn(Builder $page) => $page->whereNotNull('link')->where(static fn(Builder $asked) => $asked
-                    ->where('link_expires_at', '>', $now->copy()->subHours($lateHours))
+                    ->where($endsAfter($now->copy()->subHours($lateHours)))
                     ->orWhere(static fn(Builder $due) => $due
                         ->where('status', PaymentStatus::Pending->value)
-                        ->where('link_expires_at', '>', $now->copy()->subHours($reviewHours))))))));
+                        ->where($endsAfter($now->copy()->subHours($reviewHours)))))))));
     }
 
     /**
@@ -255,7 +262,9 @@ class Payment extends Model
      * (Services\OnlinePayments::hasMoneyIn()), or the shop still asks its gateway about its page (Tasks\
      * OnlinePaymentsTask) — open, or closed within the last `$lateHours` («پرسیدن پس از بسته شدن صفحه»), or still
      * pending: the task closes each at its first ask after the late hours, so one still pending has that last ask due —
-     * kept no longer than `$reviewHours` after its page closed (one no task asks about, its gateway gone).
+     * kept no longer than `$reviewHours` after its page closed (one no task asks about, its gateway gone). Its page closes
+     * for this where the task's late pace starts: at its gateway's ASK_UNTIL when that is later (OnlinePaymentsTask::
+     * askedUntil()), so no order expires while its gateway may still verify a payment made on its page.
      */
     public function keepsOrder(int $lateHours, int $reviewHours): bool
     {
@@ -268,8 +277,8 @@ class Payment extends Model
         if (OnlinePayments::hasMoneyIn($this)) {
             return true;
         }
-        $closes = $this->link_expires_at;
-        if ($this->link === null || $closes === null) {
+        $closes = $this->link === null ? null : OnlinePaymentsTask::askedUntil($this);
+        if ($closes === null) {
             return false;
         }
 

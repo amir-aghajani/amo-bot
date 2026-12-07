@@ -97,6 +97,7 @@ final class PurchaseProvisioningTest extends DatabaseTestCase
         self::assertNotNull($subscription);
         self::assertSame('customer_1', $subscription->remote_name);
         self::assertSame('https://fake.test/sub/sub-1', $subscription->subscription_url, 'the link the panel served is stored: no panel call is needed to hand it out again');
+        self::assertSame([[], null], [FakeProvider::$configsAsked, $subscription->configs], 'a server delivering the link alone reads no configs');
         self::assertSame(30 * 24, $subscription->duration_hours);
         self::assertNull($subscription->expires_at, 'no deadline until the customer connects');
         self::assertNull($subscription->starts_at);

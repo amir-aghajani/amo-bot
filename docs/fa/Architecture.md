@@ -122,7 +122,7 @@ Redis، نصب‌کننده وب و به‌روزرسان، و یک زمان‌�
 
 | ماژول | چیست |
 |---|---|
-| Providers | پنل‌های VPN: کانکتورها (3X-UI، PasarGuard، HMPanel، Marzban، Rebecca، Remnawave، NX-Panel، Hiddify Manager، S-UI)، سرورها و سلامتشان |
+| Providers | پنل‌های VPN: کانکتورها (3X-UI، PasarGuard، HMPanel، Marzban، Rebecca، Remnawave، NX-Panel، Hiddify Manager، S-UI، Guard، و «پنل سفارشی» با دستورهای مالک)، سرورها و سلامتشان |
 | Catalog | پلن‌ها، دسته‌بندی‌ها، و اینکه امروز کدام سرورها می‌توانند یک پلن را بفروشند |
 | Subscriptions | سرویس یک کاربر روی یک پنل: ساخت روی پنل، همگام‌سازی، تمدید، انتقال‌ها، هدیه‌های زمان و حجم، خریدهای اضافه، یادآوری‌ها |
 | Orders, Payments | چرخه عمر سفارش؛ روش‌های پرداخت، پیش‌فاکتور مشترک ربات و وب‌سایت، تسویه |
@@ -412,7 +412,7 @@ Referrals، Rewards، Subscriptions، Telegram و Users؛ و `ImportsController`
 | کار به‌روزرسان و پرچم حالت تعمیر | <code dir="ltr">storage/updates/</code>، `storage/updating.flag` |
 | پشتیبان‌هایی که برای دانلود ساخته، برای بازگردانی بارگذاری، یا پیش از بازگردانی نگه داشته شده‌اند | <code dir="ltr">storage/backups/{made,uploads,kept}</code> |
 | فایل بارگذاری‌شده یک انتقال و dump بازشده از آن؛ قفل قدم آن، و قفلی که انتقال تازه زیر آن شروع می‌شود | <code dir="ltr">storage/imports/&lt;id&gt;/</code>، <code dir="ltr">storage/imports/&lt;id&gt;.lock</code>، `storage/imports/begin.lock` (`imports.path`) |
-| توکن‌هایی که پنل‌های Marzban فروشگاه را با آن‌ها وارد کرده‌اند، و مسیر کاربرانی که پنل‌های Hiddify به آن گفته‌اند، نگه‌داشته‌شده میان درخواست‌ها | <code dir="ltr">storage/cache/panel-tokens/</code> (`panel.tokens`) |
+| توکن‌هایی که پنل‌های Marzban فروشگاه را با آن‌ها وارد کرده‌اند، کلیدهای API یا توکن‌هایی که پنل‌های Guard به آن داده‌اند، توکن‌ها یا کوکی‌های نشستی که ورود پنل‌های «پنل سفارشی» به آن داده، و مسیر کاربرانی که پنل‌های Hiddify به آن گفته‌اند، نگه‌داشته‌شده میان درخواست‌ها | <code dir="ltr">storage/cache/panel-tokens/</code> (`panel.tokens`) |
 
 نوشتن‌ها اتمیک‌اند (یک فایل موقت که روی فایل اصلی تغییر نام داده می‌شود) یا زیر یک قفل فایل انجام می‌شوند
 (`Core\Support\Files`، `FileLock`)، تا خواننده هرگز نیمی از یک فایل را نبیند. فایل <code dir="ltr">.htaccess</code>

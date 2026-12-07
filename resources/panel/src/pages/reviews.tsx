@@ -102,12 +102,13 @@ export function ReviewsPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="hidden md:table-cell">شماره</TableHead>
+                {/* A tablet has a phone's room and a half: the number and the time come under the words there (md to xl). */}
+                <TableHead className="hidden xl:table-cell">شماره</TableHead>
                 <TableHead className="hidden md:table-cell">نام</TableHead>
                 <TableHead className="hidden md:table-cell">امتیاز</TableHead>
                 <TableHead>نظر</TableHead>
                 <TableHead className="hidden md:table-cell">وضعیت</TableHead>
-                <TableHead className="hidden sm:table-cell">زمان</TableHead>
+                <TableHead className="hidden sm:table-cell md:hidden xl:table-cell">زمان</TableHead>
                 <TableHead className="w-10">
                   <span className="sr-only">عملیات</span>
                 </TableHead>
@@ -116,7 +117,7 @@ export function ReviewsPage() {
             <TableBody>
               {list.rows.map((review) => (
                 <TableRow key={review.id}>
-                  <TableCell className="hidden text-muted-foreground tabular md:table-cell">
+                  <TableCell className="hidden text-muted-foreground tabular xl:table-cell">
                     <span dir="ltr">#{review.id}</span>
                   </TableCell>
                   <TableCell className="hidden md:table-cell">
@@ -136,7 +137,7 @@ export function ReviewsPage() {
                       {review.body}
                     </p>
                     {review.context && (
-                      <p dir="auto" className="mt-1 text-footnote text-muted-foreground">
+                      <p dir="auto" className="mt-1 text-footnote whitespace-normal text-muted-foreground">
                         {review.context}
                       </p>
                     )}
@@ -144,11 +145,15 @@ export function ReviewsPage() {
                       <span dir="ltr">#{review.id}</span>
                       <Decision review={review} />
                     </PhoneFacts>
+                    <div className="hidden flex-wrap items-center gap-x-2 pt-1 text-footnote text-muted-foreground md:flex xl:hidden">
+                      <span dir="ltr">#{review.id}</span>
+                      <TimeAgo at={review.created_at} />
+                    </div>
                   </TableCell>
                   <TableCell className="hidden md:table-cell">
                     <Decision review={review} />
                   </TableCell>
-                  <TableCell className="hidden text-muted-foreground sm:table-cell">
+                  <TableCell className="hidden text-muted-foreground sm:table-cell md:hidden xl:table-cell">
                     <TimeAgo at={review.created_at} />
                   </TableCell>
                   <TableCell>
@@ -216,7 +221,7 @@ function Decision({ review }: { review: ReviewRow }) {
 /** The name the review is signed with, and who wrote it: a customer of the shop — their page —, or a guest. */
 function Writer({ review }: { review: ReviewRow }) {
   return (
-    <div className="grid min-w-28 gap-0.5">
+    <div className="grid min-w-28 gap-0.5 whitespace-normal">
       <bdi className="font-medium">{review.name}</bdi>
       <span className="text-footnote text-muted-foreground">
         {review.customer ? (

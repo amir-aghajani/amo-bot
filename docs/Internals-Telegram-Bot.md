@@ -22,7 +22,7 @@ Everything lives in `app/Modules/Telegram`, the routes in `routes/bot.php`.
 | `Broadcasts/` | `/broadcast` runs: audiences, the paced sender, the panel's view |
 | `Api/` | `BotApi`, `Refusal` (the one reading of Telegram's errors), `Limits`, `Pacer`, `BotToken` |
 | `Polling/`, `Controllers/`, `Services/` | `bot:poll`'s loop, the webhook endpoint, webhook and identity management |
-| `Notifications/`, `Qr/`, `Emoji/` | `ServiceCard` (a service as a QR card or text), the QR picture, premium emoji |
+| `Notifications/`, `Qr/`, `Emoji/` | `ServiceCard` (a service as a QR card or text, its configs as messages), the QR picture, premium emoji |
 | `Contracts/` | What the bot asks of another module through an interface of its own: `MiniAppAddress`, the shop's mini app's address |
 | `Admin/` | The shop's management in the private chat: who manages (`AdminSeats`, `OwnerLinks`), the door to the panels' API (`Door/`), the screens' framework (`Ui/`) and each area's screens (`Sections/`) ([below](#the-shops-management)) |
 
@@ -130,8 +130,12 @@ handler: the bot only renders.
   بررسی پرداخت» — `OnlinePaymentHandler` (`online:{payment}`), which asks the gateway through
   `Payments\Services\OnlinePayments::check()` (the customer's own payment, once in `ASK_SECONDS` by the `RateLimiter`)
   and answers in a popup — a payment held for support and still waiting never asked about (`PayOnlineHeld`), a gateway
-  out of reach `PayOnlineUnreachable` —, a paid page edited to `PayOnlineDone` without its buttons, a closed one to its
-  word (or `OrderNotPending` once its order closed) —; a card the gateway gave to show in the bot comes under it,
+  out of reach `PayOnlineUnreachable`, and one opened under a merchant code or key its method has changed since
+  (`GatewayRegistry::credentialMoved()`) `PayOnlineCredentialMoved`, so too when tapped again within `ASK_SECONDS` —, a paid page edited to `PayOnlineDone` without its buttons, a closed one to its
+  word (or `OrderNotPending` once its order closed) —; a gateway the shop had nothing to ask with
+  (`OnlinePayments::checkAsked()` answering not asked: BitPay.ir with no return kept) is never taken for its word: a
+  popup, `PayOnlineUnasked`, while its page is open, and once it closed the page edited to `PayOnlineClosedUnasked` with
+  support's private chat and «بازگشت» (to the checkout while the order is open); a card the gateway gave to show in the bot comes under it,
   protected as a card transfer is. A checkout of an order whose payment is held (`PaymentHeldException`) says
   `PayOnlineHeld` with the way to support. The settled payment's notice is `CustomerNotifier`'s, whoever asked; no
   receipt is awaited. A purchase or a renewal whose term would end the service past the last day the shop keeps orders
@@ -432,9 +436,31 @@ The shop's Telegram mini app is the Store module's ([Internals: website API](Int
 
 ## Delivering a service
 
-`Notifications\ServiceCard` is the one place a service goes out (a delivery, a new link, a move; `send()`, or `show()`
-in place of a tapped message): the subscription link as a QR card with the service's text as caption. **A missing
-picture never costs the customer the link** — the text goes alone when:
+`Notifications\ServiceCard` is the one place a service goes out (a delivery, a new link, a move, a test). What it hands
+over follows its server's «تحویل سرویس» (`Subscription::deliverable()`,
+[Internals: services](Internals-Services.md#what-a-service-hands-over)): `delivery(Subscription, BotText)` makes it once, a `Notifications\ServiceDelivery` — the card's caption, the messages
+after it, and the whole words a notice keeps for the website —, and `deliver()` sends it:
+
+- **The link** (`subscription`): the QR card with the service's text (`PaySuccess`, `LinkRotated`, `ServiceMoved`,
+  `TestDelivered`) as caption — `send()`, or `show()` in place of a tapped message (the link a customer asks for).
+- **The configs** (`configs`): the text's configs counterpart in its place (`PaySuccessConfigs`, `ConfigsRotated`,
+  `ServiceMovedConfigs`, `TestDeliveredConfigs`), no card. `%configs%` gives each config as `<code>` (HTML-escaped),
+  its name (`ConfigLinks::name()`) above it, a blank line between: what does not fit one message (`TextKind`'s limit)
+  goes on in messages of `<code>` blocks alone, never cutting a config. Configs never go in a caption.
+- **Both**: the card, then `ConfigsFollowUp` with the configs.
+
+The last configs message carries «کد QR کانفیگ‌ها» (`sub:{id}:qr`) while the QR card is on: `sendConfigQrs()` sends a QR
+card of each config, `QR_MOST` (10) at most, its name as caption, one too long for a code skipped, all in one album
+(`sendMediaGroup`; one card alone by `sendPhoto`), so the cards go together or none. Configs due but none kept (never
+read, or the panel gave none) leave the delivery's text whole, `ConfigsUnavailable` in `%configs%` (its words alone
+should the text pass what one message holds), and a tap of «📄 کانفیگ‌ها» or «کد QR کانفیگ‌ها» with none to give answers
+it. A tap of the button on a server switched to the link since answers `ConfigsNotHandedOver`. Only the row is read — a
+delivery never waits on a panel; the service's screen («📄 کانفیگ‌ها», `sub:{id}:configs`) reads the panel once when none
+are kept. Once the first message went, one after it Telegram refuses is only logged: telling it again would send the
+first anew. `showConfigs()` then moves the buttons under the last message that went (`editMessageReplyMarkup`), so
+configs never stand without the way back.
+
+**A missing picture never costs the customer the link** — the text goes alone when:
 
 - the card is switched off, or the text is too long for a caption;
 - `Qr\QrCard` cannot draw it: no GD, a background GD cannot read or too large to draw on, a link no QR code can hold,
@@ -445,8 +471,8 @@ picture never costs the customer the link** — the text goes alone when:
   sends the text instead, and `show()` sends it as a new message, the tapped one perhaps gone by then. Out of reach or
   a flood wait goes up to the caller, whose retry sends the card again.
 
-A customer always gets the one subscription link, never the per-inbound config links. Notices the shop sends on its own
-go through the Notifications module (kept for the website, emailed when Telegram cannot reach the customer); see
+Notices the shop sends on its own (`CustomerNotifier`: a payment settled — `ServiceCard::sendSettled()` —, a move)
+deliver the same way, and go through the Notifications module (kept for the website, emailed when Telegram cannot reach the customer); see
 [Internals: services](Internals-Services.md).
 
 ## The report group
@@ -489,13 +515,15 @@ updates), its topics `ReportTopics` (each made under a lease, so two processes n
 - **The backup** — `Topic::Backups` has no queued report: `Backups\Tasks\SendBackupsTask` sends the shop's file to
   its thread itself, at its own time, apart from the queue and its pace ([Architecture](Architecture.md#backups)).
 - **The daily report** — `Telegram\Tasks\DailyReportTask` (every 10 minutes, each shop) asks
-  `Reports\DailyReport::sendIfDue()`: nothing is read while the shop has no group or `Topic::Daily` is off; from
-  `ReportSettings::dailyHour()` on, the shop's day before — its whole calendar day, `LocalTime`'s midnights in UTC — is
-  read whole into `DailyFigures` (income by `Payment::moneyIn()` as the dashboard; sales by the payments accepted that
-  day joined to their `Order::KEPT` orders, a late payment gone to the wallet left out; the main shop's agents in one
-  grouped read across shops), then queued by `ShopReports::daily()` with `ref` `daily:<Y-m-d>` — that row is what makes
-  it once. Its words set things beside numbers apart by «،» (the Persian zero is a dot) and mark each name and list line
-  right to left.
+  `Reports\DailyReport::sendIfDue()`: nothing is read while the shop has no group or `Topic::Daily` is off; while
+  `Scheduler::dailyDue()` holds — today's time come and its day without a report, or, just after midnight, yesterday's
+  time no longer ago than the task's interval or an hour, plus `DAILY_SLACK` (5) minutes, not counting an hour a
+  fall-back repeated in between —, the day before the due day — its whole calendar day,
+  `LocalTime`'s midnights in UTC — is read whole into `DailyFigures` (income by `Payment::moneyIn()` as the dashboard;
+  sales by the payments accepted that day joined to their `Order::KEPT` orders, a late payment gone to the wallet left
+  out; the main shop's agents in one grouped read across shops), then queued by `ShopReports::daily()` with `ref`
+  `daily:<Y-m-d>` — that row is what makes it once. Its words set things beside numbers apart by «،» (the Persian zero
+  is a dot) and mark each name and list line right to left.
 
 ### A customer's card
 

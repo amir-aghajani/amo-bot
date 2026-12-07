@@ -146,8 +146,8 @@ final class BotTexts
     /**
      * What is wrong with a wording, worded for the admin, or null — the first of, in order: empty; too long; a button on
      * two lines; a variable it does not have, or one it must keep, missing; a tag but a premium emoji where there is no
-     * formatting, or a premium emoji there where it cannot be (PlainWording::problem()), or HTML Telegram would not take;
-     * blank as Telegram reads it (blank()).
+     * formatting, or a premium emoji there where it cannot be (PlainWording::problem()), or HTML Telegram would not take —
+     * a variable carrying tags inside `<code>` or `<pre>` too (tagsInCode()); blank as Telegram reads it (blank()).
      */
     public static function problem(TextSpec $spec, string $value): ?string
     {
@@ -177,12 +177,33 @@ final class BotTexts
             }
         }
 
-        $markup = $kind->html() ? TelegramHtml::problem($value) : PlainWording::problem($kind, $value);
+        $markup = $kind->html() ? TelegramHtml::problem($value) ?? self::tagsInCode($value) : PlainWording::problem($kind, $value);
         if ($markup !== null) {
             return $markup;
         }
 
         return $kind !== TextKind::Part && self::blank($kind, $value) ? self::EMPTY : null;
+    }
+
+    /**
+     * A variable whose value carries tags (TextCatalog::HTML_VARIABLES: `%configs%`'s own `<code>`) inside `<code>` or
+     * `<pre>`, as the admin would hear of a tag typed there (TelegramHtml::problem()); null for none.
+     */
+    private static function tagsInCode(string $value): ?string
+    {
+        preg_match_all('~<(code|pre)\b[^>]*>(.*?)</\1\s*>~is', $value, $spans, PREG_SET_ORDER);
+        foreach ($spans as [, $tag, $inside]) {
+            preg_match_all(self::VARIABLE, $inside, $names);
+            foreach ($names[1] as $name) {
+                if (in_array($name, TextCatalog::HTML_VARIABLES, true)) {
+                    $tag = strtolower($tag);
+
+                    return "متغیر %{$name}% خودش تگ دارد و داخل <{$tag}> تگ دیگری نمی‌شود گذاشت؛ آن را بیرون از <{$tag}> بگذارید.";
+                }
+            }
+        }
+
+        return null;
     }
 
     /**

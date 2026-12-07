@@ -11,6 +11,7 @@ use App\Modules\Payments\DTO\OnlineInvoice;
 use App\Modules\Payments\DTO\OnlineRequest;
 use App\Modules\Payments\DTO\OnlineVerdict;
 use App\Modules\Payments\DTO\PaymentInitiation;
+use App\Modules\Payments\Enums\UnverifiedHold;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Models\Payment;
 use App\Support\Money;
@@ -23,8 +24,9 @@ use GuzzleHttp\ClientInterface;
  * paid, FAILED or REVERSED none — and money in is confirmed by verify.json (100 now, 101 before: both paid; the amount
  * held to what was asked by Zarinpal itself). Requested with `auto_verify`, so Zarinpal confirms it with the bank even
  * when the shop cannot be reached — never handed back to the customer for want of the shop's verify. The sandbox
- * (sandbox.zarinpal.com) takes any code and moves no money; a payment is always asked of the host it was opened on,
- * whatever the method's switch says now. Its details kept on the payment (`payments.invoice`): the authority, the amount
+ * (sandbox.zarinpal.com) takes any code and moves no money; a payment is asked of the host it was opened on — a live one
+ * while the method tries the sandbox out too —, and one opened in the sandbox is closed unasked once the method is live
+ * (an old sandbox link "paid" then would deliver for nothing). Its details kept on the payment (`payments.invoice`): the authority, the amount
  * asked in Rial, Zarinpal's fee when its merchant has the customer pay it (`fee`, Rial), and whether it was opened in
  * the sandbox. A verified payment's bank reference (`ref_id`) is its reference.
  */
@@ -116,6 +118,11 @@ final class ZarinpalGateway implements OnlineGateway
         }
         // The host it was opened on: the other knows nothing of its authority.
         $sandbox = is_bool($invoice['sandbox'] ?? null) ? $invoice['sandbox'] : $this->sandbox;
+        // Opened in the sandbox, and the method live now: no money moved on it, and an old sandbox link "paid" now
+        // would deliver for nothing — closed, never asked (Services\OnlinePayments closes it so before asking).
+        if ($sandbox && !$this->sandbox) {
+            return OnlineVerdict::closed();
+        }
 
         [$status, $answer] = $this->call($sandbox, self::INQUIRY, ['authority' => $authority]);
         $state = $answer['data']['status'] ?? null;
@@ -144,7 +151,7 @@ final class ZarinpalGateway implements OnlineGateway
         }
         if (self::errorCode($answer) === self::OTHER_AMOUNT) {
             // Paid, but not what was asked: never the shop's to take as this payment.
-            throw new GatewayUnavailableException(self::refusal("verified authority {$authority} for another amount than payment #{$payment->id}'s", $status, $answer), held: true);
+            throw new GatewayUnavailableException(self::refusal("would not verify authority {$authority} for payment #{$payment->id}'s amount: it was paid another", $status, $answer), held: true, unverified: UnverifiedHold::Unknown);
         }
 
         throw new GatewayUnavailableException(self::refusal("would not verify authority {$authority} it said was paid", $status, $answer));

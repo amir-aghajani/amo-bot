@@ -61,7 +61,7 @@ screens, a wallet purchase's or renewal's own confirmation (the website's checko
 |---|---|---|
 | `payment_settled` | a payment approved — a receipt by support, an online payment by its gateway: the service delivered, the wallet charged — or the order not delivered: a failed delivery support finishes, or one never delivered (its `failure` `first_purchase_used` or `service_changed_hands`: [why an order failed](Store-API-Buying.md#why-an-order-failed)) whose payment support settles with them | order |
 | `payment_credited` | an online payment that came in once its order had closed (paid another way, cancelled or expired): its money put in the wallet | order |
-| `payment_held` | an online payment whose gateway reported money once its order had closed (dropped unpaid, or paid another way), held for support: not to pay again, support is checking it | order |
+| `payment_held` | an online payment held for support once its order had closed (dropped unpaid, or paid another way) — its gateway reported money: not to pay again, support is checking it (never one opened under a merchant code or key changed since, which the shop never asked about, nor one its gateway gives the money back on) | order |
 | `payment_rejected` | a receipt refused, with the reason | order |
 | `order_cancelled` | an order cancelled by support | order |
 | `payment_refunded` | a payment back in the wallet | order |

@@ -6,7 +6,10 @@ namespace App\Modules\Providers\Drivers\Hiddify;
 
 use App\Core\Application;
 use App\Modules\Providers\Enums\AuthenticationFailure;
+use App\Modules\Providers\Enums\AuthMode;
+use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Exceptions\AuthenticationException;
+use App\Modules\Providers\Exceptions\ConnectionException;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
@@ -20,7 +23,8 @@ use Psr\Http\Message\ResponseInterface;
  * HTTP transport for Hiddify Manager's API v2 (Flask, under the panel's admin path — the server's address —: the admin
  * API at /api/v2/admin, the panel's version at /api/v2/panel): JSON in, JSON out, an admin's UUID as the
  * `Hiddify-API-Key` on every call, in lower case as Hiddify keeps it (10.x looks it up as it is sent). The key acts as
- * that admin, who sees the users of its own branch only. Every route ends with a slash: without it Flask redirects.
+ * that admin, who sees the users of its own branch only. A client as one user (asUser()) calls the user API under the
+ * user path instead, that user's UUID its key. Every route ends with a slash: without it Flask redirects.
  *
  * Hiddify refuses (400 «invalid») a User-Agent its bot list knows — the shop's own «AmoBot/…» among them —, so every
  * call says it is «Amo-Connector/<version>», which no pattern of that list matches. Behind Hiddify's HAProxy, a path
@@ -40,6 +44,9 @@ final class HiddifyClient
 
     /** Where the panel's own information is, under the address. */
     public const PANEL = '/api/v2/panel';
+
+    /** Where the user API is, under the user path — where the customer's links start (asUser()). */
+    public const USER = '/api/v2/user';
 
     /** What the shop calls itself to Hiddify: no word of its bot list (ua-parser's spiders) — «bot» is one. */
     public const AGENT = 'Amo-Connector';
@@ -90,12 +97,28 @@ final class HiddifyClient
     private const HINT_LIMIT = 'ادمین «کلید API» به سقف کاربر، کاربر فعال یا ترافیکی که در پنل برایش گذاشته شده رسیده است؛ سقف این ادمین را در پنل بالا ببرید، یا کاربری را خاموش یا حذف کنید.';
     private const HINT_ANOTHER = 'این کاربر زیرمجموعه ادمین «کلید API» نیست؛ UUID یک سوپر ادمین، یا ادمینی را بدهید که کاربران فروشگاه را ساخته است.';
     private const HINT_NODE = "این آدرس یک نود فرزند \u{2068}Hiddify\u{2069} است، که کاربرانش را پنل اصلی (والد) اداره می‌کند؛ آدرس پنل و «کلید API» را از پنل اصلی بدهید.";
+    private const HINT_USER_PATH = "پنل در مسیر لینک کاربران کانفیگ‌های این کاربر را نداد: آن مسیر به همین پنل نمی‌رسد. اگر «آدرس اشتراک» سرور پر است، باید پیشوند لینک کاربران همین پنل باشد، تا پیش از UUID کاربر (مثل \u{2068}https://sub.example.com/UserPath\u{2069}).";
+    private const HINT_USER_REDIRECT = "مسیر لینک کاربران درخواست کانفیگ‌ها را به آدرس دیگری فرستاد (معمولا \u{2068}https\u{2069} به‌جای \u{2068}http\u{2069}). اگر «آدرس اشتراک» سرور پر است، آن را با همان آدرسی بدهید که لینک کاربران با آن باز می‌شود، تا پیش از UUID کاربر.";
 
     public function __construct(
         private readonly PanelHttp $http,
         private readonly PanelConnection $connection,
         private readonly PanelCredentials $credentials,
+        /** A client of the user API as one user (asUser()), whose failures are read for that path. */
+        private readonly bool $asUser = false,
     ) {}
+
+    /**
+     * A client of the user API (USER) as the user `$uuid`, its UUID the key — the admin's is never sent there —, on a
+     * connection of its own rooted at `$base`, where the customer's links start (HiddifyProvider::linkBase(): the user
+     * path, never the admin's), with this one's TLS rule, timeout and proxy.
+     */
+    public function asUser(string $base, string $uuid): self
+    {
+        $connection = new PanelConnection(rtrim($base, '/'), $this->connection->verifyTls, $this->connection->timeout, proxy: $this->connection->proxy);
+
+        return new self($this->http, $connection, new PanelCredentials(AuthMode::Token, token: strtolower($uuid)), asUser: true);
+    }
 
     /** The User-Agent of every call. */
     public static function userAgent(): string
@@ -155,13 +178,43 @@ final class HiddifyClient
             throw AuthenticationException::missingCredentials();
         }
 
-        $response = $this->http->send($this->connection, $method, $path, PanelHttp::withHeaders($options, [
-            'Hiddify-API-Key' => strtolower(trim((string) $this->credentials->token)),
-            'Accept' => 'application/json',
-            'User-Agent' => self::userAgent(),
-        ]));
+        try {
+            $response = $this->http->send($this->connection, $method, $path, PanelHttp::withHeaders($options, [
+                'Hiddify-API-Key' => strtolower(trim((string) $this->credentials->token)),
+                'Accept' => 'application/json',
+                'User-Agent' => self::userAgent(),
+            ]));
 
-        return $this->decode($method, self::mask($path), $response);
+            return $this->decode($method, self::mask($path), $response);
+        } catch (ConnectionException|AuthenticationException|UnexpectedResponseException|HiddifyApiException $e) {
+            throw $this->asUser ? self::userFailure($method, self::mask($path), $e) : $e;
+        }
+    }
+
+    /**
+     * A failure of the user API as what it says on that path, about this call alone — the admin API the user was read by
+     * works, so the server is not left alone for it: the key refused (no user of that UUID where the links start), a
+     * page, a route the panel does not have there, a path that is not a user path, nothing taking the connection there
+     * (`0`: no status) or a proxy's error page — the start of the links reaching no user API of this panel's —, or a
+     * redirect (`https` for `http`, another host). A timeout stays the server's failure, with what to check there: it
+     * cost the whole timeout, so the server is left alone for a while rather than every look waiting it out. Any other
+     * failure as it is.
+     */
+    private static function userFailure(string $method, string $shown, ProviderException $e): ProviderException
+    {
+        if ($e instanceof ConnectionException && $e->failure === ConnectionFailure::Timeout) {
+            return $e->withHint(self::HINT_USER_PATH);
+        }
+        [$status, $said, $hint] = match (true) {
+            $e instanceof ConnectionException => [0, $e->detail, self::HINT_USER_PATH],
+            $e instanceof AuthenticationException => [$e->httpStatus, $e->panelMessage, self::HINT_USER_PATH],
+            $e instanceof UnexpectedResponseException && $e->isRedirect() => [$e->httpStatus, $e->location, self::HINT_USER_REDIRECT],
+            $e instanceof UnexpectedResponseException => [$e->httpStatus, $e->excerpt, self::HINT_USER_PATH],
+            $e instanceof HiddifyApiException && $e->hint === self::HINT_PATH => [$e->httpStatus, $e->panelMessage, self::HINT_USER_PATH],
+            default => [null, '', ''],
+        };
+
+        return $status === null ? $e : new HiddifyApiException($method, $shown, $status, $said, $hint);
     }
 
     /**

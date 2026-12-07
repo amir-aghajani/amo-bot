@@ -670,6 +670,65 @@
                 }
             }
         },
+        "/api/users/{id}/links": {
+            "get": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "The account's share links, one per allowed inbound entry",
+                "x-from": "nx-panel/nx-panel.github.io src/public/openapi.yaml at bd5110c (a later release of the docs than the rest of this description)",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "links"
+                                    ],
+                                    "properties": {
+                                        "links": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ]
+            }
+        },
         "/api/users/bulk/{op}": {
             "post": {
                 "parameters": [

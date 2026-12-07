@@ -8,8 +8,9 @@ use App\Modules\Providers\Exceptions\PanelApiException;
 
 /**
  * Remnawave answered and refused the call: `panelMessage` is its `message` (a name taken, a field its validation
- * refused, an error of its own), `errorCode` its code for it («A019», empty for a validation's list); the message names
- * the call, for the log. `hint`, when there is one, says what to change, in the panel's own terms (refused()).
+ * refused, an error of its own, a subscription's route refused for a scope the token lacks), `errorCode` its code for it
+ * («A019», empty for a validation's list); the message names the call, for the log. `hint`, when there is one, says what
+ * to change, in the panel's own terms (refused(), RemnawaveClient).
  */
 final class RemnawaveApiException extends PanelApiException
 {
@@ -36,5 +37,14 @@ final class RemnawaveApiException extends PanelApiException
     public function alreadySo(): bool
     {
         return in_array($this->errorCode, self::ALREADY, true);
+    }
+
+    /**
+     * Remnawave has one kind of admin: a 403 — a subscription's route refused for a scope the token lacks — never hides
+     * another admin's user.
+     */
+    public function hidesAnothersClient(): bool
+    {
+        return false;
     }
 }

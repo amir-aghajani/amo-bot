@@ -129,7 +129,7 @@ final class CustomerExtras
             },
             ExtraKind::Devices => match (true) {
                 $subscription->ip_limit === 0 => self::UNLIMITED_DEVICES,
-                !$this->providers->capabilities($subscription->server->driver)->ipLimit => self::NO_DEVICE_LIMIT,
+                !$this->providers->capabilities($subscription->server)->ipLimit => self::NO_DEVICE_LIMIT,
                 $subscription->isExpiredByTime() => self::TIME_OVER,
                 $subscription->isExpiredByTraffic() => self::TRAFFIC_OVER,
                 default => null,

@@ -10,8 +10,8 @@ description, with no code of their own but where a family says so below.
 
 | Family | The interface | Registry (`bootstrap/container.php`) | Lives in | Today | Panel code for a new one |
 |---|---|---|---|---|---|
-| VPN panels | `Providers\Contracts\PanelDriver` (and its client, `ProviderInterface`) | `panel.drivers` | `app/Modules/Providers/Drivers/<Name>/` | `3x-ui`, `pasarguard`, `hmpanel`, `marzban`, `rebecca`, `remnawave`, `nxpanel`, `hiddify`, `s-ui` | none |
-| Payment gateways | `Payments\Contracts\GatewayDriver` (and its gateway, `GatewayInterface`) | `payment.drivers` | `app/Modules/Payments/Drivers/<Name>/` | `wallet`, `outside` (paid outside the shop), `manual` (card to card), `cubepay`, `zarinpal`, `atlaspay`, `abangateway`, `aqayepardakht`, `variza`, `bluepal`, `rialit`, `rikhtam`, `nowpayments` | an icon |
+| VPN panels | `Providers\Contracts\PanelDriver` (and its client, `ProviderInterface`) | `panel.drivers` | `app/Modules/Providers/Drivers/<Name>/` | `3x-ui`, `pasarguard`, `hmpanel`, `marzban`, `rebecca`, `remnawave`, `nxpanel`, `hiddify`, `s-ui`, `guard`, `custom` | none |
+| Payment gateways | `Payments\Contracts\GatewayDriver` (and its gateway, `GatewayInterface`) | `payment.drivers` | `app/Modules/Payments/Drivers/<Name>/` | `wallet`, `outside` (paid outside the shop), `manual` (card to card), `cubepay`, `zarinpal`, `atlaspay`, `abangateway`, `aqayepardakht`, `variza`, `bluepal`, `rialit`, `rikhtam`, `nowpayments`, `zibal`, `nextpay`, `bitpayir`, `vandar`, `payping` | an icon |
 | Databases | `Core\Database\Drivers\DatabaseDriver` | `database.drivers` | `app/Core/Database/Drivers/` | `mysql`, `sqlite` | none |
 | Mail | `Core\Mail\MailDriver` | `mail.drivers` | `app/Core/Mail/Drivers/` | `smtp`, `native`, `resend` | none |
 | SMS | `Core\Sms\SmsDriver` | `sms.drivers` | `app/Core/Sms/Drivers/` | `ippanel` | none |
@@ -42,7 +42,8 @@ key of a row — its default, and a `FieldSpec` saying how a generic form draws 
 whether it is Latin (drawn left to right), whether it sits under «تنظیمات پیشرفته», a choice's options, and `when` — shown,
 read and required only while a field before it holds one of the values listed. A driver may bring a field of its own —
 the card-to-card driver's `CardNumber` — whose type is one of `Core\Forms\FieldType`'s, each of which the panels know
-how to draw (`card`: in groups of four, on a phone's number pad). Then:
+how to draw (`card`: in groups of four, on a phone's number pad; `panel_recipe`: «پنل سفارشی»'s recipe, in its own
+editor — the bot draws none). Then:
 
 - `Form::check()` reads a whole save: every field checked, every refusal at once under its field's name, in the admin's
   words, before anything is kept; `checkSent()` does the same for a partial save (a `PATCH`). `values()` is what a
@@ -95,7 +96,8 @@ folder but its registration and its request shape.
      subscription links, and the SOCKS5 proxy the panel may be reached through, under «تنظیمات پیشرفته»). A field is kept
      under its key: a column of `servers` (`api_token`, `username`, `password`, `totp_secret`, `proxy_*` …), or
      `meta.<name>` for one that has none — a connector needs no column of its own. The server's own fields (its name,
-     capacity, notes and switch) are `ServerService`'s, around yours;
+     what its customers get — «تحویل سرویس», `meta.delivery` —, capacity, notes and switch) are `ServerService`'s,
+     around yours;
    - `capabilities()` — a `DTO\Capabilities`: `inbounds` (clients sit on inbounds the owner picks; without, a server is
      sold whole), `linkRotation` (a client's credentials, and so its link, can be renewed — else no «تغییر لینک») and
      `ipLimit` (the panel holds a client to `ClientSpec::$ipLimit` — else no «کاربر اضافه» is sold on it), and `names`
@@ -109,31 +111,57 @@ folder but its registration and its request shape.
      `wholeDays` the end it was sent less than a day later (`ProvisioningService::tookTerm()`). A connector whose
      `servesSubscriptions()` can answer false sets `noLinks`: why its panel serves none and what the owner does then, one
      sentence the shop says wherever it says so — the server's reason, a refused sale, a check, the bot (3X-UI's, Hiddify's;
-     the description's `no_links` trait). What a connector does not claim, the shop does not offer;
+     the description's `no_links` trait). `configs` says its client answers `configsOf()` (below): only then may a
+     server on it deliver configs ([what customers get](Servers.md#what-customers-get)); a server delivering them on
+     a connector without it is refused (`ServerReadiness::NO_CONFIGS`), and the description's `configs` trait tells
+     the panels. What a connector does not claim, the shop does not offer. A connector whose abilities depend on the
+     server's own settings implements `Contracts\ShapedPerServer` beside `PanelDriver`: `capabilitiesOf(Server)` —
+     what that server's panel can do, while `capabilities()` stays the most any can, for the add-server picker —
+     and `problemOf(Server)`, a reason in the owner's words it cannot sell yet (asked first by `ServerReadiness`), or
+     null. Three connectors are: Hiddify Manager, whose configs come from under where its users' links start, so a
+     server gives them only once the shop knows where; Guard, whose servers delivering configs offer no rotation — its
+     revoke renews the link, not the key its configs carry; and «پنل سفارشی», each of whose servers can do what its
+     recipe says. Ask `ProviderRegistry::capabilities($server)` wherever you have the server —
+     a key alone (`capabilities('3x-ui')`) answers the connector's most;
    - `connect(Server, PanelHttp)` — the client of one server's panel, built on `PanelConnection::of($server)` and
      `PanelCredentials::of($server)`. `ProviderRegistry::forServer()` keeps it five minutes while the server's connection
      stays the same, so a session or token it signed in for serves the calls that follow.
 2. **The client** — `<Name>Provider.php`, implementing `Providers\Contracts\ProviderInterface`: `testConnection()`,
-   `status()`, `listInbounds()`, `servesSubscriptions()`, `createClient()`, `updateClient()`, `rotateClientCredentials()`,
-   `setClientEnabled()`, `deleteClient()`, `findClient()`, `listClients()`, `findClientByLink()`,
-   `resetClientTraffic()`. Clients go in as a `ClientSpec` (name, quota, an `Expiry` — counted from the first
-   connection, fixed, or never —, an IP limit, the Telegram id or none, a comment, and `enabled`: both
-   `createClient()` and `updateClient()` leave the client on or off as that says — a service moved while switched off
-   is made switched off on its new server; a panel that only makes users switched on, as PasarGuard does, switches the
-   new one off at once, and takes it back if that is refused) and come out as a `ClientInfo` (name, enabled, counters,
-   quota, expiry, the subscription link, presence, the IP limit the panel keeps or none — the sync copies it onto the
-   service);
-   `findClientByLink()` says whose a `DTO\ClientLink` is — a subscription link's tokens, or a config's credentials — for
-   a customer claiming a client made by hand ([Services added by their link](Service-Claims.md)): match whatever your
-   panel's links carry, and never trust a token you cannot verify yourself — PasarGuard signs its tokens, so its
-   connector asks the panel's own subscription route (`…/{token}/info`) whose user a token is, rather than reading the
-   token; inbounds are `InboundInfo` with an opaque `key` your connector understands. What a
-   panel cannot answer is a `null` on the DTO, or an `UnsupportedOperationException` (`status()`, `listClients()` —
-   the sync then asks client by client —, `rotateClientCredentials()`). Talk to the panel through `Support\PanelHttp`,
-   the shop's one outgoing client with the connection's TLS rule, timeouts and SOCKS5 proxy, no redirects followed, an
-   answer read to 64 MiB (past it, `ResponseTooLargeException`) — never another client, which would pass the server's
-   proxy by; it also reads an answer that is not the API (`PanelHttp::redirected()`, `notTheApi()`), and `Support\Raw`
-   reads the panel's loosely typed JSON.
+   `status()`, `listInbounds()`, `servesSubscriptions()`, `createClient()`, `updateClient()`,
+   `rotateClientCredentials()`, `setClientEnabled()`, `deleteClient()`, `findClient()`, `listClients()`,
+   `findClientByLink()`, `resetClientTraffic()`, `configsOf()`. Clients go in as a `ClientSpec` (name, quota, an
+   `Expiry` — counted from the first connection, fixed, or never —, an IP limit, the Telegram id or none, a comment, and
+   `enabled`: both `createClient()` and `updateClient()` leave the client on or off as that says — a service moved while
+   switched off is made switched off on its new server; a panel that only makes users switched on, as PasarGuard does,
+   switches the new one off at once, and takes it back if that is refused) and come out as a `ClientInfo` (name,
+   enabled, counters, quota, expiry, the subscription link, presence, the IP limit the panel keeps or none — the sync
+   copies it onto the service); `findClientByLink()` says whose a `DTO\ClientLink` is — a subscription link's tokens, or
+   a config's credentials — for a customer claiming a client made by hand ([Services added by their
+   link](Service-Claims.md)): match whatever your panel's links carry, and never trust a token you cannot verify
+   yourself — PasarGuard signs its tokens, so its connector asks the panel's own subscription route (`…/{token}/info`)
+   whose user a token is, rather than reading the token; inbounds are `InboundInfo` with an opaque `key` your connector
+   understands. `configsOf(name)` gives the client's config links (`list<string>`) as its panel gives them now — one per
+   inbound or host it reaches, any scheme (`vless://`, `vmess://`, `hysteria2://`, `anytls://` …): the shop builds none
+   itself. Ask an admin route of the panel, never the customer's public subscription address, which counts a device,
+   records the read or changes its answer by the app asking. Pass what it gives through `Support\ConfigLinks::clean()` —
+   `fromBody()` for a subscription's body, base64 or plain lines —, which drops what is no config (a web address, a link
+   whose `url` option, or whose path after `import/` or `install-config/`, is a web address — one that only installs a
+   subscription in an app, `clash://install-config?url=…`, `hiddify://import/https://…` —, a `#…` line, a line that is
+   no UTF-8 text, a remark-only pseudo-config on host `x`, a loopback, `0.0.0.0` or 192.0.2.x, port 0 or 1, a
+   duplicate), percent-encodes the spaces of a remark, and keeps `MOST` (30) of at most `MAX_LENGTH` (4000) characters
+   each; `ConfigLinks::carrying()` keeps those that carry the client's own credentials, for a panel that may answer
+   stale configs (PasarGuard's cache after a new link) or ones of no client (an admin's notice configs). Give a status
+   the panel answers with placeholders in place of the client's own (an ended or limited user) an empty list. A panel
+   draws random parts on every read (Reality's sni and short id, host pools): never compare whole links between reads.
+   The shop calls it only through `Subscriptions\Services\ServiceConfigs` — for a running service, never by the sync.
+   Throws `NotFoundException` for a client the panel does not have, `UnsupportedOperationException` while the connector
+   gives none (a release of the panel without the route, as NX-Panel's and Guard's say), any other `ProviderException`
+   as a failed read. What a panel cannot answer is a `null` on the DTO, or an `UnsupportedOperationException`
+   (`status()`, `listClients()` — the sync then asks client by client —, `rotateClientCredentials()`, `configsOf()`).
+   Talk to the panel through `Support\PanelHttp`, the shop's one outgoing client with the connection's TLS rule,
+   timeouts and SOCKS5 proxy, no redirects followed, an answer read to 64 MiB (past it, `ResponseTooLargeException`) —
+   never another client, which would pass the server's proxy by; it also reads an answer that is not the API
+   (`PanelHttp::redirected()`, `notTheApi()`), and `Support\Raw` reads the panel's loosely typed JSON.
 3. **Its failures** are the typed exceptions of `Providers\Exceptions`: `ConnectionException` (built with
    `fromTransport()`: dns, refused, timeout, TLS, the proxy — never repeating the panel's address or the proxy's login;
    `withHint()` adds your panel's remedy for a cause only it knows, as Remnawave's for a request it drops),
@@ -176,13 +204,14 @@ folder but its registration and its request shape.
    - client and provider tests against the fake panel — `$this->panelHttp()` (`tests/Support/FakePanel`: queue answers
      with `ok()`, `fail()`, `raw()`, `refuse()`; read what was sent with `calls()`, `request(i)`, `params(i)`,
      `options(i)`) —, and, when the panel publishes a description of its API, a contract test that holds every request
-     your client sends to it (as `ThreeXuiContractTest` does with `tests/Fixtures/3x-ui-openapi.json`);
+     your client sends to it (as `ThreeXuiContractTest` does with `tests/Fixtures/3x-ui-openapi.json`), `configsOf()`'s
+     route among them, with a pseudo-config, an empty answer and a client not found;
    - a feature test through the servers API and a sale (as `PasarGuardConnectorTest`);
    - `DriverFormsTest` then holds your request shapes to your form by itself.
 8. **Try it** on a real panel from a shell: `php bin/console panel:probe <key> <url> -t <token>`
    ([Console commands](Console-Commands.md)).
 
-The nine that exist:
+The eleven that exist:
 
 - **3X-UI** (`Drivers/ThreeXui`) targets the v3 panel API: `ThreeXuiClient` (an API token as a bearer, or a cookie
   login — the CSRF token replayed, a TOTP code when a secret is kept — signed in again once on a refusal), `ThreeXuiApi`
@@ -232,7 +261,7 @@ The nine that exist:
   address, the proxy and the TLS check, the username and password —, until a margin before the `exp` its JWT names: 10
   minutes, or a tenth of its life when that is shorter (a day's life when it names none); a 401 drops it and signs in
   once again. Marzban reports every sign-in to its Telegram admins, so the shop signs in seldom; a server being tried
-  before it is saved keeps its token for the client's life alone. Inbounds are the Xray config's, keyed by their tag
+  before it is saved keeps its token for the client's life alone. The same store keeps Guard's sign-ins (below). Inbounds are the Xray config's, keyed by their tag
   (`GET /api/inbounds` lists them by protocol): a user is made with a proxy of each protocol its inbounds speak, its
   settings left for the panel to mint, and the tags by protocol (which Marzban keeps as the inbounds of those protocols
   the user is left out of, so one added later reaches it) — a tag the panel lacks is a `MarzbanApiException` before
@@ -482,6 +511,76 @@ The nine that exist:
   stands for, since every later call by that name would reach that one (else the link claims nothing). Presence is S-UI's `onlines`; status is CPU, memory,
   disk, uptime since boot and sing-box's state and version. A name is 1 to 51 `A-Za-z0-9._-` (with its tail, S-UI's
   64). Its contract test holds every request to what S-UI 1.6.9's source takes.
+- **Guard** (`Drivers/Guard`, ErfJab's Go rewrite of GuardCore — the new Guard alone): its client (the Management API
+  under `/api`; an admin's API key as `X-API-Key`, or the admin's username and password at `POST /api/admins/token`)
+  and `GuardProvider`. A sign-in by password gives the admin's API key — or, when its answer carries none, a token sent
+  as the bearer —, which `GuardClient` keeps for its life and, for a saved server, in Marzban's token store
+  (`MarzbanTokens`, `panel.tokens`; Guard's own panel kind among what it was issued for): a key for a day, a JWT until
+  shortly before its end; one the panel refuses is dropped and the sign-in made once again. The older GuardCore's routes (`/api/subscriptions/{username}`, `service_ids`) are not this API,
+  and Guard answers a path it does not have with its dashboard's page and a 200: an answer that is not JSON is no data.
+  Its admins are an `owner` or a `seller`, and either works: a seller sees its own subscriptions and the services
+  assigned to it. The inbounds are its **services** (`GET /api/services`, keyed by id), several per client (a
+  subscription's `services`). A client is a subscription by `username`, read through
+  `GET /api/subscriptions?usernames=…` and held to the exact name — two rows by the name, or a filter that matched
+  more than a page without it, fail that call as a `GuardApiException`, which marks no server down —; the list is read
+  oldest first (`sort_by=created_at`), to the total it reports, a page with no rows ending it; it is made by
+  `POST /api/subscriptions` — a refusal naming the username as taken, in Guard's words or on its field, is the 409 the
+  shop takes for a name taken, so it tries its next name —, changed by
+  one `PUT /api/subscriptions` of its `usernames` and only the fields it changes, reset and revoked by Guard's own
+  bulk actions, and deleted by `DELETE /api/subscriptions`. A term from the first connection is Guard's on
+  hold (a negative `limit_expire`, its seconds counted from the first use). Rotation is `revoke`: a new access key, so
+  a new link. No IP limit, and no status (Guard has no route for the host's figures). Usage is `total_usage` less
+  `reset_usage` (Guard splits no upload from download); presence is `last_online_at` within two minutes. A name is 3 to 30 `a-z0-9_`,
+  lower case alone (`ClientNameRule::$lowercase`: the shop's names are lowered before they are fitted, a typed one by
+  `ClientNaming::asTyped()` before it is judged). A link claim matches a link's access key or a config's server key
+  against every subscription: an access key's match wins over a server key's, and two at the same strength claim
+  nothing.
+- **«پنل سفارشی»** (`Drivers/Custom`, key `custom`, registered last): no panel of its own — the panel's HTTP API as the
+  owner describes it in a recipe ([Custom panel](Custom-Panel.md)). `CustomDriver` is `ShapedPerServer` and
+  `Contracts\KeepsBesideItsForm`. Its form is `PanelConnection::address()` refusing no page, an optional `api_token`,
+  `username` and `password` (bound to the connection; which the recipe needs is `RecipeField::conflict()`'s), the recipe
+  — `RecipeField`, of `FieldType::Recipe` (`panel_recipe`), kept under `meta.recipe`, a save without it (the bot's)
+  keeping the one kept —, then `PanelConnection::options()`; its requests are `ServerCustomRequest` and
+  `ServerCustomTestRequest`, with `recipe` and `recipe_pass`. `Recipe\Recipe::parse()` reads a recipe (`version: 1`, the
+  API's `CustomPanelRecipe`) strictly into typed parts — `Auth` and `Attach`, a `ClientNameRule`, `Values`, each
+  `Request` (its templates held to `Templates::allowed()`), `UserMap` and `Value`, `ListMap`, `ConfigsAnswer`, `Errors`
+  and `AnswerMatch`, `Expect` —, refusing every problem at once in the owner's words (`RecipeRefused`); `canonical()` is
+  the one form it is kept, compared and fingerprinted in. `capabilitiesOf()` is the recipe's (rotation with a `rotate`
+  request, an IP limit with `user.ip_limit` read and `{{ip_limit}}` in create and update and their on-hold forms
+  (`CustomDriver::limitsDevices()`), configs with `user.configs` or a `configs` request, its name rule, `noLinks`
+  without `user.link`, `wholeDays` and `wholeDayTerms` for a recipe of whole days); `problemOf()` names a recipe it
+  cannot take, or a server without a pass. `CustomClient` writes a request with a request's values (`Templates`, `Vars`:
+  a JSON body's lone placeholder typed, a path's values URL-encoded, "no limit" as `values` says) and sends it through
+  `PanelHttp` to the address alone, signed in as `auth` says — a login's token or cookies kept for a saved server in
+  `MarzbanTokens`, a 401 or 403 to a kept one — or a redirect, to a kept session of cookies — signing in again once; a
+  request a value would break (a `{{id}}` get read none for, a value emptying a path) is never sent, its refusal naming
+  the request and the part. A web page where an answer should be (`AnswerMatch::isPage()`: a body that starts with `<`)
+  matches no `errors` match: a non-2xx one is an unexpected answer, never a user gone. `CustomProvider` is the contract
+  over it: a user is read with get before every change (`readBefore()`), and back after create, update and rotate
+  (`afterWrite()`), whose own answers it does not read; a switch without enable and disable requests is the update, and
+  a create or update that leaves the user switched otherwise than asked is followed by the switch; `listClients()` needs
+  a list request (a `list.total` above the items is the client-by-client sync); `status()` and what the recipe lacks are
+  `UnsupportedOperationException`, and `findClientByLink()` answers null: a link finds no client on it. `Reader` reads a
+  user by the `UserMap`'s paths and units, a number too large for its column read as no limit or never;
+  `UnreadyProvider` stands for a server whose recipe is none it takes. **The test run** — `Trial\CustomTrial`,
+  `POST /servers/custom/trial` (`Admin\Api\CustomPanelsController`, the owner's, one every 10 seconds an admin,
+  `LongRunning` so the test user is deleted even when the caller hangs up) — steps a draft through the provider's public
+  one-request methods, `CustomClient::record()` handing each request and answer to `Trial\Steps` as an `Exchange`
+  (secrets masked, an answer cut to 16 KB, a JSON one kept JSON; the API's `CustomPanelStep`). Every step passed,
+  `CustomPass::token()` signs with `APP_KEY` (`Encrypter::mac()`) the fingerprint of the recipe's canonical form, the
+  address and the delivery; a save sends it as `recipe_pass`, and `besideForm()` — which `ServerService` asks a
+  `KeepsBesideItsForm` driver as it saves — keeps the fingerprint under `meta.recipe_pass`. `Trial\CustomTry`,
+  `POST /servers/custom/try` (30 a minute), sends one read-only request of a draft — login, get, list, configs, test —
+  for the editor to map fields from. **The editor** is `resources/panel/src/components/servers/custom-recipe/`
+  (`CustomRecipeEditor`, a section a tab), drawn by `DriverFields` for a `panel_recipe` field, lazily; `ServerForm`
+  gives it the trial and the tries (`RecipeHost`) and sends a pass with the save while the recipe, address and delivery
+  are as the run had them. Its logic is `resources/panel/src/lib/custom-panel/`, with vitest tests: the recipe's shape
+  and defaults (`recipe.ts`), the live hints mirroring the server's check (`check.ts`), the placeholders each request
+  may hold (`placeholders.ts`, as `Templates::allowed()`), paths, the tree's choices and the preview (`paths.ts`,
+  `fields.ts`, `preview.ts`), the file (`file.ts`) and what a pass stands for (`trial.ts`). The bot draws no
+  `panel_recipe` field (`Telegram\Admin\Sections\Owner\Forms\DescribedForm`): a custom server is added in the web panel,
+  and its other fields edit in the bot. Its tests are `tests/Unit/Providers/Custom/` and
+  `tests/Feature/CustomPanelConnectorTest`; `tests/Fixtures/custom-panel-marzban.json` is a recipe that passes a run.
 
 ## A payment gateway
 
@@ -500,7 +599,8 @@ driver, the label the checkout's button shows, and the driver's settings in the 
    - `summary(settings)` — the one line the methods list shows about it from its settings, or `null` (the wallet; card
      to card, whose cards are rows of their own — the list shows them, and each payment the card it was shown). A
      method set to its gateway's test service, where no money moves, says `GatewayDriver::TEST_MODE`
-     («حالت آزمایشی: پولی جابه‌جا نمی‌شود»);
+     («حالت آزمایشی: پولی جابه‌جا نمی‌شود») — a payment opened so is closed unasked by the shop once its method is
+     live ([below](#an-online-gateway));
    - `gateway(settings)` — the gateway of one method row, implementing `GatewayInterface`: `initiate($payment)` says what
      the customer does next to pay that payment (`PaymentInitiation::instant()`, or `transfer()` with the card it was
      shown), and `settle()` is its part of a payment's settlement, inside the settlement's transaction — database work
@@ -530,7 +630,9 @@ card" and "pay on this page" alike.
 The customer pays on the gateway's page — CubePay's (`Drivers\CubePay`), Zarinpal's (`Drivers\Zarinpal`), AtlasPay's
 mini app in Telegram (`Drivers\AtlasPay`), AbanGateway's (`Drivers\Aban`), AqayePardakht's
 (`Drivers\AqayePardakht`), Variza's (`Drivers\Variza`), Bluepal's (`Drivers\Bluepal`), Rialit's (`Drivers\Rialit`),
-Rikhtam's crypto invoice (`Drivers\Rikhtam`), NOWPayments' (`Drivers\NowPayments`), the ten in the box — and the gateway says what came of it. Its gateway implements `Contracts\OnlineGateway` (the kind `online`):
+Rikhtam's crypto invoice (`Drivers\Rikhtam`), NOWPayments' (`Drivers\NowPayments`), Zibal's (`Drivers\Zibal`),
+NextPay's (`Drivers\NextPay`), BitPay.ir's (`Drivers\BitPayIr`), Vandar's (`Drivers\Vandar`), PayPing's
+(`Drivers\PayPing`), the fifteen in the box — and the gateway says what came of it. Its gateway implements `Contracts\OnlineGateway` (the kind `online`):
 
 - `open($payment, $request)` opens the payment on the gateway — the payment's id there (`$request->orderId`, the same
   every time for one payment, never another installation's), the amount in whole Toman, the address it calls back, a
@@ -543,43 +645,98 @@ Rikhtam's crypto invoice (`Drivers\Rikhtam`), NOWPayments' (`Drivers\NowPayments
   answer the same page twice. Tapped again while its page has a few minutes left, the same page is shown, else a new
   payment is opened;
 - `check($payment)` asks the gateway what came of it — `OnlineVerdict::paid()` (with its reference), `waiting()` or
-  `closed()` — never believing what a callback said. `waiting(moneyIn: true)` says the gateway took money on it that
-  it has not settled yet (a receipt in review, a sum paid in part): the shop marks the payment (`invoice.money_in`) and
+  `closed()` — never believing what a callback said. `waiting(moneyIn: true)` says the gateway took money on it that it
+  has not settled yet (a receipt in review, a sum paid in part): the shop marks the payment (`invoice.money_in`) and
   asks about it past the usual two hours, up to 48 after its page closed — then it holds it for support (both the
-  defaults of the owner's [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)). A payment so
-  marked that the gateway then answers `closed()` is held for support at once;
+  defaults of the owner's [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)). A payment so marked that the
+  gateway then answers `closed()` is held for support at once. `waiting(unasked: true)` and `closed(unasked: true)` say
+  the gateway was not asked at all — nothing to ask it with (below: a return that never came) —, never its word that
+  nothing was paid: a page so closed fails with its own note (`PaymentService::NOTE_UNASKED`), and every check says
+  `asked` false (`OnlinePayments::checkAsked()`) — `OnlinePayments::closedUnasked()`, that note with nothing a return
+  named kept since, is what the bot and the Store API's `unasked` read; an ask that later gets an answer notes it closed
+  as asked (`PaymentService::askedAfterAll()`, failed or cancelled since). A gateway that hands back money not verified
+  within minutes keeps `ask_until` (`Tasks\OnlinePaymentsTask::ASK_UNTIL`, a Unix time) among the invoice's details: the
+  task asks the payment at the open page's pace until then (NextPay and PayPing: the page's end and 12 minutes; Vandar:
+  42 minutes from the send — its page's 20, its verify's 20 and 2 to spare), each run taking those first and keeping
+  `LATE_SHARE` of its `BATCH` for the late ones, and the late hours, the review hours and an order's keeping
+  (`Payment::keepsOrder()`, `PayDeadline`) count from where that ends (`OnlinePaymentsTask::askedUntil()`);
 - `initiate($payment)` and `settle()` are the same for every online gateway, so they come from one trait,
   `Drivers\OnlinePage`: `initiate()` reads what `open()` kept and calls nothing — `PaymentInitiation::link()` with a
   `PayLink`: the page, until when, the exact sum it asks (a gateway may add a few Toman of its own, through the trait's
   `page()`) and, if the gateway gave one to show in the bot, a card —; `settle()` answers yes with the payment's
   reference (the gateway said paid before it runs).
 
-`open()` and `check()` talk to the gateway through `Drivers\GatewayHttp::call()` — no redirect followed, JSON asked
-for, an answer past 1 MiB never read, its status and JSON object back — and throw `GatewayUnavailableException` with
-what it said as the detail (the log's; the customer reads the exception's own words) when it is out of reach or refuses
-— the gateway's own words cut short alike by `GatewayHttp::said()` —, with `held: true` when its answer does not fit the payment (another order or
-amount than asked). The shop then **holds the payment for support**
-(`OnlinePayments::isHeld()`): asked about no more, the report group's «خطاها» told once, and — while it still waits,
-pending or failed with its page — its order neither expiring nor paid another way (`Checkout::pay()` throws
-`PaymentHeldException`). Everything else is the shop's (`Services\OnlinePayments`, `PaymentService::settleOnline()`):
-the asks about one payment taking turns — a lock file of 32, picked by the payment's id; the payment read afresh once it
-is its turn, so `check()` and what the shop does with its answer are one step and two at once never settle what the
-other holds —,
-the callback address `/payments/callback/{payment}/{secret}` — a secret of the payment's own; a call there only makes
-the shop ask the gateway, a few times a minute at most for one payment, and one past that is answered from the payment
-as it stands —, the scheduler asking about every one not paid yet now and then (`Tasks\OnlinePaymentsTask`) until two
-hours after its page closed by default — a gateway may take money late —, the bot's and the website's «check» for the customer
-and the panels' for support; a paid one settles its order once and tells the customer once, and money the gateway took
-after its order closed goes to the customer's wallet. A test puts a fake of the gateway's API under the shop's outgoing
-client, as `Tests\Support\FakeCubePay`, `FakeZarinpal`, `FakeAtlasPay`, `FakeAban`,
-`FakeAqayePardakht`, `FakeVariza`, `FakeBluepal`, `FakeRialit`, `FakeRikhtam` and `FakeNowPayments` do. A gateway that sends the customer's
-browser back to that address (Zarinpal, AbanGateway, AqayePardakht, Variza, Bluepal, NOWPayments; Rikhtam's on a shop whose
+`open()` and `check()` talk to the gateway through `Drivers\GatewayHttp::call()` — no redirect followed, JSON asked for,
+an answer past 1 MiB never read, its status and JSON object back — and throw `GatewayUnavailableException` with what it
+said as the detail (the log's; the customer reads the exception's own words) when it is out of reach or refuses — the
+gateway's own words cut short alike by `GatewayHttp::said()` —, with `held: true` when its answer does not fit the
+payment (another order or amount than asked). A hold the shop never verified says so with `unverified`
+(`Enums\UnverifiedHold`): `MoneyBack` for one the gateway hands back (`PaymentService::NOTE_HELD_MONEY_BACK`: Vandar's
+amount before its once-only verify, NextPay's -24, PayPing's 137 before a verify, PayPing giving back what it had said
+was being confirmed — the customer of an order closed meanwhile is told nothing, and the report group's line says to
+check the gateway and cancel it), `Unknown` for one the gateway would not say of (`NOTE_HELD_UNCONFIRMED`: NextPay's -25
+and -49, Zibal's amount before its verify, Zarinpal's -50, AqayePardakht's -10); without it the note is `NOTE_HELD`, the
+gateway's confirmation. The shop then **holds the payment for support** (`OnlinePayments::isHeld()`): asked about no
+more, the report group's «خطاها» told once, and — while it still waits, pending or failed with its page — its order
+neither expiring nor paid another way (`Checkout::pay()` throws `PaymentHeldException`, whose words — `words()` — tell
+the customer of a `MoneyBack` hold that the money is on its way back: `MONEY_BACK`, the bot's
+`BotText::PayOnlineHeldMoneyBack`, the return page's own heading). Everything else is the shop's
+(`Services\OnlinePayments`, `PaymentService::settleOnline()`): the asks about one payment taking turns — a lock file of
+32, picked by the payment's id; the payment read afresh once it is its turn, so `check()` and what the shop does with
+its answer are one step and two at once never settle what the other holds —, the callback address
+`/payments/callback/{payment}/{secret}` — a secret of the payment's own; a call there only makes the shop ask the
+gateway, a few times a minute at most for one payment, and one past that is answered from the payment as it stands —,
+the scheduler asking about every one not paid yet now and then (`Tasks\OnlinePaymentsTask`) until two hours after its
+page closed by default — a gateway may take money late —, the bot's and the website's «check» for the customer and the
+panels' for support; a paid one settles its order once and tells the customer once, and money the gateway took after its
+order closed goes to the customer's wallet. A test puts a fake of the gateway's API under the shop's outgoing client, as
+`Tests\Support\FakeCubePay`, `FakeZarinpal`, `FakeAtlasPay`, `FakeAban`, `FakeAqayePardakht`, `FakeVariza`,
+`FakeBluepal`, `FakeRialit`, `FakeRikhtam`, `FakeNowPayments`, `FakeZibal`, `FakeNextPay`, `FakeBitPayIr`, `FakeVandar`
+and `FakePayPing` do. A gateway that sends the customer's browser back to that address (Zarinpal, AbanGateway,
+AqayePardakht, Variza, Bluepal, NOWPayments, Zibal, NextPay, BitPay.ir, Vandar, PayPing; Rikhtam's on a shop whose
 address is `https://`, the only one it takes) gets the browser a page of what came of it (`Controllers\ReturnPage`, the
 one page PHP answers, with a policy that runs no script) — by a link or by a form the bank's page posts: any request
-that asks for HTML is a browser —; its server calls are answered JSON. One whose page opens only for a visitor from the shop's domain (AqayePardakht: Shaparak
-checks the referrer) answers `$request->viaShop()` as its page and keeps its own in the invoice's details as `page`:
-the callback address with `?go=1` shows the customer a page leading on to it (`ReturnPage::go()`, whose button sends
-the shop's origin as the referrer) while it takes money, and what came of it after.
+that asks for HTML is a browser —; its server calls are answered JSON. One whose page opens only for a visitor from the
+shop's domain (AqayePardakht: Shaparak checks the referrer; Zibal and Vandar check it themselves) answers
+`$request->viaShop()` as its page and keeps its own in the invoice's details as `page`: the callback address with
+`?go=1` shows the customer a page leading on to it (`ReturnPage::go()`, whose button sends the shop's origin as the
+referrer) while it takes money, and what came of it after. One whose own page opens once (Vandar: its bank's address is
+used once) implements `Contracts\SingleUsePage`, a marker: serving the `?go=1` page marks the payment's invoice `led`,
+and the order's next payment with the method — a tap in the bot, a keyed checkout sent again — closes that one
+(`PaymentService::openOnline()`, `NOTE_REPLACED`) and opens a new page. The closed one is still asked of its gateway a
+while — at the open page's pace until its `ask_until` —, which settles money paid on it; a gateway of such pages gives
+back what it never confirmed, so the note, worded to hold once the asking ends, says that it is settled if the gateway
+confirms it and given back if not. The old `?go=1` then answers `ReturnPage::REPLACED`, a page saying a new one was
+opened, in the same words. A payment opened in its gateway's test mode (`GatewayRegistry::openedInTest()`: the invoice's
+`sandbox` or `test`) is closed unasked once its method is live (`OnlinePayments::askNow()`,
+`PaymentService::NOTE_OPENED_IN_TEST`). A gateway that may be asked only with the credential a payment was opened under
+implements `Contracts\CredentialBound` (Zibal, BitPay.ir): its `open()` keeps a fingerprint of the credential
+(`GatewayHttp::fingerprint()`, keyed from `APP_KEY`, the invoice's `credential_print`; `credentialPrint()` makes the one
+the method has now, which `GatewayRegistry::credentialPrint()` reads) and `check()` leaves a payment of another
+credential unasked, throwing `GatewayUnavailableException`. An ask that finds so while the shop's asks of the payment
+still run (`OnlinePayments::stillAsked()`: its late hours not past) marks its invoice `credential_moved`
+(`OnlinePayments::MOVED`, read by `foundMoved()`) — never one closed knowing nothing was paid
+(`OnlinePayments::closedKnownUnpaid()`: its note one of `PaymentService::CLOSED_KNOWN_UNPAID` — its gateway's own word
+under the credential it was opened with, `NOTE_LINK_CLOSED`, `askedAfterAll()`'s included, or `NOTE_OPENED_IN_TEST`,
+kept when it is cancelled after —, or its invoice marked `closed_unpaid`, `OnlinePayments::CLOSED_UNPAID`: failed or
+cancelled already under a note of its own, its order paid another way say, when its gateway answered it closed under
+that credential) —, and an answer under the credential it was opened with — one that holds it included, so the hold's
+report is no old credential's — takes the mark off (`unmarkMoved()`: that one key written, its `updated_at` as it was).
+`Tasks\OnlinePaymentsTask`'s late query takes such a payment past its late hours too — whatever its status, while its
+method still has another credential (the invoice's `credential_print` compared with each method's now, in SQL), support
+did not cancel it, and its asks ended within `OnlinePaymentsTask::MOVED_HOURS` (24) past its late hours (`moved()`: one
+given up on longer ago stays so) —, and `OnlinePayments::close()` holds it for support as never confirmed
+(`NOTE_HELD_UNCONFIRMED`, `holdMoved()`, which writes the mark with the hold, `hold()`'s `$marks`): a pending one with
+nothing a return named on it, or a failed or cancelled one so marked (its order paid on a new page meanwhile); one given
+up on before the change, one closed knowing nothing was paid, and one whose old credential is back, are left alone. The
+report says it was opened under another credential and may have been paid with the old code or key, whatever its order's
+state (`ShopReports::heldPayment()`, `OLD_CREDENTIAL`); its customer is told nothing unprompted — `hold()`'s `$money` is
+false for a failed or cancelled one, and a pending one still waits (`awaitsSupport()`), which brings no notice. A
+BitPay.ir payment still pending with ids its returns named is held as below. Meanwhile the customer reads that the shop
+does not get its result by itself: the return page's `ReturnPage::MOVED`, the bot's `BotText::PayOnlineCredentialMoved`
+at «بررسی پرداخت», and the Store API's check a 503 (`CheckoutRefusedException::MOVED`). A checkout, and the website's
+order, show a page again only while `GatewayRegistry::offersAgain()` holds: opened in the mode its method is in now, and
+under the credential it has now (`credentialMoved()`).
 
 One that answers no question about a payment and signs its word instead (Variza) implements `Contracts\SignedWebhook`
 too: `hear($body, $headers)` answers a `WebhookWord` when the signature is its method's — the gateway's reference for
@@ -634,6 +791,41 @@ so a burst of forged webhooks asks the gateway nothing. A gateway out of reach c
 by itself. It answers **404** as above, **400** («این درخواست وب‌هوک این درگاه نیست.») for a body that is not the
 gateway's, and **200** for anything of its shape, whatever it came to. `FakeRialit::webhook()` writes one with its
 headers for a test.
+
+One whose own question about a payment needs what the customer's return names (BitPay.ir: its verify takes the
+transaction's id, which only the address it sends the customer back to carries, and it has no lookup by the shop's id),
+or is helped by it (PayPing: verify's `paymentRefId`, which its report may name too), implements
+`Contracts\NamingReturn`, an `OnlineGateway` with one more method: `named($payment, $params)` reads the return's query
+and posted form and answers the word to keep — its first field the gateway's id to ask about —, `null` for a return that
+names nothing of the payment's (another payment's id at the gateway). The callback keeps that word on the payment, each
+different one apart (`OnlinePayments::heardReturn()`, through `keep()` with `returned`), before it asks, so the shop's
+later asks — its task, «بررسی پرداخت», support's — have it too; the newest `OnlinePayments::RETURNS_MOST` (5) are kept,
+a newer one taking the oldest one's place — the one dropped asked about once more beside them (`checkBeside()`), counted
+in the invoice's `heard_dropped` —, a return to a payment already paid answers paid, and one that comes while the
+payment's asks are throttled is kept unasked (`keepReturn()`), the one it drops not asked again. An id nothing will ask
+about again — dropped while throttled, not kept (other calls keeping theirs each time), or its gateway out of reach as
+it was asked beside the others — is said in the log and to the report group's «خطاها» (`OnlinePayments::unaskedReturn()`,
+`ShopReports::unaskedReturn()`: its id at the gateway, the transaction id named, why and where it came from — a return,
+support, or kept and dropped for a newer one), three times a payment a day at
+most on the rate limiter, for support to give by hand where the gateway takes it. The
+return is the customer's browser and anyone may write its address, so the word is never believed: `check()` only asks
+the gateway with each word kept and takes an answer only when it names this payment. With none kept, BitPay.ir answers
+`waiting(unasked: true)` while the page is open and `closed(unasked: true)` after; PayPing asks its report instead.
+Words kept that the gateway still cannot answer about once the review hours have passed hold the payment
+(`NOTE_UNFOLLOWED_RETURNS`, `OnlinePayments::close()`) — BitPay.ir's pending payments opened under another key than the
+method's now, which its key's fingerprint (`credential_print`) keeps unasked; a failed or cancelled one so is held once
+its late hours pass, within `MOVED_HOURS` of that, as above.
+
+One whose return's word support may give by hand implements `Contracts\NamingByHand`, a `NamingReturn` with
+`typed($payment, $id)`: the word a return naming `$id` would have kept, `null` for what is no such id (BitPay.ir: the
+transaction id its panel shows, «شماره تراکنش»). `GatewayRegistry::namedByHand()` tells such a driver;
+`PaymentActions::transaction()` reads the id (Persian digits as Latin), keeps it as a return's word and asks with it —
+`POST /payments/{id}/transaction`, offered as `actions.transaction` wherever `check` is, a 503 saying whether the id was
+kept (`PaymentsController::GATEWAY_DOWN_KEPT`, or `GATEWAY_DOWN_UNKEPT` when it could not be:
+`GatewayUnavailableException::$lost`; for a payment opened under a credential its method no longer has,
+`GatewayRegistry::credentialMoved()`, `GATEWAY_MOVED_KEPT` or `GATEWAY_MOVED_UNKEPT`, as `POST …/check` answers
+`GATEWAY_MOVED` in place of `GATEWAY_DOWN`), a payment it settles naming who gave it (`settleOnline()`'s reviewer,
+logged) —, the panels' «ثبت شماره تراکنش» and the bot's «🔢 ثبت شماره تراکنش».
 
 A gateway that takes only a payer with a Telegram account (Rialit, which knows its payers by their Telegram id)
 implements `Contracts\TelegramPayer`, a marker with no methods: `GatewayRegistry::paidByTelegram()` reads it, the

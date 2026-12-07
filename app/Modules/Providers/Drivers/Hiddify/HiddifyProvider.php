@@ -16,6 +16,7 @@ use App\Modules\Providers\Exceptions\PanelApiException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
+use App\Modules\Providers\Support\ConfigLinks;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\Raw;
 
@@ -42,7 +43,7 @@ use App\Modules\Providers\Support\Raw;
  * admin (all-configs): answers that carry every user, so the path is kept across requests a day (HiddifyPaths), and one
  * that did not come in time is not asked for again a few minutes. A panel that tells neither serves no link the shop
  * knows: it cannot be sold until the server's «آدرس اشتراک» is set. A link claims its user only when that user is the
- * client its name finds.
+ * client its name finds. Its configs are what the user API under that same start gives the user (configsOf()).
  */
 final class HiddifyProvider implements ProviderInterface
 {
@@ -69,6 +70,9 @@ final class HiddifyProvider implements ProviderInterface
     private const USERS_PAGE = 14;
 
     private const SUPER_ADMIN = 'super_admin';
+
+    /** The category of a row of all-configs that is one config (the others are subscriptions). */
+    private const CONFIG = 'config';
 
     private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/';
 
@@ -294,6 +298,47 @@ final class HiddifyProvider implements ProviderInterface
     public function resetClientTraffic(string $name): void
     {
         $this->byName($name, fn(string $uuid): array => $this->client->patch(self::path($uuid), ['current_usage_GB' => 0]));
+    }
+
+    /**
+     * The user read (named()), then its configs as the user API gives them to the user itself — GET all-configs under
+     * where its links start (linkBase()), its UUID as the key, never the admin's: its config rows, one link each
+     * (isConfig()) — never its subscription rows ("Auto", "Full Xray", "Clash" …: web addresses, or an app's installer
+     * link such as clash://install-config) —, and of those no error a row carries (ConfigLinks::clean()). Hiddify gives a
+     * switched-off or used-up user its real configs all the same: only an active one's are given (`enable`, and
+     * `is_active` where the panel says it), none for another. A panel whose links' start the shop does not know has no
+     * user API to ask.
+     */
+    public function configsOf(string $name): array
+    {
+        $user = $this->named($name) ?? throw new NotFoundException("Hiddify has no client \"{$name}\".");
+        if (!Raw::bool($user, 'enable', true) || !Raw::bool($user, 'is_active', true)) {
+            return [];
+        }
+        $base = $this->linkBase() ?? throw new ProviderException("Hiddify serves no subscription link the shop knows, so the configs of {$name}, served beside it, are not read.");
+
+        $rows = $this->client->asUser($base, self::uuidOf($user))->get(HiddifyClient::USER . '/all-configs/');
+        if ($rows !== [] && !array_is_list($rows)) {
+            throw new UnexpectedResponseException(200, 'an answer that is not the list of configs', hint: self::HINT_SHAPE);
+        }
+
+        return ConfigLinks::clean(array_map(
+            static fn(array $row): string => Raw::string($row, 'link'),
+            array_filter(Raw::objectsOf($rows), self::isConfig(...)),
+        ));
+    }
+
+    /**
+     * Whether a row of all-configs is one config: of the category "config"; on an older panel, whose rows have none, one
+     * that names its protocol — its subscription rows name none.
+     *
+     * @param array<string, mixed> $row
+     */
+    private static function isConfig(array $row): bool
+    {
+        $category = Raw::string($row, 'category');
+
+        return $category !== '' ? $category === self::CONFIG : Raw::string($row, 'protocol') !== '';
     }
 
     /**

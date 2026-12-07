@@ -79,11 +79,12 @@ final class NxPanelDriver implements PanelDriver
      * credentials give a user a new link and configs (rotation), checked against the link the panel answers after; its
      * IP limit holds a user to the plan's devices (ipLimit). A name is 3 to 64 letters, digits and `_ . - @`: NX-Panel
      * sets no rule of its own, and these are what its own migration keeps — but a search for a name of a digit or two
-     * matches most users' notes and subscription ids, so the shop pads a shorter one with zeros ("7" → "007").
+     * matches most users' notes and subscription ids, so the shop pads a shorter one with zeros ("7" → "007"). Its API
+     * gives a user's share links (configs).
      */
     public function capabilities(): Capabilities
     {
-        return new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, names: new ClientNameRule(min: 3, max: 64, characters: 'A-Za-z0-9_.@-'));
+        return new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, names: new ClientNameRule(min: 3, max: 64, characters: 'A-Za-z0-9_.@-'), configs: true);
     }
 
     public function connect(Server $server, PanelHttp $http): ProviderInterface

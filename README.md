@@ -7,7 +7,8 @@
 
 AmoBot is an open-source shop for selling VPN subscriptions. Customers buy, pay for and manage their services in a
 Telegram bot; the owner runs the shop from a web panel; and AmoBot makes each service on the owner's own VPN panels
-(3X-UI, PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel, Hiddify Manager or S-UI). It is a PHP application
+(3X-UI, PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel, Hiddify Manager, S-UI or Guard — or another with an
+HTTP API, as a «پنل سفارشی»). It is a PHP application
 built for ordinary shared hosting: you upload a release zip and set it up in the browser, with no shell.
 
 Everything a customer, an agent or a shop owner sees is Persian and right to left, by design: prices in Toman, dates in
@@ -35,7 +36,8 @@ the Jalali calendar. The code is English; the documentation is English and Persi
 ## Who it is for
 
 - **Shop owners** who sell VPN services through Telegram, run their own 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca,
-  Remnawave, NX-Panel, Hiddify Manager or S-UI servers, and want the shop on an ordinary shared host — those moving
+  Remnawave, NX-Panel, Hiddify Manager, S-UI or Guard servers (or another panel with an HTTP API, as a «پنل سفارشی»),
+  and want the shop on an ordinary shared host — those moving
   from another bot too.
 - **Agents** — a shop's resellers. The owner approves them, and each gets a bot, a shop and a panel of their own on the
   same installation: they install nothing.
@@ -48,7 +50,8 @@ the Jalali calendar. The code is English; the documentation is English and Persi
 
 - Plans by category and location (the servers a plan is sold on), by the day or by the hour, with first-purchase and
   agent prices — and custom services the customer builds by the gigabyte and the day, priced by tiers.
-- A service is delivered as its subscription link, on a QR card or as text.
+- A service is delivered as its server says («تحویل سرویس»): its subscription link, on a QR card or as text, its configs
+  each on its own (0.12.0 and later), or both.
 - Each service has its own screen: its usage and its end, a new link («تغییر لینک»), renewal by hand or automatic
   (within the window and by the methods the owner allows), and extra traffic, time or devices at the owner's prices.
 - Services handed to another customer, services added to an account by their link, and free test accounts on each
@@ -89,6 +92,11 @@ address: every shop has its own, each agent's too, and the panel shows it as a c
   | Rialit (0.10.0 and later) | On Rialit's page, its fee passed on to the customer if you wish |
   | Rikhtam (0.10.0 and later) | Crypto — Gram, Tether on TON or TRON, TRX — straight to your own wallet |
   | NOWPayments (0.11.4 and later) | A coin of the customer's choice (or yours), the order priced in US dollars at your rate, confirmed by a signed notice |
+  | Zibal (0.12.0 and later) | Any Iranian bank card |
+  | NextPay (0.12.0 and later) | Any Shetab bank card, through Shaparak |
+  | BitPay.ir (the Iranian bitpay.ir; 0.12.0 and later) | Any Iranian bank card |
+  | Vandar (0.12.0 and later) | Any Iranian bank card, through Shaparak |
+  | PayPing (0.12.0 and later) | Any Iranian bank card |
 
 - Every method — the wallet too — has a least and a most amount. An online payment that does not match its order is
   held for support, never settled by itself.
@@ -148,12 +156,15 @@ its daily work there too, once the owner lets them in. Every operation is descri
 
 ### VPN panels and drivers
 
-- **3X-UI** (v3 and later, MHSanaei's), **PasarGuard** (3.1 and later), **HMPanel** (2.5 and later, through its API
-  key: the inbounds of the 3X-UI panels beneath it), **Marzban** (0.8 and later), **Rebecca** (1.0 and later, through
-  its API key: its services are what a plan sells), **Remnawave** (2.1 and later, through its API token: its internal
-  squads are what a plan sells), **NX-Panel** (0.1 and later, through its API token: its templates are what a plan
-  sells), **Hiddify Manager** (10.50 and later, through an admin's UUID: a server is sold whole) and **S-UI** (1.6.8
-  and later, alireza0's sing-box panel, through its API token or an admin's login).
+- **3X-UI** (v3 and later, MHSanaei's), **PasarGuard** (3.1 and later), **HMPanel** (2.5 and later, through its API key:
+  the inbounds of the 3X-UI panels beneath it), **Marzban** (0.8 and later), **Rebecca** (1.0 and later, through its API
+  key: its services are what a plan sells), **Remnawave** (2.1 and later, through its API token: its internal squads are
+  what a plan sells), **NX-Panel** (0.1 and later, through its API token: its templates are what a plan sells),
+  **Hiddify Manager** (10.50 and later, through an admin's UUID: a server is sold whole), **S-UI** (1.6.8 and later,
+  alireza0's sing-box panel, through its API token or an admin's login), **Guard** (ErfJab's — the new Guard, not
+  GuardCore —, through its API key or an admin's login: its services are what a plan sells) and **«پنل سفارشی»** (0.12.0
+  and later): another panel with an HTTP API, described in a recipe in the web panel and sold once a full test run on
+  the real panel passed ([Custom panel](docs/Custom-Panel.md)).
 - Each VPN panel, payment gateway, database, mail service, captcha and bot to import from is a driver: a new one is a
   class and its registration ([Drivers](docs/Drivers.md)). Other panels — WireGuard-based ones among them — are on the
   [Roadmap](docs/Roadmap.md).

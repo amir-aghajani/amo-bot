@@ -6,17 +6,17 @@ namespace App\Modules\Telegram\Admin\Sections\Bot\Settings;
 
 use App\Modules\Telegram\Admin\Sections\Bot\BotScreens;
 use App\Modules\Telegram\Admin\Sections\Bot\ReportGroupScreen;
-use App\Modules\Telegram\Admin\Sections\Marketing\Lottery\LotterySettingsScreen;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Settings\FieldDef;
 use App\Modules\Telegram\Admin\Ui\Settings\SettingsScreen;
 use App\Modules\Telegram\Reports\Topic;
+use App\Support\Persian;
 
 /**
  * «بخش‌های گزارش» (`reports`, under «گروه گزارش‌ها»): a switch per topic of the report group, each with the panel's title
  * and what it reports; the agency's only in the main shop (an agent's group has none, nor its switch) — and, while the
- * daily report is on, the hour it goes from, a number with the panel's bounds and default (described()).
+ * daily report is on, the time of day it goes from, typed as a clock says it («۹:۳۰», «۲۱»: Clock reads it).
  */
 final class ReportTopicsCard extends BotCard
 {
@@ -83,17 +83,14 @@ final class ReportTopicsCard extends BotCard
                 // A switch the shop has not (the agency's, in an agent's shop) is not among the values: not shown.
                 return $field->when('report_' . $topic->value, [true, false]);
             }, Topic::cases()),
-            FieldDef::number('daily_report_hour', 'ساعت گزارش روزانه', '', 'به وقت منطقه زمانی فروشگاه؛ از این ساعت به بعد، گزارش روزی که گذشت یک بار فرستاده می‌شود. ۰ یعنی کمی بعد از نیمه‌شب.')
-                ->example('۹')->when('report_daily', [true]),
+            FieldDef::text('daily_report_time', 'ساعت گزارش روزانه', 'به وقت منطقه زمانی فروشگاه، هر ساعت و دقیقه‌ای که بخواهید؛ از این زمان به بعد، گزارش روزی که گذشت یک بار فرستاده می‌شود. ۰۰:۰۰ یعنی کمی بعد از نیمه‌شب.')
+                ->example('۰۹:۳۰')->limits('از ۰۰:۰۰ تا ۲۳:۵۹')->byDefault('00:00')->when('report_daily', [true]),
         ]);
     }
 
-    protected function value(FieldDef $field, array $values): string
+    protected function shows(FieldDef $field, mixed $value): ?string
     {
-        if ($field->name === 'daily_report_hour' && is_numeric($values['daily_report_hour'] ?? null)) {
-            return LotterySettingsScreen::clock((int) $values['daily_report_hour']);
-        }
-
-        return parent::value($field, $values);
+        // «۰۹:۳۰», as the panel shows it — and as it may be typed back.
+        return $field->name === 'daily_report_time' && is_string($value) ? Persian::digits($value) : null;
     }
 }

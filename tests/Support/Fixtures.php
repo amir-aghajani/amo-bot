@@ -36,14 +36,19 @@ use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Drivers\Aban\AbanGateway;
 use App\Modules\Payments\Drivers\AqayePardakht\AqayePardakhtGateway;
 use App\Modules\Payments\Drivers\AtlasPay\AtlasPayGateway;
+use App\Modules\Payments\Drivers\BitPayIr\BitPayIrGateway;
 use App\Modules\Payments\Drivers\Bluepal\BluepalGateway;
 use App\Modules\Payments\Drivers\CubePay\CubePayGateway;
+use App\Modules\Payments\Drivers\NextPay\NextPayGateway;
 use App\Modules\Payments\Drivers\NowPayments\NowPaymentsGateway;
+use App\Modules\Payments\Drivers\PayPing\PayPingGateway;
 use App\Modules\Payments\Drivers\Rialit\RialitGateway;
 use App\Modules\Payments\Drivers\Rikhtam\RikhtamDriver;
 use App\Modules\Payments\Drivers\Rikhtam\RikhtamGateway;
+use App\Modules\Payments\Drivers\Vandar\VandarGateway;
 use App\Modules\Payments\Drivers\Variza\VarizaGateway;
 use App\Modules\Payments\Drivers\Zarinpal\ZarinpalGateway;
+use App\Modules\Payments\Drivers\Zibal\ZibalGateway;
 use App\Modules\Payments\DTO\CheckoutResult;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\GatewayRegistry;
@@ -378,6 +383,17 @@ trait Fixtures
     }
 
     /**
+     * A Zibal method (an online gateway), switched on, live unless `$testMode`, with the merchant code FakeZibal knows —
+     * `zibal` for its test account — kept as its form keeps it: encrypted (MethodSettings).
+     *
+     * @param array<string, mixed> $overrides
+     */
+    protected function zibalMethod(string $label = 'زیبال', bool $testMode = false, string $merchant = FakeZibal::MERCHANT, array $overrides = []): PaymentMethod
+    {
+        return $this->gatewayMethod(ZibalGateway::key(), $label, ['test_mode' => $testMode, 'merchant' => $merchant], $overrides);
+    }
+
+    /**
      * An AtlasPay method (an online gateway), switched on, with the key FakeAtlasPay knows kept as its form keeps it —
      * encrypted (MethodSettings).
      *
@@ -408,6 +424,28 @@ trait Fixtures
     protected function aqayePardakhtMethod(string $label = 'آقای پرداخت', string $pin = FakeAqayePardakht::PIN, array $overrides = []): PaymentMethod
     {
         return $this->gatewayMethod(AqayePardakhtGateway::key(), $label, ['pin' => $pin], $overrides);
+    }
+
+    /**
+     * A BitPay.ir method (an online gateway), switched on, with the key FakeBitPayIr knows — BitPayIrGateway::TEST_API
+     * for its test service — kept as its form keeps it: encrypted (MethodSettings).
+     *
+     * @param array<string, mixed> $overrides
+     */
+    protected function bitPayIrMethod(string $label = 'بیت‌پی', string $api = FakeBitPayIr::API, array $overrides = []): PaymentMethod
+    {
+        return $this->gatewayMethod(BitPayIrGateway::key(), $label, ['api' => $api], $overrides);
+    }
+
+    /**
+     * A NextPay method (an online gateway), switched on, with the key FakeNextPay knows kept as its form keeps it —
+     * encrypted (MethodSettings).
+     *
+     * @param array<string, mixed> $overrides
+     */
+    protected function nextPayMethod(string $label = 'نکست‌پی', string $key = FakeNextPay::KEY, array $overrides = []): PaymentMethod
+    {
+        return $this->gatewayMethod(NextPayGateway::key(), $label, ['api_key' => $key], $overrides);
     }
 
     /**
@@ -464,6 +502,28 @@ trait Fixtures
     protected function nowPaymentsMethod(string $label = 'NOWPayments', string $key = FakeNowPayments::KEY, string $secret = FakeNowPayments::IPN_SECRET, int $rate = 100_000, string $coin = '', array $overrides = []): PaymentMethod
     {
         return $this->gatewayMethod(NowPaymentsGateway::key(), $label, ['api_key' => $key, 'ipn_secret' => $secret, 'usd_rate' => $rate, 'coin' => $coin], $overrides);
+    }
+
+    /**
+     * A PayPing method (an online gateway), switched on, with the token FakePayPing knows kept as its form keeps it —
+     * encrypted (MethodSettings) —, calling PayPing's server abroad when `$abroad`.
+     *
+     * @param array<string, mixed> $overrides
+     */
+    protected function payPingMethod(string $label = 'پی‌پینگ', string $token = FakePayPing::TOKEN, bool $abroad = false, array $overrides = []): PaymentMethod
+    {
+        return $this->gatewayMethod(PayPingGateway::key(), $label, ['token' => $token, 'foreign_server' => $abroad], $overrides);
+    }
+
+    /**
+     * A Vandar method (an online gateway), switched on, with the API key FakeVandar knows kept as its form keeps it —
+     * encrypted (MethodSettings).
+     *
+     * @param array<string, mixed> $overrides
+     */
+    protected function vandarMethod(string $label = 'وندار', string $key = FakeVandar::KEY, array $overrides = []): PaymentMethod
+    {
+        return $this->gatewayMethod(VandarGateway::key(), $label, ['api_key' => $key], $overrides);
     }
 
     /**
@@ -1196,7 +1256,7 @@ trait Fixtures
     {
         $this->botSettings('lottery', $overrides + [
             'lottery_enabled' => true,
-            'lottery_hour' => 22,
+            'lottery_time' => '22:00',
             'lottery_winners' => 1,
             'lottery_prize' => 'wallet',
             'lottery_wallet' => '50000',

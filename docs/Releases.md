@@ -9,6 +9,281 @@ screen shows it to every shop before it updates ([Releasing](Releasing.md#publis
 While a version is being made its changes collect under **Unreleased**; releasing it renames that heading to
 `## Version <version>`. The versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+## Version 0.12.0
+
+### Security
+
+- **A Zarinpal payment opened in the sandbox** is closed without asking once «حالت آزمایشی (sandbox)» is off, its note
+  «در حالت آزمایشی باز شده بود»: an old sandbox link "paid" could deliver its order for nothing. A live payment is still
+  asked about live while you try the sandbox ([Payment methods](Payment-Methods.md#zarinpal)).
+
+### Added
+
+- **«تحویل سرویس»: services sold as configs** — each server now says what its customers get for a service, under
+  «تنظیمات پیشرفته» of its settings, in the panel and in the bot's server card: «لینک اشتراک» — every server's, as
+  before —, «کانفیگ», the client's config links each on its own (`vless://`, `vmess://`, `trojan://`, `ss://`,
+  `hysteria2://` …, one per inbound or host, as its panel gives them: the shop builds none), or «لینک اشتراک و کانفیگ»
+  ([what customers get](Servers.md#what-customers-get)). The configs are read from the panel as a service is handed over
+  — a purchase, a free test, a manual order, a gift code, a move, a new link — and again whenever the customer or
+  support opens it, never by the 15-minute sync. On a server delivering configs alone, a panel that gives a new client
+  none, or fails to, fails the sale as a missing link does, and the order's diagnosis says so, then the panel's own
+  reason; on one delivering «لینک اشتراک و کانفیگ» the sale — and a move onto it — goes through with the link, which
+  carries every config, and the configs are read when the customer first opens the service (a sale's delivered order
+  says why, for you alone: under «تحویل شد، ولی» in its dialog, and on its line in the main shop's «خریدها»). A server
+  delivering configs alone needs no subscription links: a 3X-UI panel with its subscription service off sells so, and a
+  client without a link is added by its config, or brought by an import, onto it. A server that serves no links says it
+  may deliver configs instead where its connector gives them; one delivering configs on a connector that gives none
+  cannot sell («این اتصال کانفیگ نمی‌دهد؛ …»). A server switched back to «لینک اشتراک» has no link to hand over for a
+  service sold there without one until the 15-minute sync reads it, or support's «به‌روزرسانی از پنل» does at once.
+- **Configs in the bot, the mini app and the website** — in the bot, a configs server's delivery, free test, new link
+  and move come as messages of configs in place of the QR card — each config a tap to copy, its name over it, a long
+  list going on in the next messages without cutting one —, and with «لینک اشتراک و کانفیگ» after the card; under them,
+  while «ساخت کد QR» is on, «🔳 کد QR کانفیگ‌ها» sends their QR cards in one album, ten at most. A service's screen has
+  «📄 کانفیگ‌ها» beside, or in place of, «🔗 لینک اشتراک» ([a service delivered](Bot-Guide.md#a-service-delivered)). Ten
+  new bot texts carry them, each yours to reword, with `%configs%` — one tells a customer who taps «🔳 کد QR کانفیگ‌ها»
+  under an old message, on a server switched to «لینک اشتراک» since, that the configs are not handed over apart —;
+  `%subscription%` is empty on a server delivering configs alone, and configs the panel did not give at that moment
+  leave the text whole, the text «کانفیگ‌ها در دسترس نیست» in their place («کانفیگ‌های این سرویس الان در دسترس نیست؛
+  …»). The mini app's and the website's service page list the configs, each with a copy button and its QR card, and «کپی
+  همه»; «اتصال سریع» stays the link's. The panels' subscription dialog and the bot's «📡 اشتراک‌ها» show them to support,
+  and the report group's customer card how many were read. «اشتراک‌ها», in the panels and the bot, finds a service by a
+  config of its, pasted alone or in a sentence (a vless, trojan, hysteria2 or tuic one, by the id or password in it, an
+  id in whatever case; 1024 characters of it read, in the bot as well), and a config's name shows on one line. «تست
+  اتصال», in the panel and the bot's server form, reads the «تحویل سرویس» being set and whether the server it tested
+  gives configs: it suggests «کانفیگ» on a panel serving no links only where it does, and says a server delivering
+  configs that gives none cannot be sold. In the bot, a custom server's card names its recipe's sign-in.
+- **Each connector's configs** ([the connectors](Servers.md#the-connectors)) — 3X-UI's are what the client's
+  subscription serves, read through its API with the subscription service off too; S-UI's the links it keeps on the
+  client; Marzban's and Rebecca's the user's own links; PasarGuard's and Remnawave's only those carrying the user's own
+  credentials, for a running user (PasarGuard may give none for some 15 seconds after «تغییر لینک»), and Guard's those
+  carrying the user's key, whatever their protocol; HMPanel's the nodes of the 3X-UI panel beneath it, slowly;
+  NX-Panel's its share links; Hiddify's its user API's, once the shop knows where its links start — a failure there is
+  said of that read alone, without marking the server down, but for a timeout, which marks it down as any timeout does,
+  saying to check «آدرس اشتراک». A link that only installs a subscription in an app (`clash://install-config?url=…`,
+  `hiddify://import/https://…`) is no config, and is left out. On 3X-UI and S-UI, a config of an inbound with no
+  address of its own carries the host the shop reaches the panel by: give the inbound an address customers reach.
+  **Remnawave wants the token's `subscriptions:read`** (Remnawave 2.8 and later) to give configs — without it reading
+  configs alone fails, saying the scope to add, and the server is not marked down —, and NX-Panel and Guard a release
+  with the route. «تست اتصال» does not ask the panel for configs: try a free test after switching a server.
+- **Guard servers** — «Guard» in «افزودن سرور», ErfJab's panel: the new Guard, its Go rewrite — the older GuardCore
+  speaks another API and is not supported. Its address is the one its dashboard opens at, and its way in the admin's API
+  key, on the admin's profile in the panel, or the admin's username and password; the panel owner's account and a
+  seller's both work, a seller's seeing only the services assigned to it. Its services are what a plan sells, several
+  together; a term from the first connection is its on hold; it has no device limit, so no «کاربر اضافه» is sold on it;
+  «تغییر لینک» revokes the access key, so a new link — not offered on a server delivering configs, whose configs carry
+  the user's server key, which a revoke leaves as it was. A username and password are not signed in with on every
+  request: the key or token the sign-in gives is kept encrypted, a day for a key, and renewed once if refused. Its names
+  are lower case: one a buyer types — in the bot, a manual order or the website — is made so (`Amir` is `amir`), and one
+  the panel refuses as taken gives way to the next. Two users by one name fail that action without marking the server
+  down, and a link that matches two users claims nothing ([Service claims](Service-Claims.md)). Turn off Guard's own
+  «حذف خودکار منقضی‌ها» and «حذف خودکار محدودشده‌ها» for the admin the shop uses, or give them more days than the shop
+  keeps an ended service, and keep the server on that admin: another admin's key makes the next sync count the services
+  made under the first as deleted. The connector is built on Guard's published API description and its dashboard's own
+  code, and has not yet been tried on a live Guard panel ([Servers](Servers.md#the-connectors)). Faoxima's `guard`
+  panels are the older GuardCore, so an import still leaves their services behind ([Importing from another
+  bot](Importing.md#the-panels)).
+- **«پنل سفارشی»: a panel none of the connectors speaks** — asked for on GitHub. «افزودن سرور» › «پنل سفارشی» connects
+  the shop to any VPN panel with an HTTP API, which you describe on the server's form, in «دستورهای پنل»: how the shop
+  signs in (none, an API token, or an admin's username and password traded for a token or a session cookie), the names
+  the panel takes, the request for each thing the shop does — make, read, change and delete a user, and as far as the
+  panel goes switch it on and off, count its traffic afresh, list the users, renew a link, read the configs, make a term
+  that starts at the first connection —, where a user's values are in its answers, and how it says a user is missing or
+  a name taken. The editor's seven tabs count their problems as you type; a sample answer — pasted, or fetched from the
+  panel by a read-only request — is drawn as a tree whose nodes write their paths, with what the shop would read from
+  it; and the recipe goes to a JSON file and back, never with a secret. **A custom server sells only once «آزمایش کامل»
+  passed** for the recipe, address and «تحویل سرویس» it is saved with — a throwaway user made, read, changed, switched
+  off and on, reset, given a new link, listed and deleted on the real panel, each step's request and answer shown with
+  its secrets masked —; a change to any of the three needs a new run, which answers within a minute and a half, under
+  the cut a proxy in front of the shop may make. It is sold whole, offers «تغییر لینک», a device limit, configs and the
+  link as far as its recipe goes, and shows no status; a link does not add a service on it. Requests go to the panel's
+  address alone, those that only read are a GET or a POST, and a recipe holds no code; a web page where the panel's
+  answer should be (a web server's or a proxy's error page) is never taken as its word, so never as a user gone: it
+  reads as the panel out of reach — save a 2xx one answering a write or «تست اتصال» that has no success test, which
+  passes, as a panel of pages may answer a write. The recipe is written in the web panel only: the bot adds no custom
+  server, and edits its other settings ([Custom panel](Custom-Panel.md)). The connector is checked by its tests and a
+  local fake panel, and has not yet been tried on a real third-party panel: try a sale, a renewal and «تغییر لینک» on
+  yours before customers buy on it.
+- **Zibal** («افزودن روش پرداخت» › «زیبال», in both panels) — online payment with any Iranian bank card on Zibal's page
+  ([Payment methods](Payment-Methods.md#zibal)). Its setting is the gateway's merchant code from Zibal's panel (kept
+  encrypted), or «حالت آزمایشی» for Zibal's public test account, where no money moves but a payment still delivers its
+  order. As for AqayePardakht, «💳 پرداخت» opens a short page on the shop's own address with «ورود به درگاه پرداخت»,
+  since Zibal opens its page only for a visitor from the gateway's website (the shop's); the customer comes back to a
+  page of what came of it. A payment opened under a merchant code changed since is not asked — its customer reads that
+  support checks it —, and once its late hours pass it is held for you as never confirmed, whether still waiting or
+  cancelled as its order was paid on a new page (a cancelled one within a day of that), and reported — never one Zibal
+  had already said was not paid under the old code; its page is not offered again — a new one opens.
+- **NextPay** («افزودن روش پرداخت» › «نکست‌پی») — online payment with any Shetab card through Shaparak ([Payment
+  methods](Payment-Methods.md#nextpay)). Its one setting is the key («کلید مجوزدهی», kept encrypted) of a «وب سرویس
+  مستقیم» gateway in NextPay's panel; it has no test service. NextPay gives the money back when the shop has not
+  verified a payment within 10 minutes: the shop verifies at the customer's return, and otherwise «بررسی پرداخت‌های
+  آنلاین» asks at its «فاصله پرسیدن، صفحه پرداخت باز» until 12 minutes past the page's end — keep that at a few minutes,
+  3 by default ([gateways that hand the money back](Payment-Methods.md#every-online-gateway)). A fee NextPay has the
+  payer pay is untried live: if NextPay adds it to the transaction's amount, such payments are held as money going back.
+- **BitPay.ir** («افزودن روش پرداخت» › «بیت‌پی») — online payment with any Iranian bank card through the Iranian
+  bitpay.ir, not bitpay.com ([Payment methods](Payment-Methods.md#bitpayir)). Its one setting is the gateway's
+  52-character API key (kept encrypted); BitPay's published test key moves no money, but a payment there still delivers
+  its order, and a payment is asked only with the key it was opened with — one opened under a key changed since is held
+  for you, as Zibal's are. **BitPay can be asked about a payment only with the transaction id the customer's return
+  brings**: for a customer who pays and closes its page without coming back, the bot, the mini app and the website say
+  the gateway was not asked — never that nothing was paid — and send them to support, and so does the shop's page a
+  return without the transaction id reaches; the payment closes with a note saying so, and two new bot texts to reword
+  say it («درگاه پرسیده نشد», «مهلت پرداخت آنلاین تمام شد و درگاه پرسیده نشد»). **«ثبت شماره تراکنش»**, beside «استعلام
+  از درگاه» on the payments screen and «🔢 ثبت شماره تراکنش» in the bot's «⚙️ مدیریت», takes the transaction id BitPay's
+  panel shows for the payment — its «شماره فاکتور» is the payment's own number —, and the shop asks BitPay with it:
+  paid, the order is delivered, or the money goes to the wallet once the order closed, and the payment names who of
+  support gave the id ([Orders and payments](Orders-And-Payments.md#payments)). The newest five ids are kept on a
+  payment; a gateway out of reach says whether the id was kept. An id a return named, or support gave, that nothing will
+  ask about again — pushed out while the shop's asks were held back, not kept, or BitPay out of reach as it was asked
+  once more — is named in the report group's «خطاها» («⚠️ شماره تراکنش پرداخت آنلاین از درگاه پرسیده نشد», with where it
+  came from), three times a payment a day at most, for support to give by hand.
+- **Vandar** («افزودن روش پرداخت» › «وندار») — online payment with any Iranian bank card through Shaparak, on Vandar's
+  API v4 ([Payment methods](Payment-Methods.md#vandar)). Its one setting is the gateway's API key from Vandar's
+  dashboard (kept encrypted); a test key from Vandar's support works as any other. As for Zibal, «💳 پرداخت» opens a
+  short page on the shop's own address first; the bank's page opens once, so a customer led on to it who pays again gets
+  a new page — the earlier payment is closed with a note saying so, still asked of Vandar a while: paid on it after all,
+  it is settled once Vandar confirms it, its money given back if not; its old «💳 پرداخت» shows a page saying the same.
+  Vandar gives a paid payment's money back when it is not verified within 20 minutes: the shop asks at the open page's
+  pace until 42 minutes after the payment was opened, and one paid another amount is held unverified, its note saying
+  Vandar gives the money back.
+- **PayPing** («افزودن روش پرداخت» › «پی‌پینگ») — online payment with any Iranian bank card on PayPing's page, on its
+  API v3 ([Payment methods](Payment-Methods.md#payping)). Its settings are a token made in PayPing's panel («اتصالات ›
+  توسعه‌دهندگان › ایجاد توکن»: kept encrypted, with access to make, verify and read payments — without read, a customer
+  who comes back is still confirmed) and «اتصال به سرور خارج» for a shop hosted outside Iran (`api.payping.io`). When
+  PayPing has the payer pay its fee, the bot and the website show the sum with the fee apart. PayPing gives the money
+  back when a payment is not verified within 10 minutes: the shop verifies with the reference the customer's return
+  brings, and otherwise asks at the open page's pace until 12 minutes past the page's end.
+- **The five new gateways have not yet been tried on a live merchant account**: each is built from its gateway's
+  published documentation and official samples. Pay a small order with one before switching it on for customers. Each
+  believes only the gateway's own answer, never what the customer's return address carries, and a payment confirmed for
+  another amount or order is held for you. A held payment's note says whether the gateway confirmed it, or never
+  verified it and gives the money back — then support must not approve it by hand, and its customer reads that the money
+  is on its way back — in the bot (a new text to reword, «پرداخت آنلاین برگشتی»), on the website, in the mini app and on
+  the page their return reaches —, while a customer whose order had closed meanwhile is told nothing ([a payment held
+  for you](Payment-Methods.md#a-payment-held-for-you)). A payment opened in a gateway's test mode is closed at once,
+  unasked, once its method is live, with the note «در حالت آزمایشی باز شده بود», and a checkout never offers again a
+  page opened in the other mode, or under a credential changed since — the mini app then offers «پرداخت دوباره» beside
+  «بررسی پرداخت». A payment opened under a merchant code or key changed since (Zibal, BitPay.ir) is never asked: its
+  customer reads, in the bot (a new text to reword, «پرداخت با کد قبلی درگاه»), on the website and on the page their
+  return reaches, that the shop does not get its result by itself, and not to pay again. The report of its hold says it
+  was opened under the old code or key and may have been paid with it, to look it up in the gateway's panel under that
+  one, and its customer is told nothing unprompted; support's «استعلام از درگاه» (on BitPay.ir, once a transaction id is
+  kept on it) and «ثبت شماره تراکنش» say it is not asked until that code or key is back («این پرداخت با کد مرچنت یا کلید
+  قبلی درگاه باز شده است …»). One the gateway had already said was not paid, under the code or key it was opened with,
+  is never held for a change made after.
+
+### Changed
+
+- **«ساعت گزارش روزانه» takes any minute** — in «تنظیمات ربات › گروه گزارش‌ها» it is picked on a clock, the hour and the
+  minute side by side, in place of a list of whole hours; in the bot's «⚙️ مدیریت» it is typed as a time («۹:۳۰», or
+  «۲۱» on the dot). The report goes at the first run of «گزارش روزانه» from that time, every 10 minutes by default
+  ([Report group](Telegram-Group.md#the-daily-report)), or later that day after a stop; a time late in the day (23:55)
+  is still sent after midnight, at the first run after it, if that run comes within an hour of it, or the task's
+  interval when that is longer, plus 5 minutes — an hour the clock repeats that night not counted.
+- **The same clock wherever the panel asks a time of day** — «ساعت قرعه‌کشی» takes any minute too, in the panel and in
+  the bot (a draw at «۲۱:۳۰»), made late in the day by the same rule as the report — never for a day before one drawn —,
+  and the website's and the mini app's next draw follow it ([the nightly
+  draw](Loyalty-Cashback-And-Draws.md#its-rules)); a discount code's and a sale's «شروع» and «پایان», and an agency's
+  end, pick their time on it, any minute ([Discounts](Discounts.md)); and so does each task's «ساعت شروع» in «تنظیمات
+  پنل › زمان‌بندی کارها», in place of a time typed ([the task schedule](Panel-Settings.md#the-task-schedule)).
+- **«تغییر لینک»'s texts speak of «لینک یا کانفیگ‌ها»** — its confirmation, its hint under a service, and the notices
+  after it, by default: a server may now hand configs. A text you reworded stays yours.
+- **An AbanGateway or AqayePardakht payment opened in test mode** is closed at once, unasked, once the method is live,
+  with the note «در حالت آزمایشی باز شده بود» — it used to stay open until its late hours passed ([Payment
+  methods](Payment-Methods.md#every-online-gateway)).
+- **«پرداخت در بررسی پشتیبانی پس از بسته شدن سفارش» says the payment reached support's review**, by default — it said
+  the payment had reached the shop and support was checking it. A text you reworded stays
+  yours ([a payment held for you](Payment-Methods.md#a-payment-held-for-you)).
+
+### Fixed
+
+- **A bot text with a variable that carries its own formatting inside `<code>` or `<pre>`** — `%status%`, `%note%` and
+  the like — is refused as it is saved, in the panel and the bot («متغیر %…% خودش تگ دارد …»): Telegram drops any
+  formatting there, so the variable's own would have been lost ([Bot texts and keyboards](Bot-Texts-And-Keyboards.md)).
+- **Lists and cards too wide for their screen** in the panels — a plan's long category name wraps in its badge, and the
+  title cells of «پلن‌ها», «اشتراک‌ها» and a customer page's services wrap; a customer page's orders and payments wrap
+  their «بابت»; the agents list wraps its bot and level; «نظرات» puts a review's number and time under its words on a
+  tablet; the dashboard's recent orders show the plan only on a wide screen, not on a laptop beside the sidebar; the
+  connector picker of «افزودن سرور» fits a phone, a long docs address breaking; «پس‌زمینه کد QR» in «تنظیمات ربات»
+  puts its settings under the picture on a small phone; a dialog's title with no space in it (a service's long client
+  name) wraps rather than running off the screen; and a long dialog — the custom panel's form — no longer slides out
+  of sight, its title and buttons with it, when one of its switches or selects takes the focus.
+- **A Zarinpal or AqayePardakht payment paid another amount** is held saying the gateway did not confirm it
+  («درگاه این پرداخت را تایید نکرد یا روشن نگفت که تایید کرده است؛ …») — it said the gateway had confirmed it for
+  another amount, though the gateway refused to verify it ([a payment held for you](Payment-Methods.md#a-payment-held-for-you)).
+
+### Upgrading
+
+- **Update from «تنظیمات پنل › به‌روزرسانی»**: nothing else to do. The update gives services a column for the configs
+  read from their panel, and lets a service be without a subscription link; every server stays on «لینک اشتراک», so
+  nothing changes for a customer until you switch one. The hours you set for the daily report and the draw stay, on the
+  dot, and so does either field among the «علاقه‌مندی‌ها» of «جستجوی تنظیمات».
+- **A Remnawave server you switch to «کانفیگ» or «لینک اشتراک و کانفیگ»** needs an API token with `subscriptions:read`:
+  a token's scopes cannot be changed, so make a new one in *Remnawave Settings → API Tokens* with `users:*`,
+  `internal-squads:read`, `subscriptions:read` and `system:read`, and put it in the server's «تنظیمات اتصال» before
+  switching ([Servers](Servers.md#the-connectors)). A server left on «لینک اشتراک» needs nothing new.
+- Tools of your own on the panels' API: `daily_report_hour` and `lottery_hour`, a whole hour each, are now
+  `daily_report_time` and `lottery_time`, "HH:MM" — in `GET /bot/settings`, `PUT /bot/settings/reports` and
+  `PUT /bot/settings/lottery`, which take them as the bot does (Persian digits, a bare hour).
+- Tools of your own on the panels' API: `POST /payment-methods` and `PUT /payment-methods/{id}` take the drivers
+  `zibal`, `nextpay`, `bitpayir`, `vandar` and `payping` (their rows `ZibalMethodRow`, `NextPayMethodRow`,
+  `BitPayIrMethodRow`, `VandarMethodRow` and `PayPingMethodRow`), and a payment's `gateway` may be any of them; a server
+  may be `guard` (`ServerGuardRequest`). `POST /payments/{id}/check` answers `asked` — false when the gateway could not
+  be asked at all —, and `POST /payments/{id}/transaction` `{ "transaction": "…" }` gives an online payment's gateway
+  the transaction id its panel shows, offered as a payment's `actions.transaction`; it answers as the check does, a 503
+  saying whether the id was kept; on a payment opened under a merchant code or key its method has changed since, both
+  are a 503 (the check of a BitPay.ir one once a transaction id is kept on it) saying it is not asked until that is back
+  (`این پرداخت با کد مرچنت یا کلید قبلی درگاه باز شده است …`), nothing to retry; the newest few ids are kept on a
+  payment, and a payment it settles names who gave it (`reviewer`).
+- Tools of your own on the panels' API: a `ServerRow` says its `delivery` (`subscription`, `configs`, `both`) and
+  `capabilities` (`inbounds`, `link_rotation`, `configs`, and `no_links` where it has one), every server request takes
+  `delivery`, a connector's `traits` gain `configs`, a probe answers the tested server's `capabilities` too (on a failed
+  connection as well), and a `SubscriptionRow`'s `link` may be `null`, with `configs` and `delivery` beside it:
+  `POST /subscriptions/{id}/sync` reads the configs again, a move onto a server delivering configs alone that gives none
+  is a `502` under `target`, and `search` finds a service by a config of its, pasted alone or in a sentence (read from
+  its first 1024 characters). An order's `notes` on a delivered order is null but for the owner, who reads what it was
+  delivered without (configs a server delivering both did not get from its panel).
+- Tools of your own on the panels' API: a server may be `custom` (`ServerCustomRequest`: its recipe as `recipe`, a
+  `CustomPanelRecipe`, and a full test run's pass as `recipe_pass`); `POST /servers/custom/trial` runs a draft's full
+  test run and answers its steps (`CustomPanelStep`) and, every one passed, its `pass`; `POST /servers/custom/try` sends
+  one read-only request of a draft. Both are the owner's. A driver form's field may be of the new kind `panel_recipe`
+  (`FieldType`): the recipe, drawn by its own editor.
+
+### For website developers
+
+- **A service may come without a link, and with configs** — `StoreSubscription`'s `link` is `null` when its server hands
+  over configs alone; `configs` is the client's config links (`null` when its server delivers none or they were never
+  read — say they are not available now: a server delivering both hands a service over with them `null` when its panel
+  gave none at that moment —, `[]` when the panel gave none), and `delivery` says which the server hands over:
+  `subscription`, `configs` or `both`. Show the link section, and «اتصال سریع», only with a `link`. Every delivered
+  service — a checkout's, a gift code's, an online payment's, a test's — follows. `POST /subscriptions/{id}/refresh`
+  reads the configs again, a new link's answer carries the new ones (`null` when they could not be read at once), and
+  `GET /subscriptions/{id}/qr?config=N` draws the QR card of the config at `N`, counted from 0 — a `503`
+  (`تصویر QR این کانفیگ ساخته نشد؛ …`) when there is none, or it is too long for a code; the link's card of a service
+  without a link is a `404` ([Store API: after buying](Store-API-After-Buying.md#services)).
+- **`asked` on a payment's check** — `POST /payments/{id}/check` answers `check.asked`: false when the shop had nothing
+  to ask the gateway with (BitPay.ir, no return from its page), so `waiting` or `closed` is no word that nothing was
+  paid. An order's payment says `unasked: true` once its page closed so — false again once a return from its page, or
+  support, named something on it, and once its gateway was asked about it after all (its `note` then says the page
+  closed as asked). Say the gateway was not asked, never that no payment was made, and send a customer who paid to
+  support rather than to pay again ([Store API: buying](Store-API-Buying.md#paying-online)). A payment held because its
+  gateway gives the money back says so in its `note`, and `link` is also `null` for a page its checkout would not offer
+  again: opened in the other mode, test or live, or under another credential. The check of one opened under a merchant
+  code or key changed since is a `503` saying the shop does not get its result by itself (`فروشگاه نتیجه این پرداخت را
+  خودکار از درگاه نمی‌گیرد؛ …`): asking again brings nothing — send a customer who paid to support.
+- **A name typed for a Guard server is made lower case** — `client_name` `Amir` is `amir` there, 3 to 30 letters,
+  digits and `_` ([Store API: buying](Store-API-Buying.md#a-purchase)).
+- **Vandar's bank page opens once** — a checkout sent again with its `Idempotency-Key` after the customer was led on to
+  it gets a new payment and page; the old payment's `note` says that, paid on it, it is settled once Vandar confirms it,
+  its money given back if not. The new gateways appear in a payment's `link`: Zibal's and Vandar's `url` is a page on
+  the shop's address, and PayPing's fee is said in `fee`.
+- **A name typed for a «پنل سفارشی» server is held to its recipe's names rule** — its length (the shortest at most 32),
+  characters and case: `lowercase` makes `Amir` `amir` there ([Store API: buying](Store-API-Buying.md#a-purchase)).
+- **`next_draw_at` may be a moment just past** — a draw that came due and is not made yet, today's or, just after
+  midnight, the day before's, is said until it is made; else it is the draw time of the next day to come, at any minute
+  now ([Store API: after buying](Store-API-After-Buying.md#the-nightly-draw)).
+
 ## Version 0.11.5
 
 ### Security

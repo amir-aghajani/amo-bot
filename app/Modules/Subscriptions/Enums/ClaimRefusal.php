@@ -17,7 +17,7 @@ enum ClaimRefusal: string
     case Taken = 'taken';
     /** The service is already the customer's own. */
     case Yours = 'yours';
-    /** The panel serves no subscription link for the client, the one thing a customer gets. */
+    /** The client's server hands over the subscription link («تحویل سرویس»), and its panel serves none for the client. */
     case NoLink = 'no_link';
     /** A panel that might have it did not answer, and none of the others has it. */
     case Unavailable = 'unavailable';

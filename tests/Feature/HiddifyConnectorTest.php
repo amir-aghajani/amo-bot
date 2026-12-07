@@ -10,9 +10,11 @@ use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Exceptions\MoveException;
+use App\Modules\Subscriptions\Exceptions\ServiceNotReadException;
 use App\Modules\Subscriptions\Models\MigrationLeftover;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ProvisioningService;
+use App\Modules\Subscriptions\Services\ServiceConfigs;
 use App\Modules\Users\Services\WalletService;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\PumpStream;
@@ -56,7 +58,7 @@ final class HiddifyConnectorTest extends HttpTestCase
         self::assertSame(201, $response->getStatusCode());
         self::assertSame('Hiddify Manager', $data['server']['driver_label']);
         self::assertSame(
-            ['auth_mode' => 'token', 'api_token' => true, 'panel_timezone' => 'Asia/Tehran', 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false],
+            ['auth_mode' => 'token', 'api_token' => true, 'panel_timezone' => 'Asia/Tehran', 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription'],
             array_map(static fn(mixed $value): mixed => is_array($value) ? $value['set'] : $value, array_diff_key($data['server']['form'], array_flip(['name', 'emoji_id', 'base_url', 'capacity', 'notes', 'is_active', 'button_style', 'button_row']))),
             'its connection as kept: the UUID, never shown, and the panel\'s zone',
         );
@@ -230,6 +232,61 @@ final class HiddifyConnectorTest extends HttpTestCase
         self::assertSame(['GET /Ad7Pq2Lm9Xc/api/v2/panel/info/'], $this->panelHttp()->calls(), 'no create, no look for one, nothing deleted');
         self::assertSame(0, MigrationLeftover::query()->count(), 'nothing left on the target to delete by its name');
         self::assertSame($source->id, $subscription->refresh()->server_id);
+    }
+
+    /**
+     * A server delivering configs («تحویل سرویس» «کانفیگ»): a running service's configs are what the user API under the
+     * server's «آدرس اشتراک» gives the user itself — its UUID the key, never the admin's —, its config rows alone, kept
+     * on its row.
+     */
+    public function testAServiceOnAServerDeliveringConfigsGetsWhatTheUserApiGivesTheUser(): void
+    {
+        $uuid = 'b1f0c3d2-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+        $server = $this->panelServer('HD', ['driver' => 'hiddify', 'base_url' => 'https://hd.example/Ad7Pq2Lm9Xc', 'api_token' => self::KEY, 'serves_subscriptions' => true, 'meta' => ['subscription_url' => 'https://sub.example.com/Us3rP4th', 'delivery' => 'configs']]);
+        $subscription = $this->subscription($this->customer(['username' => 'amir', 'telegram_id' => 4242]), $this->plan(['traffic_gb' => 30, 'duration_hours' => 720]), $server, 'amir_1');
+        $configs = ["vless://{$uuid}@hd.example:443?security=reality&type=tcp#amir_1%20vless", "trojan://{$uuid}@cdn.example:443?security=tls&type=ws#amir_1%20trojan"];
+        $this->panelHttp()->raw(self::answer([self::user($uuid, [])]), self::answer([
+            ['name' => 'Auto', 'domain' => 'ALL', 'link' => "https://sub.example.com/Us3rP4th/{$uuid}/auto/#amir_1", 'protocol' => '', 'transport' => '', 'security' => '', 'type' => '', 'category' => 'subscription'],
+            ['name' => 'vless', 'domain' => 'direct', 'link' => $configs[0], 'protocol' => 'vless', 'transport' => 'tcp', 'security' => 'reality', 'type' => 'hd.example', 'category' => 'config'],
+            ['name' => 'trojan', 'domain' => 'cdn', 'link' => $configs[1], 'protocol' => 'trojan', 'transport' => 'WS', 'security' => 'tls', 'type' => 'cdn.example', 'category' => 'config'],
+        ]));
+
+        self::assertSame($configs, $this->service(ServiceConfigs::class)->refresh($subscription));
+        self::assertSame($configs, $subscription->refresh()->configs, 'kept on the service');
+        self::assertSame(['GET ' . self::ADMIN . '/user/', 'GET /Us3rP4th/api/v2/user/all-configs/'], $this->panelHttp()->calls());
+        $asked = $this->panelHttp()->request(1);
+        self::assertSame(['sub.example.com', $uuid, 'Amo-Connector/' . Application::VERSION], [$asked->getUri()->getHost(), $asked->getHeaderLine('Hiddify-API-Key'), $asked->getHeaderLine('User-Agent')], 'where its links start, as the user itself');
+    }
+
+    /**
+     * The configs' read timing out where the links start leaves the server alone for a while, as any timeout does: the
+     * customer's look keeps the configs kept, and the next look waits for nothing — the panel is not asked.
+     */
+    public function testAConfigsReadThatTimesOutLeavesTheServerAloneSoTheNextLookAsksNothing(): void
+    {
+        $uuid = 'b1f0c3d2-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+        $server = $this->panelServer('HD', ['driver' => 'hiddify', 'base_url' => 'https://hd.example/Ad7Pq2Lm9Xc', 'api_token' => self::KEY, 'serves_subscriptions' => true, 'meta' => ['subscription_url' => 'https://sub.example.com/Us3rP4th', 'delivery' => 'configs']]);
+        $kept = ["vless://{$uuid}@hd.example:443?security=reality&type=tcp#amir_1%20vless"];
+        $subscription = $this->subscription($this->customer(['username' => 'amir', 'telegram_id' => 4242]), $this->plan(['traffic_gb' => 30, 'duration_hours' => 720]), $server, 'amir_1', ['configs' => $kept]);
+        // The look's read of the client by its name, then by the UUID it found; the configs' read times out.
+        $this->panelHttp()->raw(self::answer([self::user($uuid, [])]), self::answer(self::user($uuid, [])));
+        $this->panelHttp()->refuse(new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds with 0 bytes received', new Request('GET', 'x')));
+        $provisioning = $this->service(ProvisioningService::class);
+
+        self::assertNotNull($provisioning->look($subscription), 'the client read by the admin API');
+        self::assertSame($kept, $subscription->refresh()->configs, 'the configs kept stay');
+        self::assertTrue($server->refresh()->isBackingOff(), 'left alone for a while');
+        self::assertStringContainsString('«آدرس اشتراک»', (string) $server->last_error, 'what to check there');
+        $asked = $this->panelHttp()->calls();
+        self::assertSame('GET /Us3rP4th/api/v2/user/all-configs/', end($asked));
+
+        try {
+            $provisioning->look($subscription->refresh());
+            self::fail('read though the server is left alone');
+        } catch (ServiceNotReadException) {
+            // Told at once.
+        }
+        self::assertSame($asked, $this->panelHttp()->calls(), 'the next look asks nothing');
     }
 
     /** A sale whose first read (`$call`) times out, a user made by hand under the shop's name ready to be listed. */

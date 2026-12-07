@@ -6,7 +6,7 @@ import { amountDraft, decimalInput } from '@/lib/format'
 import { asAmount } from '@/lib/use-form'
 
 /**
- * An agent's terms of selling as a form holds them: when their agency ends (a Jalali day and an hour on the shop's clock;
+ * An agent's terms of selling as a form holds them: when their agency ends (a Jalali day and a time on the shop's clock;
  * a blank day for never) and the Toman of traffic they buy each Jalali month at least (0 for none, as in the program's own
  * field). Past either, their shop sells nothing new — their bot, panel and services run on.
  */
@@ -17,10 +17,10 @@ export interface SellingTermsDraft {
 
 /**
  * The terms an agent has (or are given by default) as the form starts from them. Without an end, a day typed ends at its
- * last hour (23), as a discount's or a sale's end does — not at its first.
+ * last hour (23:00), as a discount's or a sale's end does — not at its first.
  */
 export function sellingTermsDraft(expiresAt: string | null, minimum: string | null): SellingTermsDraft {
-  return { expires: windowEnd(expiresAt, '23'), monthly_minimum: amountDraft(minimum ?? '0') }
+  return { expires: windowEnd(expiresAt, '23:00'), monthly_minimum: amountDraft(minimum ?? '0') }
 }
 
 /** The two as the API takes them: a blank end is never, a 0 minimum none. */
@@ -29,12 +29,11 @@ export const sellingTermsBody = (values: SellingTermsDraft): Pick<AgencyTermsReq
   monthly_minimum: decimalInput(values.monthly_minimum),
 })
 
-/** The two as the server reads them, for a form's `reads`: the end as the day and hour sent, the minimum as whole Toman. */
+/** The two as the server reads them, for a form's `reads`: the end as the day and time sent, the minimum as whole Toman. */
 export const sellingTermsRead = (values: SellingTermsDraft) => ({ expires_at: windowRequest(values.expires), monthly_minimum: asAmount(values.monthly_minimum) })
 
 /**
- * sellingTermsBody() of those changed from `kept` (what the form started from) — one left out is kept. The field keeps an
- * end to the hour: sent back as shown, an end set to the minute would move.
+ * sellingTermsBody() of those changed from `kept` (what the form started from) — one left out is kept.
  */
 export function sellingTermsChanges(values: SellingTermsDraft, kept: SellingTermsDraft): Pick<AgencyTermsRequest, 'expires_at' | 'monthly_minimum'> {
   const [body, before] = [sellingTermsBody(values), sellingTermsBody(kept)]

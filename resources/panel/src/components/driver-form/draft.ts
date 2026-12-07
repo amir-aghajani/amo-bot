@@ -1,4 +1,5 @@
-import type { DriverDescription, DriverValues, FieldDescription, SecretState } from '@/lib/api-types'
+import type { CustomPanelRecipe, DriverDescription, DriverValues, FieldDescription, SecretState } from '@/lib/api-types'
+import { readRecipe, recipeToSend } from '@/lib/custom-panel/recipe'
 import { digitsOnly, toLatinDigits, tomanOf, wholesOf } from '@/lib/format'
 import { originOf } from '@/lib/utils'
 
@@ -8,11 +9,14 @@ import { originOf } from '@/lib/utils'
  * stays — as long as the fields it is bound to have not moved.
  */
 
-/** A driver's form as typed: each field's text by name (a switch true or false), and each secret's `clear_<name>`. */
+/**
+ * A driver's form as typed: each field's text by name (a switch true or false), and each secret's `clear_<name>`.
+ * «پنل سفارشی»'s recipe is held as its JSON text (its editor writes it whole), and sent as the object.
+ */
 export type DriverDraft = Record<string, string | boolean>
 
 /** What a driver's form sends: the shown fields by name, as typed; the API holds it to the driver's own request shape. */
-export type DriverPayload = Record<string, string | boolean>
+export type DriverPayload = Record<string, string | boolean | CustomPanelRecipe>
 
 /** A kept field as the server presents it: a secret's state, or the stored value. */
 type Kept = DriverValues[string]
@@ -20,14 +24,29 @@ type Kept = DriverValues[string]
 /** Nothing kept of a secret (the installer's, a driver other than the one saved). */
 export const NOTHING_KEPT: SecretState = { set: false, hint: '' }
 
-/** A secret's state among what is kept. */
+/** A secret's state among what is kept — not «پنل سفارشی»'s recipe, the one other object a form keeps. */
 export function isSecretState(value: Kept | undefined): value is SecretState {
-  return typeof value === 'object' && !Array.isArray(value)
+  return typeof value === 'object' && !Array.isArray(value) && 'set' in value
+}
+
+/** «پنل سفارشی»'s recipe field (`panel_recipe`): an object its own editor draws. */
+export function isRecipeField(field: FieldDescription): boolean {
+  return field.type === 'panel_recipe'
+}
+
+/** A recipe draft's text read back as the recipe; a text that is none (never, as the editor writes it) a new one. */
+export function recipeOfDraft(text: string): CustomPanelRecipe {
+  try {
+    return readRecipe(JSON.parse(text))
+  } catch {
+    return readRecipe(null)
+  }
 }
 
 /**
  * The draft a driver's form starts from: what the server keeps for it (`stored`), else each field's default — a list
- * typed out ("50, 100"), a switch on or off — and every secret blank, not cleared.
+ * typed out ("50, 100"), a switch on or off, a recipe as its JSON (a new one's example when none is kept) — and every
+ * secret blank, not cleared.
  */
 export function driverDraft(driver: DriverDescription, stored?: DriverValues): DriverDraft {
   const draft: DriverDraft = {}
@@ -38,7 +57,11 @@ export function driverDraft(driver: DriverDescription, stored?: DriverValues): D
       continue
     }
     const kept = stored?.[field.name]
-    const value = kept === undefined || isSecretState(kept) ? field.default : kept
+    if (isRecipeField(field)) {
+      draft[field.name] = JSON.stringify(readRecipe(kept))
+      continue
+    }
+    const value = kept === undefined || (typeof kept === 'object' && !Array.isArray(kept)) ? field.default : kept
     draft[field.name] = field.type === 'toggle' ? value === true : Array.isArray(value) ? value.join(', ') : value === null ? '' : String(value)
   }
   return draft
@@ -58,12 +81,17 @@ export function shownFields(driver: DriverDescription, draft: DriverDraft): Fiel
   })
 }
 
-/** What a driver's form sends: its fields shown, as typed — a secret only when typed, beside its clear flag. */
+/**
+ * What a driver's form sends: its fields shown, as typed — a secret only when typed, beside its clear flag; a recipe as
+ * the object, as it is sent (recipeToSend).
+ */
 export function driverPayload(driver: DriverDescription, draft: DriverDraft): DriverPayload {
   const payload: DriverPayload = {}
   for (const field of shownFields(driver, draft)) {
     const value = draft[field.name] ?? (field.type === 'toggle' ? false : '')
-    if (field.secret) {
+    if (isRecipeField(field)) {
+      payload[field.name] = recipeToSend(recipeOfDraft(String(value)))
+    } else if (field.secret) {
       if (value !== '') payload[field.name] = value
       payload[`clear_${field.name}`] = draft[`clear_${field.name}`] === true
     } else {
@@ -87,7 +115,7 @@ export function leftBehind(driver: DriverDescription, field: FieldDescription, d
   return field.bound_to.some((name) => {
     const bound = shown.find((candidate) => candidate.name === name)
     const was = stored?.[name]
-    return bound !== undefined && was !== undefined && !isSecretState(was) && identity(bound, draft[name] ?? '') !== identity(bound, was)
+    return bound !== undefined && was !== undefined && (typeof was !== 'object' || Array.isArray(was)) && identity(bound, draft[name] ?? '') !== identity(bound, was)
   })
 }
 

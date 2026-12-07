@@ -113,7 +113,7 @@ export function SubscriptionsPage({ servers: readServers = shopServerChoices, se
     <Page>
       <PageHeader
         title="اشتراک‌ها"
-        description={`سرویس‌های مشتری‌ها (${mainShop ? 'خریده‌شده، هدیه، اکانت تست یا افزوده‌شده با لینک مشتری' : 'خریده‌شده، هدیه یا اکانت تست'})، همان‌طور که فروشگاه آخرین بار از پنل دید. هر کدام را باز کنید تا لینک و مصرفش را ببینید، از پنل به‌روزش کنید، زمان و حجمش را بیشتر کنید، به سرور دیگری منتقلش کنید، به مشتری دیگری بدهید، غیرفعال یا حذفش کنید؛ برای انتقال چند سرویس با هم به سرور دیگر، انتخابشان کنید.`}
+        description={`سرویس‌های مشتری‌ها (${mainShop ? 'خریده‌شده، هدیه، اکانت تست یا افزوده‌شده با لینک مشتری' : 'خریده‌شده، هدیه یا اکانت تست'})، همان‌طور که فروشگاه آخرین بار از پنل دید. هر کدام را باز کنید تا لینک یا کانفیگ‌ها و مصرفش را ببینید، از پنل به‌روزش کنید، زمان و حجمش را بیشتر کنید، به سرور دیگری منتقلش کنید، به مشتری دیگری بدهید، غیرفعال یا حذفش کنید؛ برای انتقال چند سرویس با هم به سرور دیگر، انتخابشان کنید.`}
       />
 
       <PageTabs id={tabs} value={list.filter} tabs={statusTabs(TABS, QUEUE, { expiring: list.meta?.expiring })} onChange={list.setFilter} aria-label="وضعیت اشتراک" />
@@ -229,9 +229,10 @@ function SubscriptionsTable({
                 <Checkbox checked={isSelected} onCheckedChange={(value) => selection.set([subscription], value === true)} aria-label={`انتخاب ${subscription.name}`} />
               </TableCell>
               <TableCell>
-                <div className="grid">
+                {/* The title column takes what the others leave: its plan's name wraps. */}
+                <div className="grid whitespace-normal">
                   <RowTitleButton onClick={() => onOpen(subscription)}>
-                    <bdi dir="ltr" className="text-footnote">
+                    <bdi dir="ltr" className="text-footnote break-all">
                       {subscription.name}
                     </bdi>
                   </RowTitleButton>

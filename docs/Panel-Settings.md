@@ -202,8 +202,8 @@ them decide by: when an unpaid order is dropped, how the online gateways are ask
 website's notices, the tickets' pictures and the report group's messages are kept. One for the whole installation,
 every shop's work with it. Each task shows what it does, whether it runs in each shop, and when it last ran and is next
 due. The page is saved as one form: every value checked, and all kept or none; one left at its default follows the
-default of a later version. A start is a time of day on the shop's clock — `HH:MM`, Persian digits, a bare hour or «،»
-for the colon taken too, any space left out —, and goes by that clock at a daylight-saving change: a time the clock
+default of a later version. A start is a time of day on the shop's clock, any hour and minute picked on a clock (`HH:MM`
+in the API, which takes Persian digits, a bare hour or «،» for the colon too, any space left out), and goes by that clock at a daylight-saving change: a time the clock
 skips in spring runs once, at the first minute after it, and in the hour a fall-back repeats a task every hour or more
 often keeps running, while a daily one runs once. «مهلت سفارش پرداخت‌نشده» is in minutes — 2880 (two days) by
 default, 10 to 43200 —, and its hint says what decides the real moment: the order goes the next time «کنار گذاشتن

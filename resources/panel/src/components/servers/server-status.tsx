@@ -39,7 +39,10 @@ export function LastError({ server }: { server: Pick<ServerRow, 'last_error' | '
   )
 }
 
-/** Why nothing can be sold on the server now (switched off, no subscription links, full…), as the server words it; wraps in a narrow cell. */
+/**
+ * Why nothing can be sold on the server now (switched off, no subscription links for a server handing them, configs on a
+ * connector that gives none, full…), as the server words it; wraps in a narrow cell.
+ */
 export function UnsellableNote({ server }: { server: Pick<ServerRow, 'unsellable_reason'> }) {
   if (server.unsellable_reason === null) return null
 

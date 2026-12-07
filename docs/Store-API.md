@@ -491,6 +491,7 @@ a site may want to tell apart, or explain better.
 | 422 | `رسید فقط برای پرداخت کارت به کارت فرستاده می‌شود.` | a receipt for an online payment, which takes none (`errors.status`) |
 | 422 | `درگاه پرداخت الان در دسترس نیست؛ کمی بعد دوباره امتحان کنید یا روش دیگری را انتخاب کنید.` | an online gateway out of reach, or one that would not open the payment: a checkout's `422` on `errors.method_id` (the order stays open) |
 | 503 | `الان نمی‌شود از درگاه پرسید؛ اگر پرداخت کرده‌اید کمی بعد دوباره بررسی کنید.` | `POST /payments/{id}/check` while the gateway cannot be asked: nothing changed, ask again later |
+| 503 | `فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ اگر پرداخت کرده‌اید دوباره پرداخت نکنید و به پشتیبانی پیام بدهید.` | `POST /payments/{id}/check` for a payment opened under a merchant code or key its method has changed since: the shop will not ask its gateway about it — asking again brings nothing; send a customer who paid to support |
 | 422 | `پرداخت سفارش #53 برای بررسی به پشتیبانی رسیده است؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.` | an online payment held for support (`errors.status`): its check, and any checkout of its order — send the customer to support ([a payment held for support](Store-API-Buying.md#a-payment-held-for-support)) |
 | 422 | `بررسی پرداخت فقط برای پرداخت آنلاین است.` | `POST /payments/{id}/check` for a payment that is no online one (`errors.status`) |
 | 429 | `درخواست پرداخت زیادی فرستاده‌اید؛ …` / `پرداخت را زیاد بررسی کرده‌اید؛ …` / `اطلاعات سرویس را زیاد به‌روز کرده‌اید؛ …` / `لینک سرویس را زیاد عوض کرده‌اید؛ …` / `تلاش برای افزودن سرویس زیاد بود؛ …` / `درخواست زیادی فرستاده‌اید؛ …` | a customer's own caps: ordering requests, online payments asked about, a service read now, new links, links sent to add a service, requests that ask Telegram about the shop's required channels (20 a minute) |
@@ -500,6 +501,7 @@ a site may want to tell apart, or explain better.
 | 502 | `اطلاعات این سرویس الان از سرور خوانده نشد؛ کمی بعد دوباره تلاش کنید.` | `POST /subscriptions/{id}/refresh` |
 | 422 | `چیزی برای تغییر فرستاده نشد؛ تمدید خودکار یا نام دلخواه سرویس را بفرستید.` | `PATCH /subscriptions/{id}` with neither `auto_renew` nor `label` |
 | 503 | `تصویر QR این سرویس الان ساخته نشد؛ لینک اشتراک را کپی کنید.` | `GET /subscriptions/{id}/qr`: the server cannot draw the card — show the link to copy |
+| 503 | `تصویر QR این کانفیگ ساخته نشد؛ خود کانفیگ را کپی کنید.` | `GET /subscriptions/{id}/qr?config=N`: no config at `N` now, or one too long for a code — show the config to copy |
 | 429 | `تصویر QR سرویس را زیاد خواسته‌اید؛ …` | `GET /subscriptions/{id}/qr`: 30 cards a minute |
 | 404 | `این فروشگاه فعلا اکانت تست نمی‌دهد.` / `این فروشگاه فعلا قرعه‌کشی شبانه ندارد.` | `/test-account` or `GET /lottery` while the shop runs none (`GET /`'s `shop.programs`) |
 | 404 | `این مینی‌اپ لوگویی ندارد.` | `GET /app/logo` while the mini app has none (`app.logo_url` is `null`) |

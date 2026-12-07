@@ -6,6 +6,7 @@ namespace App\Modules\Providers\Models;
 
 use App\Core\Database\Casts\Encrypted;
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Providers\Enums\Delivery;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Keyboard\KeyboardLayout;
 use Illuminate\Database\Eloquent\Builder;
@@ -133,9 +134,15 @@ class Server extends Model
         return max(1, min(KeyboardLayout::ROW_MOST, (int) ($this->meta['button_row'] ?? 1)));
     }
 
+    /** What its customers get for a service («تحویل سرویس», the form's `delivery` kept in `meta`): the link by default. */
+    public function delivery(): Delivery
+    {
+        return Delivery::of($this->meta['delivery'] ?? null);
+    }
+
     /**
-     * Whether the panel hands out subscription links, as of the last check — the one thing a customer gets, so a server
-     * without them (or never checked) cannot be sold.
+     * Whether the panel hands out subscription links, as of the last check — what a customer gets while the server's
+     * delivery has the link, so such a server without them (or never checked) cannot be sold.
      */
     public function servesSubscriptions(): bool
     {

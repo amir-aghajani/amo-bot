@@ -17,6 +17,7 @@ import { Empty, ErrorView, LoadingBlocks, Notice } from '@/apps/app/ui/states'
 import { told } from '@/apps/app/ui/toaster'
 import { ApiError } from '@/lib/api'
 import type { StoreRecipient, StoreSubscription, StoreTransferRecipientResponse } from '@/lib/api-types'
+import type { Delivery } from '@/lib/config-links'
 import { digitsOnly, initials } from '@/lib/format'
 
 /*
@@ -24,8 +25,11 @@ import { digitsOnly, initials } from '@/lib/format'
  * id typed (Persian digits too), the customer they are shown to confirm (`GET …/transfer`, nothing changes), then the
  * service handed over (`POST …/transfer`) once the customer proved it is them again (lib/recent: a leaked token gives no
  * service away). The service is theirs from then on: the customer goes back to their services. What goes with it — its
- * link, so the giver's devices stay connected until the recipient changes it — is said before they confirm.
+ * link or configs, so the giver's devices stay connected until the recipient changes it — is said before they confirm.
  */
+
+/** What goes with the service, by what its server hands over: «با همان …», «با این … وصل‌اند». */
+const HANDED: Record<Delivery, string> = { subscription: 'لینک', configs: 'کانفیگ‌ها', both: 'لینک و کانفیگ‌ها' }
 
 export default function TransferScreen() {
   const navigate = useNavigate()
@@ -74,12 +78,13 @@ function Transfer({ service }: { service: StoreSubscription }) {
     onError: () => result('error'),
   })
   const failure = hand.error ?? lookup.error
+  const handed = HANDED[service.delivery]
   const idProblem = failure === null ? undefined : fieldProblem(failure, 'telegram_id')
 
   return (
     <>
       <Notice tone="warning">
-        سرویس با همان لینک، زمان و حجم به حساب گیرنده می‌رود و دیگر در حساب شما نیست. دستگاه‌هایی که با این لینک وصل‌اند تا وقتی گیرنده لینک را عوض نکند وصل می‌مانند؛ تمدید خودکار هم خاموش می‌شود.
+        {`سرویس با همان ${handed}، زمان و حجم به حساب گیرنده می‌رود و دیگر در حساب شما نیست. دستگاه‌هایی که با این ${handed} وصل‌اند تا وقتی گیرنده لینک را عوض نکند وصل می‌مانند؛ تمدید خودکار هم خاموش می‌شود.`}
       </Notice>
 
       <form

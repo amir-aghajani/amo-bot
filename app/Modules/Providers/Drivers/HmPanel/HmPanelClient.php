@@ -22,10 +22,11 @@ use Psr\Http\Message\ResponseInterface;
  *
  * Failures are typed: ConnectionException (nothing answered), AuthenticationException (a key refused, or one without a
  * scope a call needs — HMPanel's 403 «Missing scope: …» — named in its hint), NotFoundException (only HMPanel's own
- * "Client not found"), UnexpectedResponseException (a route the panel does not have, a redirect, a web page: a wrong
- * address or a panel before 2.5) and HmPanelApiException (the panel said no, in its `message`; a key past its calls per
- * minute too). The key travels in a header only and reaches no message; a lookup's value travels in the query, which no
- * message repeats either.
+ * "Client not found", and "Subscription not found" for a client's configs: nodes()), UnexpectedResponseException (a
+ * route the panel does not have, a redirect, a web page: a wrong address or a panel before 2.5) and HmPanelApiException
+ * (the panel said no, in its `message`; a key past its calls per minute too). The key travels in a header only and
+ * reaches no message; a lookup's value travels in the query, and a client's subscription token in a path no message
+ * names, so neither is repeated either.
  */
 final class HmPanelClient
 {
@@ -40,6 +41,12 @@ final class HmPanelClient
 
     /** HMPanel's 404 for a client it does not have, or not within the key's admin's. */
     private const CLIENT_NOT_FOUND = 'Client not found';
+
+    /** HMPanel's 404 on its subscription routes for a token no client has. */
+    private const SUBSCRIPTION_NOT_FOUND = 'Subscription not found';
+
+    /** How the call for a client's configs is named in a message: its token is a secret of the client's. */
+    private const NODES = '/subscriptions/{token}/nodes';
 
     /** How Nest words a 404 for a route it does not have: "Cannot GET /api/v1/…". */
     private const UNKNOWN_ROUTE = '/^Cannot [A-Z]+ \//';
@@ -96,6 +103,19 @@ final class HmPanelClient
     }
 
     /**
+     * A client's configs as HMPanel lists them for its subscription (GET /api/subscriptions/{token}/nodes): a list of
+     * `{link, protocol, tag}`. The token travels in the path, which no message repeats; a token no client has is the
+     * contract's NotFoundException.
+     *
+     * @return array<mixed>
+     * @throws ProviderException
+     */
+    public function nodes(string $token): array
+    {
+        return $this->request('GET', '/subscriptions/' . rawurlencode($token) . '/nodes', [], self::NODES);
+    }
+
+    /**
      * What to do about a key without `$missing` scopes, in HMPanel's own terms: a key's scopes are chosen as it is made,
      * so another key is made.
      *
@@ -108,10 +128,11 @@ final class HmPanelClient
 
     /**
      * @param array<string, mixed> $options Guzzle request options
+     * @param string|null $named How a message names the call, when its path holds a secret
      * @return array<string, mixed>
      * @throws ProviderException
      */
-    private function request(string $method, string $path, array $options): array
+    private function request(string $method, string $path, array $options, ?string $named = null): array
     {
         if (!$this->credentials->usesToken()) {
             throw AuthenticationException::missingCredentials();
@@ -122,7 +143,7 @@ final class HmPanelClient
             'Accept' => 'application/json',
         ]));
 
-        return $this->decode($method, $path, $response);
+        return $this->decode($method, $named ?? $path, $response);
     }
 
     /**
@@ -158,6 +179,7 @@ final class HmPanelClient
             $status === 401 => new AuthenticationException("The panel refused the API key (HTTP 401): {$said}", AuthenticationFailure::Token, $said, self::HINT_KEY, httpStatus: 401),
             $status === 403 && preg_match(self::MISSING_SCOPE, $said, $scope) === 1 => AuthenticationException::insufficientScope($said, self::scopeHint([$scope[1]])),
             $status === 404 && $said === self::CLIENT_NOT_FOUND => new NotFoundException("HMPanel {$method} {$path}: {$said}"),
+            $status === 404 && $said === self::SUBSCRIPTION_NOT_FOUND && $path === self::NODES => new NotFoundException("HMPanel {$method} {$path}: {$said}"),
             // Nest's words name the route asked for: the panel's address, which no message repeats.
             $status === 404 && preg_match(self::UNKNOWN_ROUTE, $said) === 1 => new UnexpectedResponseException(404, hint: self::HINT_ADDRESS),
             $status === 429 => HmPanelApiException::rateLimited($method, $path, $said),

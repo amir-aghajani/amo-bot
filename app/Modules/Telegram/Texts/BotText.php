@@ -134,7 +134,13 @@ enum BotText: string
     case PayOnlineDone = 'pay_online_done';
     case PayOnlineClosed = 'pay_online_closed';
     case PayOnlineHeld = 'pay_online_held';
+    case PayOnlineHeldMoneyBack = 'pay_online_held_money_back';
     case PayOnlineUnreachable = 'pay_online_unreachable';
+    // Opened under a merchant code or key its method no longer has (GatewayRegistry::credentialMoved())
+    case PayOnlineCredentialMoved = 'pay_online_credential_moved';
+    // A gateway that answers only with what the customer's return names, none came (OnlineVerdict::$unasked)
+    case PayOnlineUnasked = 'pay_online_unasked';
+    case PayOnlineClosedUnasked = 'pay_online_closed_unasked';
     case ReceiptInReview = 'receipt_in_review';
     // A receipt refused: its method is blocked for the customer, or its order expired meanwhile
     case ReceiptBlocked = 'receipt_blocked';
@@ -154,6 +160,9 @@ enum BotText: string
 
     // delivery and what support decided about a payment
     case PaySuccess = 'pay_success';
+    // A server delivering configs («تحویل سرویس»): the configs in place of the card, or after it when it delivers both
+    case PaySuccessConfigs = 'pay_success_configs';
+    case ConfigsFollowUp = 'configs_follow_up';
     case PayProvisionFailed = 'pay_provision_failed';
     case PayFirstPurchaseUsed = 'pay_first_purchase_used';
     case PayServiceChangedHands = 'pay_service_changed_hands';
@@ -232,6 +241,12 @@ enum BotText: string
     case ServiceRotate = 'service_rotate';
     case ServiceBack = 'service_back';
     case LinkRequested = 'link_requested';
+    // «📄 کانفیگ‌ها»: the service's configs, each on its own, and a QR code of each
+    case ServiceConfigsButton = 'service_configs_button';
+    case ConfigsRequested = 'configs_requested';
+    case ConfigsQrButton = 'configs_qr_button';
+    case ConfigsUnavailable = 'configs_unavailable';
+    case ConfigsNotHandedOver = 'configs_not_handed_over';
 
     // «تغییر لینک»
     case ServiceRotateConfirm = 'service_rotate_confirm';
@@ -241,11 +256,13 @@ enum BotText: string
     case ServiceRotateFailed = 'service_rotate_failed';
     case ServiceRotatedUnsent = 'service_rotated_unsent';
     case LinkRotated = 'link_rotated';
+    case ConfigsRotated = 'configs_rotated';
 
     // what support did to a service
     case ServiceDisabledBySupport = 'service_disabled_by_support';
     case ServiceEnabledBySupport = 'service_enabled_by_support';
     case ServiceMoved = 'service_moved';
+    case ServiceMovedConfigs = 'service_moved_configs';
     case ServiceDeletedBySupport = 'service_deleted_by_support';
     // What a prorated refund gave back with the delete, in the delete notice
     case ServiceDeletedRefund = 'service_deleted_refund';
@@ -514,6 +531,7 @@ enum BotText: string
     case TestNoServer = 'test_no_server';
     case TestBuyButton = 'test_buy_button';
     case TestDelivered = 'test_delivered';
+    case TestDeliveredConfigs = 'test_delivered_configs';
     case TestUnsent = 'test_unsent';
     case TestFailed = 'test_failed';
     case TestPlanName = 'test_plan_name';

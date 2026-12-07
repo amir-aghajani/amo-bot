@@ -16,6 +16,7 @@ use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
+use App\Modules\Providers\Support\ConfigLinks;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\Raw;
 use App\Modules\Providers\Support\SubscriptionPath;
@@ -39,7 +40,8 @@ use App\Modules\Providers\Support\SubscriptionPath;
  *
  * The subscription link is the user's `subscription_url`, made absolute against the panel's address when it is a path
  * (the panel's XRAY_SUBSCRIPTION_URL_PREFIX unset). Marzban signs a fresh token into every answer, each valid until
- * the link is revoked, so the link a sync brings is a new one that works alongside the old.
+ * the link is revoked, so the link a sync brings is a new one that works alongside the old. Its configs are the user's
+ * `links` (configsOf()).
  */
 final class MarzbanProvider implements ProviderInterface
 {
@@ -398,6 +400,18 @@ final class MarzbanProvider implements ProviderInterface
                 throw $e->afterWrite();
             }
         }
+    }
+
+    /**
+     * The user read: every answer about a user carries its `links`, one per inbound and host it reaches, as its
+     * subscription would serve them — never the subscription route itself, which keeps the last app that read it
+     * (`sub_last_user_agent`) and so would show the shop as the customer's app. Marzban gives a switched-off or ended
+     * user its links all the same (the shop asks for running services only). The panel's EXTERNAL_CONFIG, appended to
+     * every user's, is the admin's own extra config and is kept — unless it is a web address (a subscription, no config).
+     */
+    public function configsOf(string $name): array
+    {
+        return ConfigLinks::clean(Raw::stringsOf($this->client->get(self::USER . rawurlencode($name))['links'] ?? null));
     }
 
     /** Whether the admin signed in with is a sudo admin (GET /api/admin), asked once for the client's life. */

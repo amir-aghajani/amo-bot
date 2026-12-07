@@ -77,11 +77,10 @@ after a question.
   - «رایگان» — the whole amount: the order is free.
 - «برای چه سفارش‌هایی» — every kind of order, or the ones ticked: «خرید», «تمدید», «حجم اضافه», «زمان اضافه»,
   «کاربر اضافه».
-- «شروع» and «پایان» — a Jalali day («1405/07/20») and an hour each, in the shop's time zone (`APP_TIMEZONE`); empty,
-  from now and without end. The form says the day back in words as you type it.
-  - A day typed for «پایان» ends at 23:00 of it, unless you pick another hour. A saved end with minutes (an imported
-    code's) keeps them until you change its day or hour.
-  - A code that should end at a given hour of a given day — an "hourly" code — is one whose «پایان» says so: from that
+- «شروع» and «پایان» — a Jalali day («1405/07/20») and a time each, any hour and minute picked on a clock, in the shop's
+  time zone (`APP_TIMEZONE`); empty, from now and without end. The form says the day back in words as you type it.
+  - A day typed for «پایان» ends at 23:00 of it, unless you pick another time.
+  - A code that should end at a given time of a given day — an "hourly" code — is one whose «پایان» says so: from that
     moment it is refused.
   - Neither may fall after 17 January 2038 («۲۸ دی ۱۴۱۶»), the last day the shop can keep: a later one is refused («…
     نمی‌تواند بعد از ۲۸ دی ۱۴۱۶ باشد؛ …»). Leave «پایان» empty for no end.

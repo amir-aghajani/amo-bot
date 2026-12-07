@@ -70,13 +70,14 @@ final class MarzbanDriver implements PanelDriver
 
     /**
      * The inbounds of the panel's Xray config are what a plan picks from (inbounds); revoking a subscription gives new
-     * secrets and a new link (rotation). No IP limit (MarzbanProvider): no extra devices are sold on it. Marzban takes a
-     * username of 3 to 32 letters, digits and `_` — and `- . @` after three of those, which the shop's names do without:
-     * the rule is that narrower one, so the panel never refuses a name the shop gives.
+     * secrets and a new link (rotation); every user it answers about carries its config links (configs). No IP limit
+     * (MarzbanProvider): no extra devices are sold on it. Marzban takes a username of 3 to 32 letters, digits and `_` —
+     * and `- . @` after three of those, which the shop's names do without: the rule is that narrower one, so the panel
+     * never refuses a name the shop gives.
      */
     public function capabilities(): Capabilities
     {
-        return new Capabilities(inbounds: true, linkRotation: true, names: new ClientNameRule(min: 3, max: 32, characters: 'A-Za-z0-9_'));
+        return new Capabilities(inbounds: true, linkRotation: true, names: new ClientNameRule(min: 3, max: 32, characters: 'A-Za-z0-9_'), configs: true);
     }
 
     public function connect(Server $server, PanelHttp $http): ProviderInterface

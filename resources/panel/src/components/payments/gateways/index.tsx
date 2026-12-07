@@ -3,17 +3,22 @@ import {
   BadgeCheck,
   Banknote,
   Box,
+  CircleChevronLeft,
   CircleDollarSign,
   Coins,
   CreditCard,
+  Gem,
   Globe,
   HandCoins,
   Landmark,
   MessageSquareText,
+  PiggyBank,
   ReceiptText,
   TimerReset,
+  Vault,
   Wallet,
   WalletCards,
+  Zap,
   type LucideIcon,
 } from 'lucide-react'
 import { KIND_LABELS } from '@/components/payments/kinds'
@@ -28,7 +33,8 @@ import { formatMinutes } from '@/lib/format'
 
 /**
  * A method of a driver the panel knows, by its driver: a card's (`manual`), the wallet, CubePay's, Zarinpal's,
- * AtlasPay's, AbanGateway's, AqayePardakht's, Variza's, Bluepal's, Rialit's, Rikhtam's (crypto), NOWPayments'.
+ * AtlasPay's, AbanGateway's, AqayePardakht's, Variza's, Bluepal's, Rialit's, Rikhtam's (crypto), NOWPayments', Zibal's,
+ * NextPay's, BitPay.ir's, Vandar's, PayPing's.
  */
 type Registered = Exclude<PaymentMethodRow, UnregisteredMethodRow>
 type DriverKey = Registered['driver']
@@ -45,14 +51,19 @@ const GATEWAYS: { [Key in DriverKey]: GatewayUi<MethodOf<Key>> } = {
   manual: { icon: CreditCard, Note: AutoApproval },
   cubepay: { icon: Box, Note: ConfirmedByGateway },
   zarinpal: { icon: Landmark, Note: ConfirmedByGateway },
+  zibal: { icon: Gem, Note: ConfirmedByGateway },
   atlaspay: { icon: Globe, Note: ConfirmedByGateway },
   abangateway: { icon: MessageSquareText, Note: ConfirmedByGateway },
   aqayepardakht: { icon: WalletCards, Note: ConfirmedByGateway },
+  bitpayir: { icon: Zap, Note: ConfirmedByGateway },
   variza: { icon: HandCoins, Note: ConfirmedByGateway },
   bluepal: { icon: Banknote, Note: ConfirmedByGateway },
   rialit: { icon: ReceiptText, Note: ConfirmedByGateway },
   rikhtam: { icon: Coins, Note: ConfirmedByGateway },
   nowpayments: { icon: CircleDollarSign, Note: ConfirmedByGateway },
+  nextpay: { icon: CircleChevronLeft, Note: ConfirmedByGateway },
+  vandar: { icon: Vault, Note: ConfirmedByGateway },
+  payping: { icon: PiggyBank, Note: ConfirmedByGateway },
 }
 
 const isKnown = (key: string): key is DriverKey => Object.hasOwn(GATEWAYS, key)

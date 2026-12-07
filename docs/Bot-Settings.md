@@ -121,7 +121,10 @@ How names are given:
   `_ . @ -`: the shop's names go as they are. On S-UI a name is 1 to 51 letters, digits and
   `. _ -`: `@` is dropped and a long username gives way within 51 characters — on the panel each client also carries a
   secret tail after its name, which is its subscription link; the shop, the bot and the customer see the name without
-  it ([Servers](Servers.md#the-connectors)).
+  it. On Guard a name is 3 to 30 lowercase letters, digits and `_`: the shop's names are made lower case, a long
+  username gives way within 30 characters, and a name under 3 gets leading zeros; a name a buyer types — in the bot, a
+  manual order or the website — is made lower case too (`Amir` is `amir` there), then held to that rule
+  ([Servers](Servers.md#the-connectors)).
 - **`{n}` is each shop's own count**, so two shops selling on the same servers with one pattern of `{n}` would name
   alike, the one behind skipping the other's names: give each its own letters (`a{n}`, `b{n}`).
 - **A name is never changed.** A new pattern names new services; those made before keep their names. So does a service
@@ -351,7 +354,7 @@ What counts as a change is what the save would keep: an empty row, the rows' ord
 Traffic is offered for a service with a quota, days for one with a term — neither for one switched off by support, nor
 for one ended on both counts, which a renewal is for, nor for a free test ([Test accounts](Test-Accounts.md)). Devices
 are offered for a service with a device limit (an unlimited one takes none) whose time and traffic have not run out (a
-renewal of one ended would replace their period at once), on a server whose panel enforces the limit — 3X-UI, HMPanel, Rebecca and NX-Panel do, and Remnawave by its HWID device limit; PasarGuard, Marzban, Hiddify Manager and S-UI have no IP limit, so their services are offered none. In an
+renewal of one ended would replace their period at once), on a server whose panel enforces the limit — 3X-UI, HMPanel, Rebecca and NX-Panel do, and Remnawave by its HWID device limit; PasarGuard, Marzban, Hiddify Manager, S-UI and Guard have no IP limit, nor has a «پنل سفارشی» unless its recipe both sends and reads one ([Custom panel](Custom-Panel.md#what-a-custom-server-offers)), so their services are offered none. In an
 agent's shop the extra traffic its customers buy comes out of the agent's traffic, and no more is offered than is left
 ([Agency](Agency.md)); extra days and devices cost it nothing.
 
@@ -409,7 +412,8 @@ account by sending its subscription link or one of its configs:
 - **«مشتری‌ها بتوانند سرویس را با لینکش اضافه کنند»** (off) — on, the bot takes such a link anywhere it waits for
   nothing else, and «سرویس‌های من» shows «➕ افزودن سرویس»; the website may offer it too. The first customer to send a
   client's link gets it, and every one is reported in the report group's «خریدها». Off, a link sent to the bot is an
-  unknown message.
+  unknown message. On a server that delivers configs alone, a client its panel serves no subscription link for is
+  taken all the same.
 
 The whole of it — what the customer sends, who gets it, putting a wrong one right, renewing one — is in [Services added
 by their link](Service-Claims.md).
@@ -423,9 +427,9 @@ by their link](Service-Claims.md).
   offer it too. Off, only support transfers a service, from its dialog
   ([Services](Services.md#handing-a-service-to-another-customer)) — which support may whatever this says.
 
-The service goes as it is — its link, end and traffic, and its name on the panel, which by the default pattern carries
-the previous owner's username ([service usernames](#service-usernames)) —, its «تمدید خودکار» off. The recipient is told
-in the bot — and that the previous owner keeps the link until they tap «تغییر لینک» —, and every transfer is reported in
+The service goes as it is — its link or configs, end and traffic, and its name on the panel, which by the default
+pattern carries the previous owner's username ([service usernames](#service-usernames)) —, its «تمدید خودکار» off. The
+recipient is told in the bot — and that the previous owner keeps the link until they tap «تغییر لینک» —, and every transfer is reported in
 the report group's «خریدها». The recipient must have started the bot once. A free test, a service gone from its panel,
 and one with an order the customer made still open (waiting for its payment or receipt, being delivered, or failed and
 waiting for you) stay where they are. A customer looks up at most 10 ids in 10 minutes and hands on at most 5 services
@@ -440,7 +444,8 @@ payment, a renewal's own share, «فقط اولین پرداخت هر زیرمج
 ## The report group
 
 «گروه گزارش‌ها» — connecting the shop's Telegram group, and «بخش‌های گزارش», a switch per topic, all on by default, with
-«ساعت گزارش روزانه» (0 to 23, 0 by default) under «گزارش روزانه»'s switch, held while it is off
+«ساعت گزارش روزانه» (any hour and minute, picked on a clock; 00:00 by default) under «گزارش روزانه»'s switch, held while
+it is off
 ([Report group](Telegram-Group.md#the-daily-report)).
 
 ## The QR card
@@ -449,7 +454,10 @@ payment, a renewal's own share, «فقط اولین پرداخت هر زیرمج
 
 - **«ساخت کد QR»** (on) — a delivered service, a moved one, a new link and «🔗 لینک اشتراک» come as a picture: the
   subscription link as a QR code the customer scans into their app, the service's text as its caption. Off, the text
-  goes alone, the link in it.
+  goes alone, the link in it. On a server that delivers configs ([what customers get](Servers.md#what-customers-get))
+  the configs go as messages of their own — never in a caption —, and while this is on, «🔳 کد QR کانفیگ‌ها» under them
+  sends a QR card of each config, its name as caption, in one album: ten at most, one too long for a code left out. Off,
+  the configs come without that button.
 - **«پس‌زمینه کد QR»** — the picture the code is drawn on: a dark one with a white square in the middle ships with the
   shop. «آپلود تصویر جدید» takes a PNG, JPG or WebP, at once:
   - 5 MB and 16 megapixels at most; a side over 2048 pixels is shrunk;

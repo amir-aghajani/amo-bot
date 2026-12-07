@@ -118,6 +118,29 @@ final class BotTestAccountsTest extends BotTestCase
         self::assertSame([SubscriptionHandler::serviceCallback($test->id)], $this->callbacks(1));
     }
 
+    public function testATestOnAServerDeliveringConfigsIsSentAsItsConfigs(): void
+    {
+        $this->testsOn();
+        $server = $this->testServer('آلمان', ['meta' => ['delivery' => 'configs']]);
+        FakeProvider::$subscriptionBase = null;
+
+        $this->send($this->tap(self::serverTap($server)));
+
+        $test = Subscription::query()->sole();
+        self::assertNull($test->subscription_url, 'a panel serving no links still gives a test on a configs server');
+        self::assertCount(1, $test->configs ?? [], 'the config the panel gave, kept');
+        $config = $test->configs[0] ?? self::fail('No config kept.');
+        self::assertSame(['deleteMessage', 'sendMessage', 'answerCallbackQuery'], $this->calls());
+        self::assertSame([self::text(BotText::TestDeliveredConfigs, [
+            'client' => $test->remote_name,
+            'server' => 'آلمان',
+            'traffic' => '۵۰۰ مگابایت',
+            'expires' => Messages::expiry(null, 24),
+            'configs' => htmlspecialchars($test->remote_name) . "\n<code>" . htmlspecialchars($config) . '</code>',
+        ])], $this->said());
+        self::assertSame([SubscriptionHandler::serviceCallback($test->id)], $this->callbacks(1), 'its screen under it; no QR button while the card is off');
+    }
+
     public function testATestOnAFixedTermRunsFromTheMomentItIsMade(): void
     {
         $this->testsOn();

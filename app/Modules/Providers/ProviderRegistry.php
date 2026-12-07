@@ -8,6 +8,7 @@ use App\Core\Drivers\Registry;
 use App\Core\Drivers\UnknownDriverException;
 use App\Modules\Providers\Contracts\PanelDriver;
 use App\Modules\Providers\Contracts\ProviderInterface;
+use App\Modules\Providers\Contracts\ShapedPerServer;
 use App\Modules\Providers\DTO\Capabilities;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Support\PanelHttp;
@@ -82,12 +83,18 @@ final class ProviderRegistry
     }
 
     /**
-     * What a connector's panels can do; nothing for a key no connector is registered under (such a server is sold
-     * nowhere and offers nothing).
+     * What a server's panel can do — its connector's, or for a connector shaped per server (ShapedPerServer) what that
+     * server's settings say —, or what a connector's panels can do at most, given its key; nothing for a key no connector
+     * is registered under (such a server is sold nowhere and offers nothing).
      */
-    public function capabilities(string $driver): Capabilities
+    public function capabilities(Server|string $of): Capabilities
     {
-        return $this->drivers->find($driver)?->capabilities() ?? new Capabilities();
+        $driver = $this->drivers->find($of instanceof Server ? $of->driver : $of);
+        if ($driver === null) {
+            return new Capabilities();
+        }
+
+        return $of instanceof Server && $driver instanceof ShapedPerServer ? $driver->capabilitiesOf($of) : $driver->capabilities();
     }
 
     /**

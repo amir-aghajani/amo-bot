@@ -73,7 +73,8 @@ are; deleting one deletes its guides and their files, and deleting a guide its m
 | «🍎 مک» (Mac) | ⭐ Streisand, Happ, Hiddify |
 
 Each guide's steps go install the app, copy the subscription link from the service in «سرویس‌های من», add it the app's
-own way, connect — worded for the bot and the mini app alike. Every app but v2rayN has its import address. No guide has
+own way, connect — worded for the bot and the mini app alike; on servers that deliver configs, reword them for the
+configs, copied one by one. Every app but v2rayN has its import address. No guide has
 media: add your own pictures and videos. A new installation's shop has the defaults, an agent's shop gets them as it
 opens, and the update to 0.11.1 gave them to every shop then — that once: a shop that empties its «آموزش» stays empty,
 and «بازگرداندن پیش‌فرض‌ها» brings them back by hand.
@@ -183,7 +184,9 @@ Two marks say where a file is:
 ## Quick connect addresses
 
 A guide's «اتصال سریع» address hands the app a service's subscription link: the mini app fills it in at the customer's
-tap. Three placeholders, and no other: `{link}` — the link as it is; `{link_encoded}` — the link encoded to sit inside
+tap. It is for the link alone: a service whose server delivers configs alone has no «اتصال سریع» — its customer copies
+each config, or scans its QR card, into the app ([what customers get](Servers.md#what-customers-get)). Three
+placeholders, and no other: `{link}` — the link as it is; `{link_encoded}` — the link encoded to sit inside
 an address; `{name}` — the service's name, encoded; one of the first two must be there. An address that ends in
 `#{name}` drops that end when the link carries a `#` of its own. The four the shop knows, as the mini app always opened
 them:

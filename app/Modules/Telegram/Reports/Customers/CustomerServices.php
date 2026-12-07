@@ -349,7 +349,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
 
     /**
      * A service's words: the card's header, then its client and the customer's own name for it, plan, location, state,
-     * traffic, end, devices and link, and when its panel was last read.
+     * traffic, end, devices, link and how many configs (on a server handing them over), and when its panel was last read.
      */
     private static function text(User $user, Subscription $service): string
     {
@@ -365,8 +365,16 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
             '📊 مصرف: ' . Messages::bytes($service->usedBytes()) . ' از ' . Messages::traffic($service->traffic_limit_bytes) . ($remaining === null ? '' : ' · مانده: ' . Messages::bytes($remaining)),
             '📅 پایان: ' . Messages::expiry($service->expires_at, $service->duration_hours, $service->isExpiredByTraffic()),
             '👥 تعداد کاربر: ' . Messages::devices($service->ip_limit),
-            '🔗 لینک: <code>' . htmlspecialchars($service->subscription_url) . '</code>',
         ];
+        $link = $service->subscription_url;
+        if ($link !== null && $link !== '') {
+            $lines[] = '🔗 لینک: <code>' . htmlspecialchars($link) . '</code>';
+        }
+        // Its server hands configs over («تحویل سرویس»): how many were read last — the configs themselves are the
+        // customer's, on the service's screen.
+        if ($service->server->delivery()->configs()) {
+            $lines[] = '📄 کانفیگ: ' . ($service->configs === null ? 'هنوز خوانده نشده' : Persian::number(count($service->configs)) . ' عدد');
+        }
         if ($service->last_synced_at !== null) {
             $lines[] = '🕘 آخرین خواندن از پنل: ' . Persian::date($service->last_synced_at, withTime: true);
         }

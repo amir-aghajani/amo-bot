@@ -546,6 +546,11 @@ textarea[dir='ltr'],
   text-align: right;
 }
 
+/* Code over several lines (a JSON body, a panel's answer) reads from the left, its indentation lined up. */
+textarea[dir='ltr'][data-code] {
+  text-align: left;
+}
+
 [data-slot='badge'][dir='ltr'] {
   padding-top: 2px;
 }

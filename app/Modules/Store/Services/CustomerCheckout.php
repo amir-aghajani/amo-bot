@@ -54,7 +54,6 @@ use App\Modules\Telegram\BotSettings;
 use App\Modules\Users\Models\User;
 use App\Support\Input;
 use App\Support\Money;
-use App\Support\Persian;
 use App\Support\Unit;
 use App\Support\Validation;
 use Illuminate\Database\Eloquent\Collection;
@@ -228,7 +227,7 @@ final class CustomerCheckout
      * — as ClientNaming::requested() judges it; null for the shop's pattern. A random name is worked out from the key, so
      * two requests sent with one key at once ask the same. Made again with its key, the request asks what its order was
      * made with, judged no more: a random name is not drawn anew, nor a typed one refused for the service carrying it —
-     * read as its order keeps it (Persian digits as Latin ones, as ClientNaming reads a typed name).
+     * read as its order keeps it (ClientNaming::asTyped(): Persian digits as Latin ones, lowered for a panel of lower case).
      *
      * @param array<string, mixed> $input
      * @throws ValidationException 422 on `name_mode` or `client_name`
@@ -246,7 +245,7 @@ final class CustomerCheckout
         return match ($mode) {
             ClientNameMode::Sequential => null,
             ClientNameMode::Random => $keyed->client_name,
-            ClientNameMode::Custom => Persian::latinDigits($typed),
+            ClientNameMode::Custom => $this->naming->asTyped($typed, $server),
         };
     }
 

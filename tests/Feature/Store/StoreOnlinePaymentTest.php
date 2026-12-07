@@ -9,6 +9,7 @@ use App\Modules\Notifications\Models\Notification;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
+use App\Modules\Payments\Drivers\BitPayIr\BitPayIrGateway;
 use App\Modules\Payments\Drivers\CubePay\CubePayGateway;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
@@ -139,7 +140,7 @@ final class StoreOnlinePaymentTest extends HttpTestCase
         $waiting = $this->check($link['payment_id']);
         self::assertSame(200, $waiting->getStatusCode(), (string) $waiting->getBody());
         $check = $this->decode($waiting)['check'];
-        self::assertSame(['waiting', 'pending', null], [$check['state'], $check['order']['status'], $check['subscription']]);
+        self::assertSame(['waiting', true, 'pending', null], [$check['state'], $check['asked'], $check['order']['status'], $check['subscription']]);
         self::assertSame($link, $check['order']['payments'][0]['link']);
 
         $this->cubePay->pay($this->cubePay->onlyOrder());
@@ -162,7 +163,30 @@ final class StoreOnlinePaymentTest extends HttpTestCase
 
         $check = $this->decode($this->check($link['payment_id']))['check'];
 
-        self::assertSame(['closed', 'pending', 'failed', PaymentService::NOTE_LINK_CLOSED, null], [$check['state'], $check['order']['status'], $check['order']['payments'][0]['status'], $check['order']['payments'][0]['note'], $check['order']['payments'][0]['link']]);
+        self::assertSame(['closed', true, 'pending', 'failed', PaymentService::NOTE_LINK_CLOSED, false, null], [$check['state'], $check['asked'], $check['order']['status'], $check['order']['payments'][0]['status'], $check['order']['payments'][0]['note'], $check['order']['payments'][0]['unasked'], $check['order']['payments'][0]['link']]);
+    }
+
+    /**
+     * A gateway the shop has nothing to ask with — BitPay.ir, no return from its page — is never taken for its word: the
+     * check says it was not asked (`asked` false), waiting or, its page's time up, closed — the payment failed with the
+     * note saying why, support's to look up, and `unasked`, as the order read again says too —, and BitPay is asked
+     * nothing.
+     */
+    public function testAGatewayNeverAskedSaysSoNeverAsItsWord(): void
+    {
+        $bitpay = $this->bitPayIr();
+        $link = $this->checkout($this->placeTopUp($this->website, 50000, $this->bitPayIrMethod()))['link'];
+
+        $check = $this->decode($this->check($link['payment_id']))['check'];
+        self::assertSame(['waiting', false, 'pending', false], [$check['state'], $check['asked'], $check['order']['payments'][0]['status'], $check['order']['payments'][0]['unasked']]);
+
+        Carbon::setTestNow(now()->addMinutes(BitPayIrGateway::PAGE_MINUTES + 1));
+        $check = $this->decode($this->check($link['payment_id']))['check'];
+        self::assertSame(['closed', false, 'pending', 'failed', PaymentService::NOTE_UNASKED, true], [$check['state'], $check['asked'], $check['order']['status'], $check['order']['payments'][0]['status'], $check['order']['payments'][0]['note'], $check['order']['payments'][0]['unasked']]);
+        self::assertCount(0, $bitpay->callsTo(BitPayIrGateway::VERIFY));
+        // Read again later (a reload, or closed so by the shop's task): the payment itself says its gateway was not asked.
+        $order = $this->decode($this->get($this->storeApi($this->website, "/orders/{$check['order']['id']}")))['order'];
+        self::assertTrue($order['payments'][0]['unasked']);
     }
 
     public function testMoneyThatCameAfterItsOrderClosedGoesToTheWallet(): void

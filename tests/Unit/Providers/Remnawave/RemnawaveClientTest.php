@@ -267,7 +267,7 @@ final class RemnawaveClientTest extends TestCase
     /**
      * Every 403 is the token's: a scope it lacks or a token deleted («Forbidden resource»), an admin's sign-in token (its own
      * words). Remnawave has one kind of admin: never "another admin's user", never a refusal ProvisioningService could read
-     * as a taken name (no PanelApiException).
+     * as a taken name (no PanelApiException on a user's route; a subscription's, refused for its scope alone, hides none).
      */
     public function testEvery403IsTheTokensScopeAndAnAdminsSignInTokenIsToldApart(): void
     {
@@ -278,6 +278,7 @@ final class RemnawaveClientTest extends TestCase
         self::assertStringContainsString("\u{2068}users:*\u{2069}", $failure->hint, 'the scopes it needs');
         self::assertStringContainsString("\u{2068}internal-squads:read\u{2069}", $failure->hint);
         self::assertStringContainsString("\u{2068}system:read\u{2069}", $failure->hint);
+        self::assertStringContainsString("\u{2068}subscriptions:read\u{2069}", $failure->hint, 'the one a configs delivery needs too');
         self::assertStringContainsString('حذف', $failure->hint, 'or deleted');
         self::assertTrue($failure->unavailable());
 
@@ -294,6 +295,23 @@ final class RemnawaveClientTest extends TestCase
         $failure = self::failure(fn() => $this->client()->get('/api/users'));
         self::assertInstanceOf(AuthenticationException::class, $failure);
         self::assertSame(AuthenticationFailure::Scope, $failure->failure);
+
+        // A subscription's route wants subscriptions:read (2.8 and later), which a token made for users alone lacks: named,
+        // as a refusal of that read alone — the users' routes work, so the server is not left alone for it.
+        $this->panel->raw(self::nest(403, 'Forbidden resource', 'Forbidden'));
+        $failure = self::failure(fn() => $this->client()->get('/api/subscriptions/by-username/amir_1'));
+        self::assertInstanceOf(RemnawaveApiException::class, $failure);
+        self::assertSame([403, 'Forbidden resource'], [$failure->httpStatus, $failure->panelMessage]);
+        self::assertFalse($failure->unavailable());
+        self::assertFalse($failure->hidesAnothersClient(), 'never another admin\'s user');
+        self::assertStringContainsString("دسترسی \u{2068}subscriptions:read\u{2069} را ندارد", $failure->hint, 'the scope it lacks');
+        self::assertStringContainsString('تازه‌ای', $failure->hint, 'a token\'s scopes are chosen as it is made: another is made');
+
+        // An admin's sign-in token there is still that.
+        $this->panel->raw(self::nest(403, self::ADMIN_TOKEN, 'Forbidden'));
+        $failure = self::failure(fn() => $this->client()->get('/api/subscriptions/by-username/amir_1'));
+        self::assertInstanceOf(AuthenticationException::class, $failure);
+        self::assertStringContainsString('توکن ورود یک ادمین', $failure->hint);
     }
 
     /** Only Remnawave's own «user not found» (A025 by its id, A063 by a name or short id asked for) is no such user. */

@@ -1,0 +1,59 @@
+import type { QueryKey } from '@tanstack/react-query'
+import { SearchCheck } from 'lucide-react'
+import { Field } from '@/components/field'
+import { FormActions } from '@/components/form-footer'
+import { Input } from '@/components/ui/input'
+import { api } from '@/lib/api'
+import type { PaymentCheckResponse, PaymentRow } from '@/lib/api-types'
+import { useForm } from '@/lib/use-form'
+
+interface TransactionFormProps {
+  payment: PaymentRow
+  /** What a settlement changes beside the payment — orders, services, the customer's wallet —, read again once it went through. */
+  invalidates: readonly QueryKey[]
+  onCancel: () => void
+  /** The gateway was asked: the payment as it is now, and what the gateway said of it. */
+  onAsked: (answer: PaymentCheckResponse) => void
+  /** Refused on its state (it moved on meanwhile): it and the list behind it are read again. */
+  onStale: () => void
+}
+
+/**
+ * «ثبت شماره تراکنش» for an online payment whose gateway answers only with what the customer's return names (BitPay.ir),
+ * for a customer who paid and never came back: the transaction id the gateway's panel shows for this payment — found
+ * there by its invoice number, the payment's number in the shop — typed in and asked of the gateway (`POST …/transaction`).
+ * Only the gateway's word moves the payment; its answer is said as «استعلام از درگاه»'s.
+ */
+export function TransactionForm({ payment, invalidates, onCancel, onAsked, onStale }: TransactionFormProps) {
+  const { values, set, error, formError, busy, submit, handleSubmit } = useForm({ transaction: '' })
+
+  const ask = handleSubmit(async () => {
+    const answer = await submit(() => api.post(`/payments/${payment.id}/transaction`, { transaction: values.transaction }), {
+      invalidates,
+      onInvalid: (errors) => {
+        if (errors.status) onStale()
+      },
+    })
+    if (answer) onAsked(answer)
+  })
+
+  return (
+    <form onSubmit={ask} noValidate aria-label="ثبت شماره تراکنش" className="grid gap-4">
+      <Field
+        id={`payment-transaction-${payment.id}`}
+        label="شماره تراکنش"
+        error={error('transaction')}
+        hint={
+          <>
+            پرداختی را در پنل درگاه پیدا کنید که شماره فاکتورش <bdi className="tabular">{payment.id}</bdi> است و شماره تراکنش آن را اینجا بگذارید؛ فروشگاه با آن از درگاه می‌پرسد و اگر پرداخت شده باشد،
+            آن را تایید می‌کند.
+          </>
+        }
+      >
+        {/* The strip took the place of the button pressed: the focus comes to the field. */}
+        <Input dir="ltr" inputMode="numeric" autoComplete="off" autoFocus value={values.transaction} onChange={(event) => set('transaction', event.target.value)} />
+      </Field>
+      <FormActions error={formError} onCancel={onCancel} submitLabel="ثبت و استعلام" busy={busy} held={values.transaction.trim() === ''} icon={SearchCheck} />
+    </form>
+  )
+}

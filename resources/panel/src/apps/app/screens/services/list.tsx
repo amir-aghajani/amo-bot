@@ -76,7 +76,7 @@ export default function ServicesScreen() {
         <Empty
           icon={Wifi}
           title="هنوز سرویسی ندارید"
-          text="یک سرویس بخرید تا لینک اتصالش اینجا باشد."
+          text="یک سرویس بخرید تا لینک یا کانفیگ‌های اتصالش اینجا باشد."
           action={
             <div className="flex flex-col items-center gap-2">
               <Button icon={<ShoppingBag />} onClick={() => navigate('/buy')}>

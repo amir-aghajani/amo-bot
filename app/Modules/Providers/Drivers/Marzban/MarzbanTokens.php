@@ -8,14 +8,18 @@ use App\Core\Security\Encrypter;
 use App\Core\Support\Files;
 
 /**
- * The bearer tokens Marzban panels gave the shop, kept across requests — a file each under the container's
- * `panel.tokens` (storage/cache/panel-tokens) — so a panel, which reports every sign-in to its Telegram admins, is not
- * signed in to by every PHP request: the bot's steps, a sync, an import. A token is kept encrypted with APP_KEY, in a
- * file named by a keyed hash (Encrypter::mac()) of everything it was issued for — the server, the panel's address, the
- * way there and the admin's username and password (MarzbanClient) —, so a changed one never reuses it and the name
- * gives none of it away; until shortly before the end its JWT names (`exp`), else before Marzban's default day (until()).
- * An unwritable folder, an unreadable file or no APP_KEY keeps nothing, never an error: the shop then signs in as it
- * would without.
+ * What a panel's sign-in gave the shop, kept across requests — a file each under the container's `panel.tokens`
+ * (storage/cache/panel-tokens) — so a panel, which may report every sign-in to its Telegram admins, is not signed in to
+ * by every PHP request: the bot's steps, a sync, an import. Marzban's bearer tokens first, and Guard's sign-ins beside
+ * them (Drivers\Guard\GuardClient: the header its calls carry — the admin's API key, or a token as the bearer —, its
+ * own panel's kind in what it was issued for), and «پنل سفارشی»'s (Drivers\Custom\CustomClient: a token or a session's
+ * cookies, in a line that names its own end — the recipe's minutes, or its JWT's when sooner —, which CustomClient
+ * holds it to). A token is kept encrypted with APP_KEY, in a file named by a keyed hash (Encrypter::mac()) of
+ * everything it was issued for — the server, the panel's address, the way there and the admin's username and password
+ * (MarzbanClient, GuardClient; CustomClient adds the recipe's sign-in) —, so a changed one never reuses it and the name
+ * gives none of it away; until shortly before the end its JWT names (`exp`), else before Marzban's default day
+ * (until()) — a Guard API key, which names none, a day too, and a custom panel's line at most as long. An unwritable
+ * folder, an unreadable file or no APP_KEY keeps nothing, never an error: the shop then signs in as it would without.
  */
 final class MarzbanTokens
 {
@@ -126,14 +130,22 @@ final class MarzbanTokens
      */
     private static function until(string $token): int
     {
-        $now = now()->getTimestamp();
+        return self::endOf($token) ?? now()->getTimestamp() + self::DEFAULT_LIFE_SECONDS - self::MARGIN_SECONDS;
+    }
+
+    /**
+     * When a JWT stops being sent (unix seconds): a margin before the end it names — MARGIN_SECONDS, or a tenth of its
+     * life (from its `iat`, else from now) when that is shorter; null for a token that names no end.
+     */
+    public static function endOf(string $token): ?int
+    {
         $parts = explode('.', $token);
         $claims = count($parts) === 3 ? json_decode((string) base64_decode(strtr($parts[1], '-_', '+/'), true), true) : null;
         if (!is_array($claims) || !is_int($claims['exp'] ?? null)) {
-            return $now + self::DEFAULT_LIFE_SECONDS - self::MARGIN_SECONDS;
+            return null;
         }
 
-        $issued = is_int($claims['iat'] ?? null) ? $claims['iat'] : $now;
+        $issued = is_int($claims['iat'] ?? null) ? $claims['iat'] : now()->getTimestamp();
 
         return $claims['exp'] - min(self::MARGIN_SECONDS, intdiv(max(0, $claims['exp'] - $issued), 10));
     }

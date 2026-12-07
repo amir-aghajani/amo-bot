@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: AmoBot API
-  version: 0.11.5
+  version: 0.12.0
   description: |
     AmoBot's HTTP API. Every answer is JSON; the panels are static files that render their own pages.
 
@@ -517,6 +517,46 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ProbeResponse' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/admin/servers/custom/trial:
+    parameters: [{ $ref: '#/components/parameters/Shop' }]
+    post:
+      summary: "Run «آزمایش کامل» of a «پنل سفارشی» draft on its panel: sign in, make a test user, read it, change it, switch it off and on, reset, rotate and list it when the recipe can, delete it and read it gone — every step's request and answer shown, secrets masked. All passed: `pass`, which the save takes as `recipe_pass` to let the server sell."
+      description: |
+        The body is the server form as for `POST /servers/test` (`driver` custom; with `id`, the saved server's kept
+        secrets fill in blank ones while the address stays on the same host), checked whole as a save checks it: a 422
+        under the field for anything refused, the recipe's every problem under `recipe`. A failed step stops the run;
+        the test user is deleted whatever happened once it was made, and a delete that failed says so (remove it on the
+        panel by hand). Nothing is saved. At most one run every 10 seconds per admin, then a 429 with `Retry-After`.
+        A run answers within 85 seconds, under the cut of about 100 seconds a proxy in front of the shop may make: its
+        steps share 60 — each request's timeout is the time left, none is sent once it is gone (that step fails, its
+        `request` null) — and the test user's delete has 25 of its own. It keeps going when the caller hangs up, so the
+        delete still runs.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ServerCustomTestRequest' } } } }
+      responses:
+        '200':
+          description: Run
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomPanelTrialResponse' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/admin/servers/custom/try:
+    parameters: [{ $ref: '#/components/parameters/Shop' }]
+    post:
+      summary: "Send one read-only request of a «پنل سفارشی» draft to its panel — the sign-in, get or configs of a user, the list, the connection test — and answer what came back as a test run's step: the editor maps fields from a real answer. None of the recipe's writes is sent; get, list, configs and test are a GET or a POST."
+      description: |
+        Only the draft's connection (its address, credentials and options), its sign-in and the request tried are
+        checked: a 422 under the field for anything refused (under `recipe` for the sign-in's or the request's problems,
+        under `user` for none given to get or configs). A sign-in the request needs is made first, unseen (its own
+        `login` shows it). At most 30 a minute per admin, then a 429 with `Retry-After`. A try answers within 60
+        seconds, every request it makes together.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CustomPanelTryRequest' } } } }
+      responses:
+        '200':
+          description: Tried
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomPanelTryResponse' }
         default: { $ref: '#/components/responses/Error' }
   /api/admin/servers/{id}:
     parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Shop' }]
@@ -1578,10 +1618,39 @@ paths:
       description: |
         Offered (`actions.check`) for an online payment opened on its gateway and not paid. A 422 on `status` for any
         other — one held for support (`held`) among them, with its description's words. An answer that does not fit the
-        payment (another order or amount), or one closing it after the gateway had said money came in on it, holds it for
-        support: that ask is a 422 on `status` in the same words, as every ask after it. A 503 while the gateway cannot be asked (out of reach, or refusing the shop's token): nothing
-        changed, and the log says what the gateway said.
+        payment (another order or amount, confirmed or refused a verify), or one closing it — or giving its money back —
+        after the gateway had said money came in on it, holds it for support: that ask is a 422 on `status` in the same
+        words, as every ask after it. A 503 while the gateway cannot be asked (out of reach, or refusing the shop's token): nothing
+        changed, and the log says what the gateway said. A payment opened under a merchant code or key its method has
+        changed since (Zibal; BitPay.ir once a transaction id is kept on it) is a 503 too, its message saying so: the
+        gateway is not asked with the one the method has now — put that one back to ask, or look the payment up in the
+        gateway's panel under it. `asked` is false when the shop had nothing to ask the gateway with — a gateway that
+        answers only with what the customer's return names (BitPay.ir), and no return reached the shop —: `waiting` or
+        `closed` then is no word of the gateway's, and a page closed so fails with its own description (the gateway was
+        never asked); support gives the transaction id from the gateway's panel (`POST …/transaction`).
       x-no-body: true
+      responses:
+        '200':
+          description: Asked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentCheckResponse' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/{panel}/payments/{id}/transaction:
+    parameters: [{ $ref: '#/components/parameters/Panel' }, { $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Shop' }]
+    post:
+      x-staff: true
+      summary: "Give an online payment's gateway the transaction id its own panel shows for this payment, for a customer who paid and never came back to the shop: it is kept on the payment and asked of the gateway as the customer's return would have been, and the gateway's answer acts as in `POST …/check` — paid (for this payment's amount and number only), it settles, into its order or, the order closed, the customer's wallet, and the customer is told. Nobody decides it by hand: only the gateway's word moves it — settled by it, the payment names who of support gave the id (`reviewer`), and the log says so. `asked` is true."
+      description: |
+        Offered (`actions.transaction`) as `POST …/check` is, for a gateway that takes such an id (BitPay.ir: its
+        «شماره تراکنش»; BitPay's «شماره فاکتور» is the payment's id in the shop). Refused as `POST …/check` is (a 422 on
+        `status`), and a 422 on `transaction` for none given or what is not such an id of that gateway's. The id is kept
+        even while the gateway cannot be asked (a 503, whose message says whether the id was kept): the shop asks with
+        it again by itself. On a payment opened under a key its method has changed since, the 503 says so as
+        `POST …/check`'s does, then whether the id was kept: kept, it is asked with once that key is back. The newest
+        few ids are kept on a payment; a newer one takes the oldest one's place, which is asked about once more as it
+        goes.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PaymentTransactionRequest' } } } }
       responses:
         '200':
           description: Asked
@@ -1620,7 +1689,7 @@ paths:
     parameters: [{ $ref: '#/components/parameters/Panel' }, { $ref: '#/components/parameters/Shop' }]
     get:
       x-staff: true
-      summary: "All the shop's services: sold, renewed or given, the free test accounts, and those customers added by their link (`kind` tells them apart). Newest first, or sorted by `sort` and `dir`."
+      summary: "All the shop's services: sold, renewed or given, the free test accounts, and those customers added by their link (`kind` tells them apart). Newest first, or sorted by `sort` and `dir`. `search` finds a service by its number (`#12` is service 12 alone), its client's name on the panel, a piece of its link, a config of its pasted alone or in a sentence (read from the first 1024 characters of `search`; found by the id or password in it, an id written in whatever case: a vmess or Shadowsocks config carries them inside its base64 and is not found so), or its customer."
       parameters:
         - { $ref: '#/components/parameters/Search' }
         - { name: status, in: query, description: 'The status tab: a SubscriptionStatus, or `expiring` (active services ending within `meta.expiring_days`, free test accounts aside). Empty for all', schema: { type: string } }
@@ -1653,7 +1722,7 @@ paths:
     parameters: [{ $ref: '#/components/parameters/Panel' }, { $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Shop' }]
     post:
       x-staff: true
-      summary: Refresh a service's usage and term from its panel.
+      summary: "Refresh a service from its panel: its usage, term and link, and — on a server that hands configs — its configs read again (one that could not be read keeps the configs read last)."
       x-no-body: true
       responses:
         '200':
@@ -1705,7 +1774,7 @@ paths:
     parameters: [{ $ref: '#/components/parameters/Panel' }, { $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Shop' }]
     post:
       x-staff: true
-      summary: Move a service to another server. It keeps its remaining days and traffic.
+      summary: "Move a service to another server. It keeps its remaining days and traffic. A target delivering configs alone that gives the new client none, or fails to, has that client taken back and the service stays: a 502 under `target` («سرور مقصد «…»: … کانفیگی نداد؛ …», then the panel's reason in the reader's words). A target delivering the link and configs takes the service without them; they are read when it is next opened."
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SubscriptionMoveRequest' } } } }
       responses:
         '200':
@@ -4511,7 +4580,7 @@ paths:
   /api/store/v1/{store}/subscriptions/{id}/refresh:
     parameters: [{ $ref: '#/components/parameters/Store' }, { $ref: '#/components/parameters/Id' }]
     post:
-      summary: "Read the service from its panel now, with whether it is connected (`presence`). A client the panel no longer has comes back as deleted. A 502 when the panel cannot be read now (unreachable, or skipped for a while after a failure); the shop's stored copy is not returned instead. At most 10 reads a minute per customer, then a 429 with `Retry-After`."
+      summary: "Read the service from its panel now, with whether it is connected (`presence`) — and, on a server that delivers configs, its configs read again (`configs`; a panel that fails that leaves the ones last read). A client the panel no longer has comes back as deleted. A 502 when the panel cannot be read now (unreachable, or skipped for a while after a failure); the shop's stored copy is not returned instead. At most 10 reads a minute per customer, then a 429 with `Retry-After`."
       security: [{ customer: [] }]
       x-no-body: true
       responses:
@@ -4525,12 +4594,12 @@ paths:
   /api/store/v1/{store}/subscriptions/{id}/rotate-link:
     parameters: [{ $ref: '#/components/parameters/Store' }, { $ref: '#/components/parameters/Id' }]
     post:
-      summary: "Change the service's subscription link (`link_rotation`). Every device on the old link is disconnected; the bot sends no message about it. A 422 on `status` when the service is not active or its server cannot rotate links; a 409 while another change to it is running; a 502 when the server failed. At most 5 an hour per customer, then a 429 with `Retry-After`."
+      summary: "Change the service's subscription link (`link_rotation`) — and with it its configs, on a server that delivers them (`configs` read anew; null when its panel did not give them now: `POST …/refresh` reads them again). Every device on the old link or configs is disconnected; the bot sends no message about it. A 422 on `status` when the service is not active or its server cannot rotate links; a 409 while another change to it is running; a 502 when the server failed. At most 5 an hour per customer, then a 429 with `Retry-After`."
       security: [{ customer: [] }]
       x-no-body: true
       responses:
         '200':
-          description: "The service, with its new link"
+          description: "The service, with its new link (and configs)"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/StoreSubscriptionResponse' }
@@ -4539,8 +4608,10 @@ paths:
   /api/store/v1/{store}/subscriptions/{id}/qr:
     parameters: [{ $ref: '#/components/parameters/Store' }, { $ref: '#/components/parameters/Id' }]
     get:
-      summary: "The service's QR card, the one the bot draws for a delivery (whether or not the shop's bot sends it: that switch governs the bot's messages alone): its subscription link as a QR code on the shop's background picture, a JPEG (`Cache-Control: private, no-cache` — a new link draws a new card). A 404 for another customer's service, or one without a link (deleted); a 503 when the server cannot draw it (no GD, or a background it cannot read): show the link to copy instead. At most 30 cards a minute per customer, then a 429 with `Retry-After`."
+      summary: "The service's QR card, the one the bot draws for a delivery (whether or not the shop's bot sends it: that switch governs the bot's messages alone): its subscription link as a QR code on the shop's background picture, a JPEG (`Cache-Control: private, no-cache` — a new link draws a new card) — or, with `config`, one of its configs' card instead. A 404 for another customer's service, one gone from its panel (deleted), or — the link's card — one the customer is handed no link for (`link` null: its server delivers configs alone); a 503 when the server cannot draw it (no GD, a background it cannot read, a config too long for a code) — and for a config's card when the service has no config at that index now (`configs` null or shorter: read the service again) —: show the link or the config to copy instead. Every card asked counts: at most 30 a minute per customer, then a 429 with `Retry-After`."
       security: [{ customer: [] }]
+      parameters:
+        - { name: config, in: query, required: false, description: "A config's place in the service's `configs`, counted from 0: its card instead of the link's. Left out: the link's.", schema: { type: integer, minimum: 0 } }
       responses:
         '200':
           description: The card
@@ -4754,7 +4825,7 @@ paths:
   /api/store/v1/{store}/payments/{id}/check:
     parameters: [{ $ref: '#/components/parameters/Store' }, { $ref: '#/components/parameters/Id' }]
     post:
-      summary: "Ask an online payment's gateway what came of it now — when the customer comes back from the gateway's page, or presses a «I paid» button. The gateway tells the shop by itself as well, and the shop asks it every few minutes until its page has been closed a while (by default; «زمان‌بندی کارها»): this only makes it sooner. A payment the gateway says was paid is settled at once — its order paid and delivered (or, its order closed meanwhile, the money put in the wallet) — and the customer gets the notice of it; one whose page closed unpaid fails, its order left open to pay again. Answers what the gateway said, the order as it stands now and, once delivered, its service. A 404 for another customer's payment; a 422 on `status` for a payment that is not an online one (a card transfer, the wallet), and for one held for support and still waiting, before or by this very ask — the gateway's answer did not fit it (another order or amount), it kept money on it unsettled for two days by default, or it closed it after saying money had come in on it —, the message naming its order: tell the customer not to pay again but to write to support. A 503 while the gateway cannot be asked, saying so (nothing changed: if they paid, ask again a little later). At most 10 a minute per customer, then a 429 with `Retry-After`."
+      summary: "Ask an online payment's gateway what came of it now — when the customer comes back from the gateway's page, or presses a «I paid» button. The gateway tells the shop by itself as well, and the shop asks it every few minutes until its page has been closed a while (by default; «زمان‌بندی کارها»): this only makes it sooner. A payment the gateway says was paid is settled at once — its order paid and delivered (or, its order closed meanwhile, the money put in the wallet) — and the customer gets the notice of it; one whose page closed unpaid fails, its order left open to pay again. Answers what the gateway said — or, for a gateway that answers only with what the customer's return from its page names and none reached the shop, that it was not asked at all (`asked` false: tell a customer who paid to write to support rather than pay again) —, the order as it stands now and, once delivered, its service. A 404 for another customer's payment; a 422 on `status` for a payment that is not an online one (a card transfer, the wallet), and for one held for support and still waiting, before or by this very ask — the gateway's answer did not fit it (another order or amount), it kept money on it unsettled for two days by default, or it closed it or gave its money back after saying money had come in on it; or it was opened under a merchant code or key changed since, and the shop's asks of it ended —, the message naming its order: tell the customer not to pay again but to write to support. A 503 while the gateway cannot be asked, saying so (nothing changed: if they paid, ask again a little later) — or, for a payment opened under a merchant code or key its method has changed since, which the shop will not ask its gateway about, «فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ اگر پرداخت کرده‌اید دوباره پرداخت نکنید و به پشتیبانی پیام بدهید.»: asking again brings nothing, support checks it. At most 10 a minute per customer, then a 429 with `Retry-After`."
       security: [{ customer: [] }]
       x-no-body: true
       responses:
@@ -5115,7 +5186,7 @@ components:
     EmojiId: { name: id, in: path, required: true, description: "Telegram's custom emoji id", schema: { type: string, pattern: '^[0-9]+$' } }
     KeyboardName: { name: name, in: path, required: true, description: "A keyboard's name (`KeyboardLayoutData.name`); one the bot does not have is a 404", schema: { type: string } }
     TextKey: { name: key, in: path, required: true, description: "A text's key (`BotTextRow.key`) from the shop's list. An agent's shop has no agency texts (404).", schema: { type: string } }
-    Search: { name: search, in: query, description: 'The search text ("#12" finds by number)', schema: { type: string } }
+    Search: { name: search, in: query, description: 'The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters)', schema: { type: string } }
     Page: { name: page, in: query, description: 'The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last', schema: { type: integer, minimum: 1 } }
     Dir: { name: dir, in: query, description: "The sort direction. Default `desc` (newest or largest first)", schema: { $ref: '#/components/schemas/SortDirection' } }
     From: { name: from, in: query, description: "The first day to include, in the shop's time zone", schema: { type: string, format: date } }
@@ -5360,9 +5431,9 @@ components:
     # tests/Unit/Drivers/DriverFormsTest checks its fields against the driver's form, both ways.
 
     FieldType:
-      description: "A field's kind, which decides how a generic form draws it: a line of text, a whole number, an amount of Toman, a short list of numbers typed as text, an on/off switch, one of a few values, a secret, an email address, a web address, a file path, a few lines of text, a bank card number (drawn in groups of four and sent as digits), or a premium emoji picked from the bot's list for the name field in its `bound_to` (sent as its id; picking one puts its plain emoji at that name's start)."
+      description: "A field's kind, which decides how a generic form draws it: a line of text, a whole number, an amount of Toman, a short list of numbers typed as text, an on/off switch, one of a few values, a secret, an email address, a web address, a file path, a few lines of text, a bank card number (drawn in groups of four and sent as digits), or a premium emoji picked from the bot's list for the name field in its `bound_to` (sent as its id; picking one puts its plain emoji at that name's start), or «پنل سفارشی»'s recipe (`panel_recipe`: a CustomPanelRecipe object, drawn by its own editor; the bot does not draw it)."
       type: string
-      enum: [text, number, amount, list, toggle, choice, secret, email, url, path, textarea, card, premium_emoji]
+      enum: [text, number, amount, list, toggle, choice, secret, email, url, path, textarea, card, premium_emoji, panel_recipe]
 
     FieldDescription:
       description: "One field of a driver's form, described for a generic form (`Field::describe()`), so the screens need no driver-specific code."
@@ -5420,7 +5491,7 @@ components:
         fields: { type: array, items: { $ref: '#/components/schemas/FieldDescription' } }
         traits:
           type: object
-          description: "Extra facts specific to the driver's family. A database driver: `installable` (the installer offers it). A mail driver: `sender` (which address it can send from, as text). A payment gateway: `kind` (`instant`, settling at once like the wallet; `manual`, a card transfer whose receipt a person approves; or `online`, paid on the gateway's own page and confirmed by the gateway) and `builtin` (part of every shop; never added or deleted). A panel connector: `mark` (the two letters on its card), `vendor`, `docs_url` (its project's address), `inbounds` (services are sold on inbounds the owner picks; without it a server is sold whole), `link_rotation` («تغییر لینک») and, only on a connector whose panels can serve no subscription links, `no_links` (why, and what the owner does then, as one sentence). A migrator (another bot an import reads): `mark` and `vendor` (its project's address). A captcha driver has none."
+          description: "Extra facts specific to the driver's family. A database driver: `installable` (the installer offers it). A mail driver: `sender` (which address it can send from, as text). A payment gateway: `kind` (`instant`, settling at once like the wallet; `manual`, a card transfer whose receipt a person approves; or `online`, paid on the gateway's own page and confirmed by the gateway) and `builtin` (part of every shop; never added or deleted). A panel connector: `mark` (the two letters on its card), `vendor`, `docs_url` (its project's address), `inbounds` (services are sold on inbounds the owner picks; without it a server is sold whole), `link_rotation` («تغییر لینک»), `configs` (it gives a client's config links, so a server may deliver configs) and, only on a connector whose panels can serve no subscription links, `no_links` (why, and what the owner does then, as one sentence). A migrator (another bot an import reads): `mark` and `vendor` (its project's address). A captcha driver has none."
           additionalProperties:
             nullable: true
             oneOf:
@@ -5430,7 +5501,7 @@ components:
               - { type: array, items: { oneOf: [{ type: string }, { type: number }, { type: boolean }] } }
 
     DriverValues:
-      description: "A driver's field values by name, as a screen shows them (`Form::present()`): the stored values, else the defaults. A secret is a SecretState, never the secret itself."
+      description: "A driver's field values by name, as a screen shows them (`Form::present()`): the stored values, else the defaults. A secret is a SecretState, never the secret itself; «پنل سفارشی»'s recipe (`panel_recipe`) the CustomPanelRecipe kept."
       type: object
       additionalProperties:
         oneOf:
@@ -5439,6 +5510,7 @@ components:
           - { type: boolean }
           - { type: array, items: { type: number } }
           - { $ref: '#/components/schemas/SecretState' }
+          - { $ref: '#/components/schemas/CustomPanelRecipe' }
 
     DatabaseSettings:
       description: "The database settings in config.php: the driver DB_CONNECTION names, the drivers the admin may pick (each described with its form), and the chosen driver's stored values."
@@ -6246,13 +6318,13 @@ components:
         id: { type: integer }
         status: { $ref: '#/components/schemas/PaymentStatus' }
         amount: { type: string }
-        gateway: { type: string, description: &paymentGateway 'Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", or "outside": money support took outside the shop for an order it made).' }
+        gateway: { type: string, description: &paymentGateway 'Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", "zibal", "nextpay", "bitpayir", "vandar", "payping", or "outside": money support took outside the shop for an order it made).' }
         gateway_label: { type: string, nullable: true, description: "The driver's name («کارت به کارت», «کیف پول», «CubePay»); null when the driver is no longer installed." }
         kind: { allOf: [{ $ref: '#/components/schemas/GatewayKind' }], nullable: true, description: How the driver settles; null when the driver is no longer installed. }
         method: { type: string, description: "The payment method's label (\"کارت به کارت (ملت)\"). A method with payments is never deleted." }
         summary: { type: string, nullable: true, description: 'What the customer was told to pay to: a card transfer''s card, the one of its method''s cards it was shown («6037 •••• •••• 1119 · holder · bank») — or «کارت در پیوی پشتیبانی داده شد» for one shown none, taken in support''s private chat (`BotSettingsData.card_to_support`); for any other, its method''s one line as it reads now (`PaymentMethodRow.summary`: a fee passed on to customers, a test mode, Variza''s card, Rikhtam''s coin, NOWPayments'' dollar rate and coin); null when its method has none (the wallet, an online method with none of these).' }
-        reference: { type: string, nullable: true, description: "The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid. Null when it has none (a card transfer, an online payment its gateway would not open)." }
-        description: { type: string, nullable: true, description: "The note on its latest decision: why it failed or was cancelled (the admin's reason or note, the gateway's refusal, an online gateway's page closed unpaid — «مهلت پرداخت در درگاه تمام شد» —, the order paid another way or left unpaid, or its service handed to another customer: «سرویس این سفارش به حساب دیگری منتقل شد»), a refund's note (also in `refund_note`), or on a payment `to_wallet` that its money went to the wallet." }
+        reference: { type: string, nullable: true, description: "The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid; Zibal: its track id, then the bank's reference (`refNumber`) once paid; NextPay: its transaction's id (`trans_id`), then Shaparak's reference (`Shaparak_Ref_Id`) once paid; BitPay.ir: its payment's id (`id_get`), then its transaction's (`trans_id`) once paid; Vandar: its token, then its `transId` once paid; PayPing: its payment code, then the paid try's reference once paid. Null when it has none (a card transfer, an online payment its gateway would not open)." }
+        description: { type: string, nullable: true, description: "The note on its latest decision: why it failed or was cancelled (the admin's reason or note, the gateway's refusal, an online gateway's page closed unpaid — «مهلت پرداخت در درگاه تمام شد» —, or closed without its gateway ever asked, one opened in its gateway's test mode closed once its method is live — «در حالت آزمایشی باز شده بود» —, a page that opens once replaced by a new one for the order — «صفحه تازه‌ای برای این سفارش باز شد؛ …»: asked of its gateway a while yet, settled should it confirm money paid on it, and given back by its gateway if not —, the order paid another way or left unpaid, or its service handed to another customer: «سرویس این سفارش به حساب دیگری منتقل شد»), a refund's note (also in `refund_note`), or on a payment `to_wallet` that its money went to the wallet." }
         user: { $ref: '#/components/schemas/UserRef' }
         order:
           type: object
@@ -6283,20 +6355,20 @@ components:
             note: { type: string, nullable: true }
             sent_at: { type: string, format: date-time, nullable: true }
         auto_approved: { type: boolean }
-        reviewer: { type: string, nullable: true, description: "Who decided it by hand: the agent's @bot, a bot admin's @username, tg:<id> or user#<id> (in the report group or on the website), or the owner's login, which anyone but the owner sees as «پشتیبانی»." }
+        reviewer: { type: string, nullable: true, description: "Who decided it by hand — or who of support gave the transaction id an online payment was settled by (`POST …/transaction`): the agent's @bot, a bot admin's @username, tg:<id> or user#<id> (in the report group or on the website), or the owner's login, which anyone but the owner sees as «پشتیبانی»." }
         reviewer_name: { type: string, nullable: true, description: *reviewerName }
         refund_note: { type: string, nullable: true }
         paid_at: { type: string, format: date-time, nullable: true }
         link_expires_at: { type: string, format: date-time, nullable: true, description: "An online payment's page on its gateway: until when it takes money — the gateway's own end, or the time the shop keeps its page when the gateway gives none. Null for any other payment, and for one its gateway would not open." }
-        checked_at: { type: string, format: date-time, nullable: true, description: "An online payment: when the shop last asked its gateway what came of it — its callback, the customer's question, «استعلام از درگاه» (`POST …/check`), or the scheduler every few minutes by default while it is open. Null until asked." }
+        checked_at: { type: string, format: date-time, nullable: true, description: "An online payment: when the shop last looked at it — asked its gateway what came of it, or found it had nothing to ask with — on its callback, the customer's question, «استعلام از درگاه» (`POST …/check`), or the scheduler every few minutes by default while it is open. Null until then." }
         to_wallet: { type: boolean, description: "Paid after its order had closed (paid another way, cancelled or expired): the online gateway took the money when the order no longer waited for it, so it went to the customer's wallet («پرداخت آنلاین #12 پس از بسته شدن سفارش #7») and `description` says so. It paid nothing of the order: it is neither retried nor refunded here." }
-        held: { type: boolean, description: "An online payment held for support: its gateway took money on it that does not fit — for another order or amount, or less than asked that the customer accepted (AtlasPay) —, kept money on it unsettled for two days (by default) after its page closed, or closed it after saying money had come in on it (held at once). `description` says why. It is never asked about again, and only «لغو پرداخت» is offered here, once support has settled it with the customer at the gateway; while it is still waiting (pending, or failed with its page), its order never expires and nothing of it is paid any other way — cancelled, it holds nothing. One held after its order had closed (dropped unpaid, or paid another way: `status` already `cancelled`, no `reviewer`) is listed in the `held` tab and counted on the dashboard until support presses «لغو پرداخت» (`actions.cancel`): that writes support's name on it, and nothing else moves." }
+        held: { type: boolean, description: "An online payment held for support: its gateway took money on it that does not fit — for another order or amount, or less than asked that the customer accepted (AtlasPay) —, would not verify it for another amount or would not say whether it had (the shop never verified it: its money may go back to the payer), kept money on it unsettled for two days (by default) after its page closed, closed it or gave its money back after saying money had come in on it (held at once), named payments in its webhooks or in the customer's returns it could not say what came of by then, or its driver is no longer installed. `description` says why, and whether the gateway confirmed it. It is never asked about again, and only «لغو پرداخت» is offered here, once support has settled it with the customer at the gateway; while it is still waiting (pending, or failed with its page), its order never expires and nothing of it is paid any other way — cancelled, it holds nothing. One held after its order had closed (dropped unpaid, or paid another way: `status` already `cancelled`, no `reviewer`) is listed in the `held` tab and counted on the dashboard until support presses «لغو پرداخت» (`actions.cancel`): that writes support's name on it, and nothing else moves." }
         created_at: { type: string, format: date-time, nullable: true }
         actions:
           type: object
           description: "Which operations its current state allows (the server decides)."
           additionalProperties: false
-          required: [approve, reject, cancel, remind, retry, refund, check, rikhtam]
+          required: [approve, reject, cancel, remind, retry, refund, check, transaction, rikhtam]
           properties:
             approve: { type: boolean }
             reject: { type: boolean }
@@ -6305,6 +6377,7 @@ components:
             retry: { type: boolean }
             refund: { type: boolean }
             check: { type: boolean, description: "Ask its online gateway what came of it (`POST …/check`): an online payment opened on its gateway and not paid — pending, its page closed, or cancelled." }
+            transaction: { type: boolean, description: "Give its gateway the transaction id its panel shows (`POST …/transaction`): one `check` is offered for, of a gateway that takes such an id (BitPay.ir)." }
             rikhtam: { type: boolean, description: "Attach a deposit Rikhtam holds to it (`GET`/`POST …/rikhtam`): a payment that may be approved, in a shop whose Rikhtam is connected. Refused as an approval is (on the website, a receipt in review first)." }
 
     PaymentSort:
@@ -6359,10 +6432,18 @@ components:
     PaymentCheckResponse:
       type: object
       additionalProperties: false
-      required: [payment, state]
+      required: [payment, state, asked]
       properties:
         payment: { $ref: '#/components/schemas/PaymentRow' }
         state: { $ref: '#/components/schemas/OnlineState' }
+        asked: { type: boolean, description: "Whether the gateway was asked at all: false when the shop had nothing to ask it with (no customer's return named anything on the payment, for a gateway that answers only with that) — `state` then is no word of the gateway's." }
+
+    PaymentTransactionRequest:
+      type: object
+      additionalProperties: false
+      required: [transaction]
+      properties:
+        transaction: { type: string, description: "The transaction id as the gateway's panel shows it for this payment (Persian digits are read as digits)." }
 
     DismissReceiptsRequest:
       description: "Which receipts waiting for review to reject: the payments `ids` names, or `all` of them. One of the two; with `note`, support's note to each customer (at most 300 characters; blank for none)."
@@ -6419,7 +6500,7 @@ components:
         traffic_bytes: { type: integer, nullable: true, description: *orderTrafficBytes }
         days: { type: integer, nullable: true, description: *orderDays }
         devices: { type: integer, nullable: true, description: *orderDevices }
-        notes: { type: string, nullable: true, description: "Why it failed or was cancelled. For a failed delivery, the owner sees the panel's full diagnosis; anyone else (an agent, a website admin) a short summary." }
+        notes: { type: string, nullable: true, description: "Why it failed or was cancelled. For a failed delivery, the owner sees the panel's full diagnosis; anyone else (an agent, a website admin) a short summary. On a delivered order, null for anyone but the owner, who reads what it was delivered without, if anything (a server delivering «لینک اشتراک و کانفیگ» whose panel gave no configs)." }
         manual: { allOf: [{ $ref: '#/components/schemas/OrderManual' }], nullable: true, description: "An order support made by hand for the customer (`POST /users/{id}/orders`): who, how it was paid and their note. Null for an order the customer made." }
         payments: { type: array, items: { $ref: '#/components/schemas/OrderPayment' }, description: 'The payment attempts, newest first.' }
         paid_at: { type: string, format: date-time, nullable: true }
@@ -6454,7 +6535,7 @@ components:
         method: { type: string, description: "The payment method's label. A method with payments is never deleted." }
         paid_at: { type: string, format: date-time, nullable: true }
         to_wallet: { type: boolean, description: "Paid on its online gateway after the order had closed: its money went to the customer's wallet, and it paid nothing of the order (`PaymentRow.to_wallet`)." }
-        held: { type: boolean, description: "An online payment held for support: its gateway took money on it that does not fit, kept it unsettled, or closed it after saying money had come in (`PaymentRow.held`)." }
+        held: { type: boolean, description: "An online payment held for support: its gateway took money on it that does not fit or would not verify it, kept it unsettled, or closed it or gave it back after saying money had come in (`PaymentRow.held`)." }
         created_at: { type: string, format: date-time, nullable: true }
 
     OrderSort:
@@ -6537,12 +6618,14 @@ components:
       description: 'A service, as a row of the subscriptions screen: a client on a panel, as last read from it.'
       type: object
       additionalProperties: false
-      required: [id, status, name, link, is_test, claimed_at, user, plan, server, traffic, ip_limit, duration_days, duration_hours, auto_renew, next_period, next_devices, starts_at, expires_at, expiring_soon, last_synced_at, disabled_at, ended_at, removes_at, created_at, actions]
+      required: [id, status, name, link, configs, delivery, is_test, claimed_at, user, plan, server, traffic, ip_limit, duration_days, duration_hours, auto_renew, next_period, next_devices, starts_at, expires_at, expiring_soon, last_synced_at, disabled_at, ended_at, removes_at, created_at, actions]
       properties:
         id: { type: integer }
         status: { $ref: '#/components/schemas/SubscriptionStatus' }
         name: { type: string, description: 'The client''s name on the panel ("amir_2", "USER_7").' }
-        link: { type: string, description: The customer's subscription link. }
+        link: { type: string, nullable: true, description: "The client's subscription link, as the shop keeps it — a deleted service's too, which works no more. Null when its panel gave none (a server that delivers configs alone may serve no links)." }
+        configs: { type: array, nullable: true, items: { type: string }, description: "The client's config links (vless://, vmess:// …, as its panel gives them), as last read: on creation, support's «به‌روزرسانی از پنل» (`POST …/sync`; never the 15-minute sync), a move, a new link, or the customer's own read. Null until read — a server delivering the link alone never reads them, and one delivering the link and configs may hand a service over with none read yet —; empty when its panel gave none." }
+        delivery: { type: string, enum: [subscription, configs, both], description: "What its server hands its customer now («تحویل سرویس», the server's `delivery`): the link, the configs, or both." }
         is_test: { type: boolean, description: "A free test account («اکانت تست»): no plan, never renewed, never counted as ending soon (`expiring_soon`); removed by the tests' own rule (`removes_at`)." }
         claimed_at: { type: string, format: date-time, nullable: true, description: "When the customer added it by sending its link («افزودن سرویس با لینک», `claim_enabled`): a client made by hand on its panel. Null for any other service. Such a service has no plan until a renewal on one the customer picks, sold on its server (a renewal with a package built leaves it without)." }
         user: { $ref: '#/components/schemas/UserRef' }
@@ -6881,7 +6964,7 @@ components:
     # ---------------------------------------------------------------- servers
 
     ServerDriversResponse:
-      description: "The panel connectors a server can use, in order. Each has its description and required versions (`notes`), what the add-server picker shows (`traits`: `mark`, two letters; `vendor`; `docs_url`), what its panels support (`inbounds`, `link_rotation`), what to do when one serves no subscription links (`no_links`, on 3X-UI and Hiddify Manager alone), and the whole server form for it: the name, the connector's connection fields, then the server's own fields."
+      description: "The panel connectors a server can use, in order. Each has its description and required versions (`notes`), what the add-server picker shows (`traits`: `mark`, two letters; `vendor`; `docs_url`), what its panels support (`inbounds`, `link_rotation`, `configs`: it gives a client's config links, so a server may deliver configs), what to do when one serves no subscription links (`no_links`, on 3X-UI and Hiddify Manager alone), and the whole server form for it: the name, the connector's connection fields, then the server's own fields (`delivery` among them)."
       type: object
       additionalProperties: false
       required: [drivers]
@@ -6891,7 +6974,7 @@ components:
     ServerRow:
       type: object
       additionalProperties: false
-      required: [id, name, driver, driver_label, base_url, form, is_active, capacity, sort, notes, last_checked_at, last_error, last_error_detail, serves_subscriptions, unsellable_reason, counts, created_at, updated_at]
+      required: [id, name, driver, driver_label, base_url, form, is_active, capacity, sort, notes, last_checked_at, last_error, last_error_detail, serves_subscriptions, delivery, capabilities, unsellable_reason, counts, created_at, updated_at]
       properties:
         id: { type: integer }
         name: { type: string }
@@ -6909,8 +6992,19 @@ components:
         last_checked_at: { type: string, format: date-time, nullable: true }
         last_error: { type: string, nullable: true, description: "Why the last contact with the panel failed, a Persian sentence (as a probe's `error`); null when it answered." }
         last_error_detail: { type: string, nullable: true, description: "The technical detail behind `last_error` (the panel's message, cURL's text, as a probe's `error_detail`), in English; null when it has none." }
-        serves_subscriptions: { type: boolean, nullable: true, description: 'Whether the panel served subscription links at the last check; null if never checked. A server without them cannot be sold.' }
-        unsellable_reason: { type: string, nullable: true, description: 'Why nothing can be sold on or moved to the server now (switched off, no subscription links, full, connector missing…); null when it can.' }
+        serves_subscriptions: { type: boolean, nullable: true, description: 'Whether the panel served subscription links at the last check; null if never checked («پنل سفارشی»: whether its recipe reads a link, kept as it is saved). A server delivering the link cannot be sold without them.' }
+        delivery: { type: string, enum: [subscription, configs, both], description: "What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, or both." }
+        capabilities:
+          type: object
+          additionalProperties: false
+          required: [inbounds, link_rotation, configs]
+          description: "What this server's panel can do — its connector's, as this server's settings shape it: «پنل سفارشی» by what its recipe's requests allow, Hiddify Manager's configs once the start of its links is known, Guard's `link_rotation` false on a server whose delivery hands configs: clients on inbounds the owner picks (`inbounds`), a new link («تغییر لینک», `link_rotation`), config links (`configs`), and what to do when it serves no subscription links (`no_links`)."
+          properties:
+            inbounds: { type: boolean }
+            link_rotation: { type: boolean }
+            configs: { type: boolean }
+            no_links: { type: string }
+        unsellable_reason: { type: string, nullable: true, description: 'Why nothing can be sold on or moved to the server now (switched off, no subscription links for a server delivering them, configs on a connector that gives none, full, connector missing…); null when it can.' }
         counts:
           type: object
           additionalProperties: false
@@ -6979,6 +7073,16 @@ components:
         inbounds: { type: array, nullable: true, items: { $ref: '#/components/schemas/ProbeInbound' }, description: 'Null when the panel could not list them; a check then leaves the stored ones unchanged.' }
         serves_subscriptions: { type: boolean, nullable: true, description: Whether the panel serves subscription links; null when that could not be checked. }
         subscription_probed: { type: boolean, description: False when the connection worked but the subscription check failed. }
+        capabilities:
+          type: object
+          additionalProperties: false
+          required: [inbounds, link_rotation, configs]
+          description: "What the probed server's panel can do, as ServerRow's `capabilities` says it — the server as the form holds it (not saved yet, for a test of the form), with what this probe learned of its links: «پنل سفارشی» by its recipe, Hiddify Manager's configs once the start of its links is known (its «آدرس اشتراک», or a user path its panel told now), Guard's `link_rotation` false on a server whose delivery hands configs. Sent whether or not the connection worked."
+          properties:
+            inbounds: { type: boolean }
+            link_rotation: { type: boolean }
+            configs: { type: boolean }
+            no_links: { type: string }
 
     ServersResponse:
       type: object
@@ -7038,6 +7142,8 @@ components:
         - $ref: '#/components/schemas/ServerNxPanelRequest'
         - $ref: '#/components/schemas/ServerHiddifyRequest'
         - $ref: '#/components/schemas/ServerSuiRequest'
+        - $ref: '#/components/schemas/ServerGuardRequest'
+        - $ref: '#/components/schemas/ServerCustomRequest'
 
     ServerThreeXuiRequest:
       description: "A server on a 3X-UI panel: its API token, or an admin's username and password plus the two-factor secret when the panel asks for a code."
@@ -7049,19 +7155,20 @@ components:
         <<: &serverFormProperties
           name: { type: string, description: "The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`." }
           emoji_id: { type: string, description: "The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none." }
-          base_url: { type: string, description: "The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it." }
+          base_url: { type: string, description: "The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard." }
           auth_mode: { type: string, enum: [token, password], description: "How to sign in: an API token, or an admin's username and password." }
-          api_token: { type: string, description: "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits). Left out or blank: the stored token stays." }
+          api_token: { type: string, description: "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays." }
           clear_api_token: { type: boolean, description: 'True empties the stored token.' }
           verify_tls: { type: boolean, description: "Whether to verify the panel's TLS certificate; off for a self-signed one." }
           timeout: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'Request timeout in seconds, 5 to 120.' }
-          subscription_url: { type: string, description: "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell." }
+          subscription_url: { type: string, description: "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell." }
           proxy_enabled: { type: boolean, description: "Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied." }
           proxy_host: { type: string, description: "With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters." }
           proxy_port: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'With `proxy_enabled`: the proxy''s port, 1 to 65535.' }
           proxy_username: { type: string, description: 'With `proxy_enabled`: the proxy''s username, at most 255 characters; blank for a proxy without a login.' }
           proxy_password: { type: string, description: "With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again)." }
           clear_proxy_password: { type: boolean, description: "True empties the stored proxy password." }
+          delivery: { type: string, enum: [subscription, configs, both], description: "What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`." }
           capacity: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'How many active services it takes. Blank for no limit; 0 for full.' }
           notes: { type: string, description: "The owner's notes, at most 1000 characters." }
           is_active: { type: boolean, description: 'Off: no new service is placed on it.' }
@@ -7151,6 +7258,53 @@ components:
         password: *serverPassword
         clear_password: *serverClearPassword
 
+    ServerGuardRequest:
+      description: "A server on a Guard panel (ErfJab's Go panel, not the older GuardCore): an admin's API key from its profile, or the admin's username and password."
+      type: object
+      additionalProperties: false
+      required: [driver, name, base_url, auth_mode, verify_tls, timeout, proxy_enabled, is_active]
+      properties: &serverGuardProperties
+        driver: { type: string, enum: [guard] }
+        <<: *serverFormProperties
+        username: *serverUsername
+        password: *serverPassword
+        clear_password: *serverClearPassword
+
+    ServerCustomRequest:
+      description: "A server on «پنل سفارشی»: a panel none of the connectors speaks, whose HTTP API the owner describes in `recipe` (CustomPanelRecipe). Its credentials are those the recipe's sign-in uses — the API token for `auth.mode` token, an admin's username and password for login, none for none —, each optional here and kept encrypted: the recipe is refused when its mode needs one the form does not keep. It sells only once a full test run (`POST /servers/custom/trial`) passed for the recipe, address and delivery it is saved with: send the run's `pass` as `recipe_pass` with the save."
+      type: object
+      additionalProperties: false
+      required: [driver, name, base_url, verify_tls, timeout, proxy_enabled, is_active]
+      properties: &serverCustomProperties
+        driver: { type: string, enum: [custom] }
+        name: { type: string, description: "The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`." }
+        emoji_id: { type: string, description: "The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none." }
+        base_url: { type: string, description: "The panel's address its recipe's paths are joined to (`https://panel.example.com`, a path prefix kept): http(s), without credentials, query or fragment. Every request goes to it alone." }
+        api_token: { type: string, description: "For a recipe signing in with a token (`auth.mode` token): the panel's API token or key, what `{{token}}` stands for; printable, without a line break. Left out or blank: the stored token stays while the panel's address stays on the same host (after a host change it must be typed again)." }
+        clear_api_token: { type: boolean, description: 'True empties the stored token.' }
+        username: { type: string, description: "For a recipe signing in with a username and password (`auth.mode` login): a panel admin's username, what the sign-in request's `{{username}}` stands for; at most 128 characters." }
+        password: { type: string, description: "For `auth.mode` login: the admin's password, what `{{password}}` stands for. Left out or blank: the stored password stays while the panel's address stays on the same host." }
+        clear_password: { type: boolean, description: 'True empties the stored password.' }
+        recipe:
+          allOf: [{ $ref: '#/components/schemas/CustomPanelRecipe' }]
+          description: "How to work the panel (CustomPanelRecipe), checked whole as it is saved — every problem at once under `recipe`, in the owner's words naming the request and field —, and kept as the check writes it. Left out: the stored recipe stays (a new server must have one)."
+        verify_tls: { type: boolean, description: "Whether to verify the panel's TLS certificate; off for a self-signed one." }
+        timeout: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'Request timeout in seconds, 5 to 120.' }
+        subscription_url: { type: string, description: "A base address to use before the last part of a client's subscription link (as the recipe reads it) instead of the panel's own: a full address without credentials, query or fragment. Blank: the link as read." }
+        proxy_enabled: { type: boolean, description: "Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied." }
+        proxy_host: { type: string, description: "With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters." }
+        proxy_port: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'With `proxy_enabled`: the proxy''s port, 1 to 65535.' }
+        proxy_username: { type: string, description: 'With `proxy_enabled`: the proxy''s username, at most 255 characters; blank for a proxy without a login.' }
+        proxy_password: { type: string, description: "With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again)." }
+        clear_proxy_password: { type: boolean, description: "True empties the stored proxy password." }
+        delivery: { type: string, enum: [subscription, configs, both], description: "What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, or both. Left out: the subscription link." }
+        capacity: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'How many active services it takes. Blank for no limit; 0 for full.' }
+        notes: { type: string, description: "The owner's notes, at most 1000 characters." }
+        is_active: { type: boolean, description: 'Off: no new service is placed on it.' }
+        button_style: { type: string, enum: ['', primary, success, danger], description: "The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default." }
+        button_row: { type: string, enum: ['1', '2', '3'], description: 'How many location buttons share its row in the bot. Left out: a row of its own.' }
+        recipe_pass: { type: string, description: "The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed." }
+
     ServerMarzbanRequest:
       description: "A server on a Marzban panel (0.8 and later): an admin's username and password, the one way in — Marzban's API has no keys. The server form's fields without the token's."
       type: object
@@ -7174,6 +7328,7 @@ components:
         proxy_username: { type: string, description: 'With `proxy_enabled`: the proxy''s username, at most 255 characters; blank for a proxy without a login.' }
         proxy_password: { type: string, description: "With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again)." }
         clear_proxy_password: { type: boolean, description: "True empties the stored proxy password." }
+        delivery: { type: string, enum: [subscription, configs, both], description: "What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`." }
         capacity: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'How many active services it takes. Blank for no limit; 0 for full.' }
         notes: { type: string, description: "The owner's notes, at most 1000 characters." }
         is_active: { type: boolean, description: 'Off: no new service is placed on it.' }
@@ -7192,6 +7347,8 @@ components:
         - $ref: '#/components/schemas/ServerNxPanelTestRequest'
         - $ref: '#/components/schemas/ServerHiddifyTestRequest'
         - $ref: '#/components/schemas/ServerSuiTestRequest'
+        - $ref: '#/components/schemas/ServerGuardTestRequest'
+        - $ref: '#/components/schemas/ServerCustomTestRequest'
 
     ServerThreeXuiTestRequest:
       description: "A 3X-UI server to test."
@@ -7247,6 +7404,15 @@ components:
         id: { type: integer, description: *testedServerId }
         <<: *serverSuiProperties
 
+    ServerGuardTestRequest:
+      description: "A Guard server to test."
+      type: object
+      additionalProperties: false
+      required: [driver, name, base_url, auth_mode, verify_tls, timeout, proxy_enabled, is_active]
+      properties:
+        id: { type: integer, description: *testedServerId }
+        <<: *serverGuardProperties
+
     ServerMarzbanTestRequest:
       description: "A Marzban server to test."
       type: object
@@ -7273,6 +7439,405 @@ components:
       properties:
         id: { type: integer, description: *testedServerId }
         <<: *serverRemnawaveProperties
+
+    ServerCustomTestRequest:
+      description: "A «پنل سفارشی» server to test."
+      type: object
+      additionalProperties: false
+      required: [driver, name, base_url, verify_tls, timeout, proxy_enabled, is_active]
+      properties:
+        id: { type: integer, description: 'The saved server this form belongs to.' }
+        <<: *serverCustomProperties
+
+    # ---------------------------------------------------------------- «پنل سفارشی» (the custom panel connector)
+
+    CustomPanelRecipe:
+      description: |
+        «پنل سفارشی»'s recipe, `version: 1`: how the shop works an HTTP API none of the connectors speaks — the owner's
+        description, never code. Kept under the server's `meta.recipe` as the check writes it (the optional parts only
+        when given, a body's other kinds and the other sign-in modes' parts left out), and never holds a secret: the
+        token, username and password are the form's own fields.
+
+        Requests are templates: `{{name}}` placeholders, only these. A client's create and update (and their `_on_hold`
+        forms) may use `username`, `traffic_bytes`, `traffic_kb`, `traffic_mb`, `traffic_gb` (binary units; 1 GB is
+        1024³ bytes), `expire_unix`, `expire_unix_ms`, `expire_iso` (UTC, `2026-12-31T20:30:00Z`), `expire_date`
+        (`Y-m-d`, UTC), `expire_days` (whole days left, rounded up, at least 1), `on_hold_seconds`, `on_hold_days`
+        (rounded up), `ip_limit` (0 = unlimited), `telegram_id` (null without one), `comment`, `enabled` (true/false),
+        `status` (`values.on`/`values.off`), `uuid` (a random v4, new for every request), `random` (16 hex digits),
+        `now_unix` — and the update `id` too. get may use `username`, `uuid`, `random`, `now_unix`; delete, enable,
+        disable, reset, rotate and configs those and `id` (the user's id on the panel, read by get first: `user.id`
+        must be mapped, and a request using it is never sent when get read none); list and test `random` and
+        `now_unix`; the sign-in request `username`, `password`, `uuid`, `random`, `now_unix`; `auth.token.value` and
+        `auth.login.send.value` `token` alone. An unknown or misplaced one is refused as the recipe is saved. The
+        server limits devices (and sells «کاربر اضافه») only when `user.ip_limit` is mapped and create and update — and
+        their `_on_hold` forms, when the recipe has them — all send `{{ip_limit}}`.
+
+        In a JSON body (`body.json`, text: placeholders inside its strings, never in a key) a string that is one
+        placeholder alone becomes the typed value — a number, true/false, null, text; `status` true/false when its word
+        is "true"/"false", a number when it is digits — and inside a longer string it is written as text. A quota of
+        none and a term without end are sent as `values` says: `zero` 0, `null` null, `omit` the key holding such a
+        placeholder left out (a list's item too; a query or form parameter that is such a placeholder alone too) — safe
+        for create; on an update the panel then keeps its old quota or end. A
+        path's values are URL-encoded; a header's may hold no line break; query and form values are text.
+
+        A term waiting for the first connection is sent by `create_on_hold`/`update_on_hold` when the recipe has them
+        (its deadline then "never", `on_hold_*` its length; `user.on_hold` must then be mapped, or the recipe is
+        refused), else as a deadline that far from now (`on_hold_*` 0). Without `enable`/`disable` a switch is the
+        update sent with the client's values as get read them and the switch changed: its comment and Telegram id are
+        left out as `omit` leaves a value out (the panel keeps them), and so is its device limit when get reads none. A
+        create or update that leaves the user switched otherwise than asked is followed by the switch. Without `reset` a
+        traffic reset is not possible (a renewal that resets counters fails); without `rotate` no «تغییر لینک»; without
+        `list` the sync reads client by client; without `test` the connection test reads a name that cannot exist and
+        expects `errors.not_found`.
+
+        Paths into answers (`user.*`, `list.*`, `errors.message`, `ok.path`, a match's `path`): dot segments, a segment
+        of digits an item of a list (`data.users.0.name`), "" the whole answer. No wildcards, no expressions.
+      type: object
+      additionalProperties: false
+      required: [version, auth, names, values, requests, user, errors]
+      properties:
+        version: { type: integer, enum: [1] }
+        auth: { $ref: '#/components/schemas/CustomPanelAuth' }
+        names: { $ref: '#/components/schemas/CustomPanelNames' }
+        values: { $ref: '#/components/schemas/CustomPanelValues' }
+        requests: { $ref: '#/components/schemas/CustomPanelRequests' }
+        user: { $ref: '#/components/schemas/CustomPanelUser' }
+        list: { $ref: '#/components/schemas/CustomPanelList' }
+        configs_answer: { $ref: '#/components/schemas/CustomPanelConfigsAnswer' }
+        errors: { $ref: '#/components/schemas/CustomPanelErrors' }
+
+    CustomPanelAuth:
+      description: "How the shop signs in: `none`; `token` — the form's `api_token`, sent as `token` says; `login` — the form's username and password traded by `login.request` for a token at `login.token_path` in its answer, sent with every request as `login.send` says, or (`token_path` \"\") for the session cookies its answer sets, sent back with every request. Only the part of the mode chosen is read and kept. A sign-in is kept `login.minutes` long; an answer of 401 or 403 — or, to a kept session of cookies, a redirect — forgets it and signs in once more. The sign-in's own `ok` test is applied to its 2xx answer; a 404, a 5xx or a web page answering the sign-in is reported as a wrong address or path, not a wrong password."
+      type: object
+      additionalProperties: false
+      required: [mode]
+      properties:
+        mode: { type: string, enum: [none, token, login] }
+        token: { $ref: '#/components/schemas/CustomPanelTokenAttach' }
+        login: { $ref: '#/components/schemas/CustomPanelLogin' }
+
+    CustomPanelTokenAttach:
+      description: "How every request carries the API token: `header` — a header `name` with `value`, which must hold `{{token}}` (`Authorization`: `Bearer {{token}}`); `query` — a query parameter `name` that is the token itself (`value` not read, and kept as `{{token}}`)."
+      type: object
+      additionalProperties: false
+      required: [in, name, value]
+      properties:
+        in: { type: string, enum: [header, query] }
+        name: { type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$', description: 'English letters, digits and `_ . -`; at most 100 characters.' }
+        value: { type: string, description: 'A template holding `{{token}}`; at most 500 characters.' }
+
+    CustomPanelLogin:
+      description: "The sign-in by the form's username and password."
+      type: object
+      additionalProperties: false
+      required: [request, token_path, minutes]
+      properties:
+        request: { $ref: '#/components/schemas/CustomPanelRequest' }
+        token_path: { type: string, description: 'Where the token is in its answer (`access_token`); "" for a session the answer sets as cookies (Set-Cookie), sent back as they are.' }
+        send: { $ref: '#/components/schemas/CustomPanelSend' }
+        minutes: { type: integer, minimum: 1, maximum: 1440, description: 'How long a sign-in is kept and reused, 1 to 1440 minutes (a token whose JWT ends sooner is kept until shortly before its end).' }
+
+    CustomPanelSend:
+      description: "How every request carries the token the sign-in gave (required while `token_path` is not \"\"): a header, a query parameter or a cookie `name` with `value`, which must hold `{{token}}` (a query parameter is the token itself, `value` not read, and kept as `{{token}}`)."
+      type: object
+      additionalProperties: false
+      required: [in, name, value]
+      properties:
+        in: { type: string, enum: [header, query, cookie] }
+        name: { type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$', description: 'English letters, digits and `_ . -`; at most 100 characters.' }
+        value: { type: string, description: 'A template holding `{{token}}`; at most 500 characters.' }
+
+    CustomPanelNames:
+      description: "What the panel takes as a user's name: its length, characters and case. The shop makes its names fit; a name a buyer types is held to it."
+      type: object
+      additionalProperties: false
+      required: [min, max, chars, lowercase]
+      properties:
+        min: { type: integer, minimum: 1, maximum: 32, description: 'At most 32: what a buyer can type.' }
+        max: { type: integer, minimum: 1, maximum: 128, description: 'Not less than `min`.' }
+        chars: { type: string, enum: [a-z0-9_, a-zA-Z0-9_, a-zA-Z0-9_-, a-zA-Z0-9_.-], description: 'The characters it takes, as a character class.' }
+        lowercase: { type: boolean, description: "Lower-case letters alone: the shop's names are lowered, and so is a typed one." }
+
+    CustomPanelValues:
+      description: 'How the panel is told what has no word of its own.'
+      type: object
+      additionalProperties: false
+      required: [unlimited_traffic, never_expires, 'on', 'off']
+      properties:
+        unlimited_traffic: { type: string, enum: [zero, 'null', omit], description: 'How a quota of none is sent: 0, null, or left out (see CustomPanelRecipe).' }
+        never_expires: { type: string, enum: [zero, 'null', omit], description: 'How a term without end is sent.' }
+        'on': { type: string, description: 'What `{{status}}` becomes for a client switched on (`active`; may be "true"); at most 100 characters.' }
+        'off': { type: string, description: 'What it becomes for one switched off (`disabled`); not the same as `on`.' }
+
+    CustomPanelRequests:
+      description: "The request for each action: `create`, `get`, `update`, `delete` always; the others when the panel has them (CustomPanelRecipe says what the shop does without each). The answer of create, update and rotate is not read: the client is read again with get."
+      type: object
+      additionalProperties: false
+      required: [create, get, update, delete]
+      properties:
+        create: { $ref: '#/components/schemas/CustomPanelRequest' }
+        get: { $ref: '#/components/schemas/CustomPanelRequest' }
+        update: { $ref: '#/components/schemas/CustomPanelRequest' }
+        delete: { $ref: '#/components/schemas/CustomPanelRequest' }
+        enable: { $ref: '#/components/schemas/CustomPanelRequest' }
+        disable: { $ref: '#/components/schemas/CustomPanelRequest' }
+        reset: { $ref: '#/components/schemas/CustomPanelRequest' }
+        list: { $ref: '#/components/schemas/CustomPanelRequest' }
+        rotate: { $ref: '#/components/schemas/CustomPanelRequest' }
+        configs: { $ref: '#/components/schemas/CustomPanelRequest' }
+        test: { $ref: '#/components/schemas/CustomPanelRequest' }
+        create_on_hold: { $ref: '#/components/schemas/CustomPanelRequest' }
+        update_on_hold: { $ref: '#/components/schemas/CustomPanelRequest' }
+
+    CustomPanelRequest:
+      description: "One HTTP request to the panel. Kept with every part present (a body's other kinds empty)."
+      type: object
+      additionalProperties: false
+      required: [method, path, query, headers, body]
+      properties:
+        method: { type: string, enum: [GET, POST, PUT, PATCH, DELETE], description: 'get, list, configs and test only read: GET or POST, never PUT, PATCH or DELETE.' }
+        path: { type: string, description: "A template from `/`, joined to the server's address (`/api/user/{{username}}`): never a scheme, a host, a `.` or `..` segment (written `%2e` or not), `//`, a space, `?` or `#`; at most 1000 characters. A value put into it is URL-encoded, and one that comes out empty or only dots (an `{{id}}` not read) fails the request before it is sent." }
+        query: { type: array, maxItems: 30, items: { $ref: '#/components/schemas/CustomPanelPair' }, description: 'Query parameters: [name, template].' }
+        headers: { type: array, maxItems: 30, items: { $ref: '#/components/schemas/CustomPanelPair' }, description: 'Headers: [name, template]; never Host, Content-Length, Transfer-Encoding or Connection.' }
+        body: { $ref: '#/components/schemas/CustomPanelBody' }
+        ok: { $ref: '#/components/schemas/CustomPanelOk' }
+
+    CustomPanelPair:
+      description: "A row of a query, the headers or a form: its name (at most 200 characters, no placeholder) and its value's template."
+      type: array
+      minItems: 2
+      maxItems: 2
+      items: { type: string }
+
+    CustomPanelBody:
+      description: "`none`; `json` — `json`, a JSON object's or list's text (at most 20000 characters) with placeholders inside its strings; `form` — `form` rows, sent form-encoded. The other kinds' parts are kept empty."
+      type: object
+      additionalProperties: false
+      required: [type, json, form]
+      properties:
+        type: { type: string, enum: [none, json, form] }
+        json: { type: string }
+        form: { type: array, maxItems: 30, items: { $ref: '#/components/schemas/CustomPanelPair' } }
+
+    CustomPanelOk:
+      description: 'An extra test of a 2xx answer: the value at `path` equals `equals` (1 and "1", true and "true" the same) — else it is a refusal.'
+      type: object
+      additionalProperties: false
+      required: [path, equals]
+      properties:
+        path: { type: string }
+        equals: { $ref: '#/components/schemas/CustomPanelScalar' }
+
+    CustomPanelScalar:
+      description: 'A JSON scalar.'
+      nullable: true
+      oneOf:
+        - { type: string }
+        - { type: number }
+        - { type: boolean }
+
+    CustomPanelTraffic:
+      description: 'Where an amount of traffic is, in bytes, kb, mb or gb (binary units). A quota of 0, null, missing or below 0 is none.'
+      type: object
+      additionalProperties: false
+      required: [path, unit]
+      properties:
+        path: { type: string }
+        unit: { type: string, enum: [bytes, kb, mb, gb] }
+
+    CustomPanelMoment:
+      description: 'Where the deadline is: unix seconds, unix milliseconds, ISO 8601, or days left. 0, null, "" or missing is never — so on a panel that counts its days left down to 0 when a user ends, an ended user reads as never ending, and a switch made through the update sends at least one whole day: map the panel''s own deadline (unix, ISO) where it gives one.'
+      type: object
+      additionalProperties: false
+      required: [path, unit]
+      properties:
+        path: { type: string }
+        unit: { type: string, enum: [unix, unix_ms, iso, days_left] }
+
+    CustomPanelTerm:
+      description: 'Where a term waiting for the first connection is, in seconds or days; read only while the deadline is never. Required when the recipe has `create_on_hold` or `update_on_hold`.'
+      type: object
+      additionalProperties: false
+      required: [path, unit]
+      properties:
+        path: { type: string }
+        unit: { type: string, enum: [seconds, days] }
+
+    CustomPanelPresence:
+      description: 'Where presence is: true/false, or the moment last seen (unix seconds or milliseconds, ISO 8601) — online when within 120 seconds.'
+      type: object
+      additionalProperties: false
+      required: [path, unit]
+      properties:
+        path: { type: string }
+        unit: { type: string, enum: [bool, unix, unix_ms, iso] }
+
+    CustomPanelCount:
+      description: 'Where a count is (the IP limit; 0 unlimited).'
+      type: object
+      additionalProperties: false
+      required: [path]
+      properties:
+        path: { type: string }
+
+    CustomPanelUser:
+      description: "Where a user is in get's answer (`root`; with `many`, a list in which the user is the item whose name equals the username — none is no user, two are a failure) and where each of its values is in it; the same paths read each item of the list request's answer. Traffic used is `used`, or `upload` and `download`."
+      type: object
+      additionalProperties: false
+      required: [root, many, name, limit, expire, enabled]
+      properties:
+        root: { type: string }
+        many: { type: boolean }
+        name: { type: string, description: "Where the user's name is (required)." }
+        id: { type: string, description: 'Where its id on the panel is: what `{{id}}` stands for.' }
+        used: { $ref: '#/components/schemas/CustomPanelTraffic' }
+        upload: { $ref: '#/components/schemas/CustomPanelTraffic' }
+        download: { $ref: '#/components/schemas/CustomPanelTraffic' }
+        limit: { $ref: '#/components/schemas/CustomPanelTraffic' }
+        expire: { $ref: '#/components/schemas/CustomPanelMoment' }
+        on_hold: { $ref: '#/components/schemas/CustomPanelTerm' }
+        enabled:
+          type: object
+          description: 'Where its switch is, and the values (JSON scalars, 1 to 20) that mean switched on.'
+          additionalProperties: false
+          required: [path, 'on']
+          properties:
+            path: { type: string }
+            'on': { type: array, minItems: 1, maxItems: 20, items: { $ref: '#/components/schemas/CustomPanelScalar' } }
+        link:
+          type: object
+          description: "Where its subscription link is (without it, the server delivers no link); a relative one is put after `prefix` (an http(s) address), else after the panel's address's origin."
+          additionalProperties: false
+          required: [path]
+          properties:
+            path: { type: string }
+            prefix: { type: string }
+        configs:
+          type: object
+          description: 'Where its config links are: a list of links, or one text of lines (or base64 of them).'
+          additionalProperties: false
+          required: [path]
+          properties:
+            path: { type: string }
+        online: { $ref: '#/components/schemas/CustomPanelPresence' }
+        ip_limit: { $ref: '#/components/schemas/CustomPanelCount' }
+
+    CustomPanelList:
+      description: "Where the users are in the list request's answer (required with `requests.list`), and how many there are in all when the panel says it: a total above the users given is a list not read at once (the sync then reads client by client)."
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: string }
+        total: { type: string }
+
+    CustomPanelConfigsAnswer:
+      description: "Where a client's config links are in the configs request's answer (required with `requests.configs`): `json` — the value at `path`, a list of links or a text of lines; `text` — the whole body, its lines or base64 of them (`path` \"\")."
+      type: object
+      additionalProperties: false
+      required: [path, format]
+      properties:
+        path: { type: string }
+        format: { type: string, enum: [json, text] }
+
+    CustomPanelErrors:
+      description: "How the panel says what went wrong: how get says there is no such user (required), how create says the name is taken (the shop then tries its next name), and where its own words of a refusal are."
+      type: object
+      additionalProperties: false
+      required: [not_found]
+      properties:
+        not_found: { $ref: '#/components/schemas/CustomPanelMatch' }
+        taken: { $ref: '#/components/schemas/CustomPanelMatch' }
+        message: { type: string, description: "Where the panel's words of a refusal are (shown, cut to 200 characters)." }
+
+    CustomPanelMatch:
+      description: 'An answer says it when its status is one in `status`, and/or the value at `path` holds `contains` (any case; path "" the whole answer, its text when it is no JSON; `contains` given without `path` is looked for in the whole answer). At least one of the two; given both, both must hold. A `path` without `contains` beside a `status` is not kept. A web page (a body whose first non-blank character is `<`: a web server''s or a proxy''s error page) is never the panel''s word: it matches nothing and reads as an unexpected answer — the panel unreachable —, never as no such user.'
+      type: object
+      additionalProperties: false
+      properties:
+        status: { type: array, maxItems: 20, items: { type: integer, minimum: 100, maximum: 599 } }
+        path: { type: string }
+        contains: { type: string }
+
+    CustomPanelTryRequest:
+      description: "One read-only request to try on a «پنل سفارشی» draft, to see a real answer to map fields from: the server form as for `POST /servers/custom/trial` (`recipe` as far as it is written: only the sign-in and the request tried are read), and which request — `login` (the sign-in itself), `get` and `configs` (of the user `user` names; one using `{{id}}` reads it by get first, unseen), `list`, `test`. None of the recipe's writes is sent, and get, list, configs and test are a GET or a POST."
+      type: object
+      additionalProperties: false
+      required: [driver, base_url, recipe, verify_tls, timeout, proxy_enabled, request]
+      properties:
+        <<: *serverCustomProperties
+        id: { type: integer, description: 'The saved server this form belongs to: its kept secrets fill in blank ones while the address stays on the same host.' }
+        recipe: { type: object, additionalProperties: true, description: 'The recipe as far as it is written (CustomPanelRecipe, parts of it left out or unfinished): its sign-in and the request tried are checked as a save checks them; the user, list, configs and errors parts are read when they are whole (the step''s `read`), else left.' }
+        request: { type: string, enum: [login, get, list, configs, test] }
+        user: { type: string, description: 'For `get` and `configs`: the name of the user to read, as it is on the panel.' }
+
+    CustomPanelTrialResponse:
+      description: "A full test run of a «پنل سفارشی» draft on its panel. `ok` when every step that ran passed; then `pass` is what `recipe_pass` takes with the save (for this recipe, address and delivery alone). `test_user` is the name of the user the run made (null when none was made): it is deleted whatever happened, and a delete that failed says so in its step — remove it on the panel by hand."
+      type: object
+      additionalProperties: false
+      required: [ok, test_user, steps, pass]
+      properties:
+        ok: { type: boolean }
+        test_user: { type: string, nullable: true }
+        steps: { type: array, items: { $ref: '#/components/schemas/CustomPanelStep' } }
+        pass: { type: string, nullable: true }
+
+    CustomPanelTryResponse:
+      type: object
+      additionalProperties: false
+      required: [step]
+      properties:
+        step: { $ref: '#/components/schemas/CustomPanelStep' }
+
+    CustomPanelStep:
+      description: |
+        One step of a test run, or a request tried. `step`: `login` (the sign-in), `create` (the test user: a name that
+        fits the recipe's rule, `amotest` and random characters, the random part kept under a short longest name; 1 GB,
+        a deadline a day ahead, an IP limit of 1 when the recipe keeps a device limit — `user.ip_limit` mapped, and every create and update sending `{{ip_limit}}`), `get` (every mapped value read —
+        the id too when `user.id` is mapped; the quota and deadline as sent, the deadline within a day's rounding;
+        switched on; that IP limit; a link when the delivery has one, configs when it has them), `configs` (the configs
+        request, for a delivery of configs whose configs get does not read), `update` (2 GB, two days ahead, an IP limit
+        of 2 when sent) and `get_updated` (those read back, still switched on), `disable` and `get_disabled` (switched
+        off), `enable` and `get_enabled`, `reset`, `rotate` and `get_rotated` (the link changed, or else the configs'
+        credentials — those of the configs request read again when they come from it), `list` (holds the test user,
+        unless its total says more users than it gave: then the sync reads the rest one by one, `one_by_one`), `delete`
+        and `get_deleted` (not found); `test` for a tried connection test. `ok` it ran and passed; `skipped` it did not
+        run (the recipe has no such request, or a step before it failed — a failure stops the run but for the test
+        user's delete: a create answered by a 2xx its `ok` test fails, by a 2xx that is no JSON or by a redirect may
+        have made the user, which is then looked for and deleted, and an error no step expects deletes it too before it
+        shows). `request` is what was sent (null when nothing was: a token sign-in, a step skipped, a request whose time
+        was gone or that a value would break): the address, every header and the body as text, secrets masked (••••).
+        `status` and `answer` are the panel's (null when no answer came): the body as text, secrets masked — a JSON one
+        past 16 KB shortened and still JSON (lists keep their first items, long strings their start: `cut`). `read` is
+        what the shop read from it (a user's `name`, `id`, `used`, `upload`, `download`, `limit` in bytes, `expire` an
+        ISO moment or null for never, `on_hold` seconds, `enabled`, `link`, `configs`, `online`, `last_online`,
+        `ip_limit` — a number too large for its column read as no limit or never; a sign-in's `session`, what it
+        kept: `token` or `cookie`; a list's `count`, `total`, `holds_test_user` and `one_by_one`; for a tried get or
+        configs that found no such user, `found` false; for a tried list, `first`, its first item read as a user; null
+        when nothing). `problem` says why it failed, in the owner's words, with the panel's own after it — anything
+        secret in them shown as •••• —; null when it did not.
+      type: object
+      additionalProperties: false
+      required: [step, ok, skipped, request, status, answer, cut, read, problem]
+      properties:
+        step: { type: string, enum: [login, create, get, configs, update, get_updated, disable, get_disabled, enable, get_enabled, reset, rotate, get_rotated, list, delete, get_deleted, test] }
+        ok: { type: boolean }
+        skipped: { type: boolean }
+        request:
+          type: object
+          nullable: true
+          additionalProperties: false
+          required: [method, url, headers, body]
+          properties:
+            method: { type: string }
+            url: { type: string }
+            headers: { type: array, items: { $ref: '#/components/schemas/CustomPanelPair' } }
+            body: { type: string, nullable: true }
+        status: { type: integer, nullable: true }
+        answer: { type: string, nullable: true }
+        cut: { type: boolean }
+        read: { type: object, nullable: true, additionalProperties: true }
+        problem: { type: string, nullable: true }
 
     InboundSellableRequest:
       description: Whether an inbound is sold on plans that sell the whole server.
@@ -7381,7 +7946,7 @@ components:
       enum: [migrate, rescue]
 
     ServerMigrationStatus:
-      description: "`queued` until its first turn, `running`, and `paused` by the owner are the open ones: a server is the source of one at a time. Then `done`, `cancelled` by the owner, or `failed`: the target could take no more (full, switched off, no subscription links; see `reason`)."
+      description: "`queued` until its first turn, `running`, and `paused` by the owner are the open ones: a server is the source of one at a time. Then `done`, `cancelled` by the owner, or `failed`: the target could take no more (full, switched off, no subscription links or configs to hand over; see `reason`)."
       type: string
       enum: [queued, running, paused, done, cancelled, failed]
 
@@ -8129,7 +8694,7 @@ components:
         id: { type: integer }
         name: { type: string }
         is_active: { type: boolean }
-        serves_subscriptions: { type: boolean, nullable: true, description: 'As on the servers screen: null if never checked, false if it serves no subscription links. Either way customers are not offered the entry.' }
+        serves_subscriptions: { type: boolean, nullable: true, description: 'As on the servers screen: null if never checked, false if it serves no subscription links. Either way customers are not offered the entry while the server hands them the link (a server delivering configs alone needs none: `unsellable_reason` says what holds it back).' }
 
     PlanInboundRef:
       type: object
@@ -8153,7 +8718,7 @@ components:
         all_inbounds: { type: boolean }
         sold_whole: { type: boolean, description: "The server's panel has no inbounds (its connector's `inbounds` trait false): a purchase gets everything it serves, `inbounds` is empty and the entry is the whole server. False for a connector this install lacks." }
         inbounds: { type: array, items: { $ref: '#/components/schemas/PlanInboundRef' } }
-        unsellable_reason: { type: string, nullable: true, description: "Why customers are not offered this entry now (the server is switched off, serves no subscription links, is full, has no sellable inbound…); null when they are." }
+        unsellable_reason: { type: string, nullable: true, description: "Why customers are not offered this entry now (the server is switched off, serves no subscription links while it hands customers the link, delivers configs on a connector that gives none, is full, has no sellable inbound…); null when they are." }
 
     PlanCategoryRef:
       type: object
@@ -8233,7 +8798,7 @@ components:
         driver_label: { type: string }
         sold_whole: { type: boolean, description: "The server's panel has no inbounds (its connector's `inbounds` trait false): a sale gets everything it serves, and an entry on it takes `all_inbounds: true`. False for a connector this install lacks." }
         inbounds: { type: array, items: { $ref: '#/components/schemas/PlanInboundRef' } }
-        unsellable_reason: { type: string, nullable: true, description: 'Why nothing can be sold on the server now (switched off, no subscription links, full…); null when it can.' }
+        unsellable_reason: { type: string, nullable: true, description: 'Why nothing can be sold on the server now (switched off, no subscription links for a server delivering them, configs on a connector that gives none, full…); null when it can.' }
 
     PlanOptions:
       description: The servers, inbounds and categories the plan form can use.
@@ -8399,9 +8964,14 @@ components:
         - $ref: '#/components/schemas/WalletMethodRow'
         - $ref: '#/components/schemas/CubePayMethodRow'
         - $ref: '#/components/schemas/ZarinpalMethodRow'
+        - $ref: '#/components/schemas/ZibalMethodRow'
         - $ref: '#/components/schemas/AtlasPayMethodRow'
         - $ref: '#/components/schemas/AbanMethodRow'
         - $ref: '#/components/schemas/AqayePardakhtMethodRow'
+        - $ref: '#/components/schemas/BitPayIrMethodRow'
+        - $ref: '#/components/schemas/PayPingMethodRow'
+        - $ref: '#/components/schemas/NextPayMethodRow'
+        - $ref: '#/components/schemas/VandarMethodRow'
         - $ref: '#/components/schemas/VarizaMethodRow'
         - $ref: '#/components/schemas/BluepalMethodRow'
         - $ref: '#/components/schemas/RialitMethodRow'
@@ -8413,7 +8983,8 @@ components:
       description: The wallet, the built-in method.
       type: object
       additionalProperties: false
-      required: &paymentMethodRequired [id, driver, driver_label, kind, builtin, registers_webhook, label, summary, config, min_amount, max_amount, min_account_days, enabled, sort, counts, created_at, updated_at]
+      # Every row writes this list out rather than sharing it by an anchor: the file keeps under the 128 aliases of a shared list or mapping its readers take (ApiDescription::read()).
+      required: [id, driver, driver_label, kind, builtin, registers_webhook, label, summary, config, min_amount, max_amount, min_account_days, enabled, sort, counts, created_at, updated_at]
       properties: &paymentMethodProperties
         id: { type: integer }
         driver: { type: string, enum: [wallet] }
@@ -8422,7 +8993,7 @@ components:
         builtin: { type: boolean }
         registers_webhook: { type: boolean, description: "Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed." }
         label: { type: string, description: 'The button text customers see, such as "کارت به کارت (ملت)".' }
-        summary: { type: string, nullable: true, description: "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key) or AqayePardakht (its sandbox pin) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode, AtlasPay and Rialit (whose fee is set in its own dashboard) always." }
+        summary: { type: string, nullable: true, description: "The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always." }
         config: { type: object, additionalProperties: false, description: Nothing to configure. }
         min_amount: { type: string, nullable: true, description: 'The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it.' }
         max_amount: { type: string, nullable: true, description: 'The most amount to pay it is offered for, in Toman; null for no most.' }
@@ -8456,7 +9027,7 @@ components:
       description: "A CubePay method (cubevps.ir), an online gateway: the customer pays on CubePay's page — a card transfer or crypto, as the merchant set it up at CubePay — and CubePay confirms it, with no receipt and no review."
       type: object
       additionalProperties: false
-      required: *paymentMethodRequired
+      required: [id, driver, driver_label, kind, builtin, registers_webhook, label, summary, config, min_amount, max_amount, min_account_days, enabled, sort, counts, created_at, updated_at]
       properties:
         <<: *paymentMethodProperties
         driver: { type: string, enum: [cubepay] }
@@ -8466,17 +9037,27 @@ components:
       description: "A Zarinpal method (zarinpal.com), an online gateway: the customer pays with any bank card on Zarinpal's page and is sent back to the shop; Zarinpal confirms it, with no receipt and no review."
       type: object
       additionalProperties: false
-      required: *paymentMethodRequired
+      required: [id, driver, driver_label, kind, builtin, registers_webhook, label, summary, config, min_amount, max_amount, min_account_days, enabled, sort, counts, created_at, updated_at]
       properties:
         <<: *paymentMethodProperties
         driver: { type: string, enum: [zarinpal] }
         config: { $ref: '#/components/schemas/ZarinpalGatewayConfig' }
 
+    ZibalMethodRow:
+      description: "A Zibal method (zibal.ir), an online gateway: the customer pays with any bank card on Zibal's page — reached from a page on the shop's own address — and is sent back to the shop; Zibal confirms it, with no receipt and no review."
+      type: object
+      additionalProperties: false
+      required: [id, driver, driver_label, kind, builtin, registers_webhook, label, summary, config, min_amount, max_amount, min_account_days, enabled, sort, counts, created_at, updated_at]
+      properties:
+        <<: *paymentMethodProperties
+        driver: { type: string, enum: [zibal] }
+        config: { $ref: '#/components/schemas/ZibalGatewayConfig' }
+
     AtlasPayMethodRow:
       description: "An AtlasPay method (atlaspay.space), an online gateway: the customer pays by card transfer in AtlasPay's mini app in Telegram, and AtlasPay confirms it from the bank's text message, with no receipt and no review — one paid short, the customer having accepted paying less, is held for support."
       type: object
       additionalProperties: false
-      required: *paymentMethodRequired
+      required: [id, driver, driver_label, kind, builtin, registers_webhook, label, summary, config, min_amount, max_amount, min_account_days, enabled, sort, counts, created_at, updated_at]
       properties:
         <<: *paymentMethodProperties
         driver: { type: string, enum: [atlaspay] }
@@ -8486,7 +9067,7 @@ components:
       description: "An AbanGateway method (abangateway.ir), an online gateway: the customer transfers the exact sum its page asks to the merchant's own card, and AbanGateway confirms it from the bank's text message, with no receipt and no review."
       type: object
       additionalProperties: false
-      required: *paymentMethodRequired
+      required: [id, driver, driver_label, kind, builtin, registers_webhook, label, summary, config, min_amount, max_amount, min_account_days, enabled, sort, counts, created_at, updated_at]
       properties:
         <<: *paymentMethodProperties
         driver: { type: string, enum: [abangateway] }
@@ -8496,17 +9077,58 @@ components:
       description: "An AqayePardakht method (aqayepardakht.ir), an online gateway: the customer pays with any bank card on the bank's page through Shaparak — reached from a page on the shop's own address — and is sent back to the shop; AqayePardakht confirms it, with no receipt and no review."
       type: object
       additionalProperties: false
-      required: *paymentMethodRequired
+      required: [id, driver, driver_label, kind, builtin, registers_webhook, label, summary, config, min_amount, max_amount, min_account_days, enabled, sort, counts, created_at, updated_at]
       properties:
         <<: *paymentMethodProperties
         driver: { type: string, enum: [aqayepardakht] }
         config: { $ref: '#/components/schemas/AqayePardakhtGatewayConfig' }
 
+    BitPayIrMethodRow:
+      description: "A BitPay.ir method (bitpay.ir, «بیت‌پی» — not bitpay.com), an online gateway: the customer pays with any bank card on BitPay's and the bank's pages and is sent back to the shop with the transaction's id, which the shop verifies with BitPay — no receipt and no review."
+      type: object
+      additionalProperties: false
+      required: [id, driver, driver_label, kind, builtin, registers_webhook, label, summary, config, min_amount, max_amount, min_account_days, enabled, sort, counts, created_at, updated_at]
+      properties:
+        <<: *paymentMethodProperties
+        driver: { type: string, enum: [bitpayir] }
+        config: { $ref: '#/components/schemas/BitPayIrGatewayConfig' }
+
+    PayPingMethodRow:
+      description: "A PayPing method (payping.ir), an online gateway: the customer pays with any bank card on PayPing's page and is sent back to the shop; PayPing confirms it, with no receipt and no review."
+      type: object
+      additionalProperties: false
+      # The wallet row's `required` written out, not aliased: the file's collection aliases are held to 128.
+      required: [id, driver, driver_label, kind, builtin, registers_webhook, label, summary, config, min_amount, max_amount, min_account_days, enabled, sort, counts, created_at, updated_at]
+      properties:
+        <<: *paymentMethodProperties
+        driver: { type: string, enum: [payping] }
+        config: { $ref: '#/components/schemas/PayPingGatewayConfig' }
+
+    NextPayMethodRow:
+      description: "A NextPay method (nextpay.org), an online gateway: the customer pays with any Shetab bank card on the bank's page through Shaparak and is sent back to the shop; NextPay confirms it, with no receipt and no review."
+      type: object
+      additionalProperties: false
+      required: [id, driver, driver_label, kind, builtin, registers_webhook, label, summary, config, min_amount, max_amount, min_account_days, enabled, sort, counts, created_at, updated_at]
+      properties:
+        <<: *paymentMethodProperties
+        driver: { type: string, enum: [nextpay] }
+        config: { $ref: '#/components/schemas/NextPayGatewayConfig' }
+
+    VandarMethodRow:
+      description: "A Vandar method (vandar.io), an online gateway: the customer pays with any bank card on the bank's page through Shaparak — reached from a page on the shop's own address — and is sent back to the shop; Vandar confirms it, with no receipt and no review."
+      type: object
+      additionalProperties: false
+      required: [id, driver, driver_label, kind, builtin, registers_webhook, label, summary, config, min_amount, max_amount, min_account_days, enabled, sort, counts, created_at, updated_at]
+      properties:
+        <<: *paymentMethodProperties
+        driver: { type: string, enum: [vandar] }
+        config: { $ref: '#/components/schemas/VandarGatewayConfig' }
+
     VarizaMethodRow:
       description: "A Variza method (variza.ir), an online gateway: the customer transfers the exact sum its page asks to the merchant's card (or Variza's), and Variza confirms it from the bank's text message — its word a webhook it signs, to the shop's address for it —, with no receipt and no review."
       type: object
       additionalProperties: false
-      required: *paymentMethodRequired
+      required: [id, driver, driver_label, kind, builtin, registers_webhook, label, summary, config, min_amount, max_amount, min_account_days, enabled, sort, counts, created_at, updated_at]
       properties:
         <<: *paymentMethodProperties
         driver: { type: string, enum: [variza] }
@@ -8516,7 +9138,7 @@ components:
       description: "A Bluepal method (bluepal.ir), an online gateway: the customer pays with any bank card on the bank's page, reached from Bluepal's, and is sent back to the shop; Bluepal confirms it, with no receipt and no review."
       type: object
       additionalProperties: false
-      required: *paymentMethodRequired
+      required: [id, driver, driver_label, kind, builtin, registers_webhook, label, summary, config, min_amount, max_amount, min_account_days, enabled, sort, counts, created_at, updated_at]
       properties:
         <<: *paymentMethodProperties
         driver: { type: string, enum: [bluepal] }
@@ -8526,7 +9148,7 @@ components:
       description: "A Rialit method (rialit.io), an online gateway: the customer pays on Rialit's page — the order's sum and any fee its merchant passes on to the payer in Rialit's dashboard —, and Rialit confirms it, with no receipt and no review. Its webhook, to the shop's address for it, only names a payment: the shop asks Rialit about it."
       type: object
       additionalProperties: false
-      required: *paymentMethodRequired
+      required: [id, driver, driver_label, kind, builtin, registers_webhook, label, summary, config, min_amount, max_amount, min_account_days, enabled, sort, counts, created_at, updated_at]
       properties:
         <<: *paymentMethodProperties
         driver: { type: string, enum: [rialit] }
@@ -8536,7 +9158,7 @@ components:
       description: "A Rikhtam crypto method (rikhtam.com), an online gateway for crypto: the customer pays on Rikhtam's page in the owner's coin, or one they pick there — TON's Gram, Tether on TON or on TRON, or TRX —, straight to the merchant's own wallet, and Rikhtam confirms it on its chain, with no receipt and no review. An order is asked of Rikhtam in Toman."
       type: object
       additionalProperties: false
-      required: *paymentMethodRequired
+      required: [id, driver, driver_label, kind, builtin, registers_webhook, label, summary, config, min_amount, max_amount, min_account_days, enabled, sort, counts, created_at, updated_at]
       properties:
         <<: *paymentMethodProperties
         driver: { type: string, enum: [rikhtam] }
@@ -8546,7 +9168,7 @@ components:
       description: "A NOWPayments method (nowpayments.io), an online gateway for crypto: the customer pays a coin of their choice — or the owner's — on NOWPayments' page and NOWPayments confirms it on its chain, with no receipt and no review. An order is asked of NOWPayments in US dollars, at the owner's rate; its notices, signed with the merchant's IPN secret, come to the shop's address for it (`/payments/webhooks/nowpayments`, given with each invoice), and the shop asks NOWPayments about the payment they name."
       type: object
       additionalProperties: false
-      required: *paymentMethodRequired
+      required: [id, driver, driver_label, kind, builtin, registers_webhook, label, summary, config, min_amount, max_amount, min_account_days, enabled, sort, counts, created_at, updated_at]
       properties:
         <<: *paymentMethodProperties
         driver: { type: string, enum: [nowpayments] }
@@ -8556,7 +9178,7 @@ components:
       description: A method whose driver is no longer installed. No checkout offers it, even when switched on; it can only be switched off or deleted.
       type: object
       additionalProperties: false
-      required: *paymentMethodRequired
+      required: [id, driver, driver_label, kind, builtin, registers_webhook, label, summary, config, min_amount, max_amount, min_account_days, enabled, sort, counts, created_at, updated_at]
       properties:
         <<: *paymentMethodProperties
         driver: { type: string }
@@ -8590,6 +9212,15 @@ components:
       properties:
         merchant_id: { $ref: '#/components/schemas/SecretState' }
         sandbox: { type: boolean, description: "Zarinpal's test service: any code is taken and no money moves, while a payment there still delivers its order." }
+
+    ZibalGatewayConfig:
+      description: "A Zibal method's settings (`ZibalMethodRow.config`): whether it runs on Zibal's public test account (no real money), and the gateway's merchant code, kept encrypted and never shown — only whether one is kept and a hint to recognise it (`zibal` is the test account's)."
+      type: object
+      additionalProperties: false
+      required: [test_mode, merchant]
+      properties:
+        test_mode: { type: boolean, description: "Zibal's public test account (the merchant `zibal`): no money moves, while a payment there still delivers its order. The merchant code stays kept while it is on." }
+        merchant: { $ref: '#/components/schemas/SecretState' }
 
     AtlasPayGatewayConfig:
       description: "An AtlasPay method's settings (`AtlasPayMethodRow.config`): the merchant's API key, kept encrypted and never shown — only whether one is kept and a hint to recognise it."
@@ -8642,6 +9273,39 @@ components:
       required: [pin]
       properties:
         pin: { $ref: '#/components/schemas/SecretState' }
+
+    BitPayIrGatewayConfig:
+      description: "A BitPay.ir method's settings (`BitPayIrMethodRow.config`): the gateway's API key, kept encrypted and never shown — only whether one is kept and a hint to recognise it (BitPay's published test key is its test service)."
+      type: object
+      additionalProperties: false
+      required: [api]
+      properties:
+        api: { $ref: '#/components/schemas/SecretState' }
+
+    PayPingGatewayConfig:
+      description: "A PayPing method's settings (`PayPingMethodRow.config`): the merchant's token, kept encrypted and never shown — only whether one is kept and a hint to recognise it —, and whether the shop calls PayPing's server abroad."
+      type: object
+      additionalProperties: false
+      required: [token, foreign_server]
+      properties:
+        token: { $ref: '#/components/schemas/SecretState' }
+        foreign_server: { type: boolean, description: "Whether the shop calls PayPing's server abroad (api.payping.io) rather than its home one (api.payping.ir): for a shop hosted outside Iran. One service: a payment is asked of whichever the method calls now." }
+
+    NextPayGatewayConfig:
+      description: "A NextPay method's settings (`NextPayMethodRow.config`): the gateway's api_key, kept encrypted and never shown — only whether one is kept and a hint to recognise it."
+      type: object
+      additionalProperties: false
+      required: [api_key]
+      properties:
+        api_key: { $ref: '#/components/schemas/SecretState' }
+
+    VandarGatewayConfig:
+      description: "A Vandar method's settings (`VandarMethodRow.config`): the gateway's API key, kept encrypted and never shown — only whether one is kept and a hint to recognise it. A test key (Vandar's support gives one, of its «سند باکس» business) is not told from a live one."
+      type: object
+      additionalProperties: false
+      required: [api_key]
+      properties:
+        api_key: { $ref: '#/components/schemas/SecretState' }
 
     NowPaymentsGatewayConfig:
       description: "A NOWPayments method's settings (`NowPaymentsMethodRow.config`): the merchant's API key and IPN secret, kept encrypted and never shown — only whether each is kept and a hint to recognise it —, how many Toman a US dollar is, and the one coin its page asks for."
@@ -8800,8 +9464,23 @@ components:
         clear_merchant_id: { type: boolean, description: 'True empties the kept code, which is refused: a Zarinpal method cannot go without one (type another instead).' }
         sandbox: { type: boolean, description: "Zarinpal's test service (sandbox.zarinpal.com): any code in its shape is taken and no money moves — a payment there still delivers its order. Only for trying it out." }
 
+    ZibalMethodRequest:
+      description: "A Zibal method's form: the label customers pick it by, its switch, the amounts it is offered for (Zibal takes 100 to 400,000,000 Toman, or less if it set the gateway a lower limit), the test switch, and — while it is off — the gateway's merchant code from Zibal's panel. It names `merchant` (blank keeps the kept one) or `clear_merchant` while the test switch is off, as the panels' form does with every save."
+      type: object
+      additionalProperties: false
+      required: [test_mode]
+      properties:
+        label: { type: string, description: *methodLabel }
+        enabled: { type: boolean, description: *methodEnabled }
+        min_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMinAmount }
+        max_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMaxAmount }
+        min_account_days: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], nullable: true, description: *methodMinAccountDays }
+        test_mode: { type: boolean, description: &zibalTestMode "Zibal's public test account (the merchant `zibal`): no money moves — a payment there still delivers its order. Only for trying it out; while it is on, `merchant` is neither read nor required, and the kept code stays." }
+        merchant: { type: string, description: &zibalMerchant "The gateway's merchant code as Zibal's panel shows it once the gateway is made: 4 to 64 Latin letters, digits, `_` and `-`; `zibal` is its public test account, where no money moves. Read only while `test_mode` is off. Kept encrypted, never shown back. Left blank or out: the kept one stays; a method with none kept is refused without one while `test_mode` is off (a 422 on `merchant`)." }
+        clear_merchant: { type: boolean, description: &zibalClearMerchant 'True empties the kept code, which is refused while `test_mode` is off: a live Zibal method cannot go without one (type another instead). Not read while `test_mode` is on.' }
+
     AtlasPayMethodRequest:
-      description: "An AtlasPay or Rialit method's form — the two drivers' forms are alike —: the label customers pick it by, its switch, the amounts it is offered for (Rialit takes 50,000 to 10,000,000 Toman), and the merchant's API key from AtlasPay, or from Rialit's dashboard. It names `api_key` (blank keeps the kept one) or `clear_api_key`, as the panels' form does with every save: a body of the label, the switch and the bounds alone is the wallet's form."
+      description: "An AtlasPay, Rialit, NextPay or Vandar method's form — the drivers' forms are alike —: the label customers pick it by, its switch, the amounts it is offered for (Rialit takes 50,000 to 10,000,000 Toman; Vandar at least 100 Toman, at most what the business's level there allows), and the merchant's API key from AtlasPay, or from Rialit's dashboard, or the gateway's api_key from NextPay's panel, or the gateway's API key from Vandar's dashboard. It names `api_key` (blank keeps the kept one) or `clear_api_key`, as the panels' form does with every save: a body of the label, the switch and the bounds alone is the wallet's form."
       type: object
       additionalProperties: false
       # Neither shape names the method's driver (its row does): what tells the two apart is the key.
@@ -8812,8 +9491,8 @@ components:
         min_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMinAmount }
         max_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMaxAmount }
         min_account_days: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], nullable: true, description: *methodMinAccountDays }
-        api_key: { type: string, description: "The API key as AtlasPay (or Rialit's dashboard) gives it: 8 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`)." }
-        clear_api_key: { type: boolean, description: 'True empties the kept key, which is refused: an AtlasPay or Rialit method cannot go without one (type another instead).' }
+        api_key: { type: string, description: "The API key as AtlasPay (or Rialit's dashboard) gives it: 8 to 255 Latin letters, digits and signs, no spaces — NextPay's, its panel's 36-character key (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx). Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`)." }
+        clear_api_key: { type: boolean, description: 'True empties the kept key, which is refused: an AtlasPay, Rialit, NextPay or Vandar method cannot go without one (type another instead).' }
 
     VarizaMethodRequest:
       description: "A Variza method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's API key and webhook signing secret from Variza's profile, and the card its payments go to. It names each secret (blank keeps the kept one) or its `clear_*`, as the panels' form does with every save."
@@ -8877,6 +9556,36 @@ components:
         pin: { type: string, description: "The gateway's pin as AqayePardakht's panel shows it: 4 to 128 Latin letters, digits, `_` and `-`; `sandbox` for its test service, where no money moves — a payment there still delivers its order. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `pin`)." }
         clear_pin: { type: boolean, description: 'True empties the kept pin, which is refused: an AqayePardakht method cannot go without one (type another instead).' }
 
+    BitPayIrMethodRequest:
+      description: "A BitPay.ir method's form: the label customers pick it by, its switch, the amounts it is offered for (BitPay takes 500 Toman and more), and the gateway's API key from BitPay's panel. It names `api` (blank keeps the kept one) or `clear_api`, as the panels' form does with every save: a body of the label, the switch and the bounds alone is the wallet's form."
+      type: object
+      additionalProperties: false
+      # Neither shape names the method's driver (its row does): what tells the two apart is the key.
+      not: { $ref: '#/components/schemas/WalletMethodRequest' }
+      properties: &bitPayIrMethodProperties
+        label: { type: string, description: *methodLabel }
+        enabled: { type: boolean, description: *methodEnabled }
+        min_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMinAmount }
+        max_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMaxAmount }
+        min_account_days: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], nullable: true, description: *methodMinAccountDays }
+        api: { type: string, description: "The gateway's 52-character API key as BitPay's panel shows it (at the bottom of «مدیریت درگاه»); BitPay's published test key (adxcv-zzadq-polkjsad-opp13opoz-1sdf455aadzmck1244567) for its test service, where no money moves — a payment there still delivers its order. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api`)." }
+        clear_api: { type: boolean, description: 'True empties the kept key, which is refused: a BitPay.ir method cannot go without one (type another instead).' }
+
+    PayPingMethodRequest:
+      description: "A PayPing method's form: the label customers pick it by, its switch, the amounts it is offered for (PayPing takes 1,000 to 400,000,000 Toman), the merchant's token from PayPing's panel, and whether the shop calls PayPing's server abroad. It names `token` (blank keeps the kept one) or `clear_token`, as the panels' form does with every save."
+      type: object
+      additionalProperties: false
+      required: [foreign_server]
+      properties:
+        label: { type: string, description: *methodLabel }
+        enabled: { type: boolean, description: *methodEnabled }
+        min_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMinAmount }
+        max_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMaxAmount }
+        min_account_days: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], nullable: true, description: *methodMinAccountDays }
+        token: { type: string, description: "The token PayPing's panel shows once as it makes it (its «اتصالات», «توسعه‌دهندگان», «ایجاد توکن»), with access to make, verify and read payments: 16 to 4,096 Latin letters, digits and signs, no spaces — no `Bearer` before it. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `token`)." }
+        clear_token: { type: boolean, description: 'True empties the kept token, which is refused: a PayPing method cannot go without one (type another instead).' }
+        foreign_server: { type: boolean, description: "PayPing's server abroad (api.payping.io), for a shop hosted outside Iran; off, its home one (api.payping.ir)." }
+
     NowPaymentsMethodRequest:
       description: "A NOWPayments method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's API key and IPN secret from NOWPayments' dashboard (Settings › Payments), how many Toman a dollar is, and the one coin its page asks for. It names each secret (blank keeps the kept one) or its `clear_*`, as the panels' form does with every save."
       type: object
@@ -8937,6 +9646,23 @@ components:
         driver: { type: string, enum: [zarinpal], description: 'A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`.' }
         <<: *zarinpalMethodProperties
 
+    ZibalMethodCreateRequest:
+      description: "A new Zibal method: its driver and its form (ZibalMethodRequest), with the label and the test switch required — and the merchant code while the switch is off."
+      type: object
+      additionalProperties: false
+      required: [driver, label, test_mode]
+      properties:
+        driver: { type: string, enum: [zibal], description: 'A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`.' }
+        # Written out, not merged from ZibalMethodRequest's: the file's aliases of a shared mapping are near the YAML parser's guard (ApiDescription::read()).
+        label: { type: string, description: *methodLabel }
+        enabled: { type: boolean, description: *methodEnabled }
+        min_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMinAmount }
+        max_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMaxAmount }
+        min_account_days: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], nullable: true, description: *methodMinAccountDays }
+        test_mode: { type: boolean, description: *zibalTestMode }
+        merchant: { type: string, description: *zibalMerchant }
+        clear_merchant: { type: boolean, description: *zibalClearMerchant }
+
     AtlasPayMethodCreateRequest:
       description: "A new AtlasPay method: its driver and its form (AtlasPayMethodRequest), with the label and the API key required."
       type: object
@@ -8988,6 +9714,62 @@ components:
         driver: { type: string, enum: [aqayepardakht], description: 'A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`.' }
         <<: *aqayePardakhtMethodProperties
 
+    BitPayIrMethodCreateRequest:
+      description: "A new BitPay.ir method: its driver and its form (BitPayIrMethodRequest), with the label and the API key required."
+      type: object
+      additionalProperties: false
+      required: [driver, label]
+      properties:
+        driver: { type: string, enum: [bitpayir], description: 'A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`.' }
+        <<: *bitPayIrMethodProperties
+
+    PayPingMethodCreateRequest:
+      description: "A new PayPing method: its driver and its form (PayPingMethodRequest), with the label, the token and the server switch required."
+      type: object
+      additionalProperties: false
+      required: [driver, label, foreign_server]
+      # Its properties written out, not merged from PayPingMethodRequest's: the file's collection aliases are held to 128.
+      properties:
+        driver: { type: string, enum: [payping], description: 'A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`.' }
+        label: { type: string, description: *methodLabel }
+        enabled: { type: boolean, description: *methodEnabled }
+        min_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMinAmount }
+        max_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMaxAmount }
+        min_account_days: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], nullable: true, description: *methodMinAccountDays }
+        token: { type: string, description: "The token PayPing's panel shows once as it makes it, with access to make, verify and read payments: 16 to 4,096 Latin letters, digits and signs, no spaces — no `Bearer` before it. Kept encrypted, never shown back. Required: a new method is refused without one (a 422 on `token`)." }
+        clear_token: { type: boolean, description: 'True empties the token, which is refused: a PayPing method cannot go without one.' }
+        foreign_server: { type: boolean, description: "PayPing's server abroad (api.payping.io), for a shop hosted outside Iran; off, its home one (api.payping.ir)." }
+
+    NextPayMethodCreateRequest:
+      description: "A new NextPay method: its driver and its form (the one AtlasPayMethodRequest describes), with the label and the api_key required."
+      type: object
+      additionalProperties: false
+      required: [driver, label]
+      properties:
+        driver: { type: string, enum: [nextpay], description: 'A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`.' }
+        label: { type: string, description: *methodLabel }
+        enabled: { type: boolean, description: *methodEnabled }
+        min_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMinAmount }
+        max_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMaxAmount }
+        min_account_days: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], nullable: true, description: *methodMinAccountDays }
+        api_key: { type: string, description: "The gateway's api_key as NextPay's panel shows it: 36 characters, xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx. Kept encrypted, never shown back. Required: a new method is refused without one, or with one of another shape (a 422 on `api_key`)." }
+        clear_api_key: { type: boolean, description: 'True empties the key, which is refused: a NextPay method cannot go without one.' }
+
+    VandarMethodCreateRequest:
+      description: "A new Vandar method: its driver and its form (the one AtlasPayMethodRequest describes), with the label and the API key required."
+      type: object
+      additionalProperties: false
+      required: [driver, label]
+      properties:
+        driver: { type: string, enum: [vandar], description: 'A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`.' }
+        label: { type: string, description: *methodLabel }
+        enabled: { type: boolean, description: *methodEnabled }
+        min_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMinAmount }
+        max_amount: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], nullable: true, description: *methodMaxAmount }
+        min_account_days: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], nullable: true, description: *methodMinAccountDays }
+        api_key: { type: string, description: "The gateway's API key as Vandar's dashboard shows it (its payment gateway's details): 8 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Required: a new method is refused without one (a 422 on `api_key`)." }
+        clear_api_key: { type: boolean, description: 'True empties the key, which is refused: a Vandar method cannot go without one.' }
+
     NowPaymentsMethodCreateRequest:
       description: "A new NOWPayments method: its driver and its form (NowPaymentsMethodRequest), with the label, both secrets and the dollar's rate required."
       type: object
@@ -9021,9 +9803,14 @@ components:
         - $ref: '#/components/schemas/ManualMethodCreateRequest'
         - $ref: '#/components/schemas/CubePayMethodCreateRequest'
         - $ref: '#/components/schemas/ZarinpalMethodCreateRequest'
+        - $ref: '#/components/schemas/ZibalMethodCreateRequest'
         - $ref: '#/components/schemas/AtlasPayMethodCreateRequest'
         - $ref: '#/components/schemas/AbanMethodCreateRequest'
         - $ref: '#/components/schemas/AqayePardakhtMethodCreateRequest'
+        - $ref: '#/components/schemas/BitPayIrMethodCreateRequest'
+        - $ref: '#/components/schemas/PayPingMethodCreateRequest'
+        - $ref: '#/components/schemas/NextPayMethodCreateRequest'
+        - $ref: '#/components/schemas/VandarMethodCreateRequest'
         - $ref: '#/components/schemas/VarizaMethodCreateRequest'
         - $ref: '#/components/schemas/RikhtamMethodCreateRequest'
         - $ref: '#/components/schemas/BluepalMethodCreateRequest'
@@ -9037,9 +9824,12 @@ components:
         - $ref: '#/components/schemas/WalletMethodRequest'
         - $ref: '#/components/schemas/CubePayMethodRequest'
         - $ref: '#/components/schemas/ZarinpalMethodRequest'
+        - $ref: '#/components/schemas/ZibalMethodRequest'
         - $ref: '#/components/schemas/AtlasPayMethodRequest'
         - $ref: '#/components/schemas/AbanMethodRequest'
         - $ref: '#/components/schemas/AqayePardakhtMethodRequest'
+        - $ref: '#/components/schemas/BitPayIrMethodRequest'
+        - $ref: '#/components/schemas/PayPingMethodRequest'
         - $ref: '#/components/schemas/VarizaMethodRequest'
         - $ref: '#/components/schemas/RikhtamMethodRequest'
         - $ref: '#/components/schemas/BluepalMethodRequest'
@@ -9975,7 +10765,7 @@ components:
         id: { type: integer }
         name: { type: string }
         <<: *serverTestAccountProperties
-        available: { type: boolean, description: "The server would give a test in this shop now: it is switched on for tests (`test_enabled`), it can take a client (switched on, serving subscription links, with room, and an inbound it sells where its panel has inbounds), and in an agent's shop the agent's bot has a test's traffic left. The shop's own rules are not counted: its switch (the bot settings' `test_enabled`), the daily cap and each customer's quota. While the shop's switch is off, no customer gets a test, whatever this says." }
+        available: { type: boolean, description: "The server would give a test in this shop now: it is switched on for tests (`test_enabled`), it can take a client (switched on, able to deliver what it hands customers — subscription links, or configs from a connector that gives them —, with room, and an inbound it sells where its panel has inbounds), and in an agent's shop the agent's bot has a test's traffic left. The shop's own rules are not counted: its switch (the bot settings' `test_enabled`), the daily cap and each customer's quota. While the shop's switch is off, no customer gets a test, whatever this says." }
 
     TestServersResponse:
       type: object
@@ -10314,7 +11104,7 @@ components:
     BotSettingsData:
       type: object
       additionalProperties: false
-      required: [enabled, phone_required, phone_scope, phone_on_purchase, phone_on_renewal, phone_on_test, phone_on_card, phone_iran_only, join_required, support_contact, support_header, topup_min, topup_presets, topup_random_count, topup_random_min, topup_random_max, topup_random_round, topup_unique_max, wallet_transfer_enabled, wallet_transfer_min, wallet_transfer_max, wallet_transfer_daily, card_protect, card_to_support, receipt_single, qr_enabled, carry_traffic, auto_renew_days, auto_renew_default, extras_enabled, extra_traffic_price, extra_traffic_options, extra_traffic_min, extra_traffic_max, extra_time_price, extra_time_options, extra_time_min, extra_time_max, extra_devices_price, extra_devices_options, extra_devices_min, extra_devices_max, expiry_reminder, expiry_reminder_days, traffic_reminder, traffic_reminder_percent, expired_cleanup, expired_cleanup_hours, test_enabled, test_per_user, test_period_days, test_daily_limit, test_newcomers_only, test_cleanup, test_cleanup_hours, test_unused_days, renew_window_days, renew_window_percent, renew_extend, renew_reset_traffic, renew_reset_time, renew_default_method, transfer_enabled, name_pattern, test_name_pattern, name_random, name_custom, referral_enabled, referral_rate, referral_renewal_rate, referral_first_only, referral_start_referrer, referral_start_invitee, referral_start_when, referral_reward_every, referral_reward_plan_id, referral_alert_burst, referral_alert_minutes, referral_alert_idle, report_purchases, report_renewals, report_tests, report_deletions, report_wallet, report_receipts, report_users, report_errors, report_tickets, report_reviews, report_backups, report_daily, daily_report_hour, gift_codes_enabled, wheel_enabled, wheel_cooldown_hours, wheel_buyers_only, wheel_cost, cashback_enabled, lottery_enabled, lottery_hour, lottery_winners, lottery_prize, lottery_wallet, lottery_traffic_gb, lottery_days, lottery_plan_id, lottery_entries, lottery_exclude_agents, hold_minutes, agents_without_perks, refund_basis, refund_fee_percent]
+      required: [enabled, phone_required, phone_scope, phone_on_purchase, phone_on_renewal, phone_on_test, phone_on_card, phone_iran_only, join_required, support_contact, support_header, topup_min, topup_presets, topup_random_count, topup_random_min, topup_random_max, topup_random_round, topup_unique_max, wallet_transfer_enabled, wallet_transfer_min, wallet_transfer_max, wallet_transfer_daily, card_protect, card_to_support, receipt_single, qr_enabled, carry_traffic, auto_renew_days, auto_renew_default, extras_enabled, extra_traffic_price, extra_traffic_options, extra_traffic_min, extra_traffic_max, extra_time_price, extra_time_options, extra_time_min, extra_time_max, extra_devices_price, extra_devices_options, extra_devices_min, extra_devices_max, expiry_reminder, expiry_reminder_days, traffic_reminder, traffic_reminder_percent, expired_cleanup, expired_cleanup_hours, test_enabled, test_per_user, test_period_days, test_daily_limit, test_newcomers_only, test_cleanup, test_cleanup_hours, test_unused_days, renew_window_days, renew_window_percent, renew_extend, renew_reset_traffic, renew_reset_time, renew_default_method, transfer_enabled, name_pattern, test_name_pattern, name_random, name_custom, referral_enabled, referral_rate, referral_renewal_rate, referral_first_only, referral_start_referrer, referral_start_invitee, referral_start_when, referral_reward_every, referral_reward_plan_id, referral_alert_burst, referral_alert_minutes, referral_alert_idle, report_purchases, report_renewals, report_tests, report_deletions, report_wallet, report_receipts, report_users, report_errors, report_tickets, report_reviews, report_backups, report_daily, daily_report_time, gift_codes_enabled, wheel_enabled, wheel_cooldown_hours, wheel_buyers_only, wheel_cost, cashback_enabled, lottery_enabled, lottery_time, lottery_winners, lottery_prize, lottery_wallet, lottery_traffic_gb, lottery_days, lottery_plan_id, lottery_entries, lottery_exclude_agents, hold_minutes, agents_without_perks, refund_basis, refund_fee_percent]
       properties:
         refund_basis: { allOf: [{ $ref: '#/components/schemas/RefundBasis' }], description: "«بازگشت وجه»: what of a service support deletes is left to give back to its customer's wallet, of what was paid for its current period — the less of the traffic and the time left (`both`, the default), or one of them alone (`GET /subscriptions/{id}/refund-quote`)." }
         refund_fee_percent: { type: integer, description: "«کسر کارمزد (٪)»: the percent taken off what a delete would give back, 0 to 100; 0 by default." }
@@ -10424,7 +11214,7 @@ components:
         report_reviews: { type: boolean, description: "Reviews written on the website (in every shop)." }
         report_backups: { type: boolean, description: "The shop's backup file, sent once a day by default (the owner's «زمان‌بندی کارها»): the main shop's group gets the whole installation's, an agent's group its own shop's." }
         report_daily: { type: boolean, description: "«گزارش روزانه»: once a day, the shop's day before in figures — its income (money that came in, as the dashboard counts it) by payment method and against the day before, its sales by kind of order (wallet-paid ones too; a service given free — a prize, a referral's gift, support's free order — is no sale), the plans and servers sold most, new customers, buyers and free tests, the services running and what waits on support; in the main shop's group, what each agent's bot sold, in an agent's its traffic left. A day with no sale says so, its income still shown." }
-        daily_report_hour: { type: integer, description: "The hour (0 to 23, in the shop's time zone) from which the daily report of the day before is sent; 0, just after midnight, by default. The `daily_report` task looks every 10 minutes by default: an interval over an hour may let the day pass with no look after this hour, and that report is not sent." }
+        daily_report_time: { type: string, description: '"HH:MM" on the shop''s clock from which the daily report of the day before is sent; 00:00, just after midnight, by default (a whole hour an older version kept reads on the dot: 9 as 09:00). The `daily_report` task looks every 10 minutes by default: the report goes at its first look from this time that day, or later that day after a stop; a time whose next look falls after midnight is still sent then, within an hour of it (or the task''s interval, when longer) plus 5 minutes — an hour the clock repeats that night not counted —, and not later.' }
         gift_codes_enabled: { type: boolean, description: "«کد هدیه»: customers can redeem gift codes, with the bot's «🎁 کد هدیه» button or on the website. Codes can be created either way." }
         wheel_enabled: { type: boolean, description: "«گردونه شانس»: customers can spin the lucky wheel with the bot's «🎡 گردونه شانس» button." }
         wheel_cooldown_hours: { type: integer, description: 'Hours a customer waits between two spins that gave a prize.' }
@@ -10432,7 +11222,7 @@ components:
         wheel_cost: { type: integer, description: 'The cost of a spin from the wallet, in whole Toman; 0 for free.' }
         cashback_enabled: { type: boolean, description: "«کش‌بک»: whether delivered orders earn cashback, from the cashback rules (`GET /cashback/rules`) and the customer's loyalty tier. When off, none is earned." }
         lottery_enabled: { type: boolean, description: "«قرعه‌کشی شبانه»: whether a draw among buyers runs every night." }
-        lottery_hour: { type: integer, description: "The hour (0 to 23, in the shop's time zone) from which the night's draw runs." }
+        lottery_time: { type: string, description: '"HH:MM" on the shop''s clock from which the night''s draw runs; 22:00 by default (a whole hour an older version kept reads on the dot: 21 as 21:00). The `nightly_draw` task looks every 10 minutes by default: the draw is made at its first look from this time that day, or later that day after a stop; a time whose next look falls after midnight is still drawn then, for its own day, within an hour of it (or the task''s interval, when longer) plus 5 minutes — an hour the clock repeats that night not counted —, and not later; never for a day before one already drawn.' }
         lottery_winners: { type: integer, description: 'Winners per draw, 1 to 20.' }
         lottery_prize: { $ref: '#/components/schemas/LotteryPrizeKind' }
         lottery_wallet: { type: string, description: "The prize in Toman, for a wallet prize." }
@@ -10699,10 +11489,10 @@ components:
       description: "«قرعه‌کشی شبانه»: only the amount field of the chosen prize kind is read; the other prize fields keep their values."
       type: object
       additionalProperties: false
-      required: [lottery_enabled, lottery_hour, lottery_winners, lottery_prize, lottery_entries, lottery_exclude_agents]
+      required: [lottery_enabled, lottery_time, lottery_winners, lottery_prize, lottery_entries, lottery_exclude_agents]
       properties:
         lottery_enabled: { type: boolean }
-        lottery_hour: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: '0 to 23.' }
+        lottery_time: { type: string, description: '"HH:MM" from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "9:5" is 09:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused).' }
         lottery_winners: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: '1 to 20.' }
         lottery_prize: { $ref: '#/components/schemas/LotteryPrizeKind' }
         lottery_wallet: { allOf: [{ $ref: '#/components/schemas/AmountInput' }], description: 'Whole Toman, 1,000 to 100,000,000. Read for a wallet prize.' }
@@ -11028,7 +11818,7 @@ components:
     BotReportsSettingsRequest:
       type: object
       additionalProperties: false
-      required: [report_purchases, report_renewals, report_tests, report_deletions, report_wallet, report_receipts, report_users, report_errors, report_tickets, report_reviews, report_backups, report_daily, daily_report_hour]
+      required: [report_purchases, report_renewals, report_tests, report_deletions, report_wallet, report_receipts, report_users, report_errors, report_tickets, report_reviews, report_backups, report_daily, daily_report_time]
       properties:
         report_purchases: { type: boolean }
         report_renewals: { type: boolean }
@@ -11043,7 +11833,7 @@ components:
         report_reviews: { type: boolean }
         report_backups: { type: boolean }
         report_daily: { type: boolean }
-        daily_report_hour: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: '0 to 23.' }
+        daily_report_time: { type: string, description: '"HH:MM" from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "9:5" is 09:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused).' }
 
     BotQrSettingsRequest:
       type: object
@@ -13256,7 +14046,7 @@ components:
       additionalProperties: false
       required: [next_draw_at, winners, prize, per_buyer, entries, last_draw]
       properties:
-        next_draw_at: { type: string, format: date-time, description: "When the next draw is: the shop's hour today, or tomorrow once today's is drawn." }
+        next_draw_at: { type: string, format: date-time, description: "When the next draw is: the time a draw came due while it is not drawn yet — today's, or just after midnight the day before's —, else the draw time of the next day to come (today's while it is ahead, tomorrow's once today's is drawn)." }
         winners: { type: integer, description: 'How many customers each draw picks.' }
         prize: { type: string, nullable: true, description: "Each winner's prize, as the customer reads it: «۵۰٬۰۰۰ تومان شارژ کیف پول», «۱۰ گیگابایت حجم»; null while none is set." }
         per_buyer: { type: boolean, description: 'One entry per customer who bought since the last draw; false: one per paid order.' }
@@ -13268,7 +14058,7 @@ components:
           additionalProperties: false
           required: [drawn_at, winners]
           properties:
-            drawn_at: { type: string, format: date-time, description: "When it was drawn (a draw written outside AmoBot without a time: the shop's draw hour on its day)." }
+            drawn_at: { type: string, format: date-time, description: "When it was drawn (a draw written outside AmoBot without a time: the shop's draw time on its day)." }
             winners:
               type: array
               items:
@@ -13327,14 +14117,14 @@ components:
             properties:
               id: { type: integer }
               name: { type: string }
-              available: { type: boolean, description: "It takes new customers now: switched on, serving subscription links, and not full." }
+              available: { type: boolean, description: "It takes new customers now: switched on, able to deliver what it hands customers (its subscription links, or its configs), and not full." }
               checked_at: { type: string, format: date-time, nullable: true, description: 'When the shop last reached it; null if never.' }
 
     StoreSubscription:
       description: "One of the customer's services, as last read from its panel (`synced_at`), with what the customer can do with it now."
       type: object
       additionalProperties: false
-      required: [id, name, label, status, is_test, claimed_at, plan, server, link, traffic, term, ended_at, removes_at, auto_renew, renewable, picks_plan, renewal_window, devices, extras, link_rotation, next_period, next_devices, presence, synced_at, created_at]
+      required: [id, name, label, status, is_test, claimed_at, plan, server, link, configs, delivery, traffic, term, ended_at, removes_at, auto_renew, renewable, picks_plan, renewal_window, devices, extras, link_rotation, next_period, next_devices, presence, synced_at, created_at]
       properties:
         id: { type: integer }
         name: { type: string, description: 'Its name on the panel ("amir_2", "USER_7").' }
@@ -13344,7 +14134,9 @@ components:
         claimed_at: { type: string, format: date-time, nullable: true, description: "When the customer added it to their account by its link (`POST /subscriptions/claim`, or in the bot): a service support made on the panel by hand, not sold by the shop. It has no plan until a renewal on a plan the customer picks (`GET …/renewal-plans`; a renewal with a package built leaves it without). Null for every other service." }
         plan: { allOf: [{ $ref: '#/components/schemas/NamedRef' }], nullable: true, description: 'The plan it was sold or last renewed on; null for a service without one — a test account, a service added by its link (`claimed_at`) or built by the customer (`POST /custom-services/orders`), until a renewal on a plan (a renewal with a package built leaves it null). The shop never deletes a plan a service names.' }
         server: { allOf: [{ $ref: '#/components/schemas/NamedRef' }], description: 'The server it is on («لوکیشن» in the bot).' }
-        link: { type: string, nullable: true, description: 'The subscription link; null once the panel no longer has the service (deleted).' }
+        link: { type: string, nullable: true, description: "The subscription link, while its server hands customers one (`delivery` `subscription` or `both`): one link that carries every config and follows the panel's changes, for the customer to add to their VPN app (`GET …/qr` draws its card). Null when its server delivers configs alone, when its panel gave none, and once the panel no longer has the service (deleted)." }
+        configs: { type: array, nullable: true, items: { type: string }, description: "The client's config links (vless://, vmess://, trojan://, ss://, hysteria2:// …, as its panel gives them, at most 30), each to add on its own (`GET …/qr?config=N` draws the N-th one's card, from 0); a config's name is its `#…` part decoded, or a vmess config's `ps`. Null when its server delivers the link alone, once the panel no longer has the service, and when they could not be read yet (`POST …/refresh` reads them again: say they are not available now); empty when its panel gave none." }
+        delivery: { type: string, enum: [subscription, configs, both], description: "What its server hands the customer for it («تحویل سرویس»): the subscription link (`link`), the client's configs each on its own (`configs`), or both." }
         traffic: { $ref: '#/components/schemas/StoreServiceTraffic' }
         term: { $ref: '#/components/schemas/StoreServiceTerm' }
         ended_at: { type: string, format: date-time, nullable: true, description: "When it ended: its end date passed, its traffic ran out, or its panel no longer has it. Null while it runs, and after its end date until the shop next reads its panel (`term.expires_at` says when)." }
@@ -13488,7 +14280,7 @@ components:
       description: "A payment attempt for an order."
       type: object
       additionalProperties: false
-      required: [id, method, status, amount, created_at, paid_at, receipt, note, reference, held, link]
+      required: [id, method, status, amount, created_at, paid_at, receipt, note, reference, held, unasked, link]
       properties:
         id: { type: integer }
         method: { allOf: [{ $ref: '#/components/schemas/StorePaymentMethod' }], description: "The payment method." }
@@ -13504,10 +14296,11 @@ components:
           required: [sent_at]
           properties:
             sent_at: { type: string, format: date-time }
-        note: { type: string, nullable: true, description: "The note on its latest decision, as the bot shows it to the customer: support's (a rejection's reason, or a cancellation or refund note) or the shop's own (the order paid another way, left unpaid, or its service handed to another customer; an online payment whose page closed unpaid, or that came in once its order had closed and went to the wallet; for one held for support, whatever its status, that it is with support and not to be paid again — in place of the shop's words to support on why); null if none." }
-        reference: { type: string, nullable: true, description: "An online payment's tracking code at its gateway, as the gateway gave it — its invoice once opened, or what settled it (Zarinpal's ref_id, AtlasPay's tracking code): what the customer quotes to the gateway or to support. Null for every other payment, and before its page is opened." }
-        held: { type: boolean, description: "An online payment held for support that support has not settled yet (its `note` says so) — its order still waiting, or closed since with money the gateway reported: its order is paid no more meanwhile — send the customer to support. False otherwise." }
-        link: { allOf: [{ $ref: '#/components/schemas/StorePayLink' }], nullable: true, description: "An online payment still waiting on its gateway (`pending`), while its page takes money: where to pay it, as the checkout gave it. Null for any other payment, once `expires_at` has passed, and for one held for support (`POST /payments/{id}/check` says so): its order is paid no more meanwhile." }
+        note: { type: string, nullable: true, description: "The note on its latest decision, as the bot shows it to the customer: support's (a rejection's reason, or a cancellation or refund note) or the shop's own (the order paid another way, left unpaid, or its service handed to another customer; an online payment whose page closed unpaid, or that came in once its order had closed and went to the wallet; one whose page opens once (Vandar) replaced by a new one for the order — «صفحه تازه‌ای برای این سفارش باز شد؛ …»: paid on it after all, it is settled once its gateway confirms it, else the gateway gives the money back —; for one held for support, whatever its status, that it is with support and not to be paid again — or, its gateway handing the money back, that the money is on its way back — in place of the shop's words to support on why); null if none." }
+        reference: { type: string, nullable: true, description: "An online payment's tracking code at its gateway, as the gateway gave it — its invoice once opened, or what settled it (Zarinpal's ref_id, AtlasPay's tracking code; Zibal's track id, then refNumber; NextPay's trans_id, then Shaparak_Ref_Id; BitPay.ir's id_get, then trans_id; Vandar's token, then transId; PayPing's payment code, then the paid try's reference): what the customer quotes to the gateway or to support. Null for every other payment, and before its page is opened." }
+        held: { type: boolean, description: "An online payment held for support that support has not settled yet (its `note` says so) — its order still waiting, or closed since with money the gateway reported or a payment opened under a merchant code or key changed since, which may have been paid: its order is paid no more meanwhile — send the customer to support. False otherwise." }
+        unasked: { type: boolean, description: "An online payment whose page closed without its gateway ever being asked what came of it (its `note` says so): a gateway that answers only with what the customer's return from its page names (BitPay.ir), and none came. It is no word that nothing was paid: tell the customer the gateway was not asked (not that no payment was made), and send one who paid to support rather than pay again. False otherwise — and once a return from its page, or support, named something on it since, asked about or not yet." }
+        link: { allOf: [{ $ref: '#/components/schemas/StorePayLink' }], nullable: true, description: "An online payment still waiting on its gateway (`pending`), while its page takes money: where to pay it, as the checkout gave it. Null for any other payment, once `expires_at` has passed, for one held for support (`POST /payments/{id}/check` says so): its order is paid no more meanwhile, and for one its checkout would not offer again — opened in the other mode, test or live, than its method is in now, or under another credential." }
 
     StorePayLink:
       description: "An online gateway's page to pay a payment on: the customer pays there, and the gateway tells the shop by itself."
@@ -13516,11 +14309,11 @@ components:
       required: [payment_id, url, expires_at, amount, amount_rial, fee, card]
       properties:
         payment_id: { type: integer, description: 'The payment it pays: the one to ask about (`POST /payments/{id}/check`).' }
-        url: { type: string, description: "The gateway's page: open it (a link or a redirect) for the customer to pay there. For AqayePardakht, a page on the shop's own address that leads on to the bank's (the bank opens its page only for a visitor coming from the gateway's verified address)." }
-        expires_at: { type: string, format: date-time, nullable: true, description: "Until when the page takes money: the gateway's own end, or the time the shop keeps its page when the gateway gives none. A request made again with its `Idempotency-Key` answers the same page while it has more than 3 minutes left, else a new one." }
-        amount: { type: string, description: "The sum to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell transfers apart (CubePay, AbanGateway) or the customer pays the gateway's fee (`fee`). Show this one as what to pay. A page may still ask it otherwise: Variza's asks a few Toman more of its own, and NOWPayments' the same in a coin the customer picks there (at the shop's dollar rate), Rikhtam's in the coin set or picked there (at Rikhtam's rate)." }
+        url: { type: string, description: "The gateway's page: open it (a link or a redirect) for the customer to pay there. For AqayePardakht, Zibal and Vandar, a page on the shop's own address that leads on to the gateway's (the gateway opens its page only for a visitor coming from the gateway's verified address)." }
+        expires_at: { type: string, format: date-time, nullable: true, description: "Until when the page takes money: the gateway's own end, or the time the shop keeps its page when the gateway gives none. A request made again with its `Idempotency-Key` answers the same page while it has more than 3 minutes left, else a new one — a new one too for a page that opens once (Vandar) the customer was led on to, and for one opened in another mode or under another credential than its method has now." }
+        amount: { type: string, description: "The sum to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell transfers apart (CubePay, AbanGateway) or the customer pays the gateway's fee (`fee`). Show this one as what to pay. A page may still ask it otherwise: Variza's asks a few Toman more of its own; NextPay's, BitPay.ir's and Vandar's add their fee when the merchant has the payer pay it; NOWPayments' asks the sum in a coin the customer picks there (at the shop's dollar rate), Rikhtam's in the coin set or picked there (at Rikhtam's rate)." }
         amount_rial: { type: string, description: "`amount` in Rial — ten to the Toman, as Iran's banks count —: whole, in Latin digits, no separators. What a banking app takes: the digits to copy for a transfer to `card`." }
-        fee: { type: string, nullable: true, description: "Of `amount`, the gateway's fee the customer pays: the one the shop passes on (CubePay), Zarinpal's or Rialit's when its merchant set the payer to pay it, or what AtlasPay puts on the order's amount; null for none. The order is still paid, delivered and credited at its own amount." }
+        fee: { type: string, nullable: true, description: "Of `amount`, the gateway's fee the customer pays: the one the shop passes on (CubePay), Zarinpal's, Rialit's or PayPing's when its merchant set the payer to pay it, or what AtlasPay puts on the order's amount; null for none. The order is still paid, delivered and credited at its own amount." }
         card:
           type: object
           nullable: true
@@ -13882,12 +14675,13 @@ components:
       description: "What an online gateway says of a payment now, and its order as it stands after the shop acted on it."
       type: object
       additionalProperties: false
-      required: [state, order, subscription]
+      required: [state, asked, order, subscription]
       properties:
         state:
           type: string
           enum: [paid, waiting, closed]
-          description: "`paid`: the money came in. The order is paid and delivered as a checkout's would be (`fulfilled`, with the service in `subscription`; `failed`, for support to finish; `paid` or `processing` while it is under way) — or, its order closed before the money came (paid another way, cancelled or expired), the payment is `paid` with a note saying it went to the wallet. `waiting`: nothing yet, and its page still takes money. `closed`: its page closed with nothing paid — a payment still waiting is `failed` then (its note says so), and its order, while open, may be paid again: a new attempt. Should the gateway take the money later after all, the shop still settles it."
+          description: "`paid`: the money came in. The order is paid and delivered as a checkout's would be (`fulfilled`, with the service in `subscription`; `failed`, for support to finish; `paid` or `processing` while it is under way) — or, its order closed before the money came (paid another way, cancelled or expired), the payment is `paid` with a note saying it went to the wallet. `waiting`: nothing yet, and its page still takes money. `closed`: its page closed with nothing paid — a payment still waiting is `failed` then (its note says so), and its order, while open, may be paid again: a new attempt. Should the gateway take the money later after all, the shop still settles it. With `asked` false, `waiting` and `closed` are no word of the gateway's: it was not asked at all."
+        asked: { type: boolean, description: "Whether the gateway was asked at all: false when the shop had nothing to ask it with — a gateway that answers only with what the customer's return from its page names (BitPay.ir), and no return reached the shop. The customer who paid is then to write to support, who look the payment up in the gateway's panel, rather than pay again: `closed` fails the payment all the same (its note says why), and a payment support finds paid there still settles — into its order, or the wallet once the order closed." }
         order: { $ref: '#/components/schemas/StoreOrder' }
         subscription: { allOf: [{ $ref: '#/components/schemas/StoreSubscription' }], nullable: true, description: "Once delivered: the service the order created, renewed or added extras to, while it is still the customer's; null otherwise." }
 
@@ -14120,7 +14914,7 @@ components:
         rewards: { type: integer, description: 'How many free services they got for their invitations («جایزه دعوت»).' }
 
     StoreNoticeType:
-      description: "The kind of notice; one for each message the bot sends a customer on its own. Payments: approved (the service delivered or the wallet charged, or the delivery failed and support will finish it), an online payment that came in once its order had closed (its money put in the wallet), one that reached the shop once its order had closed with an answer support must check (held for support: not to pay again), receipt rejected, order cancelled by support, payment refunded to the wallet, wallet top-up refunded, payment reminder. «انتقال موجودی»: money they sent another customer from their wallet (kept here whichever door they used; in Telegram only when they sent it from the website), money another customer sent them. Services: switched off, back on, deleted, moved (with its new link), given away by support («انتقال سرویس», to its previous owner) or received from another customer (to its new one), given days or traffic; reminders («یادآوری») of a service ending soon or running low on traffic; auto-renewal («تمدید خودکار») done, short of money, or paid but not delivered. Referrals: a new customer joined through their link, a commission, a commission taken back (the wallet top-up that earned it refunded), a start gift («هدیه شروع», for the referrer or the new customer), a free service for invitations («جایزه دعوت»). Agency: request approved or rejected, agency changed or ended, the bot's traffic too low for an order. Account security: two-factor sign-in turned off (by support or by them) or on, a way in added or removed, a password set, another account merged into it, the second step locked after failed codes, emailed codes locked after failures (these go to every channel they have: Telegram and email). Tickets: support's answer, and closing. Rewards: moved up a loyalty tier («سطح وفاداری»), cashback earned («کش‌بک»), won the nightly draw («قرعه‌کشی شبانه»). Support: a message support wrote by hand («ارسال پیام»)."
+      description: "The kind of notice; one for each message the bot sends a customer on its own. Payments: approved (the service delivered or the wallet charged, or the delivery failed and support will finish it), an online payment that came in once its order had closed (its money put in the wallet), one held for support once its order had closed — an answer support must check (not to pay again; never one opened under a merchant code or key changed since, nor one its gateway gives the money back on), receipt rejected, order cancelled by support, payment refunded to the wallet, wallet top-up refunded, payment reminder. «انتقال موجودی»: money they sent another customer from their wallet (kept here whichever door they used; in Telegram only when they sent it from the website), money another customer sent them. Services: switched off, back on, deleted, moved (with its new link), given away by support («انتقال سرویس», to its previous owner) or received from another customer (to its new one), given days or traffic; reminders («یادآوری») of a service ending soon or running low on traffic; auto-renewal («تمدید خودکار») done, short of money, or paid but not delivered. Referrals: a new customer joined through their link, a commission, a commission taken back (the wallet top-up that earned it refunded), a start gift («هدیه شروع», for the referrer or the new customer), a free service for invitations («جایزه دعوت»). Agency: request approved or rejected, agency changed or ended, the bot's traffic too low for an order. Account security: two-factor sign-in turned off (by support or by them) or on, a way in added or removed, a password set, another account merged into it, the second step locked after failed codes, emailed codes locked after failures (these go to every channel they have: Telegram and email). Tickets: support's answer, and closing. Rewards: moved up a loyalty tier («سطح وفاداری»), cashback earned («کش‌بک»), won the nightly draw («قرعه‌کشی شبانه»). Support: a message support wrote by hand («ارسال پیام»)."
       type: string
       enum: [payment_settled, payment_credited, payment_held, payment_rejected, order_cancelled, payment_refunded, topup_refunded, wallet_sent, wallet_received, payment_reminder, service_disabled, service_enabled, service_deleted, service_moved, service_transferred, service_received, service_granted, expiry_reminder, traffic_reminder, auto_renewed, auto_renew_short, renewal_failed, referral_joined, referral_commission, referral_commission_back, referral_start_gift, referral_reward, agency_approved, agency_rejected, agency_changed, agency_revoked, agency_traffic_short, agency_expiring, agency_minimum_short, agency_suspended, agency_resumed, agency_renewed, agency_renewal_rejected, two_factor_disabled, way_in_added, way_in_removed, password_changed, two_factor_enabled, account_merged, second_step_locked, email_codes_failed, ticket_answered, ticket_closed, loyalty_tier_up, cashback_earned, lottery_won, support_message]
 

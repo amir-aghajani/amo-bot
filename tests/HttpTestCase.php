@@ -11,10 +11,16 @@ use App\Modules\Auth\NamedShop;
 use App\Modules\Auth\Services\OwnerAuth;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Catalog\Models\Plan;
+use App\Modules\Payments\Exceptions\PaymentHeldException;
+use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
+use App\Modules\Payments\Services\OnlinePayments;
+use App\Modules\Payments\Services\PaymentActions;
+use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Store\Contracts\Door;
 use App\Modules\Store\Models\Website;
+use App\Modules\Store\Presenters\OrderPresenter;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Models\User;
 use cebe\openapi\spec\OpenApi;
@@ -401,6 +407,21 @@ abstract class HttpTestCase extends DatabaseTestCase
         $body = (string) $response->getBody();
 
         self::assertSame([$status, [$words]], [$response->getStatusCode(), $this->decode($response)['errors'][$field] ?? null], $message === '' ? $body : "{$message}: {$body}");
+    }
+
+    /**
+     * The payment is held for support under `$note` (one of PaymentService::HELD_NOTES): support's screens say it — the
+     * panel's refusal of another «استعلام از درگاه» —, while the customer reads only that it is with support — or, its
+     * gateway handing the money back, that it is on its way back.
+     */
+    protected function assertHeldUnder(string $note, Payment $payment): void
+    {
+        $payment->refresh();
+        self::assertTrue(OnlinePayments::isHeld($payment), 'held for support');
+        self::assertSame($note, $payment->note, 'its note');
+        self::assertSame($note . '.', $this->service(PaymentActions::class)->refusal($payment, 'check'), 'support\'s words for another ask');
+        $words = $note === PaymentService::NOTE_HELD_MONEY_BACK ? PaymentHeldException::MONEY_BACK : PaymentHeldException::MESSAGE;
+        self::assertSame(sprintf($words, $payment->order_id), $this->service(OrderPresenter::class)->payment($payment)['note'], 'the customer\'s words');
     }
 
     /** @return array<string, mixed> */

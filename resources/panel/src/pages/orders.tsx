@@ -164,7 +164,7 @@ function OrdersTable({ orders, sorting, onOpen }: { orders: OrderRow[]; sorting:
             <TableCell className="hidden md:table-cell">
               <UserIdentity user={order.user} />
             </TableCell>
-            <TableCell className="hidden xl:table-cell">
+            <TableCell className="hidden whitespace-normal xl:table-cell">
               <OrderSubject order={order} />
             </TableCell>
             <TableCell className="tabular max-md:whitespace-normal">

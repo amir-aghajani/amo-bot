@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Owner\Servers;
 
 use App\Modules\Auth\Services\SessionPresenter;
+use App\Modules\Providers\Enums\Delivery;
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Sections\Catalog\TestServerScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
@@ -19,7 +20,8 @@ use App\Modules\Telegram\Admin\Ui\Words;
 /**
  * One server (the panel's server page), its summary card: its state as a chip and its last check, its connector and
  * address (to copy), its inbounds for sale and active services, its connection's facts in its connector's words (the
- * way in, the subscription links, the SOCKS5 proxy, TLS, the timeout) — why nothing is sold on it now over it, what a
+ * way in, what its customers get («تحویل سرویس»), the subscription links — no matter on a server delivering configs
+ * alone —, the SOCKS5 proxy, TLS, the timeout) — why nothing is sold on it now over it, what a
  * check just found (or its last error) under it —; then its actions: «🔌 بررسی اتصال» (the main one), the inbounds read
  * again from its panel, its inbounds for sale, its connection's form, its free test accounts, the days and traffic given
  * to its services, moving its services, and «🗑 حذف سرور» (red, asked first). A server whose panel has no inbounds
@@ -125,6 +127,7 @@ final class ServerScreen extends BaseScreen
         $counts = Json::part($server, 'counts');
         $address = (string) ($server['base_url'] ?? '');
         $reason = is_string($server['unsellable_reason'] ?? null) ? $server['unsellable_reason'] : null;
+        $delivery = Delivery::of($server['delivery'] ?? null);
         $view = View::make(Icons::SERVERS . ' ' . Fmt::name((string) ($server['name'] ?? '')), Words::ROOT, Fmt::bare(ServersScreen::TITLE));
         if ($reason !== null) {
             $view->line('⚠️ فعلا چیزی روی این سرور فروخته یا به آن منتقل نمی‌شود: ' . Fmt::e($reason));
@@ -138,9 +141,12 @@ final class ServerScreen extends BaseScreen
             'اینباندهای فروش' => $whole ? null : Fmt::number((int) ($counts['selectable_inbounds'] ?? 0)) . ' از ' . Fmt::number((int) ($counts['inbounds'] ?? 0)),
             'اشتراک‌های فعال' => $this->active($admin, $server),
             'احراز هویت' => $form === null || !array_key_exists('auth_mode', $form) && !array_key_exists('username', $form) ? null : $this->wayIn($form, $driver),
-            'لینک اشتراک' => match ($server['serves_subscriptions'] ?? null) {
+            'تحویل سرویس' => Fmt::e($delivery->label()),
+            // A server delivering configs alone sells without links: whether its panel serves them is no matter.
+            'لینک اشتراک' => match ($delivery->link() ? $server['serves_subscriptions'] ?? null : 'unneeded') {
                 true => is_string($form['subscription_url'] ?? null) && $form['subscription_url'] !== '' ? Fmt::ltr($form['subscription_url']) : 'از تنظیمات پنل',
                 false => self::noLinks($driver, $reason),
+                'unneeded' => ServerWords::LINKS_UNNEEDED,
                 default => '⚠️ نامشخص — سرور را بررسی کنید',
             },
             "پراکسی \u{2068}SOCKS5\u{2069}" => $form === null ? null : self::proxy($form),
@@ -153,7 +159,9 @@ final class ServerScreen extends BaseScreen
             $view->note(ServerWords::SOLD_WHOLE);
         }
         if ($probe !== null) {
-            $view->section('🔌 نتیجه بررسی اتصال')->lines(...ServerWords::probe($probe, $driver));
+            // Whether it could deliver configs is its own (a Hiddify server's need where its links start).
+            $configs = is_array($server['capabilities'] ?? null) ? ($server['capabilities']['configs'] ?? null) === true : null;
+            $view->section('🔌 نتیجه بررسی اتصال')->lines(...ServerWords::probe($probe, $driver, $delivery, $configs));
         } elseif (is_string($server['last_error'] ?? null)) {
             $view->section('🔴 آخرین خطا')->line(Fmt::e($server['last_error']));
             if (is_string($server['last_error_detail'] ?? null)) {
@@ -196,13 +204,25 @@ final class ServerScreen extends BaseScreen
     }
 
     /**
-     * The way in, in the connector's words: its own label for a token («توکن API»), or the username (and TOTP).
+     * The way in, in the connector's words: its own label for a token («توکن API»), or the username (and TOTP) — for
+     * «پنل سفارشی», as its recipe signs in, in the recipe editor's words (its form has a username whatever it uses).
      *
      * @param array<string, mixed> $form
      * @param array<string, mixed>|null $driver
      */
     private function wayIn(array $form, ?array $driver): ?string
     {
+        $username = is_string($form['username'] ?? null) && $form['username'] !== '' ? ' (' . Fmt::ltr($form['username']) . ')' : '';
+        if (array_key_exists('recipe', $form)) {
+            $auth = is_array($form['recipe']) && is_array($form['recipe']['auth'] ?? null) ? $form['recipe']['auth'] : [];
+
+            return match ($auth['mode'] ?? null) {
+                'login' => 'نام کاربری و رمز' . $username,
+                'token' => "توکن \u{2068}API\u{2069}",
+                'none' => 'بدون ورود',
+                default => null,
+            };
+        }
         if (($form['auth_mode'] ?? null) === 'token') {
             foreach ((array) ($driver['fields'] ?? []) as $field) {
                 if (is_array($field) && ($field['name'] ?? null) === 'auth_mode') {
@@ -216,7 +236,6 @@ final class ServerScreen extends BaseScreen
 
             return null;
         }
-        $username = is_string($form['username'] ?? null) && $form['username'] !== '' ? ' (' . Fmt::ltr($form['username']) . ')' : '';
         $totp = is_array($form['totp_secret'] ?? null) && ($form['totp_secret']['set'] ?? false) === true ? ' + ' . Fmt::ltr('TOTP') : '';
 
         return 'نام کاربری' . $username . $totp;

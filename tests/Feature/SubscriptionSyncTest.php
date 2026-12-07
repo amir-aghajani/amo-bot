@@ -65,6 +65,18 @@ final class SubscriptionSyncTest extends DatabaseTestCase
         self::assertSame(5 * Traffic::GIGABYTE, $ended->refresh()->download_bytes, 'only running services are read');
     }
 
+    public function testTheSyncNeverReadsConfigs(): void
+    {
+        $this->server->forceFill(['meta' => ['delivery' => 'both']])->save();
+        $subscription = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_1', ['configs' => ['vless://kept@de.example.com:443#Kept']]));
+
+        $this->sync();
+
+        self::assertSame([], FakeProvider::$configsAsked, 'every panel asked for every client would be too much: read when someone looks');
+        self::assertSame(['vless://kept@de.example.com:443#Kept'], $subscription->refresh()->configs);
+        self::assertNotNull($subscription->last_synced_at, 'the client itself was read');
+    }
+
     public function testADeadlineThePanelSetsPastTheLastDayTheShopKeepsIsKeptAsThatDay(): void
     {
         // A long term first connected late, or a client extended on its panel by hand: MySQL keeps no TIMESTAMP past

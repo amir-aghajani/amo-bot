@@ -1,7 +1,7 @@
 import type { QueryKey } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { OrderKindsField, PlanReachField, targetsRead } from '@/components/discounts/targets'
-import { keptWindowEnd, windowRequest, type WindowEnd } from '@/components/discounts/window'
+import { windowEnd, windowRequest, type WindowEnd } from '@/components/discounts/window'
 import { WindowField } from '@/components/discounts/window-field'
 import { Field } from '@/components/field'
 import { FormActions } from '@/components/form-footer'
@@ -26,7 +26,7 @@ interface Draft {
   /** With `category_ids`: both null for every plan, else both lists (either may be empty). */
   plan_ids: number[] | null
   category_ids: number[] | null
-  /** The window's ends, under the names the server refuses them by; a saved end kept to the minute (keptWindowEnd()). */
+  /** The window's ends, under the names the server refuses them by. */
   starts_at: WindowEnd
   ends_at: WindowEnd
   enabled: boolean
@@ -66,8 +66,8 @@ export function SaleForm({ sale, invalidates, onSaved, onCancel }: SaleFormProps
       order_types: sale ? sale.order_types : null,
       plan_ids: everyPlan ? null : (sale.plans ?? []).map((plan) => plan.id),
       category_ids: everyPlan ? null : (sale.categories ?? []).map((category) => category.id),
-      starts_at: keptWindowEnd(sale?.starts_at ?? null),
-      ends_at: keptWindowEnd(sale?.ends_at ?? null, '23'),
+      starts_at: windowEnd(sale?.starts_at ?? null),
+      ends_at: windowEnd(sale?.ends_at ?? null, '23:00'),
       enabled: sale?.enabled ?? true,
     },
     { reads: readOf },

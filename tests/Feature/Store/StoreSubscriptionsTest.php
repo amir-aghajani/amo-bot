@@ -97,6 +97,8 @@ final class StoreSubscriptionsTest extends HttpTestCase
             'plan' => ['id' => $this->plan->id, 'name' => 'یک‌ماهه'],
             'server' => ['id' => $this->server->id, 'name' => 'Berlin'],
             'link' => 'https://fake.test/sub/ali_1',
+            'configs' => null,
+            'delivery' => 'subscription',
             'traffic' => ['limit_bytes' => 30 * Traffic::GIGABYTE, 'used_bytes' => 3 * Traffic::GIGABYTE, 'remaining_bytes' => 27 * Traffic::GIGABYTE],
             'term' => ['duration_days' => 30, 'duration_hours' => 720, 'starts_at' => '2026-10-07T12:00:00+00:00', 'expires_at' => '2026-11-06T12:00:00+00:00', 'awaits_first_use' => false],
             'ended_at' => null,
@@ -114,6 +116,31 @@ final class StoreSubscriptionsTest extends HttpTestCase
             'synced_at' => '2026-10-07T11:57:00+00:00',
             'created_at' => '2026-10-07T12:00:00+00:00',
         ]], $this->decode($this->get($this->storeApi($this->website, "/subscriptions/{$subscription->id}"))));
+    }
+
+    public function testWhatTheCustomerIsHandedFollowsTheServersDelivery(): void
+    {
+        $configs = ['vless://0d1f-uuid@de.example.com:443?security=reality#Berlin%20VLESS', 'trojan://secret@de.example.com:8443#Berlin%20Trojan'];
+        $configsServer = $this->sellingServer('Paris', ['meta' => ['delivery' => 'configs']]);
+        $bothServer = $this->sellingServer('Rome', ['meta' => ['delivery' => 'both']]);
+        $this->subscription($this->customer, $this->plan, $this->server, 'link_only', ['configs' => $configs]);
+        $this->subscription($this->customer, $this->plan, $configsServer, 'configs_only', ['subscription_url' => null, 'configs' => $configs]);
+        $this->subscription($this->customer, $this->plan, $configsServer, 'configs_kept_link', ['configs' => $configs]);
+        $this->subscription($this->customer, $this->plan, $configsServer, 'configs_none', ['subscription_url' => null, 'configs' => []]);
+        $this->subscription($this->customer, $this->plan, $bothServer, 'both', ['configs' => $configs]);
+        $this->subscription($this->customer, $this->plan, $bothServer, 'both_unread');
+        $this->subscription($this->customer, $this->plan, $bothServer, 'both_deleted', ['status' => SubscriptionStatus::Deleted, 'configs' => $configs]);
+
+        $rows = array_column($this->decode($this->get($this->storeApi($this->website, '/subscriptions')))['subscriptions'], null, 'name');
+        $handed = static fn(array $row): array => [$row['delivery'], $row['link'], $row['configs']];
+
+        self::assertSame(['subscription', 'https://fake.test/sub/link_only', null], $handed($rows['link_only']), 'the link alone, as before: configs kept from another delivery are not handed over');
+        self::assertSame(['configs', null, $configs], $handed($rows['configs_only']), 'its configs, a panel serving no link');
+        self::assertSame(['configs', null, $configs], $handed($rows['configs_kept_link']), 'a link the panel also gave is not handed over');
+        self::assertSame(['configs', null, []], $handed($rows['configs_none']), 'read, and none: an empty list');
+        self::assertSame(['both', 'https://fake.test/sub/both', $configs], $handed($rows['both']));
+        self::assertSame(['both', 'https://fake.test/sub/both_unread', null], $handed($rows['both_unread']), 'configs never read: none to show yet');
+        self::assertSame(['both', null, null], $handed($rows['both_deleted']), 'gone from its panel: nothing it handed out works');
     }
 
     public function testATermWaitingForTheFirstConnectionAnUnlimitedOneAndAQueuedPeriod(): void
@@ -280,6 +307,21 @@ final class StoreSubscriptionsTest extends HttpTestCase
         Carbon::setTestNow(now()->addMinutes(Server::BACKOFF_MINUTES));
         self::assertSame(200, $refresh()->getStatusCode(), 'asked again once the while is up');
         self::assertSame(['findClient'], $asked);
+    }
+
+    public function testRefreshReadsTheConfigsOfAServerDeliveringThem(): void
+    {
+        $server = $this->sellingServer('Paris', ['meta' => ['delivery' => 'configs']]);
+        $subscription = $this->subscription($this->customer, $this->plan, $server, 'ali_1', ['subscription_url' => null, 'configs' => ['trojan://old@de.example.com:8443#old']]);
+        FakeProvider::mirror($subscription);
+        FakeProvider::$configs[$server->id]['ali_1'] = ['vless://0d1f-uuid@de.example.com:443#new'];
+        // A while after the row was written: the refresh's read of the client stamps it anew before the configs.
+        Carbon::setTestNow(now()->addMinute());
+
+        $row = $this->decode($this->postJson($this->storeApi($this->website, "/subscriptions/{$subscription->id}/refresh")))['subscription'];
+
+        self::assertSame(['configs', null, ['vless://0d1f-uuid@de.example.com:443#new']], [$row['delivery'], $row['link'], $row['configs']], 'as its panel gives them now');
+        self::assertSame(['vless://0d1f-uuid@de.example.com:443#new'], $subscription->refresh()->configs);
     }
 
     public function testRefreshFindsAClientThePanelNoLongerHasDeleted(): void

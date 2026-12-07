@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Rewards\Services;
 
+use App\Core\Scheduling\Intervals;
+use App\Core\Scheduling\Scheduler;
 use App\Modules\Discounts\Services\DiscountSettings;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Orders\Models\Order;
@@ -14,6 +16,7 @@ use App\Modules\Rewards\Exceptions\RewardUnavailableException;
 use App\Modules\Rewards\Models\LotteryDraw;
 use App\Modules\Rewards\Models\LotteryWinner;
 use App\Modules\Rewards\Support\WeightedDraw;
+use App\Modules\Rewards\Tasks\NightlyDrawTask;
 use App\Modules\Telegram\Reports\ShopReports;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Enums\UserStatus;
@@ -25,8 +28,9 @@ use Illuminate\Support\Carbon;
 use Psr\Log\LoggerInterface;
 
 /**
- * The nightly draw («قرعه‌کشی شبانه») of the current shop, once per day of the shop's clock, after the configured hour.
- * The day's row is inserted first (unique per shop and day), so two runs never draw twice. Entries are orders bought for
+ * The nightly draw («قرعه‌کشی شبانه») of the current shop, once per day of the shop's clock, from the time set to the
+ * end of that day — a time late in it a while past midnight too (due()) —, never for a day before one drawn. The day's
+ * row is inserted first (unique per shop and day), so two runs never draw twice. Entries are orders bought for
  * themselves at a price — not all given back by a prorated refund — and paid since the draw before it (window()): one
  * draw's window ends where the next one's begins, so a late run, or the hour moved earlier or later, enters no order
  * twice and skips none. Bot admins, banned customers and (optionally) agents never enter — nor, while they go without
@@ -51,33 +55,51 @@ final class Lottery
     /** A shop's first draw: the day before it. */
     private const FIRST_WINDOW_HOURS = 24;
 
+    /** How often NightlyDrawTask looks by default, in minutes (bootstrap/schedule.php): the owner may set another. */
+    public const CHECK_MINUTES = 10;
+
     public function __construct(
         private readonly LotterySettings $settings,
         private readonly DiscountSettings $discounts,
         private readonly Rewards $rewards,
         private readonly CustomerNotifier $notifier,
         private readonly ShopReports $reports,
+        private readonly Intervals $intervals,
         private readonly LoggerInterface $logger,
     ) {}
 
-    /** The current shop's draw of today, when it is due and nobody drew it yet; null otherwise. */
+    /**
+     * The current shop's draw of the day due (due()), when nobody drew it yet — nor a later day: a time moved late in the
+     * day just after midnight makes the day before's due again after today's was drawn, and draws never go back. Null
+     * otherwise.
+     */
     public function drawIfDue(): ?LotteryDraw
     {
         if (!$this->settings->enabled()) {
             return null;
         }
 
-        $now = LocalTime::of(now());
-        $hour = $this->settings->hour();
-        if ((int) $now->format('G') < $hour) {
-            return null;
-        }
-        $day = $now->format('Y-m-d');
-        if (LotteryDraw::query()->where('day', $day)->exists()) {
+        $due = $this->due();
+        if ($due === null || LotteryDraw::query()->where('day', '>=', $due['day'])->exists()) {
             return null;
         }
 
-        return $this->draw($day);
+        return $this->draw($due['day']);
+    }
+
+    /**
+     * The day whose draw is due now and the moment it came due (Scheduler::dailyDue()): the latest time the shop's clock
+     * read «ساعت قرعه‌کشی» — today's for the rest of the day; before it, the day before's (a draw at 23:55 made by the
+     * first run after midnight) while no older than NightlyDrawTask's interval or an hour, and a few minutes' slack —;
+     * null otherwise. Drawn or not.
+     *
+     * @return array{day: string, at: int}|null
+     */
+    public function due(): ?array
+    {
+        $interval = $this->intervals->minutes(Scheduler::key(NightlyDrawTask::class), self::CHECK_MINUTES);
+
+        return Scheduler::dailyDue(now()->getTimestamp(), $this->settings->minute(), $interval, LocalTime::zone());
     }
 
     /**

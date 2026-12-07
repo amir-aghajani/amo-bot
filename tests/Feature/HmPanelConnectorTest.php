@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ProvisioningService;
+use App\Modules\Subscriptions\Services\ServiceConfigs;
 use GuzzleHttp\Psr7\Response;
 use Tests\HttpTestCase;
 
@@ -42,7 +43,7 @@ final class HmPanelConnectorTest extends HttpTestCase
         self::assertSame(201, $response->getStatusCode());
         self::assertSame('HMPanel (HMray)', $data['server']['driver_label']);
         self::assertSame(
-            ['auth_mode' => 'token', 'api_token' => true, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false],
+            ['auth_mode' => 'token', 'api_token' => true, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription'],
             array_map(static fn(mixed $value): mixed => is_array($value) ? $value['set'] : $value, array_diff_key($data['server']['form'], array_flip(['name', 'emoji_id', 'base_url', 'capacity', 'notes', 'is_active', 'button_style', 'button_row']))),
             'its connection as kept: its key, never shown, and no username or password',
         );
@@ -121,6 +122,32 @@ final class HmPanelConnectorTest extends HttpTestCase
         self::assertSame('2026-11-04 10:00:00', $subscription->expires_at?->format('Y-m-d H:i:s'));
         self::assertSame('2026-10-05 10:00:00', $subscription->starts_at?->format('Y-m-d H:i:s'));
         self::assertSame(1024 ** 3 + 1024 ** 2, $subscription->usedBytes());
+    }
+
+    /**
+     * A server delivering configs: the service's are the nodes HMPanel lists for its client's token, kept on the service;
+     * a token HMPanel no longer knows is a failed read, which leaves the ones kept as they were.
+     */
+    public function testAServiceOnAServerDeliveringConfigsKeepsTheNodesOfItsClientsSubscription(): void
+    {
+        $server = $this->panelServer('HM', ['driver' => 'hmpanel', 'base_url' => 'https://hm.example', 'api_token' => self::KEY, 'serves_subscriptions' => true, 'meta' => ['delivery' => 'configs']]);
+        $service = $this->subscription($this->customer(['username' => 'amir', 'telegram_id' => 4242]), $this->plan(['traffic_gb' => 30, 'duration_hours' => 720], $server), $server, 'amir_1');
+        $config = 'vless://b1c0e3f4-1234-4abc-8def-0123456789ab@de.example.com:443?type=tcp&security=reality&pbk=pKey&fp=chrome&sni=www.speedtest.net&sid=6ba85179#Germany-amir_1';
+        $this->panelHttp()->raw(
+            self::answer(self::client([])),
+            self::answer([['link' => 'socks://127.0.0.1:1080#%E2%8F%B3%2030%20Days', 'protocol' => 'SOCKS', 'tag' => '30 Days'], ['link' => $config, 'protocol' => 'VLESS', 'tag' => 'Germany-amir_1']]),
+            self::answer(self::client([])),
+            self::answer(['statusCode' => 404, 'message' => 'Subscription not found', 'error' => 'Not Found'], 404),
+        );
+        $configs = $this->service(ServiceConfigs::class);
+
+        self::assertSame([$config], $configs->refresh($service));
+        self::assertSame([$config], $service->refresh()->configs);
+        self::assertSame(['GET /api/v1/clients/lookup', 'GET /api/subscriptions/9f8e7d6c5b/nodes'], $this->panelHttp()->calls());
+
+        self::assertSame([$config], $configs->refresh($service), 'the ones kept');
+        self::assertSame([$config], $service->refresh()->configs);
+        self::assertFalse($server->refresh()->isBackingOff(), 'a missing client is no panel out of reach');
     }
 
     /**

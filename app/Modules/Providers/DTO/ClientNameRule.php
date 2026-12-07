@@ -25,6 +25,11 @@ final readonly class ClientNameRule
         public ?string $characters = null,
         /** Whether two separators may stand side by side ("ali__1"). */
         public bool $separatorRuns = true,
+        /**
+         * The panel takes lower-case letters alone (Guard's): fit() lowers a name's letters before it drops anything, and a
+         * name a buyer types is lowered before it is asked whether it is allowed() (ClientNaming::asTyped()).
+         */
+        public bool $lowercase = false,
     ) {}
 
     /** Why the panel would refuse `$name`; null when it takes it as it is. */
@@ -47,11 +52,15 @@ final readonly class ClientNameRule
     }
 
     /**
-     * `$name` as the panel takes it: the characters it does not take dropped, each run of separators cut to its first,
-     * cut to `$max`, and too short padded with leading zeros ("7" → "007").
+     * `$name` as the panel takes it: lowered where the panel takes lower case alone ("USER_1" → "user_1"), the characters
+     * it does not take dropped, each run of separators cut to its first, cut to `$max`, and too short padded with
+     * leading zeros ("7" → "007").
      */
     public function fit(string $name): string
     {
+        if ($this->lowercase) {
+            $name = mb_strtolower($name);
+        }
         if ($this->characters !== null) {
             $name = (string) preg_replace('/[^' . $this->characters . ']/u', '', $name);
         }

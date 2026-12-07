@@ -20,7 +20,7 @@ export function setBearer(token: string | null): void {
 /** The Store API, as the signed-in customer. */
 export const store = apiClient<StoreWrite>(storeBase, (): Record<string, string> => (bearer === null ? {} : { Authorization: `Bearer ${bearer}` }))
 
-/** A picture the API answers to the customer alone (a service's QR card, a ticket's picture), as an address an <img> shows. */
+/** A picture the API answers to the customer alone (a service's QR card — its link's or a config's —, a ticket's picture), as an address an <img> shows. */
 export async function pictureUrl(path: string): Promise<string> {
   return URL.createObjectURL(await store.blob(path))
 }

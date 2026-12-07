@@ -88,11 +88,12 @@ The shop's daily work; each operation answers like its panel counterpart (linked
 | [`POST /payments/{id}/cancel`](#post-paymentsidcancel) | Cancel an unpaid payment and its open order |
 | [`POST /payments/{id}/remind`](#post-paymentsidremind) | Remind the customer to pay |
 | [`POST /payments/{id}/check`](#post-paymentsidcheck) | Ask an online payment's gateway what came of it, and act on its word |
+| [`POST /payments/{id}/transaction`](#post-paymentsidtransaction) | Give an online payment's gateway the transaction id its own panel shows for this payment, for a customer who paid and never came back to the shop |
 | [`POST /payments/{id}/retry`](#post-paymentsidretry) | Retry the delivery of what a paid payment bought |
 | [`POST /payments/{id}/refund`](#post-paymentsidrefund) | Refund a paid payment |
 | [`GET /subscriptions`](#get-subscriptions) | All the shop's services |
 | [`GET /subscriptions/{id}`](#get-subscriptionsid) | One service, as the list shows it |
-| [`POST /subscriptions/{id}/sync`](#post-subscriptionsidsync) | Refresh a service's usage and term from its panel |
+| [`POST /subscriptions/{id}/sync`](#post-subscriptionsidsync) | Refresh a service from its panel |
 | [`POST /subscriptions/{id}/extend`](#post-subscriptionsidextend) | Add days and traffic to a service, on top of what it has |
 | [`POST /subscriptions/{id}/disable`](#post-subscriptionsiddisable) | Switch a service off on its panel |
 | [`POST /subscriptions/{id}/enable`](#post-subscriptionsidenable) | Switch a service back on |
@@ -733,7 +734,7 @@ The shop's customers. Newest first, or sorted by `sort` and `dir`.
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `status` | query | [UserStatus](API-Schemas.md#userstatus) | no | Only the banned customers (`banned`), or only the others (`active`). Empty for all |
 | `role` | query | [UserRole](API-Schemas.md#userrole) | no | Only the bot's admins (`admin`), or only everyone else (`customer`) |
 | `group` | query | integer | no | A customer group's id: only its members |
@@ -1219,7 +1220,7 @@ All orders. Newest first, or sorted by `sort` and `dir`; with the count of stuck
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `status` | query | string | no | The status tab: an OrderStatus, or `stuck` (paid but not delivered, because the delivery failed or stalled). Empty for all |
 | `type` | query | [OrderType](API-Schemas.md#ordertype) | no | Only the orders of this type. Empty for all |
 | `user` | query | integer | no | A customer's id: only their rows (their page links here) |
@@ -1325,7 +1326,7 @@ All payments. Newest first, or sorted by `sort` and `dir`; with the counts of re
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `status` | query | string | no | The status tab: a PaymentStatus, or `held` (online payments held for support that support has not settled yet: still waiting — pending, or failed with their page —, or held after their order closed, cancelled with it, not settled by support yet). Empty for all payments |
 | `user` | query | integer | no | A customer's id: only their rows (their page links here) |
 | `from` | query | string (date) | no | The first day to include, in the shop's time zone |
@@ -1596,6 +1597,34 @@ Ask an online payment's gateway what came of it, and act on its word: paid, the 
 | `403` | [StaffRefused](API-Schemas.md#response-staffrefused) | [ErrorResponse](API-Schemas.md#errorresponse) |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
+### POST /payments/{id}/transaction
+
+Give an online payment's gateway the transaction id its own panel shows for this payment, for a customer who paid and never came back to the shop: it is kept on the payment and asked of the gateway as the customer's return would have been, and the gateway's answer acts as in `POST …/check` — paid (for this payment's amount and number only), it settles, into its order or, the order closed, the customer's wallet, and the customer is told. Nobody decides it by hand: only the gateway's word moves it — settled by it, the payment names who of support gave the id (`reviewer`), and the log says so. `asked` is true.
+
+- **Who:** an admin of the shop, signed in on its website.
+- **In the panels:** [`POST /api/{panel}/payments/{id}/transaction`](Panels-API-Reference.md#post-apipanelpaymentsidtransaction).
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+
+**Body**, as JSON:
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `transaction` | string | yes | The transaction id as the gateway's panel shows it for this payment (Persian digits are read as digits). |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Asked | [PaymentCheckResponse](API-Schemas.md#paymentcheckresponse) |
+| `401` | [SignedOut](API-Schemas.md#response-signedout) | [ErrorResponse](API-Schemas.md#errorresponse) |
+| `403` | [StaffRefused](API-Schemas.md#response-staffrefused) | [ErrorResponse](API-Schemas.md#errorresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
 ### POST /payments/{id}/retry
 
 Retry the delivery of what a paid payment bought.
@@ -1652,7 +1681,7 @@ Support's note on a refund. It is a line of the message the customer gets and th
 
 ### GET /subscriptions
 
-All the shop's services: sold, renewed or given, the free test accounts, and those customers added by their link (`kind` tells them apart). Newest first, or sorted by `sort` and `dir`.
+All the shop's services: sold, renewed or given, the free test accounts, and those customers added by their link (`kind` tells them apart). Newest first, or sorted by `sort` and `dir`. `search` finds a service by its number (`#12` is service 12 alone), its client's name on the panel, a piece of its link, a config of its pasted alone or in a sentence (read from the first 1024 characters of `search`; found by the id or password in it, an id written in whatever case: a vmess or Shadowsocks config carries them inside its base64 and is not found so), or its customer.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`GET /api/{panel}/subscriptions`](Panels-API-Reference.md#get-apipanelsubscriptions).
@@ -1661,7 +1690,7 @@ All the shop's services: sold, renewed or given, the free test accounts, and tho
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `status` | query | string | no | The status tab: a SubscriptionStatus, or `expiring` (active services ending within `meta.expiring_days`, free test accounts aside). Empty for all |
 | `kind` | query | [SubscriptionKind](API-Schemas.md#subscriptionkind) | no | Only the services of this kind. Empty for all |
 | `server` | query | integer | no | A server's id: only the services on it |
@@ -1703,7 +1732,7 @@ One service, as the list shows it.
 
 ### POST /subscriptions/{id}/sync
 
-Refresh a service's usage and term from its panel.
+Refresh a service from its panel: its usage, term and link, and — on a server that hands configs — its configs read again (one that could not be read keeps the configs read last).
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/subscriptions/{id}/sync`](Panels-API-Reference.md#post-apipanelsubscriptionsidsync).
@@ -1814,7 +1843,7 @@ Switch a service back on.
 
 ### POST /subscriptions/{id}/move
 
-Move a service to another server. It keeps its remaining days and traffic.
+Move a service to another server. It keeps its remaining days and traffic. A target delivering configs alone that gives the new client none, or fails to, has that client taken back and the service stays: a 502 under `target` («سرور مقصد «…»: … کانفیگی نداد؛ …», then the panel's reason in the reader's words). A target delivering the link and configs takes the service without them; they are read when it is next opened.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/subscriptions/{id}/move`](Panels-API-Reference.md#post-apipanelsubscriptionsidmove).
@@ -1962,7 +1991,7 @@ All support tickets. Latest activity first; searchable by customer, subject or n
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `status` | query | [TicketStatus](API-Schemas.md#ticketstatus) | no | The status tab. Empty for all tickets |
 | `user` | query | integer | no | A customer's id: only their rows (their page links here) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
@@ -2120,7 +2149,7 @@ All reviews written on the website. Newest first; searchable by the signed name,
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `status` | query | [ReviewStatus](API-Schemas.md#reviewstatus) | no | The status tab. Empty for all reviews |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 
@@ -2215,7 +2244,7 @@ The bank SMS a phone app forwarded to the shop («تایید خودکار وار
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
 | `status` | query | [DepositStatus](API-Schemas.md#depositstatus) | no | One status. Empty for all |
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 
 **Answers**
@@ -2254,7 +2283,7 @@ Customers whose referral link brought someone. Most referrals first, or sorted b
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 | `sort` | query | [ReferrerSort](API-Schemas.md#referrersort) | no | What to sort by. Anything else sorts by number of referrals |
 | `dir` | query | [SortDirection](API-Schemas.md#sortdirection) | no | The sort direction. Default `desc` (newest or largest first) |
@@ -2279,7 +2308,7 @@ Who brought whom. Newest first, or sorted by `sort` and `dir`.
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `referrer` | query | integer | no | A customer's id: only the customers their link brought (not the referrer themselves) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 | `sort` | query | [InviteeSort](API-Schemas.md#inviteesort) | no | What to sort by. Anything else sorts by sign-up time |
@@ -2305,7 +2334,7 @@ Referral commissions paid. Newest first, or sorted by `sort` and `dir`.
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 | `sort` | query | [ReferralCommissionSort](API-Schemas.md#referralcommissionsort) | no | What to sort by. Anything else sorts by creation time |
 | `dir` | query | [SortDirection](API-Schemas.md#sortdirection) | no | The sort direction. Default `desc` (newest or largest first) |
@@ -2330,7 +2359,7 @@ Alerts on referrers whose referrals look fake. Newest first. An alert stays unti
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
-| `search` | query | string | no | The search text ("#12" finds by number) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
 
 **Answers**

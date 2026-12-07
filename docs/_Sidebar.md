@@ -13,6 +13,7 @@
   - [The panels](Panels.md)
   - [Managing the shop from the bot](Bot-Management.md)
   - [Servers](Servers.md)
+  - [Custom panel](Custom-Panel.md)
   - [Plans](Plans.md)
   - [Payment methods](Payment-Methods.md)
   - [Customers](Customers.md)

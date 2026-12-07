@@ -23,6 +23,7 @@ use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Models\Deposit;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Services\OnlinePayments;
+use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Referrals\Models\ReferralAlert;
 use App\Modules\Referrals\Models\ReferralCommission;
@@ -125,6 +126,12 @@ final class ShopReports
     /** Whose words follow: the customer's (a receipt's caption, an agency request), support's (a verdict's reason). */
     private const CUSTOMER_NOTE = '📝 توضیح مشتری: ';
     private const SUPPORT_NOTE = '📝 توضیح پشتیبانی: ';
+
+    /**
+     * A held online payment opened under a merchant code or key its method no longer has (Payments\Services\
+     * OnlinePayments::foundMoved()): the shop never asked its gateway, so support looks in the old credential's panel.
+     */
+    private const OLD_CREDENTIAL = 'این پرداخت با کد یا کلید قبلی درگاه باز شده بود که فروشگاه با آن از درگاه نمی‌پرسد؛ شاید مشتری با آن پرداخت کرده باشد. آن را در پنل درگاه با همان کد یا کلید قبلی بررسی کنید';
 
     /** @var array<int, true> The shops this process queued a report in since takeQueued() (SendQueuedReports) */
     private array $queued = [];
@@ -313,10 +320,12 @@ final class ShopReports
 
     /**
      * An online payment held for support (Payments\Services\OnlinePayments; its note one of PaymentService::HELD_NOTES):
-     * its gateway answered what does not fit it, kept money on it unsettled too long, or closed it after saying money had
-     * come in on it. Who, for what, how much on which method, its id at the gateway (`$gatewayId`), why — its note, then
+     * its gateway answered what does not fit it (confirmed, or never verified — money it hands back among them), kept
+     * money on it unsettled too long, or closed it after saying money had come in on it. Who, for what, how much on which
+     * method, its id at the gateway (`$gatewayId`), why — its note, then
      * what the gateway said (`$detail`, no secret in it) — and who of support asked, when it was their «استعلام از درگاه»
-     * (`$by`).
+     * (`$by`); one opened under a merchant code or key its method no longer has says so, whatever its order's state
+     * (OLD_CREDENTIAL).
      */
     public function heldPayment(Payment $payment, string $gatewayId, string $detail, ?string $by): void
     {
@@ -329,10 +338,18 @@ final class ShopReports
             '❗️ علت: ' . self::field((string) $payment->note),
             '🔎 پاسخ درگاه: ' . self::field($detail),
             ...($by === null ? [] : [$this->bySupport($by, 'استعلام توسط پشتیبانی')]),
+            // Opened under a code or key its method no longer has, still waiting: the old credential's panel shows it.
+            ...(OnlinePayments::awaitsSupport($payment) && OnlinePayments::foundMoved($payment) ? [self::OLD_CREDENTIAL . '.'] : []),
             // Its order, still open, waits for support (Payments\Services\Checkout, PaymentService::expire()).
             ...(OnlinePayments::awaitsSupport($payment) ? ['تا پشتیبانی آن را در پنل درگاه بررسی نکند، سفارشش پرداخت دیگری نمی‌گیرد و خودکار لغو نمی‌شود؛ در صفحه «پرداخت‌ها» پنل می‌شود آن را لغو کرد.'] : []),
-            // Held once its order had closed (dropped unpaid, or paid another way): the money may be the customer's.
-            ...(!OnlinePayments::awaitsSupport($payment) && OnlinePayments::awaitsDecision($payment) ? [sprintf("سفارش \u{200E}#%d پیش‌تر بسته شده بود (مهلت پرداختش تمام شده یا با روش دیگری پرداخت شده)، ولی درگاه برای این پرداخت از پولی خبر داده است؛ مشتری اگر پیگیری کند می‌شنود که پرداختش به بررسی پشتیبانی رسیده است. آن را در پنل درگاه بررسی کنید، حق مشتری را دستی بدهید (کیف پول یا سفارش دستی) و در صفحه «پرداخت‌ها» پنل «لغو پرداخت» را بزنید تا از فهرست «نگه داشته شده» بیرون برود.", $payment->order_id)] : []),
+            // Held once its order had closed (dropped unpaid, or paid another way): the money may be the customer's — unless
+            // its gateway hands it back (PaymentService::NOTE_HELD_MONEY_BACK), nothing of it to give them by hand. One opened
+            // under a merchant code or key changed since was never asked (OnlinePayments::foundMoved()): no gateway's word.
+            ...(!OnlinePayments::awaitsSupport($payment) && OnlinePayments::awaitsDecision($payment) ? [match (true) {
+                $payment->note === PaymentService::NOTE_HELD_MONEY_BACK => sprintf("سفارش \u{200E}#%d پیش‌تر بسته شده بود (مهلت پرداختش تمام شده یا با روش دیگری پرداخت شده) و درگاه پول این پرداخت را به مشتری برمی‌گرداند. آن را در پنل درگاه بررسی کنید و در صفحه «پرداخت‌ها» پنل «لغو پرداخت» را بزنید تا از فهرست «نگه داشته شده» بیرون برود.", $payment->order_id),
+                OnlinePayments::foundMoved($payment) => sprintf("سفارش \u{200E}#%d پیش‌تر بسته شده بود (مهلت پرداختش تمام شده یا با روش دیگری پرداخت شده) و %s، اگر پرداخت شده است حق مشتری را دستی بدهید (کیف پول یا سفارش دستی) و در صفحه «پرداخت‌ها» پنل «لغو پرداخت» را بزنید تا از فهرست «نگه داشته شده» بیرون برود.", $payment->order_id, self::OLD_CREDENTIAL),
+                default => sprintf("سفارش \u{200E}#%d پیش‌تر بسته شده بود (مهلت پرداختش تمام شده یا با روش دیگری پرداخت شده)، ولی درگاه برای این پرداخت از پولی خبر داده است؛ مشتری اگر پیگیری کند می‌شنود که پرداختش به بررسی پشتیبانی رسیده است. آن را در پنل درگاه بررسی کنید، حق مشتری را دستی بدهید (کیف پول یا سفارش دستی) و در صفحه «پرداخت‌ها» پنل «لغو پرداخت» را بزنید تا از فهرست «نگه داشته شده» بیرون برود.", $payment->order_id),
+            }] : []),
         ]), 'keyboard' => self::managing($payment->order->user)]);
     }
 
@@ -352,6 +369,28 @@ final class ShopReports
             '🔖 شناسه در درگاه: <code>' . self::field($gatewayId) . '</code>',
             '🔎 پاسخ درگاه: ' . self::field($detail),
             'این پرداخت پیش‌تر تایید و تسویه شده است، ولی درگاه از پول دیگری روی همان پرداخت خبر می‌دهد که فروشگاه خودکار به حساب نمی‌گذارد. آن را در پنل درگاه بررسی کنید و اگر حق مشتری است، دستی بدهید (کیف پول یا سفارش دستی).',
+        ]), 'keyboard' => self::managing($payment->order->user)]);
+    }
+
+    /**
+     * A transaction an online payment's return named, or support gave (`$named`: the gateway's id of it), that nothing will
+     * ask its gateway about again (Payments\Services\OnlinePayments): dropped for newer ones, not kept, or its gateway out
+     * of reach as it was asked about once more. Who, for what, how much on which method, its id at the gateway
+     * (`$gatewayId`), what was named, why and where it came from (`$detail`, no secret in it) — and, where support may give
+     * it by hand (`$byHand`), that they may («ثبت شماره تراکنش»).
+     */
+    public function unaskedReturn(Payment $payment, string $gatewayId, string $named, string $detail, bool $byHand): void
+    {
+        $this->report($payment->shop(), Topic::Errors, fn(): array => ['text' => implode("\n", [
+            sprintf("⚠️ <b>شماره تراکنش پرداخت آنلاین از درگاه پرسیده نشد</b> · پرداخت \u{200E}#%d", $payment->id),
+            '👤 ' . self::customer($payment->order->user),
+            self::purpose($payment->order),
+            sprintf('💳 مبلغ: %s · %s', Money::format($payment->amount), self::name($payment->method->label)),
+            '🔖 شناسه در درگاه: <code>' . self::field($gatewayId) . '</code>',
+            '🔢 شماره تراکنش: <code>' . self::field($named) . '</code>',
+            '🔎 علت: ' . self::field($detail),
+            'فروشگاه این شماره را دیگر از درگاه نمی‌پرسد. اگر این پرداخت هنوز تایید نشده است، '
+                . ($byHand ? 'شماره را در پنل درگاه بررسی کنید و در صفحه «پرداخت‌ها» پنل با «ثبت شماره تراکنش» ثبت کنید.' : 'آن را در پنل درگاه بررسی کنید.'),
         ]), 'keyboard' => self::managing($payment->order->user)]);
     }
 
@@ -1092,6 +1131,10 @@ final class ShopReports
         ];
         if ($subscription !== null) {
             $lines[] = self::service($subscription);
+        }
+        // Delivered without something (configs a panel did not give beside the link): the owner's group alone reads why.
+        if ($order->shop()->isMain() && $order->diagnosis !== null) {
+            $lines[] = '⚠️ ' . self::field($order->diagnosis);
         }
 
         return implode("\n", [...$lines, ...self::takings($order), ...$this->madeBySupport($order)]);

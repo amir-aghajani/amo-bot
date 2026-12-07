@@ -13,8 +13,9 @@ use chillerlan\QRCode\QROptions;
 use Psr\Log\LoggerInterface;
 
 /**
- * The QR card a delivered service comes with: the subscription link as a QR code on a white plate centred on the
- * background — a background too small to hold the code readably is drawn larger first. Needs GD; without it (or with a
+ * The QR card a delivered service comes with: the subscription link — or one of its configs («کد QR کانفیگ‌ها») — as a
+ * QR code on a white plate centred on the background — a background too small to hold the code readably is drawn larger
+ * first. Needs GD; without it (or with a
  * background GD cannot read, data no code can hold, or a card Telegram would not take as a photo) render() gives null
  * and the text goes alone.
  */
@@ -39,10 +40,16 @@ final class QrCard
         private readonly LoggerInterface $logger,
     ) {}
 
+    /** Whether this host can draw a card at all: PHP's GD extension is loaded. */
+    public static function drawable(): bool
+    {
+        return function_exists('imagecreatetruecolor');
+    }
+
     /** JPEG bytes of the code on the background, or null when it cannot be drawn. */
     public function render(string $data): ?string
     {
-        if (!function_exists('imagecreatetruecolor')) {
+        if (!self::drawable()) {
             $this->logger->warning('QR code skipped: the GD extension is not available.');
 
             return null;

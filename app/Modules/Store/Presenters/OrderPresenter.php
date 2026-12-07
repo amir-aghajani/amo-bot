@@ -75,9 +75,10 @@ final class OrderPresenter
     /**
      * One attempt to pay an order: its way to pay, how it stands, whether a receipt was sent, its verdict's note, an
      * online payment's page while it waits on it (openLink()), its gateway's tracking code (`reference`), and whether
-     * it is held for support, support's word on it not given yet (Payments\Services\OnlinePayments::awaitsDecision()).
+     * it is held for support, support's word on it not given yet (Payments\Services\OnlinePayments::awaitsDecision()),
+     * or closed with its gateway never asked (OnlinePayments::closedUnasked()).
      *
-     * @return array{id: int, method: array{id: int, label: string, kind: string|null, min_amount: string|null, max_amount: string|null}, status: string, amount: string, created_at: string|null, paid_at: string|null, receipt: array{sent_at: string}|null, note: string|null, reference: string|null, held: bool, link: array{payment_id: int, url: string, expires_at: string|null, amount: string, amount_rial: string, fee: string|null, card: array{number: string, holder: string|null, bank: string|null}|null}|null}
+     * @return array{id: int, method: array{id: int, label: string, kind: string|null, min_amount: string|null, max_amount: string|null}, status: string, amount: string, created_at: string|null, paid_at: string|null, receipt: array{sent_at: string}|null, note: string|null, reference: string|null, held: bool, unasked: bool, link: array{payment_id: int, url: string, expires_at: string|null, amount: string, amount_rial: string, fee: string|null, card: array{number: string, holder: string|null, bank: string|null}|null}|null}
      */
     public function payment(Payment $payment): array
     {
@@ -89,13 +90,15 @@ final class OrderPresenter
             'created_at' => $payment->created_at?->toIso8601String(),
             'paid_at' => $payment->paid_at?->toIso8601String(),
             'receipt' => $payment->receipt_at === null ? null : ['sent_at' => $payment->receipt_at->toIso8601String()],
-            // A hold's note is support's: the customer reads that it is with support, not to be paid again. Support's own
-            // word (a cancellation's note) replaces it once they settle it.
-            'note' => in_array($payment->note, PaymentService::HELD_NOTES, true) ? sprintf(PaymentHeldException::MESSAGE, $payment->order_id) : $payment->note,
+            // A hold's note is support's: the customer reads that it is with support, not to be paid again — or that its
+            // gateway hands the money back. Support's own word (a cancellation's note) replaces it once they settle it.
+            'note' => in_array($payment->note, PaymentService::HELD_NOTES, true) ? PaymentHeldException::words($payment) : $payment->note,
             // The gateway's own — a removed gateway's too (GatewayRegistry::isOnline()): the shop's references of other payments
             // (a wallet line's) are no tracking code to quote.
             'reference' => $this->gateways->isOnline($payment) ? $payment->reference : null,
             'held' => OnlinePayments::awaitsDecision($payment),
+            // Closed with its gateway never asked (OnlineVerdict::$unasked): no word that nothing was paid — as the bot says it.
+            'unasked' => OnlinePayments::closedUnasked($payment),
             'link' => $this->openLink($payment),
         ];
     }
@@ -127,13 +130,16 @@ final class OrderPresenter
     /**
      * The page of an online payment still waiting on it — its page open on its gateway, still taking money
      * (Payment::hasOpenPage()) —, as its gateway reads it off the payment (initiate() calls nothing); null for any other,
-     * and for one held for support: its order is paid no more meanwhile.
+     * for one held for support (its order is paid no more meanwhile), and for one its checkout would not show again —
+     * opened in the other mode, test or live, or under another credential than its method has now (Payments\
+     * GatewayRegistry::offersAgain()).
      *
      * @return array{payment_id: int, url: string, expires_at: string|null, amount: string, amount_rial: string, fee: string|null, card: array{number: string, holder: string|null, bank: string|null}|null}|null
      */
     private function openLink(Payment $payment): ?array
     {
-        if (!$payment->hasOpenPage() || OnlinePayments::isHeld($payment) || $this->gateways->kind($payment->method->driver) !== GatewayKind::Online) {
+        if (!$payment->hasOpenPage() || OnlinePayments::isHeld($payment) || $this->gateways->kind($payment->method->driver) !== GatewayKind::Online
+            || !$this->gateways->offersAgain($payment)) {
             return null;
         }
         $link = $this->gateways->forPayment($payment)->initiate($payment)->link;

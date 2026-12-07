@@ -6,6 +6,7 @@ namespace Tests\Unit\Providers;
 
 use App\Modules\Providers\Contracts\PanelDriver;
 use App\Modules\Providers\Contracts\ProviderInterface;
+use App\Modules\Providers\Drivers\Guard\GuardDriver;
 use App\Modules\Providers\Drivers\Hiddify\HiddifyDriver;
 use App\Modules\Providers\Drivers\HmPanel\HmPanelDriver;
 use App\Modules\Providers\Drivers\NxPanel\NxPanelDriver;
@@ -37,6 +38,7 @@ final class ReadBeforeWriteTest extends TestCase
     private const REMNAWAVE = 'eyJhbGciOiJIUzI1NiJ9.eyJ1dWlkIjoiYSJ9.ssssssssssssssssssssssssssssssssssssssssss0';
     private const NXPANEL = 'nx_0123456789abcdef';
     private const SUI = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    private const GUARD = 'gk_3f9a1c7e2b8d6a3f5e0c9b7a1d2e4f6a';
 
     /** @return iterable<string, array{class-string<PanelDriver>, string, string, string}> */
     public static function writes(): iterable
@@ -54,6 +56,11 @@ final class ReadBeforeWriteTest extends TestCase
         yield 'Hiddify: an update' => [HiddifyDriver::class, 'hiddify', '3f1c2b4a-5d6e-4f70-8a9b-0c1d2e3f4a5b', 'update'];
         yield 'S-UI: a new client' => [SuiDriver::class, 's-ui', self::SUI, 'create'];
         yield 'S-UI: an update' => [SuiDriver::class, 's-ui', self::SUI, 'update'];
+        yield 'Guard: an update' => [GuardDriver::class, 'guard', self::GUARD, 'update'];
+        yield 'Guard: a new link' => [GuardDriver::class, 'guard', self::GUARD, 'rotate'];
+        yield 'Guard: a switch' => [GuardDriver::class, 'guard', self::GUARD, 'switch off'];
+        yield 'Guard: a delete' => [GuardDriver::class, 'guard', self::GUARD, 'delete'];
+        yield 'Guard: a traffic reset' => [GuardDriver::class, 'guard', self::GUARD, 'reset'];
     }
 
     /** @param class-string<PanelDriver> $driver */

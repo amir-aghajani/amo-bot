@@ -26,9 +26,9 @@ Servers belong to the installation, so **every shop's tests on a server get thes
 cannot change them: their tests page shows them, read-only. A change applies to the tests made from then on; a test
 given keeps the terms it was made with.
 
-A server gives a test only while it could take a sale too: switched on, checked and serving subscription links, with
-room left in its «ظرفیت» and, on a panel with inbounds, an inbound marked «فروش»
-([whether it can sell](Servers.md#whether-it-can-sell)). In an agent's shop the agent's traffic must also hold one
+A server gives a test only while it could take a sale too: switched on, able to hand over what it delivers (checked
+and serving subscription links, or giving configs), with room left in its «ظرفیت» and, on a panel with inbounds, an
+inbound marked «فروش» ([whether it can sell](Servers.md#whether-it-can-sell)). In an agent's shop the agent's traffic must also hold one
 test's ([below](#agents-shops)).
 
 ### The shop's rules
@@ -75,7 +75,9 @@ the shop can keep is not offered.
 
 A tap makes the test there and sends it in place of the screen, as a bought service comes — a QR card of its link, or
 the link as text —: «🧪 اکانت تست رایگان شما آماده است», with its name, location, traffic, end and link, and «📊 مشاهده
-سرویس» under it. From then on it is one of their services («🛍️ سرویس‌های من»), its plan named «اکانت تست».
+سرویس» under it. On a server that delivers configs, its configs come in the link's place, or after it
+([a service delivered](Bot-Guide.md#a-service-delivered)); a panel that gives the new client no configs there makes
+no test, as one that gives no link. From then on it is one of their services («🛍️ سرویس‌های من»), its plan named «اکانت تست».
 
 A newcomer the bot holds back first — the phone asked for, a channel to join — still lands on the test screen once
 they get through: the link waits in the chat for an hour, and the number sent, «✅ عضو شدم», `/start` or `/menu` opens

@@ -72,7 +72,8 @@ const EMPTY = 'متن نمی‌تواند خالی باشد.'
 /**
  * What the server would refuse in a wording, or null — the first of, in the server's order (the length aside): empty, a
  * button on two lines, an unknown or missing required variable, a tag but a premium emoji where there is no formatting
- * (or a premium emoji there where it cannot be) or Telegram HTML that Telegram would not take, then blank as Telegram reads it (blankWording()) — the HTML before it, so an unfinished tag,
+ * (or a premium emoji there where it cannot be) or Telegram HTML that Telegram would not take — a variable carrying tags
+ * inside `<code>` or `<pre>` too (tagsInCode()) —, then blank as Telegram reads it (blankWording()) — the HTML before it, so an unfinished tag,
  * which strip_tags() swallows, is told as what it is.
  */
 export function wordingProblem(text: Pick<BotTextRow, 'kind' | 'html' | 'variables'>, input: string): string | null {
@@ -89,10 +90,29 @@ export function wordingProblem(text: Pick<BotTextRow, 'kind' | 'html' | 'variabl
   const missing = text.variables.find((variable) => variable.required && !used.includes(variable.name))
   if (missing) return `متغیر %${missing.name}% باید در متن بماند.`
 
-  const markup = text.html ? telegramHtmlProblem(value) : plainProblem(text.kind, value)
+  const markup = text.html ? (telegramHtmlProblem(value) ?? tagsInCode(text.variables, value)) : plainProblem(text.kind, value)
   if (markup !== null) return markup
 
   return blankWording(text, value) ? EMPTY : null
+}
+
+/** A `<code>` or `<pre>` and what it holds up to its close, its tag captured (BotTexts::tagsInCode()). */
+const VERBATIM_SPAN = /<(code|pre)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi
+
+/**
+ * A variable the bot fills with tags (`html`: `%configs%`'s own `<code>`) inside `<code>` or `<pre>`, in the server's
+ * words (BotTexts::tagsInCode()), as a tag typed there is told; null for none.
+ */
+function tagsInCode(variables: BotTextRow['variables'], value: string): string | null {
+  for (const [, tag = '', inside = ''] of value.matchAll(VERBATIM_SPAN)) {
+    for (const [, name = ''] of inside.matchAll(VARIABLE)) {
+      if (variables.some((variable) => variable.name === name && variable.html)) {
+        const verbatim = tag.toLowerCase()
+        return `متغیر %${name}% خودش تگ دارد و داخل <${verbatim}> تگ دیگری نمی‌شود گذاشت؛ آن را بیرون از <${verbatim}> بگذارید.`
+      }
+    }
+  }
+  return null
 }
 
 /** The tags Telegram reads; `span` only as a spoiler. */

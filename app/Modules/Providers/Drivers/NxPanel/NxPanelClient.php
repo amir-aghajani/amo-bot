@@ -22,12 +22,12 @@ use Psr\Http\Message\ResponseInterface;
  * unless it was made with more.
  *
  * Failures are typed: ConnectionException (nothing answered), AuthenticationException (a token refused: 401; one without
- * a scope a call needs: a 403 that names a scope), NotFoundException (a 404 of a user's own route, /users/{id} — a
- * reseller's token gets it for another's user too), UnexpectedResponseException (a redirect, a page, a 404 of any other
- * route: a wrong address, a missing secret path, a panel before 0.1) and NxPanelApiException (the panel said no, in its
- * `error`; a name taken is a 409 whichever version said it, a token past its calls per minute is a 429). The token
- * travels in a header only and reaches no message; nor do the values a call names as secrets (a lookup's `q`, the
- * credentials a rotation sends), masked in whatever of an answer a failure quotes.
+ * a scope a call needs: a 403 that names a scope), NotFoundException (a 404 of a user's own route, /users/{id} or its
+ * /links — a reseller's token gets it for another's user too), UnexpectedResponseException (a redirect, a page, a 404
+ * of any other route: a wrong address, a missing secret path, a panel before 0.1) and NxPanelApiException (the panel
+ * said no, in its `error`; a name taken is a 409 whichever version said it, a token past its calls per minute is a
+ * 429). The token travels in a header only and reaches no message; nor do the values a call names as secrets (a
+ * lookup's `q`, the credentials a rotation sends), masked in whatever of an answer a failure quotes.
  */
 final class NxPanelClient
 {
@@ -37,8 +37,8 @@ final class NxPanelClient
     /** Where the panel serves its API's frozen contract, under its address. */
     private const API = '/api/v1';
 
-    /** A user's own routes, whose 404 is no such user; any other route's is not the API. */
-    private const USER_ROUTE = '#^/users/\d+$#';
+    /** A user's own routes — the user, its config links —, whose 404 is no such user; any other route's is not the API. */
+    private const USER_ROUTE = '#^/users/\d+(?:/links)?$#';
 
     /** How NX-Panel words a refusal for a scope a token lacks. */
     private const SCOPE = '/\bscope/i';

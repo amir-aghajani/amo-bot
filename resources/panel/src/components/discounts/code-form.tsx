@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { CheckList, optionsRead } from '@/components/check-list'
 import { Disclosure } from '@/components/disclosure'
 import { OrderKindsField, PlanReachField, targetsRead } from '@/components/discounts/targets'
-import { keptWindowEnd, windowRequest, type WindowEnd } from '@/components/discounts/window'
+import { windowEnd, windowRequest, type WindowEnd } from '@/components/discounts/window'
 import { WindowField } from '@/components/discounts/window-field'
 import { Field, FieldGroup } from '@/components/field'
 import { FormActions } from '@/components/form-footer'
@@ -131,8 +131,8 @@ export function CodeForm({ code, invalidates, onSaved, onCancel }: CodeFormProps
       category_ids: everyPlan ? null : (code.categories ?? []).map((category) => category.id),
       server_ids: code?.servers ? code.servers.map((server) => server.id) : null,
       first_purchase_only: code?.first_purchase_only ?? false,
-      starts_at: keptWindowEnd(code?.starts_at ?? null),
-      ends_at: keptWindowEnd(code?.ends_at ?? null, '23'),
+      starts_at: windowEnd(code?.starts_at ?? null),
+      ends_at: windowEnd(code?.ends_at ?? null, '23:00'),
       max_uses: code?.max_uses === null || code === null ? '' : String(code.max_uses),
       per_user: code?.per_user === null || code === null ? '' : String(code.per_user),
       enabled: code?.enabled ?? true,

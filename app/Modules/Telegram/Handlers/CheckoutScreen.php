@@ -367,8 +367,8 @@ final class CheckoutScreen
             $ctx->edit($this->texts->render(BotText::ReceiptInReview, ['order' => $e->inReview->order_id]), ['reply_markup' => $this->buttons->backOnly($checkout)]);
 
             return;
-        } catch (PaymentHeldException) {
-            $this->held($ctx, $checkout);
+        } catch (PaymentHeldException $e) {
+            $this->held($ctx, $checkout, $e);
 
             return;
         } catch (MethodUnavailableException $e) {
@@ -544,12 +544,13 @@ final class CheckoutScreen
 
     /**
      * The order's online payment is held for support (Payments\Exceptions\PaymentHeldException): nothing is paid, and the
-     * customer is told not to pay again but to write to support (PayOnlineHeld, as «بررسی پرداخت» tells them), with the
+     * customer is told not to pay again but to write to support (PayOnlineHeld, as «بررسی پرداخت» tells them) — or, its
+     * gateway handing the money back (`$held->moneyBack`), that it is on its way back (PayOnlineHeldMoneyBack) —, with the
      * button to support's chat and «بازگشت».
      */
-    private function held(Context $ctx, string $checkout): void
+    private function held(Context $ctx, string $checkout, PaymentHeldException $held): void
     {
-        $ctx->edit($this->texts->message(BotText::PayOnlineHeld), [
+        $ctx->edit($this->texts->message($held->moneyBack ? BotText::PayOnlineHeldMoneyBack : BotText::PayOnlineHeld), [
             'reply_markup' => InlineKeyboard::make()->row(...$this->buttons->supportChat())->row($this->buttons->back($checkout))->build(),
         ]);
     }

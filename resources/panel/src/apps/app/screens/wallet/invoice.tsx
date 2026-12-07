@@ -200,16 +200,17 @@ export default function InvoiceScreen() {
 
   const invoice = order.data.order
   const reviewing = invoice.payments.some((payment) => payment.status === 'awaiting_review')
-  // An online payment held for support: the order is paid no more meanwhile.
-  const held = invoice.payments.some((payment) => payment.held)
-  const payable = invoice.status === 'pending' && !reviewing && !held
+  // An online payment held for support: the order is paid no more meanwhile — said in the shop's words on it (its money
+  // on its way back, when its gateway hands it back).
+  const held = invoice.payments.find((payment) => payment.held)
+  const payable = invoice.status === 'pending' && !reviewing && held === undefined
 
   return (
     <Screen back title="فاکتور" subtitle={`سفارش ${invoiceNumber(invoice)}`}>
       {invoice.failure !== null && <Notice tone="danger">{FAILURE[invoice.failure]}</Notice>}
       {payable && <Notice tone="warning">این سفارش هنوز پرداخت نشده است؛ سفارشی که مدتی پرداخت نشود لغو می‌شود.</Notice>}
       {reviewing && <Notice>رسید پرداخت این سفارش نزد پشتیبانی است و به زودی بررسی می‌شود.</Notice>}
-      {held && <Notice tone="warning">پرداخت این سفارش برای بررسی نزد پشتیبانی است؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.</Notice>}
+      {held !== undefined && <Notice tone="warning">{held.note ?? 'پرداخت این سفارش برای بررسی نزد پشتیبانی است؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.'}</Notice>}
 
       <Receipt order={invoice} look={look} />
 

@@ -7,17 +7,27 @@ namespace Tests\Feature;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Notifications\Enums\NoticeType;
 use App\Modules\Notifications\Models\Notification;
+use App\Modules\Orders\DTO\OrderKey;
 use App\Modules\Orders\Enums\OrderStatus;
+use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Orders\Services\OrderService;
+use App\Modules\Payments\Drivers\BitPayIr\BitPayIrGateway;
 use App\Modules\Payments\Drivers\CubePay\CubePayGateway;
+use App\Modules\Payments\Drivers\PayPing\PayPingGateway;
+use App\Modules\Payments\Drivers\Zibal\ZibalGateway;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
+use App\Modules\Payments\GatewayRegistry;
+use App\Modules\Payments\MethodSettings;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
+use App\Modules\Payments\Services\Checkout;
 use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Payments\Services\PaymentActions;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Store\Presenters\OrderPresenter;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Handlers\OnlinePaymentHandler;
 use App\Modules\Telegram\Handlers\PurchaseHandler;
@@ -36,6 +46,8 @@ use Tests\BotTestCase;
 use Tests\Support\FakeAban;
 use Tests\Support\FakeAtlasPay;
 use Tests\Support\FakeCubePay;
+use Tests\Support\FakePayPing;
+use Tests\Support\FakeZibal;
 
 /**
  * An online gateway's payment in the bot, mostly through CubePay: a way to pay picked shows the page — «💳 پرداخت» to it,
@@ -257,6 +269,107 @@ final class BotOnlinePaymentTest extends BotTestCase
         self::assertCount(2, $this->cubePay->callsTo(CubePayGateway::CREATE));
     }
 
+    /**
+     * A gateway the shop has nothing to ask with — BitPay.ir, no return from its page — is never taken for its word that
+     * nothing came: while its page is open a popup says it was not asked; its time up, the page says so — a customer who
+     * paid sent to support, not to pay again —, with the way back to the order's checkout. BitPay is asked nothing.
+     */
+    public function testAGatewayNeverAskedIsNeverTakenForItsWordThatNothingCame(): void
+    {
+        $bitpay = $this->bitPayIr();
+        $method = $this->bitPayIrMethod();
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $method)));
+        $payment = Payment::query()->latest('id')->firstOrFail();
+        self::assertSame($method->id, $payment->payment_method_id);
+
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+        self::assertSame(self::text(BotText::PayOnlineUnasked), $this->popup(), 'not «nothing came yet»: BitPay was not asked');
+        self::assertSame([], $this->said(), 'its page left as it is');
+
+        Carbon::setTestNow(now()->addMinutes(BitPayIrGateway::PAGE_MINUTES + 1));
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+        self::assertSame([self::text(BotText::PayOnlineClosedUnasked, ['order' => $payment->order_id])], $this->said(), 'not «no payment was registered»');
+        self::assertSame([PurchaseHandler::reopenCallback($payment->order_id)], $this->callbacks(0));
+        self::assertSame([PaymentStatus::Failed, PaymentService::NOTE_UNASKED], [$payment->refresh()->status, $payment->note]);
+        self::assertSame(OrderStatus::Pending, $payment->order->status);
+        self::assertCount(0, $bitpay->callsTo(BitPayIrGateway::VERIFY));
+
+        // Its order closed meanwhile, support's chat a link: the same word, with that chat and the way home.
+        $this->botSettings('general', ['support_contact' => '@amo_support']);
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $method)));
+        $closed = Payment::query()->latest('id')->firstOrFail();
+        self::assertNotSame($payment->id, $closed->id);
+        Order::query()->whereKey($closed->order_id)->update(['status' => OrderStatus::Cancelled->value]);
+        Carbon::setTestNow(now()->addMinutes(BitPayIrGateway::PAGE_MINUTES + 1));
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($closed)));
+        self::assertSame([self::text(BotText::PayOnlineClosedUnasked, ['order' => $closed->order_id])], $this->said(), 'not «the order is no longer open»: a customer who paid still writes to support');
+        self::assertSame([
+            [['text' => self::text(BotText::CardToSupportButton), 'url' => 'https://t.me/amo_support']],
+            [['text' => self::text(BotText::Back), 'callback_data' => MainMenu::HOME]],
+        ], $this->inlineKeyboard(0));
+    }
+
+    /**
+     * A tap too soon after the last (the gateway is asked once in a few seconds) on a payment its gateway would not be
+     * asked about either — BitPay.ir with no return kept, its page open or closed so — says it was not asked, never that
+     * nothing came. A BitPay payment a return named something on — late, after its page closed so, too —, and PayPing
+     * (asked by its report without a return), are told nothing came yet, as any other.
+     */
+    public function testATapTooSoonOnAPaymentItsGatewayIsNotAskedAboutSaysItWasNotAsked(): void
+    {
+        $bitpay = $this->bitPayIr();
+        $method = $this->bitPayIrMethod();
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $method)));
+        $payment = Payment::query()->latest('id')->firstOrFail();
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+        self::assertSame(self::text(BotText::PayOnlineUnasked), $this->popup(), 'not «nothing came yet»: BitPay has nothing to be asked with');
+        self::assertSame([], $this->said(), 'its page left as it is');
+
+        // Its page closed so (NOTE_UNASKED), tapped again at once: the same word.
+        Carbon::setTestNow(now()->addMinutes(BitPayIrGateway::PAGE_MINUTES + 1));
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+        self::assertSame(PaymentService::NOTE_UNASKED, $payment->refresh()->note);
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+        self::assertSame(self::text(BotText::PayOnlineUnasked), $this->popup());
+        self::assertCount(0, $bitpay->callsTo(BitPayIrGateway::VERIFY));
+
+        // A return that came late named a transaction BitPay says failed: asked with it, its note no longer says it was never
+        // asked — nor does the website —, and a tap too soon is told nothing came, as the tap before it, which asked.
+        $this->service(OnlinePayments::class)->heardReturn($payment, ['trans_id' => $bitpay->fail((string) $payment->reference)]);
+        self::assertSame(PaymentService::NOTE_LINK_CLOSED, $payment->refresh()->note);
+        self::assertFalse($this->service(OrderPresenter::class)->payment($payment->load('method'))['unasked']);
+        Carbon::setTestNow(now()->addSeconds(6));
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+        self::assertSame([self::text(BotText::PayOnlineClosed, ['order' => $payment->order_id])], $this->said());
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+        self::assertSame(self::text(BotText::PayOnlineWaiting), $this->popup());
+        self::assertCount(2, $bitpay->callsTo(BitPayIrGateway::VERIFY), 'asked as it was heard, and on the first tap');
+
+        // A return named a transaction on a new page: BitPay is asked with it, and a tap too soon is told nothing came yet.
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $method)));
+        $named = Payment::query()->latest('id')->firstOrFail();
+        self::assertNotSame($payment->id, $named->id);
+        $this->service(OnlinePayments::class)->heardReturn($named, ['trans_id' => $bitpay->fail((string) $named->reference)]);
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($named)));
+        self::assertSame(self::text(BotText::PayOnlineWaiting), $this->popup());
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($named)));
+        self::assertSame(self::text(BotText::PayOnlineWaiting), $this->popup());
+        self::assertCount(4, $bitpay->callsTo(BitPayIrGateway::VERIFY), 'asked as it was heard, and on the first tap');
+
+        // PayPing asks by its report, a return or none: nothing came yet, on a tap too soon too.
+        $payping = $this->outgoingFake(FakePayPing::class);
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $this->payPingMethod())));
+        $other = Payment::query()->latest('id')->firstOrFail();
+        self::assertNotSame($named->id, $other->id);
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($other)));
+        self::assertSame(self::text(BotText::PayOnlineWaiting), $this->popup());
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($other)));
+        self::assertSame(self::text(BotText::PayOnlineWaiting), $this->popup());
+        self::assertCount(1, $payping->callsTo(PayPingGateway::PAY), 'its page opened on PayPing');
+        self::assertCount(1, $payping->callsTo((string) $other->reference), 'its report read on the first tap alone');
+    }
+
     public function testAGatewayThatWillNotOpenThePageSaysSoAndNothingIsPaid(): void
     {
         $this->wallet($this->ali, '500000.00');
@@ -283,6 +396,28 @@ final class BotOnlinePaymentTest extends BotTestCase
         self::assertNotSame(GatewayUnavailableException::UNAVAILABLE, $this->popup());
         self::assertSame([], $this->said());
         self::assertSame(PaymentStatus::Pending, $payment->refresh()->status);
+    }
+
+    public function testAPaymentOfAMerchantCodeChangedSinceSaysTheShopDoesNotGetItsResultByItself(): void
+    {
+        $zibal = $this->zibal();
+        $method = $this->zibalMethod();
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $method)));
+        $payment = Payment::query()->latest('id')->firstOrFail();
+        $zibal->pay((int) $payment->reference);
+        // The owner types their other gateway's code: Zibal would not know the page by it, so it is not asked.
+        $driver = $this->service(GatewayRegistry::class)->find(ZibalGateway::key()) ?? self::fail('Zibal is not registered');
+        $method->forceFill(['config' => $this->service(MethodSettings::class)->write($driver, ['test_mode' => false, 'merchant' => FakeZibal::OTHER_MERCHANT])])->save();
+
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+
+        self::assertSame(self::text(BotText::PayOnlineCredentialMoved), $this->popup(), 'never that the gateway is out of reach, to wait for');
+        self::assertSame([], $this->said());
+        // Tapped again at once: the same word, never that nothing came yet.
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+        self::assertSame(self::text(BotText::PayOnlineCredentialMoved), $this->popup());
+        self::assertSame(PaymentStatus::Pending, $payment->refresh()->status);
+        self::assertCount(0, $zibal->callsTo(ZibalGateway::VERIFY), 'nothing asked under the other code');
     }
 
     public function testAPaymentHeldForSupportSendsTheCustomerToSupportAndIsNeverAskedAgain(): void
@@ -338,6 +473,37 @@ final class BotOnlinePaymentTest extends BotTestCase
         $this->send($this->tap($this->payButton($this->plan, $this->server, $this->online)));
         self::assertSame([htmlspecialchars(self::text(BotText::PayOnlineHeld))], $this->said());
         self::assertCount(1, $this->cubePay->callsTo(CubePayGateway::CREATE));
+    }
+
+    /**
+     * Held as its gateway hands the money back (PaymentService::NOTE_HELD_MONEY_BACK): «بررسی پرداخت» says the money is
+     * on its way back — the ask that held it, and every tap after it —, and so does its order's checkout paid again.
+     */
+    public function testAPaymentWhoseGatewayHandsTheMoneyBackSaysSoAtItsCheckoutAndItsCheck(): void
+    {
+        // A purchase's order paid again while its CubePay payment's money goes back.
+        $page = $this->onlinePage();
+        self::assertSame($this->online->id, $page->payment_method_id);
+        $page->forceFill(['invoice' => ['held' => 'the gateway gives the money back'] + (array) $page->invoice, 'note' => PaymentService::NOTE_HELD_MONEY_BACK])->save();
+        $this->wallet($this->ali, '500000.00');
+        $this->send($this->tap(PurchaseHandler::reopenCallback($page->order_id)));
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $this->walletMethod())));
+        self::assertSame([htmlspecialchars(self::text(BotText::PayOnlineHeldMoneyBack))], $this->said());
+        self::assertSame('500000.00', $this->ali->balance(), 'nothing charged');
+
+        // NextPay would not verify a top-up for the shop's amount (-24): never verified, its money goes back to the payer.
+        $nextPay = $this->nextPay();
+        $orders = $this->service(OrderService::class);
+        $payment = $this->service(Checkout::class)->pay($this->ali, $this->nextPayMethod(), OrderType::WalletTopUp, '50000', fn(?OrderKey $key): Order => $orders->openTopUp($this->ali, 50000, $key))->payment()->refresh();
+        $id = $nextPay->onlyTransaction();
+        $nextPay->pay($id);
+        $nextPay->transactions[$id]['amount'] = 40000;
+
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+        self::assertSame(self::text(BotText::PayOnlineHeldMoneyBack), $this->popup(), 'this very ask held it');
+        self::assertSame(PaymentService::NOTE_HELD_MONEY_BACK, $payment->refresh()->note);
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+        self::assertSame(self::text(BotText::PayOnlineHeldMoneyBack), $this->popup(), 'held: the same words, never asked again');
     }
 
     public function testAClosedPageOfAnOrderPaidAnotherWaySaysTheOrderIsClosed(): void

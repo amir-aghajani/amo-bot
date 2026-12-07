@@ -19,6 +19,7 @@ use App\Modules\Providers\DTO\PanelStatus;
 use App\Modules\Providers\Enums\CoreState;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Support\ConfigLinks;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\Raw;
 use Ramsey\Uuid\Uuid;
@@ -206,6 +207,24 @@ final class ThreeXuiProvider implements ProviderInterface
     public function resetClientTraffic(string $name): void
     {
         $this->api->resetClientTraffic($name);
+    }
+
+    /**
+     * The client's row (/clients/get), then the config links its subscription serves, by its subscription id
+     * (/clients/subLinks): what its link would give — the inbounds switched on and not left out of subscriptions, the
+     * outside links an admin added; a subscription id several clients share gives them all, as their link does. A client
+     * without a subscription id has the links of every inbound it is attached to (/clients/links), switched off ones too.
+     * Both are read with the subscription server off, and for a client switched off (the shop asks for running services
+     * only). Kept as the panel gives them, a remark's `?serverDescription=…` tail too. An inbound without an address of
+     * its own (no listen address, external proxy or host) gets the host the shop reaches the panel by — one that is not
+     * routable becomes the panel's public host when one is set, else a loopback one `localhost`, which ConfigLinks::clean()
+     * drops —, so the panel's address should be one customers reach too.
+     */
+    public function configsOf(string $name): array
+    {
+        $record = $this->existing($name);
+
+        return ConfigLinks::clean($record->subId !== '' ? $this->api->subLinks($record->subId) : $this->api->clientLinks($name));
     }
 
     /**

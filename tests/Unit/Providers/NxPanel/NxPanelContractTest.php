@@ -111,6 +111,7 @@ final class NxPanelContractTest extends TestCase
         yield 'findClientByLink (a link)' => [static fn(ProviderInterface $p) => $p->findClientByLink(self::link('https://sub.example.com/sub/' . self::SUB_ID)), [$one], ['GET /api/v1/users']];
         yield 'findClientByLink (a config)' => [static fn(ProviderInterface $p) => $p->findClientByLink(self::link('vless://' . self::UUID . '@de1.example.com:443?security=reality#amir_1')), [$page], ['GET /api/v1/users']];
         yield 'resetClientTraffic' => [static fn(ProviderInterface $p) => $p->resetClientTraffic('amir_1'), [$one, self::json(200, ['op' => 'reset-traffic', 'matched' => 1, 'affected' => 1, 'blocked' => 0, 'failed' => 0])], ['GET /api/v1/users', 'POST /api/v1/users/bulk/reset-traffic']];
+        yield 'configsOf' => [static fn(ProviderInterface $p) => $p->configsOf('amir_1'), [$one, self::json(200, ['links' => ['vless://' . self::UUID . '@de1.example.com:443?security=reality&type=tcp#DE-Reality', 'trojan://Tr0jan-Pass-0123456789@de1.example.com:8443?security=tls#DE-Trojan']])], ['GET /api/v1/users', 'GET /api/v1/users/7/links']];
     }
 
     /**

@@ -22,8 +22,14 @@ final class Page
     /** Rows per page of every admin list. */
     public const PER_PAGE = 25;
 
-    /** Longer search terms are cut: nothing anyone looks for is longer, and LIKE patterns stay cheap. */
+    /** Longer search terms are cut: nothing anyone looks for by its words is longer, and LIKE patterns stay cheap. */
     private const TERM_MAX = 64;
+
+    /**
+     * The most of the search box read for what a text pasted into it carries (PageRequest::typed()): a config, with a
+     * sentence around it.
+     */
+    public const TYPED_MAX = 1024;
 
     /** The marks that set a text's direction and draw nothing: U+061C, U+200E/U+200F, the embeddings and the isolates. */
     private const DIRECTION_MARKS = '/[\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u';
@@ -135,15 +141,15 @@ final class Page
 
     /**
      * The search box's text: without its invisible direction marks (a «#12» copied from a bot message carries one before
-     * it), trimmed, Persian digits made Latin, cut to TERM_MAX; "" when there is none.
+     * it), trimmed, Persian digits made Latin, cut to `$most` characters (TERM_MAX); "" when there is none.
      *
      * @param array<string, mixed> $query The request's query string
      */
-    public static function term(array $query): string
+    public static function term(array $query, int $most = self::TERM_MAX): string
     {
         $typed = (string) preg_replace(self::DIRECTION_MARKS, '', Input::text($query, 'search'));
 
-        return mb_substr(Persian::latinDigits(trim($typed)), 0, self::TERM_MAX);
+        return mb_substr(Persian::latinDigits(trim($typed)), 0, $most);
     }
 
     /**

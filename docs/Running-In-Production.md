@@ -61,15 +61,17 @@ clock runs again only once a whole interval of real time has passed since the ru
 often keeps running through that hour (an hourly one keeps its hour), and a daily 02:30 runs once, at the first 02:30.
 A start is typed as `HH:MM` from 00:00 to 23:59 — Persian digits, one digit for the hour or the minute ("3:5" is
 03:05), a bare hour ("9" is 09:00), and «٫», ".", "：", "," or «،» for the colon are taken too, any space (a tab, a
-non-breaking one) left out; a blank one is refused. A task that runs every minute has no use for its start,
-and the bot's list does not show it. «ارسال پشتیبان به گروه» starts at 00:00; the heavier tasks start apart, so the hour's
-and the day's runs do not all fall in one minute: «همگام‌سازی سرویس‌ها», «یادآوری‌ها» and «حذف سرویس‌های تمام‌شده» at
-00:05 (:05, :20, :35, :50), «شرایط نمایندگی» at 00:10, «پاک‌سازی سابقه پیام‌های ربات» at 00:25, «پاک‌سازی حساب‌های
-وب‌سایت» at 00:40, «پاک‌سازی تیکت‌ها» at 00:55, «پاک‌سازی انتقال‌ها» at 03:00 and «بررسی نسخه تازه» at 03:30; every other
-at 00:00. The nightly draw and the daily report go by their own hour («ساعت قرعه‌کشی», «ساعت گزارش روزانه»): their task's
-interval and start only say how often it looks whether that hour has come. Keep that interval at an hour or less: a
-longer one may leave no look between their hour and midnight, and that day's draw does not happen, or the day before's
-report is not sent. While the database cannot be read, every task runs at its defaults.
+non-breaking one) left out; a blank one is refused. A task that runs every minute has no use for its start, and the
+bot's list does not show it. «ارسال پشتیبان به گروه» starts at 00:00; the heavier tasks start apart, so the hour's and
+the day's runs do not all fall in one minute: «همگام‌سازی سرویس‌ها», «یادآوری‌ها» and «حذف سرویس‌های تمام‌شده» at 00:05
+(:05, :20, :35, :50), «شرایط نمایندگی» at 00:10, «پاک‌سازی سابقه پیام‌های ربات» at 00:25, «پاک‌سازی حساب‌های وب‌سایت» at
+00:40, «پاک‌سازی تیکت‌ها» at 00:55, «پاک‌سازی انتقال‌ها» at 03:00 and «بررسی نسخه تازه» at 03:30; every other at 00:00.
+The nightly draw and the daily report go by their own time («ساعت قرعه‌کشی», «ساعت گزارش روزانه»): their task's interval
+and start only say how often it looks whether that time has come. A time late in the day whose next look falls after
+midnight is still done then, if that look comes within an hour of it (or the task's interval, when longer) plus 5
+minutes — an hour the clock repeats that night not counted; missed past midnight by more, that day's draw or its report
+of the day before is skipped. While the database cannot be read, every
+task runs at its defaults.
 
 | Task | What it does | Runs by default every |
 |---|---|---|
@@ -89,10 +91,10 @@ report is not sent. While the database cannot be read, every task runs at its de
 | «پاک‌سازی سابقه پیام‌های ربات» | The updates the bots took, forgotten once Telegram can no longer send them again | hour |
 | «پاک‌سازی حساب‌های وب‌سایت» | The websites' ended sessions, expired sign-in codes and old notices, removed | hour |
 | «پاک‌سازی تیکت‌ها» | The pictures of closed tickets and the report groups' old reports of closed tickets, removed | hour |
-| «قرعه‌کشی شبانه» | Once the shop's clock has passed the hour of the draw, the day's draw — once a day, so the interval only sets how soon after the hour it comes ([Loyalty, cashback and draws](Loyalty-Cashback-And-Draws.md#the-nightly-draw)) | 10 minutes |
+| «قرعه‌کشی شبانه» | Once the shop's clock has passed the time of the draw, the day's draw — once a day, so the interval only sets how soon after that time it comes ([Loyalty, cashback and draws](Loyalty-Cashback-And-Draws.md#the-nightly-draw)) | 10 minutes |
 | «ارسال پشتیبان به گروه» | Each shop's backup, sent to its report group's «پشتیبان‌گیری» topic: the main shop's group gets the whole installation's, an agent's group its own shop's — in every shop whose group is connected and whose topic is on ([Backups](Backups.md#in-the-report-group)); the main shop's run also sets the tutorials' files straight with their items, group or none ([Tutorials](Tutorials.md#files-and-backups)) | day (1440 minutes) |
 | «پاک‌سازی انتقال‌ها» | An import from another bot left open and untouched for 7 days, cancelled; and whatever an ended import still keeps of the other bot's data — its copy of it, the uploaded file, the panels' passwords —, deleted ([Importing from another bot](Importing.md#the-imports-own-data)) | day (1440 minutes) |
-| «گزارش روزانه» | Once a shop's clock has passed its «ساعت گزارش روزانه», its day before in figures to its report group's «گزارش روزانه» topic — once a day, so the interval only sets how soon after the hour it comes ([Report group](Telegram-Group.md#the-daily-report)) | 10 minutes |
+| «گزارش روزانه» | Once a shop's clock has passed its «ساعت گزارش روزانه», its day before in figures to its report group's «گزارش روزانه» topic — once a day, so the interval only sets how soon after that time it comes ([Report group](Telegram-Group.md#the-daily-report)) | 10 minutes |
 | «بررسی نسخه تازه» | AmoBot's newest release, read from GitHub, so the dashboard says when one is out ([Upgrading](Upgrading.md)) | day (1440 minutes) |
 | «ارسال گزارش‌ها» | The report groups' queued messages, at Telegram's pace ([Report group](Telegram-Group.md#pace)) | minute |
 
@@ -105,9 +107,9 @@ The times the tasks decide by, each under its task:
 | Task | Setting | Default | From – to |
 |---|---|---|---|
 | «کنار گذاشتن سفارش‌های رهاشده» | «مهلت سفارش پرداخت‌نشده» — an unpaid order nobody touched for this long is cancelled at the task's next run, so up to its interval later; never one whose money is with support, nor one with money in at its online gateway, not settled yet, nor one whose online page is open or still asked about once it closed (below: «پرسیدن پس از بسته شدن صفحه»), so an online order may stay that much longer. In minutes: 30 gives a card's daily room back sooner, and is safe for card to card ([Orders and payments](Orders-And-Payments.md#what-runs-by-itself)) | 2880 minutes (48 hours) | 10 – 43200 minutes (30 days) |
-| «بررسی پرداخت‌های آنلاین» | «فاصله پرسیدن، صفحه پرداخت باز» — while a gateway's page is open, its payment is asked about this often | 3 minutes | 1 – 60 minutes |
+| «بررسی پرداخت‌های آنلاین» | «فاصله پرسیدن، صفحه پرداخت باز» — while a gateway's page is open, its payment is asked about this often; for a gateway that gives back money not verified within minutes (NextPay, PayPing, Vandar), until that window is over after the page closed too — so keep it at a few minutes ([Payment methods](Payment-Methods.md#every-online-gateway)) | 3 minutes | 1 – 60 minutes |
 | «بررسی پرداخت‌های آنلاین» | «پرسیدن پس از بسته شدن صفحه» — still asked about this long after its page closed: a gateway may take the money late. Its order is kept meanwhile, so money that comes late pays it | 2 hours | 0 – 72 hours |
-| «بررسی پرداخت‌های آنلاین» | «فاصله پرسیدن، صفحه بسته» — after its page closed, asked about this often | 15 minutes | 1 – 1440 minutes |
+| «بررسی پرداخت‌های آنلاین» | «فاصله پرسیدن، صفحه بسته» — after its page closed (and the window of a gateway that gives back unverified money ended), asked about this often | 15 minutes | 1 – 1440 minutes |
 | «بررسی پرداخت‌های آنلاین» | «مهلت پول تسویه‌نشده» — one on which the gateway has money it has not settled is asked about until this long after its page closed, then held for support | 48 hours | 1 – 720 hours, never less than «پرسیدن پس از بسته شدن صفحه» |
 | «پاک‌سازی حساب‌های وب‌سایت» | «نگه‌داری اعلان‌های وب‌سایت» — a customer's notices on the website kept this long | 180 days | 1 – 3650 days |
 | «پاک‌سازی تیکت‌ها» | «نگه‌داری تصویرهای تیکت بسته» — the pictures uploaded to a ticket kept this long after it closed | 30 days | 1 – 3650 days |

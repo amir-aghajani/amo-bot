@@ -30,7 +30,7 @@ final class HmPanelDriverTest extends TestCase
         self::assertNotEmpty(array_filter($card['notes'], static fn(string $note): bool => str_contains($note, '2.5')), 'the versions it needs');
         self::assertNotEmpty(array_filter($card['notes'], static fn(string $note): bool => str_contains($note, '«تنظیمات ← API»') && str_contains($note, '*')), 'where the key is made, and with which scopes');
         self::assertNotEmpty(array_filter($card['notes'], static fn(string $note): bool => str_contains($note, '3X-UI')), 'only the 3x-ui panels beneath it');
-        self::assertEquals((object) ['mark' => 'HM', 'vendor' => 'neoauroraproject', 'docs_url' => 'https://github.com/neoauroraproject/hmpanel/blob/main/docs/admin-api.md', 'inbounds' => true, 'link_rotation' => false], $card['traits']);
+        self::assertEquals((object) ['mark' => 'HM', 'vendor' => 'neoauroraproject', 'docs_url' => 'https://github.com/neoauroraproject/hmpanel/blob/main/docs/admin-api.md', 'inbounds' => true, 'link_rotation' => false, 'configs' => true], $card['traits']);
         self::assertSame(['base_url', 'auth_mode', 'api_token', 'verify_tls', 'timeout', 'subscription_url', 'proxy_enabled', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'], array_column($card['fields'], 'name'), 'no username or password: its API takes its key alone');
         self::assertSame(['token' => 'کلید API'], array_column(array_column($card['fields'], null, 'name')['auth_mode']['options'], 'label', 'value'), 'one way in, named');
     }

@@ -26,6 +26,15 @@ abstract class ListScreen extends BaseScreen
     /** The panel's own page size (Core\Database\Page::PER_PAGE). */
     private const API_PAGE = 25;
 
+    /**
+     * The most of a search kept, as much as the panel's box reads (Core\Database\Page::TYPED_MAX): a config pasted after a
+     * sentence is found whole.
+     */
+    private const SEARCH_MAX = 1024;
+
+    /** The most of a search the list's first line repeats. */
+    private const SEARCH_SHOWN = 40;
+
     /** The filter value that is none. */
     public const ANY = '_';
 
@@ -202,7 +211,7 @@ abstract class ListScreen extends BaseScreen
         }
         $search = (string) ($state['search'] ?? '');
         if ($search !== '') {
-            $said[] = '🔎 «' . $search . '»';
+            $said[] = '🔎 «' . Fmt::cut($search, self::SEARCH_SHOWN) . '»';
         }
         // How many and what narrows them first; which page is the pages' middle button's to say.
         $view = View::make($this->title(), ...$this->path())->total($total, $this->noun(), ...$said, ...$this->narrowedBy());
@@ -279,7 +288,7 @@ abstract class ListScreen extends BaseScreen
         $this->here = $admin;
         if ($action === 'search') {
             if ($this->searchable()) {
-                $admin->remember($this->screen(), ['search' => mb_substr($answer->text(), 0, 100), 'page' => 1]);
+                $admin->remember($this->screen(), ['search' => mb_substr($answer->text(), 0, self::SEARCH_MAX), 'page' => 1]);
             }
 
             return $this->show($admin, []);

@@ -221,7 +221,7 @@ A screen is built from the kit, never beside it:
 | An admin-ordered list | `OrderHead`/`OrderCell`, `EditMenu`, `RemoveConfirm` (components/sortable-list), `useEditor` + `EditorModal` |
 | Dialogs | `Modal`, `ConfirmModal`, `DetailModal` + `DetailFooter`, `PickerModal` (pick a driver, then its form) |
 | A row's operations | `useOperations` + `OperationsSection` (components/operations) |
-| Forms | `Field`, `FieldGroup` (several controls that are one field), `FormPart`, `CheckList`, `HourSelect`, `FormActions`, `SaveFooter`, `SectionCard`, `Disclosure`, `SwitchRow`, `SecretField`, `NoteInput`, `DriverFields`/`DriverPicker` |
+| Forms | `Field`, `FieldGroup` (several controls that are one field), `FormPart`, `CheckList`, `TimePicker` (any hour and minute, on a clock), `FormActions`, `SaveFooter`, `SectionCard`, `Disclosure`, `SwitchRow`, `SecretField`, `NoteInput`, `DriverFields`/`DriverPicker` |
 | Feedback | `ErrorState`, `Callout`, `EmptyState`, `PageStrip` (the strip under the topbar: the connection, an agent's shop that sells nothing), `StatCard`/`StatGrid`, `StatusBadge`/`StatusDot`/`CountBadge`, `InfoTip`/`InfoBadge`, `ProgressBar`, `Rating` (a rating's five stars, reviews and tickets alike) |
 | People and links | `UserIdentity`, `CustomerFacts`, `TelegramChatLink`, `TextLink`, `BackLink`, `Reviewer`, `ApiPicture` |
 | Switching | `PageTabs` — the one tab/choice control (deliberately no segmented control) |
@@ -389,11 +389,11 @@ Discount codes, sales, loyalty tiers, cashback rules, gift codes, the lucky whee
 beside a bot-settings card for the program's switch and rules. A program that is off says so above its lists
 (`ProgramOff`); one whose menu button is missing from the saved keyboard says so too (`MenuButtonNotice`). Shared parts:
 
-- `components/discounts/window` — a code's or sale's window. Each end is typed as a Jalali day and an hour on the shop's
-  clock, sent as `YYYY-MM-DDTHH:00` (the server applies the shop's time zone) and read back in that zone, whatever the
-  browser's; a saved end kept to the minute (`keptWindowEnd()`, an imported code's 18:30) goes back as saved until its
-  day or hour is changed. `WindowField` draws one end; `OrderKindsField` and `PlansField` are the "applies to" tick lists, where
-  «همه» means every one, now and to come (`null`).
+- `lib/discount-window` (re-exported by `components/discounts/window`; tested) — a code's, a sale's or an agency's
+  window. Each end is a Jalali day typed and a time picked on a clock (`TimePicker`), on the shop's clock, sent as
+  `YYYY-MM-DDTHH:MM` (the server applies the shop's time zone) and read back in that zone to the minute, whatever the
+  browser's — so a saved end goes back as saved. `WindowField` draws one end; `OrderKindsField` and `PlansField` are the
+  "applies to" tick lists, where «همه» means every one, now and to come (`null`).
 - `components/rewards/prize-fields` — `PlanSelect` and `PrizeAmountField`, used by the wheel's slices, the draw's prize,
   gift codes and the referral reward. Any plan may be given, one off sale too.
 
@@ -424,12 +424,14 @@ beside a bot-settings card for the program's switch and rules. A program that is
 
 The owner's servers (`apps/admin/pages/servers.tsx` and `server-detail.tsx`, `components/servers`) are added through a
 `PickerModal` of the connectors; `ServerForm` draws the connector's form from its description and tests it with
-`useProbe`. On the server's page it follows the server's copy (`follow`) as the settings cards do: a save elsewhere
+`useProbe` — on «پنل سفارشی» it also runs the full test run and the recipe editor's tries, and sends a passing run's
+pass with the save ([Drivers](Drivers.md#a-vpn-panel-connector)). On the server's page it follows the server's copy (`follow`) as the settings cards do: a save elsewhere
 meanwhile (another tab, a live refresh) is said over the draft by `ChangedElsewhere`, whose «دیدن نسخه تازه» takes the
 newer copy. A server row's `last_error` is the diagnosis and `last_error_detail` the technical detail
 (`ProviderErrorPresenter::split()` takes apart the one line the server keeps); `LastError`
 (`components/servers/server-status`) draws the detail on a line of its own, left to right — in the list's ⓘ and on the
-status card, as `ProbeResult` draws a probe's.
+status card, as `ProbeResult` draws a probe's. `ProbeResult` reads whether the tested server gives configs from the
+probe's `capabilities`.
 
 A grant (a server's «افزودن زمان و حجم») and the mass gift share `components/grants`, and a server's «انتقال سرویس‌ها» is `components/servers/migrations-card`: while a grant or a move is under way and its card is on screen,
 `useJobRunner` (`lib/use-job-runner`, through `useGrants` and `useMigrations`) works it a request at a time so it

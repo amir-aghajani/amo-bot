@@ -15,9 +15,11 @@ use App\Core\Forms\FieldSpec;
 use App\Core\Forms\FieldType;
 use App\Core\Forms\Form;
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Providers\Contracts\KeepsBesideItsForm;
 use App\Modules\Providers\Contracts\PanelDriver;
 use App\Modules\Providers\DTO\InboundInfo;
 use App\Modules\Providers\DTO\PanelStatus;
+use App\Modules\Providers\Enums\Delivery;
 use App\Modules\Providers\Exceptions\PanelFailedException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\ServerInUseException;
@@ -67,7 +69,7 @@ final class ServerService
     /** The longest words of an inbound the shop's copy keeps (server_inbounds), as the panel's admin typed them. */
     private const INBOUND_WORDS = ['tag' => 128, 'remark' => 255];
 
-    /** What a probe reports when the connection itself failed: nothing beyond the error. */
+    /** What a probe reports when the connection itself failed: nothing beyond the error (and, as ever, its capabilities). */
     private const NOT_PROBED = ['ok' => false, 'status' => null, 'inbounds' => null, 'serves_subscriptions' => null, 'subscription_probed' => false];
 
     public function __construct(
@@ -128,6 +130,9 @@ final class ServerService
             'last_error' => $lastError['message'] ?? null,
             'last_error_detail' => ($lastError['detail'] ?? '') !== '' ? $lastError['detail'] : null,
             'serves_subscriptions' => $server->serves_subscriptions,
+            // What its customers get for a service, and what its panel can do (its own, for a connector shaped per server).
+            'delivery' => $server->delivery()->value,
+            'capabilities' => $this->providers->capabilities($server)->traits(),
             'unsellable_reason' => $this->readiness->problem($server),
             'counts' => [
                 'inbounds' => (int) $server->getAttribute('inbounds_count'),
@@ -163,8 +168,9 @@ final class ServerService
     {
         $driver = $this->driverOf($input, null);
         $form = self::form($driver->describe()->form);
+        $columns = self::beside($driver, $input, self::columns($form, $form->check($input, static fn(): mixed => null)), null);
 
-        return Server::query()->create(self::columns($form, $form->check($input, static fn(): mixed => null)) + ['driver' => $driver->key(), 'sort' => Sorting::next(Server::class)]);
+        return Server::query()->create($columns + ['driver' => $driver->key(), 'sort' => Sorting::next(Server::class)]);
     }
 
     /**
@@ -176,8 +182,9 @@ final class ServerService
      */
     public function update(Server $server, array $input): Server
     {
-        $form = self::form($this->driverOf($input, $server)->describe()->form);
-        $server->fill(self::columns($form, $form->check($input, self::kept($server))))->save();
+        $driver = $this->driverOf($input, $server);
+        $form = self::form($driver->describe()->form);
+        $server->fill(self::beside($driver, $input, self::columns($form, $form->check($input, self::kept($server))), $server))->save();
 
         return $server;
     }
@@ -241,9 +248,10 @@ final class ServerService
      * Talk to the panel and report what the connector sees; works on a server not stored yet, so credentials are tried
      * before anything is saved. Once the connection is good each further question is asked on its own, so one flaky
      * endpoint loses only its answer: `status` null (or a panel without host statistics), `inbounds` null when they could
-     * not be listed, `serves_subscriptions` null (`subscription_probed` false) when that could not be asked.
+     * not be listed, `serves_subscriptions` null (`subscription_probed` false) when that could not be asked. With it,
+     * what the server's panel can do (capabilitiesOf()), whatever the connection did.
      *
-     * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool}
+     * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool, capabilities: array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string}}
      */
     public function probe(Server $server): array
     {
@@ -254,7 +262,7 @@ final class ServerService
         } catch (ProviderException $e) {
             ['message' => $message, 'detail' => $detail] = ProviderErrorPresenter::explain($e);
 
-            return ['error' => $message, 'error_detail' => $detail !== '' ? $detail : null] + self::NOT_PROBED;
+            return ['error' => $message, 'error_detail' => $detail !== '' ? $detail : null] + self::NOT_PROBED + ['capabilities' => $this->capabilitiesOf($server, null)];
         }
 
         $status = $this->ask($server, 'status', static fn(): array => self::presentStatus($provider->status()));
@@ -269,6 +277,7 @@ final class ServerService
             'inbounds' => $inbounds,
             'serves_subscriptions' => $servesSubscriptions,
             'subscription_probed' => $servesSubscriptions !== null,
+            'capabilities' => $this->capabilitiesOf($server, $servesSubscriptions),
         ];
     }
 
@@ -277,18 +286,37 @@ final class ServerService
      * ones stand for (while the address stays on its host).
      *
      * @param array<string, mixed> $input
-     * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool}
+     * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool, capabilities: array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string}}
      * @throws ValidationException
      */
     public function probeInput(array $input): array
     {
+        return $this->probe($this->draft($input));
+    }
+
+    /**
+     * The server a form's input describes, not saved: checked as a save checks it — every refusal at once —, `id`
+     * naming the server being edited, whose stored secrets the blank ones stand for (while the address stays on its
+     * host). `$whole` false checks the connector's connection fields alone, and `$skip` names fields neither checked
+     * nor kept: a draft tried before it is complete (CustomTry: the connection without the custom panel's recipe).
+     *
+     * @param array<string, mixed> $input
+     * @param list<string> $skip
+     * @throws ValidationException
+     */
+    public function draft(array $input, bool $whole = true, array $skip = []): Server
+    {
         $id = Input::integer($input, 'id');
         $existing = $id !== null ? Server::query()->find($id) : null;
         $driver = $this->driverOf($input, $existing);
-        $form = self::form($driver->describe()->form);
+        $connection = $driver->describe()->form;
+        $form = $whole ? self::form($connection) : $connection;
+        if ($skip !== []) {
+            $form = new Form($form->key, array_values(array_filter($form->fields, static fn(Field $field): bool => !in_array($field->name, $skip, true))));
+        }
         $values = $form->check($input, $existing === null ? static fn(): mixed => null : self::kept($existing));
 
-        return $this->probe(new Server(self::columns($form, $values) + ['driver' => $driver->key()]));
+        return new Server(self::columns($form, $values) + ['driver' => $driver->key()]);
     }
 
     /**
@@ -296,7 +324,7 @@ final class ServerService
      * (which decides whether it can be sold; a probe that could not ask leaves the last answer), and its inbounds — only
      * when they were listed, so a failed listing changes nothing.
      *
-     * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool}
+     * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool, capabilities: array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string}}
      * @throws ValidationException on `driver`: this installation lacks its connector
      */
     public function check(Server $server): array
@@ -368,8 +396,9 @@ final class ServerService
 
     /**
      * A server's whole form on a connector: its name and the premium emoji the bot draws for the name's leading emoji, the
-     * connector's connection form, then under «تنظیمات پیشرفته» its capacity, the owner's notes, its switch, and its button
-     * among a plan's locations in the bot (colour, and how many share its row).
+     * connector's connection form, then under «تنظیمات پیشرفته» what its customers get for a service («تحویل سرویس»), its
+     * capacity, the owner's notes, its switch, and its button among a plan's locations in the bot (colour, and how many
+     * share its row).
      */
     private static function form(Form $connection): Form
     {
@@ -381,6 +410,16 @@ final class ServerService
                 hint: 'اختیاری: ربات ایموجی اول نام را به شکل پرمیوم نشان می‌دهد؛ روی دکمه لوکیشن به شکل آیکون. جاهای دیگر همان ایموجی معمولی دیده می‌شود.',
             )),
             ...$connection->fields,
+            new Choice('delivery', self::META . 'delivery', Delivery::Subscription->value, [Delivery::Subscription->value, Delivery::Configs->value, Delivery::Both->value], 'تحویل سرویس یکی از گزینه‌ها است.', required: false, spec: new FieldSpec(
+                'تحویل سرویس',
+                hint: 'مشتری بعد از خرید چه می‌گیرد: لینک اشتراک (همه کانفیگ‌ها در یک لینک که با تغییرات پنل به‌روز می‌شود)، کانفیگ‌ها (هر کانفیگ جدا، همان‌طور که پنل می‌دهد) یا هر دو.',
+                advanced: true,
+                options: [
+                    Delivery::Subscription->value => Delivery::Subscription->label(),
+                    Delivery::Configs->value => Delivery::Configs->label(),
+                    Delivery::Both->value => Delivery::Both->label(),
+                ],
+            )),
             new Capacity('capacity', 'capacity', spec: new FieldSpec('ظرفیت', hint: 'حداکثر اشتراک فعال روی این سرور؛ خالی = نامحدود.', placeholder: '200', advanced: true)),
             new Text('notes', 'notes', '', label: 'یادداشت', max: self::NOTES_MAX, type: FieldType::Textarea, spec: new FieldSpec('یادداشت', placeholder: 'مثلا محل دیتاسنتر، تاریخ تمدید، …', advanced: true)),
             new Toggle('is_active', 'is_active', true, spec: new FieldSpec('فعال', hint: 'سرورهای غیرفعال برای اشتراک‌های جدید انتخاب نمی‌شوند.', advanced: true)),
@@ -428,6 +467,29 @@ final class ServerService
     }
 
     /**
+     * `$columns` with what a connector keeps beside its form's fields (KeepsBesideItsForm: «پنل سفارشی»'s pass) added to
+     * their `meta`; for any other connector, as they are.
+     *
+     * @param array<string, mixed> $input
+     * @param array<string, mixed> $columns columns()'
+     * @return array<string, mixed>
+     * @throws ValidationException
+     */
+    private static function beside(PanelDriver $driver, array $input, array $columns, ?Server $saved): array
+    {
+        if (!$driver instanceof KeepsBesideItsForm) {
+            return $columns;
+        }
+        $columns['meta'] = $driver->besideForm($input, $columns, $saved) + (is_array($columns['meta'] ?? null) ? $columns['meta'] : []);
+        $serves = $driver->servesSubscriptionsBy($columns);
+        if ($serves !== null) {
+            $columns['serves_subscriptions'] = $serves;
+        }
+
+        return $columns;
+    }
+
+    /**
      * What a stored server keeps under its form's keys (columns() in reverse); the way in is read off which credentials
      * it keeps.
      *
@@ -461,6 +523,24 @@ final class ServerService
 
             return null;
         }
+    }
+
+    /**
+     * What a probed server's panel can do, as its settings shape it (ProviderRegistry::capabilities()) — read on a copy
+     * holding what the probe just learned of its links (`$servesSubscriptions`; null: what the server holds), as a check
+     * keeps it: a Hiddify panel that told where its links start gives configs, though the form's draft never knew. The
+     * server itself is left as it is (check() saves it).
+     *
+     * @return array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string}
+     */
+    private function capabilitiesOf(Server $server, ?bool $servesSubscriptions): array
+    {
+        $probed = clone $server;
+        if ($servesSubscriptions !== null) {
+            $probed->forceFill(['serves_subscriptions' => $servesSubscriptions]);
+        }
+
+        return $this->providers->capabilities($probed)->traits();
     }
 
     /**

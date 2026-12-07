@@ -154,6 +154,19 @@ final class ClientNaming
     }
 
     /**
+     * A name a buyer typed for `$server` as the shop keeps it, judged no more: trimmed, its Persian or Arabic digits Latin
+     * (a Persian keyboard types those), and lowered where the server's panel takes lower case alone (Guard's: "Amir" is
+     * "amir" there, ClientNameRule::$lowercase, lowered as its fit() lowers) — so a request made again with its key asks
+     * what its order keeps.
+     */
+    public function asTyped(string $typed, Server $server): string
+    {
+        $name = Persian::latinDigits(trim($typed));
+
+        return $this->rule($server)->lowercase ? mb_strtolower($name) : $name;
+    }
+
+    /**
      * The name a service keeps on the server it moves to — its own, unless a service there carries it or that server's
      * panel would refuse it (a name its old panel took), then the customer's next (a test's by the test pattern). A
      * client made there by hand under it makes the panel refuse it: ProvisioningService::named() takes the next then.
@@ -245,14 +258,14 @@ final class ClientNaming
     }
 
     /**
-     * A name the buyer typed — trimmed, its Persian or Arabic digits Latin (a Persian keyboard types those) —, while it is
-     * one, the server's panel takes it as it is, and no service on the server carries it.
+     * A name the buyer typed as the shop keeps it (asTyped()), while it is one, the server's panel takes it as it is, and
+     * no service on the server carries it.
      *
      * @throws ValidationException 422 on `client_name`
      */
     private function typed(string $typed, Server $server): string
     {
-        $name = Persian::latinDigits(trim($typed));
+        $name = $this->asTyped($typed, $server);
         if (preg_match(self::OWN, $name) !== 1) {
             throw ValidationException::on('client_name', self::NOT_A_NAME);
         }
@@ -276,7 +289,7 @@ final class ClientNaming
     /** What the server's panel takes as a client's name. */
     private function rule(Server $server): ClientNameRule
     {
-        return $this->providers->capabilities($server->driver)->names;
+        return $this->providers->capabilities($server)->names;
     }
 
     /** RANDOM_LENGTH lowercase letters and digits without look-alikes (ReadableCode's): drawn, or the same for one `$seed`. */

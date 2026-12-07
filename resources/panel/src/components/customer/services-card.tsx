@@ -63,9 +63,10 @@ export function ServicesCard({ customer, servers, serverPage, traffic }: Service
             {latest.rows.map((subscription) => (
               <TableRow key={subscription.id} className={cn(subscription.status === 'deleted' && 'text-muted-foreground')}>
                 <TableCell>
-                  <div className="grid">
+                  {/* The title column takes what the others leave: its plan's name wraps. */}
+                  <div className="grid whitespace-normal">
                     <RowTitleButton onClick={() => opened.open(subscription)}>
-                      <bdi dir="ltr" className="text-footnote">
+                      <bdi dir="ltr" className="text-footnote break-all">
                         {subscription.name}
                       </bdi>
                     </RowTitleButton>

@@ -53,6 +53,15 @@ final class SearchScreen extends BaseScreen
     /** The rows of one kind shown here; more are the list's to show. */
     private const SHOWN = 5;
 
+    /**
+     * The most of a search kept, as much as the panel's box reads (Core\Database\Page::TYPED_MAX): a config pasted after a
+     * sentence is found whole.
+     */
+    private const TERM_MAX = 1024;
+
+    /** The most of a search the results' first line repeats. */
+    private const TERM_SHOWN = 40;
+
     /** The lists searched, in the order shown: list screen => [route, rows' key, what one row is called]. */
     private const LISTS = [
         UsersScreen::ID => ['/users', 'users', 'مشتری'],
@@ -153,7 +162,7 @@ final class SearchScreen extends BaseScreen
             }
         }
 
-        $view->line('🔎 «' . Fmt::ltr($term) . '»' . ($said === [] ? '' : ' · ' . Fmt::e(implode(' · ', $said))));
+        $view->line('🔎 «' . Fmt::ltr(Fmt::cut($term, self::TERM_SHOWN)) . '»' . ($said === [] ? '' : ' · ' . Fmt::e(implode(' · ', $said))));
         if ($buttons === []) {
             $view->line()->line(Words::NOTHING_FOUND);
         }
@@ -202,6 +211,6 @@ final class SearchScreen extends BaseScreen
             return $phone[1];
         }
 
-        return mb_substr($term, 0, 100);
+        return mb_substr($term, 0, self::TERM_MAX);
     }
 }

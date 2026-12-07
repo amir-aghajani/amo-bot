@@ -43,4 +43,14 @@ final class ClientNameRuleTest extends TestCase
         self::assertSame(['li_1', 'ali_reza', '007', 'a_b'], [$rule->fit('Ali__1'), $rule->fit('ali_reza_long'), $rule->fit('7'), $rule->fit('a_-_b')]);
         self::assertTrue($rule->allows($rule->fit('X.@-_')), 'whatever goes in, what comes out is taken');
     }
+
+    /** A panel of lower-case names alone (Guard's) gets the shop's names lowered, never their capitals dropped. */
+    public function testALowerCasePanelGetsNamesLoweredBeforeAnythingIsDropped(): void
+    {
+        $rule = new ClientNameRule(min: 3, max: 30, characters: 'a-z0-9_', lowercase: true);
+
+        self::assertSame(['amir_1', 'user_7', 'alireza_2', '007'], [$rule->fit('Amir_1'), $rule->fit('USER_7'), $rule->fit('Ali-Reza_2'), $rule->fit('7')]);
+        self::assertSame(NameProblem::Characters, $rule->problem('Amir_1'), 'a name it would refuse is still refused as it is');
+        self::assertNull($rule->problem('amir_1'));
+    }
 }

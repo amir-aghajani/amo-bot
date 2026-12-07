@@ -30,7 +30,9 @@ use Tests\Support\FakePanel;
  * 10.50 on (hiddifypanel's api/v2 blueprints at v10.50.0 and v14.2.0; /users/ 14.x's alone): that method and path under
  * the admin path, its trailing slash, the key in lower case and the shop's own User-Agent, and a body only where one is
  * taken — held to the fields both 10.50's marshmallow schema (which refuses any other with a 422) and 14's pydantic one
- * describe, each of the type it says. A reflection guard keeps a case per ProviderInterface method.
+ * describe, each of the type it says. A client's configs come from the user API (its api_user blueprint) under where the
+ * customer's links start, as that user — its own UUID the key. A reflection guard keeps a case per ProviderInterface
+ * method.
  */
 final class HiddifyContractTest extends TestCase
 {
@@ -54,6 +56,14 @@ final class HiddifyContractTest extends TestCase
         'GET /api/v2/admin/user/{uuid}/',
         'PATCH /api/v2/admin/user/{uuid}/',
         'DELETE /api/v2/admin/user/{uuid}/',
+    ];
+
+    /** Where the customer's links start: the server's prefix the cases use. */
+    private const USER_PATH = '/Us3rP4th';
+
+    /** The user API's routes the connector calls as one user (its api_user blueprint), under where its links start. */
+    private const USER_ROUTES = [
+        'GET /api/v2/user/all-configs/',
     ];
 
     /**
@@ -129,6 +139,10 @@ final class HiddifyContractTest extends TestCase
         yield 'listClients' => [static fn(ProviderInterface $p) => $p->listClients(), [$list], ['GET ' . $users]];
         yield 'findClientByLink' => [static fn(ProviderInterface $p) => $p->findClientByLink(ClientLink::find("https://hd.example/Us3rP4th/{$mine}/") ?? self::fail('no link')), [$answer, $list], ['GET ' . $user, 'GET ' . $users]];
         yield 'resetClientTraffic' => [static fn(ProviderInterface $p) => $p->resetClientTraffic('amir_1'), [$list, $answer], ['GET ' . $users, 'PATCH ' . $user]];
+        yield 'configsOf' => [static fn(ProviderInterface $p) => $p->configsOf('amir_1'), [$list, self::answer([
+            ['name' => 'Auto', 'domain' => 'ALL', 'link' => "https://sub.example.com/Us3rP4th/{$mine}/auto/#amir_1", 'protocol' => '', 'transport' => '', 'security' => '', 'type' => '', 'category' => 'subscription'],
+            ['name' => 'vless reality', 'domain' => 'direct', 'link' => "vless://{$mine}@hd.example:443?security=reality&type=tcp#amir_1", 'protocol' => 'vless', 'transport' => 'tcp', 'security' => 'reality', 'type' => 'hd.example', 'category' => 'config'],
+        ])], ['GET ' . $users, 'GET ' . self::USER_PATH . '/api/v2/user/all-configs/']];
     }
 
     /**
@@ -167,11 +181,25 @@ final class HiddifyContractTest extends TestCase
         self::assertEqualsCanonicalizing($methods, array_values($covered), 'a ProviderInterface method without a contract case, or a case for one that is gone');
     }
 
-    /** A request: a route of ROUTES, the key and the shop's agent, a body of FIELDS where one is taken. */
+    /**
+     * A request: a route of ROUTES, the key and the shop's agent, a body of FIELDS where one is taken — or a route of
+     * USER_ROUTES under where the links start (the server's prefix here), the user's own UUID as the key, never the
+     * admin's.
+     */
     private static function assertServed(RequestInterface $request): void
     {
         $method = $request->getMethod();
         $path = $request->getUri()->getPath();
+        if (str_starts_with($path, self::USER_PATH . '/')) {
+            self::assertSame('sub.example.com', $request->getUri()->getHost(), 'where the customer\'s links start');
+            self::assertContains($method . ' ' . substr($path, strlen(self::USER_PATH)), self::USER_ROUTES, "{$method} {$path}: a route of the user API");
+            self::assertSame('', $request->getUri()->getQuery());
+            self::assertSame(self::MINE, $request->getHeaderLine('Hiddify-API-Key'), 'the user\'s UUID in lower case, never the admin\'s key');
+            self::assertSame('Amo-Connector/' . Application::VERSION, $request->getHeaderLine('User-Agent'));
+            self::assertSame('', (string) $request->getBody());
+
+            return;
+        }
         self::assertStringStartsWith(self::PATH . '/api/v2/', $path, 'under the admin path');
         self::assertStringEndsWith('/', $path, 'every route with its slash');
         $route = $method . ' ' . preg_replace('#/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/#', '/{uuid}/', substr($path, strlen(self::PATH)));

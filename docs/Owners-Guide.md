@@ -26,14 +26,17 @@ A new shop sells once it has a bot, a server, a plan and a way to pay. In order:
    the cron line of «تنظیمات پنل › پیشرفته» ([Installation](Installation.md#shared-hosting), step 6). The dashboard's
    «وضعیت سیستم» card says whether the bot gets its updates and the scheduler runs.
 2. **A server** — «سرورها» › «افزودن سرور»: a VPN panel's address and its API token (or a username and password),
-   tested, then saved; then mark which of its inbounds the shop sells on ([Servers](Servers.md)).
+   tested, then saved; then mark which of its inbounds the shop sells on ([Servers](Servers.md)) — a panel none of the
+   connectors speaks is a «پنل سفارشی» ([Custom panel](Custom-Panel.md)). Its customers get
+   each service's subscription link; «تحویل سرویس» hands them its configs instead, or both
+   ([what customers get](Servers.md#what-customers-get)).
 3. **A plan** — «فروشگاه › پلن‌ها» › «افزودن پلن»: its name, price, traffic, days and devices, and the server it is sold
    on ([Plans](Plans.md)). Categories are optional.
 4. **A way to pay** — the wallet is built in; for card-to-card payments add your card in «فروشگاه › روش‌های پرداخت»
    (confirmed by the bank's SMS with no receipt, if you wish, through ForApp or Rikhtam:
    [«تایید خودکار واریز»](Payment-Methods.md#confirmed-by-the-banks-sms)), and for payments confirmed without a receipt
    an online gateway — CubePay, Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza, Bluepal, Rialit, Rikhtam's
-   crypto payments or NOWPayments ([Payment methods](Payment-Methods.md)).
+   crypto payments, NOWPayments, Zibal, NextPay, BitPay.ir, Vandar or PayPing ([Payment methods](Payment-Methods.md)).
 5. **The bot's rules and words** — the support contact, required channels, top-ups, renewals, the prices of extra
    traffic and time, reminders and the removal of ended services in «تنظیمات ربات» ([Bot settings](Bot-Settings.md));
    the welcome, the texts and the menu in «ربات › متن‌های ربات» and «ربات › کیبوردها»
@@ -85,7 +88,8 @@ live: there is no need to reload.
 |---|---|
 | [The panels](Panels.md) | Signing in, the shop on screen, the menu, the dashboard, lists, live updates, failures |
 | [Managing the shop from the bot](Bot-Management.md) | «⚙️ مدیریت» in the bot's private chat: your Telegram account linked, an agent's, the shop's admins and their seat, the home — its queues, the bot's switch, «⚡️ کلیدهای اصلی» —, the search and the settings search, the menus, typed answers |
-| [Servers](Servers.md) | The VPN panels the shop sells on: adding one, its inbounds, its health, days and traffic for its services, moving them all to another server |
+| [Servers](Servers.md) | The VPN panels the shop sells on: adding one, what its customers get (the subscription link, configs or both), its inbounds, its health, days and traffic for its services, moving them all to another server |
+| [Custom panel](Custom-Panel.md) | «پنل سفارشی»: a panel none of the connectors speaks, its HTTP API described in a recipe — the editor, the placeholders, the full test run that lets it sell, what it offers, a worked example |
 | [Plans](Plans.md) | Plans, the servers they are sold on, and their categories |
 | [Payment methods](Payment-Methods.md) | The wallet, card-to-card, the automatic approval of receipts, and the online gateways |
 | [Customers](Customers.md) | The customers, a customer's page, bans and the bot's admins, groups, the wallet |

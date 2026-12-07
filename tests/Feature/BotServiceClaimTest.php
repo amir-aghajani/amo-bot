@@ -249,6 +249,21 @@ final class BotServiceClaimTest extends BotTestCase
         }
     }
 
+    public function testTheHostIsKnownFromTheNewestServiceWithALinkPastANewerOneWithout(): void
+    {
+        $this->claimsOn();
+        $this->server->update(['base_url' => 'https://panel.example:2053/base']);
+        $plan = $this->plan(on: $this->server);
+        $reza = $this->customer(['telegram_id' => 9999]);
+        $this->subscription($reza, $plan, $this->server, 'reza_1');
+        // A newer service on the server whose panel gave no link (one handed over as configs).
+        $this->subscription($reza, $plan, $this->server, 'reza_2', ['subscription_url' => null]);
+
+        $this->send($this->message(self::LINK));
+
+        self::assertSame([self::text(BotText::ClaimAdded, ['client' => 'manual_7', 'server' => 'آلمان'])], $this->said(), 'the host of reza_1\'s link');
+    }
+
     public function testAServiceAnotherCustomerHasIsTheirs(): void
     {
         $this->claimsOn();

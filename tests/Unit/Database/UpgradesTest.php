@@ -556,6 +556,36 @@ final class UpgradesTest extends TestCase
     }
 
     /**
+     * 0.12.0 moves the settings search's favorites of «ساعت گزارش روزانه» and «ساعت قرعه‌کشی» to their fields' new names
+     * — the owner's list and an agent's, on a database whose tables have a prefix (DB_PREFIX) —, each list in its order,
+     * a setting held under both names once; nothing else is touched, and running it again changes nothing more.
+     */
+    public function testTheFavoritesOfTheReportsAndTheDrawsTimeFollowTheirFields(): void
+    {
+        $installed = self::connection();
+        $installed->setTablePrefix('amo_');
+        (new Schema($installed, new SqliteDriver(self::ROOT), require self::ROOT . '/tests/Fixtures/schema-0.1.0.php'))->create();
+        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.11.5', static function (): void {});
+        $agent = $installed->table('bots')->insertGetId(['title' => 'agent']);
+        $encode = static fn(mixed $value): string => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $installed->table('settings')->insert([
+            ['bot_id' => 1, 'key' => 'panel.favorites', 'value' => $encode(['page:/plans', 'setting:/bot-settings/reports#daily_report_hour', 'setting:/loyalty/lottery#lottery_hour', 'setting:/bot-settings/wallet#wallet_topup_min'])],
+            ['bot_id' => $agent, 'key' => 'panel.favorites', 'value' => $encode(['setting:/bot-settings/reports#daily_report_time', 'setting:/bot-settings/reports#daily_report_hour'])],
+            ['bot_id' => 1, 'key' => 'bot.text.welcome', 'value' => $encode('#lottery_hour')],
+        ]);
+
+        self::upgradeToCode($installed);
+        (require self::ROOT . '/database/upgrades/0.12.0.php')($installed->getSchemaBuilder(), $installed);
+
+        self::assertSame([
+            ['page:/plans', 'setting:/bot-settings/reports#daily_report_time', 'setting:/loyalty/lottery#lottery_time', 'setting:/bot-settings/wallet#wallet_topup_min'],
+            ['setting:/bot-settings/reports#daily_report_time'],
+            '#lottery_hour',
+        ], $installed->table('settings')->orderBy('id')->pluck('value')->map(static fn(string $value): mixed => json_decode($value, true))->all(), 'each list renamed in its order, a setting once; nothing else');
+        self::assertSame(3, (int) $installed->selectOne('select count(*) as n from "amo_settings"')->n, 'the prefixed table');
+    }
+
+    /**
      * 0.11.1 gives every shop the default devices of «آموزش» — the main shop and an agent's, on a database whose tables
      * have a prefix (DB_PREFIX) — exactly as Tutorials\Support\Defaults holds them, which is what a fresh install gives the
      * main shop: the upgrade's own copy of them is the class's. Only the run that makes the tables does (its mark gone once

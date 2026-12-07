@@ -106,7 +106,8 @@ export function PlansPage({ addServers }: { addServers?: string }) {
               <TableRow key={plan.id} className={cn(!plan.is_active && 'text-muted-foreground')}>
                 <OrderCell list={list} index={index} label={plan.name} />
                 <TableCell>
-                  <div className="grid">
+                  {/* The title column takes what the others leave: its lines (a long category's name) wrap. */}
+                  <div className="grid whitespace-normal">
                     <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <RowTitleButton onClick={() => editor.edit(plan)}>{plan.name}</RowTitleButton>
                       {/* The label its card wears in the mini app and on the website. */}
@@ -145,15 +146,27 @@ export function PlansPage({ addServers }: { addServers?: string }) {
                     </span>
                   </PhoneFacts>
                 </TableCell>
-                <TableCell className="hidden xl:table-cell">
-                  {plan.category ? plan.category.is_active ? <Badge variant="outline">{plan.category.name}</Badge> : <InactiveCategory name={plan.category.name} /> : <Dash />}
+                <TableCell className="hidden whitespace-normal xl:table-cell">
+                  {/* A long category's name wraps inside its badge rather than widen the list. */}
+                  {plan.category ? (
+                    plan.category.is_active ? (
+                      <Badge variant="outline" className="h-auto min-h-5 max-w-48 py-0.5 whitespace-normal">
+                        {plan.category.name}
+                      </Badge>
+                    ) : (
+                      <InactiveCategory name={plan.category.name} />
+                    )
+                  ) : (
+                    <Dash />
+                  )}
                 </TableCell>
                 <TableCell className="hidden tabular md:table-cell">{formatGb(plan.traffic_gb)}</TableCell>
                 <TableCell className="hidden tabular md:table-cell">{formatDuration(plan.duration_hours)}</TableCell>
                 <TableCell className="hidden tabular xl:table-cell">{formatDevices(plan.ip_limit)}</TableCell>
                 <TableCell className="tabular max-md:whitespace-normal">
                   <div className="grid">
-                    <span className="font-medium whitespace-nowrap">{formatMoney(plan.price)}</span>
+                    {/* On a phone a long price may put its «تومان» under it, beside the order's arrows. */}
+                    <span className="font-medium md:whitespace-nowrap">{formatMoney(plan.price)}</span>
                     {plan.first_purchase_price !== null && <span className="text-footnote text-muted-foreground">خرید اول: {priceWords(plan.first_purchase_price)}</span>}
                     {plan.agent_price !== null && <span className="text-footnote text-muted-foreground">نماینده: {priceWords(plan.agent_price)}</span>}
                   </div>

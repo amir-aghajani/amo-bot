@@ -37,16 +37,21 @@ final class Capabilities
          * the panel). Null for a panel that always serves them.
          */
         public readonly ?string $noLinks = null,
+        /**
+         * The panel gives a client's config links (ProviderInterface::configsOf()), so a server may deliver configs
+         * («تحویل سرویس» «کانفیگ»).
+         */
+        public readonly bool $configs = false,
     ) {}
 
     /**
      * What the connector's description says of them (Core\Drivers\Descriptor::$traits): `no_links` only for a panel that
      * can serve none.
      *
-     * @return array{inbounds: bool, link_rotation: bool, no_links?: string}
+     * @return array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string}
      */
     public function traits(): array
     {
-        return ['inbounds' => $this->inbounds, 'link_rotation' => $this->linkRotation] + ($this->noLinks !== null ? ['no_links' => $this->noLinks] : []);
+        return ['inbounds' => $this->inbounds, 'link_rotation' => $this->linkRotation, 'configs' => $this->configs] + ($this->noLinks !== null ? ['no_links' => $this->noLinks] : []);
     }
 }

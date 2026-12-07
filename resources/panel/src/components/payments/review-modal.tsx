@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Ban, BellRing, Check, ChevronRight, Paperclip, RotateCcw, SearchCheck, Undo2, X } from 'lucide-react'
+import { Ban, BellRing, Check, ChevronRight, Hash, Paperclip, RotateCcw, SearchCheck, Undo2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { ApiPicture, PictureNote } from '@/components/api-picture'
 import { DetailFooter, DetailModal } from '@/components/detail-modal'
@@ -12,12 +12,13 @@ import { orderBrings } from '@/components/orders/order-subject'
 import { MethodSummary } from '@/components/payments/method-summary'
 import { DecidedBy } from '@/components/payments/payment-status-cell'
 import { RikhtamAttach } from '@/components/payments/rikhtam-attach'
+import { TransactionForm } from '@/components/payments/transaction-form'
 import { StatusBadge } from '@/components/status-badge'
 import { searchLink, TextLink } from '@/components/text-link'
 import { Button } from '@/components/ui/button'
 import { CustomerFacts } from '@/components/user-identity'
 import { api } from '@/lib/api'
-import type { OnlineState, OrderType, PaymentRikhtamAttachResponse, PaymentRow } from '@/lib/api-types'
+import type { OnlineState, OrderType, PaymentCheckResponse, PaymentRikhtamAttachResponse, PaymentRow } from '@/lib/api-types'
 import { idLabel } from '@/lib/direction'
 import { formatDate, formatMoney, timeAgo } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
@@ -39,6 +40,9 @@ const ACTIONS: Record<Action, OperationSpec> = {
   },
   // An online payment's, in place of an approval: its outcome — and its toast — is the gateway's word (checked()), not the admin's.
   check: { label: 'استعلام از درگاه', icon: SearchCheck, tone: 'primary' },
+  // A gateway that answers only with what the customer's return names (BitPay.ir): the transaction id its panel shows,
+  // for a customer who paid and never came back — its strip a form (TransactionForm), its answer the gateway's as check's.
+  transaction: { label: 'ثبت شماره تراکنش', icon: Hash, tone: 'neutral', form: true },
   reject: { label: 'رد کردن', icon: X, tone: 'danger', done: 'رد شد', note: { label: 'دلیل رد کردن', placeholder: 'مثلا: مبلغ رسید با سفارش نمی‌خواند — مشتری این متن را می‌بیند' } },
   cancel: {
     label: 'لغو پرداخت',
@@ -76,10 +80,22 @@ const BRINGS: Record<OrderType, { does: string; done: string }> = {
 }
 
 /**
- * What an online payment's gateway said when asked («استعلام از درگاه»), after the payment's number, and how it is told:
- * paid — into its order, or, the order closed meanwhile, into the customer's wallet —, still waiting, or its page closed.
+ * The gateway was not asked at all: it answers only with what the customer's return names, and none came — the toast's
+ * words after the payment's number, and what to do under them.
  */
-function checked(payment: PaymentRow, state: OnlineState): { tone: 'success' | 'info' | 'warning'; words: string } {
+const UNASKED = {
+  words: 'از درگاه پرسیده نشد',
+  description:
+    'این درگاه فقط با شماره تراکنشی که هنگام بازگشت مشتری می‌دهد جواب می‌دهد و بازگشتی به فروشگاه نرسید. اگر مشتری پرداخت کرده است، شماره تراکنش را از پنل درگاه بردارید و «ثبت شماره تراکنش» را بزنید.',
+}
+
+/**
+ * What an online payment's gateway said when asked («استعلام از درگاه»), after the payment's number, and how it is told:
+ * paid — into its order, or, the order closed meanwhile, into the customer's wallet —, still waiting, or its page closed;
+ * or that it could not be asked at all (`asked` false), what to do then said under it (`description`).
+ */
+function checked(payment: PaymentRow, state: OnlineState, asked: boolean): { tone: 'success' | 'info' | 'warning'; words: string; description?: string } {
+  if (!asked && state !== 'paid') return { tone: 'warning', ...UNASKED }
   switch (state) {
     case 'paid':
       return {
@@ -240,8 +256,8 @@ function ReviewBody({ payment, onClose, onReviewed, onDecided, onStale, next, fo
       if (undelivered) {
         toast.error(`پرداخت ${idLabel(reviewed.id)} ${action === 'retry' ? 'باز هم تحویل نشد' : 'تایید شد ولی تحویل انجام نشد'}`, { description: reviewed.order.notes ?? undefined })
       } else if (state !== null) {
-        const { tone, words } = checked(reviewed, state)
-        toast[tone](`پرداخت ${idLabel(reviewed.id)} ${words}`)
+        const { tone, words, description } = checked(reviewed, state, 'asked' in answer ? answer.asked : true)
+        toast[tone](`پرداخت ${idLabel(reviewed.id)} ${words}`, { description })
       } else if (delivery !== null && !isDelivered(delivery)) {
         toast.warning('یادآوری فرستاده نشد', { description: NOT_DELIVERED[delivery]('مشتری', reviewed.user.telegram_id !== null) })
       } else {
@@ -255,6 +271,20 @@ function ReviewBody({ payment, onClose, onReviewed, onDecided, onStale, next, fo
     },
     onStale,
   })
+  // A transaction id given (TransactionForm's own form): the gateway's word, said as «استعلام از درگاه»'s — paid, the
+  // dialog moves on as after a decision (a delivery that failed keeps it, its retry right there); else it stays.
+  const askedWith = ({ payment: reviewed, state, asked }: PaymentCheckResponse) => {
+    onReviewed(reviewed)
+    const undelivered = state === 'paid' && !reviewed.to_wallet && reviewed.order.status === 'failed'
+    if (undelivered) {
+      toast.error(`پرداخت ${idLabel(reviewed.id)} تایید شد ولی تحویل انجام نشد`, { description: reviewed.order.notes ?? undefined })
+    } else {
+      const { tone, words, description } = checked(reviewed, state, asked)
+      toast[tone](`پرداخت ${idLabel(reviewed.id)} ${words}`, { description })
+    }
+    if (state === 'paid' && !undelivered) onDecided()
+    else ops.close()
+  }
   // A Rikhtam deposit attached (RikhtamAttach's own form): said as an approval is, with Rikhtam's words and its fee.
   const attached = ({ payment: reviewed, message, fee }: PaymentRikhtamAttachResponse) => {
     onReviewed(reviewed)
@@ -294,7 +324,13 @@ function ReviewBody({ payment, onClose, onReviewed, onDecided, onStale, next, fo
         specs={specs}
         subject="این پرداخت"
         foot
-        form={() => <RikhtamAttach payment={payment} invalidates={ATTACH_CHANGES} onCancel={ops.close} onAttached={attached} onStale={onStale} />}
+        form={(action) =>
+          action === 'transaction' ? (
+            <TransactionForm payment={payment} invalidates={CHANGES} onCancel={ops.close} onAsked={askedWith} onStale={onStale} />
+          ) : (
+            <RikhtamAttach payment={payment} invalidates={ATTACH_CHANGES} onCancel={ops.close} onAttached={attached} onStale={onStale} />
+          )
+        }
       />
       <DetailFooter user={payment.user} busy={ops.running !== null} onClose={onClose}>
         {/* Held (aria-disabled), not disabled: with no next payment it keeps the focus it was given, and a press does nothing. */}

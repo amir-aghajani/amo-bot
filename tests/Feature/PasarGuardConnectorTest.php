@@ -8,6 +8,7 @@ use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Models\ServerInbound;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ProvisioningService;
+use App\Modules\Subscriptions\Services\ServiceConfigs;
 use GuzzleHttp\Psr7\Response;
 use Tests\HttpTestCase;
 
@@ -45,7 +46,7 @@ final class PasarGuardConnectorTest extends HttpTestCase
         self::assertSame(201, $response->getStatusCode());
         self::assertSame('PasarGuard', $data['server']['driver_label']);
         self::assertSame(
-            ['auth_mode' => 'token', 'api_token' => true, 'username' => '', 'password' => false, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false],
+            ['auth_mode' => 'token', 'api_token' => true, 'username' => '', 'password' => false, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription'],
             array_map(static fn(mixed $value): mixed => is_array($value) ? $value['set'] : $value, array_diff_key($data['server']['form'], array_flip(['name', 'emoji_id', 'base_url', 'capacity', 'notes', 'is_active', 'button_style', 'button_row']))),
             'its connection as kept: its key, never shown, and no two-factor secret of its own',
         );
@@ -133,6 +134,33 @@ final class PasarGuardConnectorTest extends HttpTestCase
         self::assertSame('2026-11-04 10:00:00', $subscription->expires_at?->format('Y-m-d H:i:s'));
         self::assertSame('2026-10-05 10:00:00', $subscription->starts_at?->format('Y-m-d H:i:s'));
         self::assertSame(1024 ** 3, $subscription->usedBytes());
+    }
+
+    /**
+     * A server delivering configs: the service's are its user's subscription as lines from the admin API — those that
+     * carry the user's credentials, the panel's header lines left out —, kept on the service. An expired user's are none,
+     * not asked for.
+     */
+    public function testAServiceOnAServerDeliveringConfigsKeepsTheConfigsOfItsUsersSubscription(): void
+    {
+        $server = $this->panelServer('PG', ['driver' => 'pasarguard', 'base_url' => 'https://pg.example:8000', 'api_token' => self::KEY, 'serves_subscriptions' => true, 'meta' => ['delivery' => 'configs']]);
+        $service = $this->subscription($this->customer(['username' => 'amir', 'telegram_id' => 4242]), $this->plan(['traffic_gb' => 30, 'duration_hours' => 720], $server), $server, 'amir_1');
+        $settings = ['vless' => ['id' => 'b1c0e3f4-1234-4abc-8def-0123456789ab', 'flow' => ''], 'trojan' => ['password' => 'Tr0jan-Pass-1xYz']];
+        $vless = 'vless://b1c0e3f4-1234-4abc-8def-0123456789ab@pg.example:443?encryption=none&security=reality&type=tcp&sni=www.speedtest.net&fp=chrome&pbk=pKey&sid=6ba85179#Germany';
+        $trojan = 'trojan://Tr0jan-Pass-1xYz@pg.example:8443?security=tls&type=ws&path=%2Ftr#Trojan';
+        $this->panelHttp()->raw(
+            self::answer(self::user(['status' => 'active', 'proxy_settings' => $settings])),
+            new Response(200, ['Content-Type' => 'text/plain; charset=utf-8'], "#profile-title: base64:QW1vQm90\n{$vless}\n{$trojan}\n"),
+            self::answer(self::user(['status' => 'expired', 'proxy_settings' => $settings])),
+        );
+        $configs = $this->service(ServiceConfigs::class);
+
+        self::assertSame([$vless, $trojan], $configs->refresh($service));
+        self::assertSame([$vless, $trojan], $service->refresh()->configs);
+        self::assertSame(['GET /api/user/by-username/amir_1', 'GET /api/user/7/subscription/links'], $this->panelHttp()->calls());
+
+        self::assertSame([], $configs->refresh($service), 'a notice config is no service');
+        self::assertSame(['GET /api/user/by-username/amir_1', 'GET /api/user/7/subscription/links', 'GET /api/user/by-username/amir_1'], $this->panelHttp()->calls());
     }
 
     /**

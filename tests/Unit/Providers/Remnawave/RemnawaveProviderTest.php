@@ -768,6 +768,158 @@ final class RemnawaveProviderTest extends TestCase
     }
 
     /**
+     * GET /api/subscriptions/by-username (subscription.service.ts getSubscriptionInfo, authenticated): the user's links,
+     * each kept only when it carries the user's own credentials — its VLESS uuid even with a host's route id in its third
+     * group (setVlessRouteForUuid, Hysteria's auth too), its Trojan password, its Shadowsocks password plain or as 2022's
+     * user key — and then cleaned: a placeholder on 0.0.0.0:1 and another user's config left out.
+     */
+    public function testConfigsAreTheSubscriptionsLinksThatCarryTheUsersOwnCredentials(): void
+    {
+        $routed = '3c5e7f9a-1b2d-0a1f-8a0b-2c4d6e8f0a1b';
+        $own = [
+            'vless://' . self::VLESS . '@de1.example.com:443?security=reality&type=tcp&sni=www.example.org&sid=6ba85179e30d4fc2#DE%20Reality',
+            'vless://' . $routed . '@de2.example.com:443?security=tls&type=xhttp#DE%20Routed',
+            'hysteria2://' . $routed . '@de3.example.com:8443/?sni=de3.example.com#DE%20Hysteria',
+            'trojan://' . self::TROJAN . '@de1.example.com:8443?security=tls&type=ws#DE%20Trojan',
+            'ss://' . base64_encode('chacha20-ietf-poly1305:' . self::SS) . '@de1.example.com:8388#DE%20SS',
+            'ss://' . base64_encode('2022-blake3-aes-256-gcm:c2VydmVyLWtleS0zMi1ieXRlcy1sb25nLWtleSE=:' . base64_encode(self::SS)) . '@de1.example.com:8389#DE%20SS2022',
+        ];
+        $links = [
+            $own[0],
+            'vless://0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d@de1.example.com:443?security=reality#Another%20user',
+            $own[1],
+            'vless://' . self::VLESS . '@0.0.0.0:1?encryption=none#No%20hosts',
+            $own[2],
+            $own[3],
+            $own[4],
+            $own[5],
+        ];
+        $provider = $this->provider([self::answer(self::user()), self::answer(self::subscription($links))]);
+
+        self::assertSame($own, $provider->configsOf('amir_1'));
+        self::assertSame(['GET /api/users/by-username/amir_1', 'GET /api/subscriptions/by-username/amir_1'], $this->panel->calls(), 'the user for its credentials, then its subscription by the admin API — never its public link');
+        self::assertSame('Bearer ' . self::TOKEN, $this->panel->request(1)->getHeaderLine('Authorization'));
+
+        // A user without any config the panel could give.
+        $provider = $this->provider([self::answer(self::user()), self::answer(self::subscription([]))]);
+        self::assertSame([], $provider->configsOf('amir_1'));
+    }
+
+    /** Remnawave gives a user that is not ACTIVE placeholder configs (its custom remarks): none of them is given. */
+    public function testConfigsOfAUserThatIsNotActiveAreNone(): void
+    {
+        foreach (['DISABLED', 'LIMITED', 'EXPIRED'] as $status) {
+            $provider = $this->provider([self::answer(self::user(['status' => $status]))]);
+            self::assertSame([], $provider->configsOf('amir_1'), $status);
+            self::assertSame(['GET /api/users/by-username/amir_1'], $this->panel->calls(), "{$status}: its subscription is not asked");
+        }
+
+        // Turned out of time between the two reads: the subscription's own status says so.
+        $provider = $this->provider([self::answer(self::user()), self::answer(self::subscription(['vless://' . self::VLESS . '@de1.example.com:443#Expired'], 'EXPIRED'))]);
+        self::assertSame([], $provider->configsOf('amir_1'));
+    }
+
+    public function testConfigsOfAUserThePanelDoesNotHaveIsNotFoundAndAnotherUsersAnswerIsNoAnswer(): void
+    {
+        $provider = $this->provider([self::refusal(404, 'User with specified params not found', 'A063')]);
+        try {
+            $provider->configsOf('amir_1');
+            self::fail('a user the panel does not have');
+        } catch (NotFoundException) {
+            self::assertSame(['GET /api/users/by-username/amir_1'], $this->panel->calls());
+        }
+
+        $provider = $this->provider([self::answer(self::user()), self::refusal(404, 'User not found', 'A025')]);
+        $this->assertThrows(NotFoundException::class, static fn() => $provider->configsOf('amir_1'), 'deleted between the two reads');
+
+        $subscription = self::subscription(['vless://' . self::VLESS . '@de1.example.com:443#DE']);
+        $subscription['user']['username'] = 'sara_2';
+        $provider = $this->provider([self::answer(self::user()), self::answer($subscription)]);
+        $this->assertThrows(UnexpectedResponseException::class, static fn() => $provider->configsOf('amir_1'), 'another user\'s subscription is never given');
+    }
+
+    /**
+     * The answer's own word for the user's status: `userStatus`, else `isActive` (an older panel's answer may carry only
+     * one), else the user read just before — never no configs for a word it did not say. An answer without its user is
+     * no subscription's.
+     */
+    public function testTheSubscriptionsStatusIsItsUserStatusElseItsIsActiveElseTheUserRead(): void
+    {
+        $config = 'vless://' . self::VLESS . '@de1.example.com:443?security=reality#DE';
+        $answer = static function (array $drop, array $set = []) use ($config): array {
+            $subscription = self::subscription([$config]);
+            $subscription['user'] = array_diff_key($set + $subscription['user'], array_flip($drop));
+
+            return $subscription;
+        };
+
+        self::assertSame([$config], $this->provider([self::answer(self::user()), self::answer($answer(['userStatus']))])->configsOf('amir_1'), 'isActive alone, true');
+        self::assertSame([], $this->provider([self::answer(self::user()), self::answer($answer(['userStatus'], ['isActive' => false]))])->configsOf('amir_1'), 'isActive alone, false');
+        self::assertSame([$config], $this->provider([self::answer(self::user()), self::answer($answer(['userStatus', 'isActive']))])->configsOf('amir_1'), 'neither: the user read was ACTIVE');
+
+        $subscription = self::subscription([$config]);
+        unset($subscription['user']);
+        $provider = $this->provider([self::answer(self::user()), self::answer($subscription)]);
+        $this->assertThrows(UnexpectedResponseException::class, static fn() => $provider->configsOf('amir_1'), 'no user: no subscription\'s answer');
+    }
+
+    /**
+     * Remnawave 2.8 and later give a subscription's route only to a token with `subscriptions:read` (or by-username, or
+     * *): a token made before the shop read configs is refused with Nest's bare «Forbidden resource», and the owner is
+     * told which scope to make a token with — a refusal of that read alone, which marks no server down: the users'
+     * routes and the link work all the same.
+     */
+    public function testATokenWithoutTheSubscriptionsScopeIsToldWhichToAdd(): void
+    {
+        $provider = $this->provider([self::answer(self::user()), self::json(403, ['message' => 'Forbidden resource', 'error' => 'Forbidden', 'statusCode' => 403])]);
+
+        try {
+            $provider->configsOf('amir_1');
+            self::fail('refused');
+        } catch (RemnawaveApiException $e) {
+            self::assertSame([403, 'Forbidden resource'], [$e->httpStatus, $e->panelMessage]);
+            self::assertFalse($e->unavailable(), 'no server down');
+            self::assertFalse($e->hidesAnothersClient(), 'Remnawave has one kind of admin');
+            self::assertStringContainsString("\u{2068}subscriptions:read\u{2069}", $e->hint, 'the scope it lacks, named');
+            self::assertStringContainsString('2.8', $e->hint);
+            self::assertStringContainsString("\u{2068}API Tokens\u{2069}", $e->hint, 'where a token is made');
+        }
+    }
+
+    /**
+     * @param callable(): mixed $call
+     * @param class-string<\Throwable> $expected
+     */
+    private function assertThrows(string $expected, callable $call, string $message = ''): void
+    {
+        try {
+            $call();
+        } catch (\Throwable $e) {
+            self::assertInstanceOf($expected, $e, $message);
+
+            return;
+        }
+        self::fail("No {$expected}: {$message}");
+    }
+
+    /**
+     * The user's subscription as GET /api/subscriptions/by-username answers it (subscription-info.schema.ts).
+     *
+     * @param list<string> $links
+     * @return array<string, mixed>
+     */
+    private static function subscription(array $links, string $status = 'ACTIVE'): array
+    {
+        return [
+            'isFound' => true,
+            'user' => ['shortUuid' => self::SHORT, 'daysLeft' => 30, 'trafficUsed' => '0 B', 'trafficLimit' => '30 GiB', 'lifetimeTrafficUsed' => '0 B', 'trafficUsedBytes' => '0', 'trafficLimitBytes' => (string) (30 * self::GIB), 'lifetimeTrafficUsedBytes' => '0', 'username' => 'amir_1', 'expiresAt' => '2026-12-15T10:00:00.000Z', 'isActive' => $status === 'ACTIVE', 'userStatus' => $status, 'trafficLimitStrategy' => 'NO_RESET'],
+            'links' => $links,
+            'ssConfLinks' => [],
+            'subscriptionUrl' => 'https://sub.example.com/' . self::SHORT,
+        ];
+    }
+
+    /**
      * The links of the next `$count` reads of the user.
      *
      * @return list<string|null>

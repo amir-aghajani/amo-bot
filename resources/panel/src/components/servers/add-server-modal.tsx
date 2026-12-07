@@ -1,4 +1,5 @@
 import { ExternalLink } from 'lucide-react'
+import { isRecipeField } from '@/components/driver-form/draft'
 import { PickerModal } from '@/components/picker-card'
 import { serverDriversQuery } from '@/components/servers/queries'
 import { ServerForm } from '@/components/servers/server-form'
@@ -18,7 +19,10 @@ function trait(driver: DriverDescription, name: string): string | undefined {
   return typeof value === 'string' ? value : undefined
 }
 
-/** Two steps: pick a connector — each drawn by what its description says of it —, then fill a server's form on it. */
+/**
+ * Two steps: pick a connector — each drawn by what its description says of it —, then fill a server's form on it. On
+ * «پنل سفارشی» the form also describes the panel's API and runs its full test run before the save (ServerForm).
+ */
 export function AddServerModal({ open, onClose, onCreated }: AddServerModalProps) {
   return (
     <PickerModal
@@ -47,7 +51,10 @@ export function AddServerModal({ open, onClose, onCreated }: AddServerModalProps
       }}
       form={{
         title: (driver) => `افزودن سرور ${driver.label}`,
-        description: () => 'اطلاعات اتصال به پنل را وارد کنید. قبل از ذخیره می‌توانید اتصال را تست کنید.',
+        description: (driver) =>
+          driver.fields.some(isRecipeField)
+            ? 'آدرس و اطلاعات ورود به پنل را وارد کنید و API آن را در دستورها شرح دهید؛ «آزمایش کامل» دستورها را روی خود پنل آزمایش می‌کند و تا موفق نشود، سرور قابل فروش نیست.'
+            : 'اطلاعات اتصال به پنل را وارد کنید. قبل از ذخیره می‌توانید اتصال را تست کنید.',
         size: 'lg',
         render: (driver) => <ServerForm driver={driver} onSaved={onCreated} onCancel={onClose} />,
       }}
@@ -64,12 +71,15 @@ function DocsLink({ url }: { url: string }) {
       href={href}
       target="_blank"
       rel="noreferrer"
-      className="relative z-10 inline-flex w-fit items-center gap-1.5 rounded-sm text-caption text-muted-foreground transition-colors outline-none hover:text-foreground hover:underline focus-visible:focus-ring"
+      className="relative z-10 inline-flex w-fit max-w-full items-center gap-1.5 rounded-sm text-caption text-muted-foreground transition-colors outline-none hover:text-foreground hover:underline focus-visible:focus-ring"
     >
       {/* Flex centering lines the icon up with the line box, which Vazirmatn's tall ascent pushes below the Latin
           glyphs; 2px up puts the icon's ink between baseline and cap height, where the URL's letters are. */}
-      <ExternalLink className="relative -top-0.5 size-3" aria-hidden />
-      <span dir="ltr">{url.replace(/^https?:\/\//, '')}</span>
+      <ExternalLink className="relative -top-0.5 size-3 shrink-0" aria-hidden />
+      {/* A long address (a docs page's) breaks anywhere rather than widen every card on a phone. */}
+      <span dir="ltr" className="min-w-0 break-all">
+        {url.replace(/^https?:\/\//, '')}
+      </span>
     </a>
   )
 }

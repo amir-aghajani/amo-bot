@@ -89,6 +89,7 @@ final class RebeccaContractTest extends TestCase
         yield 'listClients' => [static fn(ProviderInterface $p) => $p->listClients(), [self::json(['id' => 1, 'username' => 'admin', 'role' => 'sudo']), $page, self::json(self::user(['username' => 'sara_2']))], ['GET /api/admin', 'GET /api/users', 'GET /api/user/sara_2']];
         yield 'findClientByLink (a link)' => [static fn(ProviderInterface $p) => $p->findClientByLink(self::link('https://sub.example.com/sub/' . self::TOKEN)), [$page, self::json(['user' => ['username' => 'amir_1']]), self::json(self::user())], ['GET /api/users', 'GET /sub/' . self::TOKEN . '/info', 'GET /api/user/amir_1']];
         yield 'findClientByLink (a config)' => [static fn(ProviderInterface $p) => $p->findClientByLink(self::link('vless://b1c0e3f4-1234-4abc-8def-0123456789ab@rb.example:443?security=reality#amir_1')), [$page, self::json(['user' => ['username' => 'amir_1']]), self::json(self::user())], ['GET /api/users', 'GET /sub/' . self::CREDENTIAL . '/info', 'GET /api/user/amir_1']];
+        yield 'configsOf' => [static fn(ProviderInterface $p) => $p->configsOf('amir_1'), [self::json(self::user(['links' => ['vless://b1c0e3f4-1234-4abc-8def-0123456789ab@de1.example.com:443?security=reality#amir_1']]))], ['GET /api/user/amir_1']];
         yield 'resetClientTraffic' => [static fn(ProviderInterface $p) => $p->resetClientTraffic('amir_1'), [self::json(self::user())], ['POST /api/user/amir_1/reset']];
     }
 

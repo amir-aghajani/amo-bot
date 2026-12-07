@@ -6,6 +6,7 @@ import { keys, queryClient } from '@/apps/app/lib/query'
 import { useShop } from '@/apps/app/lib/session'
 import { fieldProblem, pictureUrl, problemOf, store } from '@/apps/app/lib/store'
 import { serviceTitle, statusOf, useService } from '@/apps/app/parts/service'
+import { ConfigsSection } from '@/apps/app/screens/services/parts/configs'
 import { QuickConnect } from '@/apps/app/screens/services/parts/connect'
 import { ServiceRings } from '@/apps/app/screens/services/parts/rings'
 import { devicesWords, leftoverWords, removalWords, serviceId, windowWords } from '@/apps/app/screens/services/parts/service'
@@ -21,20 +22,32 @@ import { told } from '@/apps/app/ui/toaster'
 import { Badge, Bar, toneLeft } from '@/apps/app/ui/visuals'
 import { ApiError } from '@/lib/api'
 import type { StoreSubscription, StoreSubscriptionResponse } from '@/lib/api-types'
+import type { Delivery } from '@/lib/config-links'
 import { formatBytes, formatDate, formatDeadline, formatDuration, formatNumber, timeAgo, UNLIMITED } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /*
  * A service's own page: its card — name, state, whether it is connected, a ring for its traffic and one for its term —,
  * the shop's word on what comes (its removal, its renewal window, a period queued), its numbers, its link with the
- * shop's QR card and the apps to add it to, and what may be done with it now — read it from its server again, name it,
- * renew it by itself, change its link, renew it (the main button), buy it extras, hand it on, ask support about it. Each
+ * shop's QR card and the apps to add it to — and its configs, on a server that hands them over (parts/configs) —, and
+ * what may be done with it now — read it from its server again, name it, renew it by itself, change its link, renew it
+ * (the main button), buy it extras, hand it on, ask support about it. Each
  * action is offered only while the service and the shop allow it — but a renewal by itself left on may always be
  * switched off. Opening the page reads the service from its server
  * once (`POST …/refresh`), which also says whether it is connected — not in a panel's preview, which shows the last copy.
  */
 
 type Presence = NonNullable<StoreSubscription['presence']>
+
+/**
+ * What «تغییر لینک» changes, by what the service hands over (its server's «تحویل سرویس»): the link, the configs, or both
+ * — what goes, what the devices on it now hold, what comes; and what a service gone from its panel has none of.
+ */
+const ROTATED: Record<Delivery, { what: string; current: string; fresh: string; none: string }> = {
+  subscription: { what: 'لینک سرویس', current: 'لینک فعلی', fresh: 'لینک تازه', none: 'لینکی' },
+  configs: { what: 'کانفیگ‌های سرویس', current: 'کانفیگ‌های فعلی', fresh: 'کانفیگ‌های تازه', none: 'کانفیگی' },
+  both: { what: 'لینک و کانفیگ‌های سرویس', current: 'لینک و کانفیگ‌های فعلی', fresh: 'لینک و کانفیگ‌های تازه', none: 'لینک و کانفیگی' },
+}
 
 /** The service as an answer gave it: its page holds it now, and every list that shows it (home's, the list, a ticket's picker) is read again. */
 function keep(id: number, answer: StoreSubscriptionResponse): void {
@@ -128,7 +141,8 @@ function ServicePage({ service }: { service: StoreSubscription }) {
     mutationFn: () => store.post(`/subscriptions/${id}/rotate-link`),
     onSuccess: (answer) => {
       keep(id, answer)
-      told('لینک سرویس عوض شد؛ لینک تازه را در برنامه‌ها اضافه کنید.')
+      const words = ROTATED[answer.subscription.delivery]
+      told(`${words.what} عوض شد؛ ${words.fresh} را در برنامه‌ها اضافه کنید.`)
     },
     // A server that failed the change may have made it: its link is read again before it is shown.
     onError: () => void queryClient.invalidateQueries({ queryKey: keys.subscription(id) }),
@@ -142,6 +156,7 @@ function ServicePage({ service }: { service: StoreSubscription }) {
   const leftover = leftoverWords(service.traffic.remaining_bytes, service.next_period)
   const extras = service.extras.traffic || service.extras.time || service.extras.devices
   const transferable = (shop?.shop.service_transfers ?? false) && !service.is_test && !deleted
+  const rotated = ROTATED[service.delivery]
 
   return (
     <>
@@ -169,7 +184,7 @@ function ServicePage({ service }: { service: StoreSubscription }) {
 
       {removal !== null && <Notice tone="danger">{removal}</Notice>}
       {service.status === 'disabled' && <Notice tone="danger">این سرویس را پشتیبانی غیرفعال کرده است؛ برای اطلاعات بیشتر با پشتیبانی در تماس باشید.</Notice>}
-      {deleted && <Notice tone="warning">این سرویس دیگر روی سرور نیست و لینکی ندارد.</Notice>}
+      {deleted && <Notice tone="warning">{`این سرویس دیگر روی سرور نیست و ${rotated.none} ندارد.`}</Notice>}
       {unread !== null && <Notice tone="warning">{`${unread} اطلاعات زیر مربوط به ${timeAgo(service.synced_at)} است.`}</Notice>}
       {opens !== null && <Notice>{opens}</Notice>}
       {leftover !== null && <Notice>{leftover}</Notice>}
@@ -190,6 +205,7 @@ function ServicePage({ service }: { service: StoreSubscription }) {
           <QuickConnect link={service.link} title={title} />
         </>
       )}
+      <ConfigsSection service={service} />
 
       <Section title="مدیریت سرویس">
         {!deleted && (
@@ -222,12 +238,14 @@ function ServicePage({ service }: { service: StoreSubscription }) {
             icon={KeyRound}
             tint="#ff9500"
             title="تغییر لینک"
-            subtitle={rotate.isPending ? 'در حال تغییر…' : 'لینک تازه؛ دستگاه‌های قبلی قطع می‌شوند'}
+            subtitle={rotate.isPending ? 'در حال تغییر…' : `${rotated.fresh}؛ دستگاه‌های قبلی قطع می‌شوند`}
             disabled={rotate.isPending}
             onClick={() => {
-              void confirmBox('لینک سرویس عوض می‌شود و همه دستگاه‌هایی که با لینک فعلی وصل‌اند قطع می‌شوند؛ بعد باید لینک تازه را در برنامه‌ها اضافه کنید. ادامه می‌دهید؟').then((sure) => {
-                if (sure) rotate.mutate()
-              })
+              void confirmBox(`${rotated.what} عوض می‌شود و همه دستگاه‌هایی که با ${rotated.current} وصل‌اند قطع می‌شوند؛ بعد باید ${rotated.fresh} را در برنامه‌ها اضافه کنید. ادامه می‌دهید؟`).then(
+                (sure) => {
+                  if (sure) rotate.mutate()
+                },
+              )
             }}
           />
         )}

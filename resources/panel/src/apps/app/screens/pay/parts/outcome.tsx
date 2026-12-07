@@ -3,12 +3,12 @@ import { CircleCheckBig, CircleX, LoaderCircle, PackageX, TriangleAlert, Undo2 }
 import { useNavigate } from 'react-router'
 import { useAccount, useShop } from '@/apps/app/lib/session'
 import { openContact, orderAgain, orderNumber, orderSubject } from '@/apps/app/screens/pay/parts/order-words'
+import { HandedOver } from '@/apps/app/screens/services/parts/configs'
 import { Button, MainAction } from '@/apps/app/ui/button'
-import { CopyValue } from '@/apps/app/ui/fields'
 import { Fact, Section } from '@/apps/app/ui/section'
 import { Notice } from '@/apps/app/ui/states'
 import { ACCENT_FILL, IconTile } from '@/apps/app/ui/visuals'
-import type { OrderType, StoreOrder } from '@/lib/api-types'
+import type { OrderType, StoreOrder, StoreSubscription } from '@/lib/api-types'
 import { formatBalance, formatMoney } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -83,7 +83,7 @@ export function PayAgain({ order, inline = false, label = 'پرداخت دوبا
 
 /** What each kind of order delivered says. */
 const DELIVERED: Record<OrderType, { title: string; text?: string }> = {
-  purchase: { title: 'سرویس شما آماده است', text: 'لینک اتصال در صفحه سرویس است؛ آن را در برنامه خود وارد کنید.' },
+  purchase: { title: 'سرویس شما آماده است', text: 'لینک یا کانفیگ‌های اتصال در صفحه سرویس است؛ آن را در برنامه خود وارد کنید.' },
   renewal: { title: 'سرویس تمدید شد' },
   wallet_topup: { title: 'کیف پول شارژ شد' },
   traffic: { title: 'حجم نمایندگی اضافه شد' },
@@ -92,8 +92,11 @@ const DELIVERED: Record<OrderType, { title: string; text?: string }> = {
   extra_devices: { title: 'کاربر اضافه شد' },
 }
 
-/** A delivered order: its service to open (and its link, when the checkout answered it), or the wallet's balance now. */
-export function Delivered({ order, link }: { order: StoreOrder; link: string | null }) {
+/**
+ * A delivered order: its service to open (and what it hands over — its link, its configs —, when the checkout answered
+ * the service: `delivered`), or the wallet's balance now.
+ */
+export function Delivered({ order, delivered }: { order: StoreOrder; delivered: StoreSubscription | null }) {
   const navigate = useNavigate()
   const words = DELIVERED[order.type]
   const service = order.subscription
@@ -102,11 +105,7 @@ export function Delivered({ order, link }: { order: StoreOrder; link: string | n
     <>
       <Outcome tone="success" icon={CircleCheckBig} title={words.title} text={order.type === 'wallet_topup' ? <Balance /> : words.text} />
       <OrderFacts order={order} />
-      {link !== null && (
-        <div className="card p-4">
-          <CopyValue label="لینک اتصال" value={link} done="لینک اتصال کپی شد" />
-        </div>
-      )}
+      {delivered !== null && <HandedOver service={delivered} />}
       {service !== null ? (
         <MainAction text="مشاهده سرویس" onClick={() => navigate(`/services/${service.id}`, { replace: true })} />
       ) : order.type === 'wallet_topup' ? (
@@ -188,9 +187,16 @@ export function Closed({ order }: { order: StoreOrder }) {
     )
   }
 
+  // Dropped unpaid after a gateway page the shop never asked about (`unasked`): no word that nothing was paid.
+  const unasked = order.payments[0]?.unasked ?? false
   return (
     <>
-      <Outcome tone="danger" icon={CircleX} title="این سفارش لغو شد" text="پرداختی برای آن کامل نشد، یا پشتیبانی آن را لغو کرد." />
+      <Outcome
+        tone="danger"
+        icon={CircleX}
+        title="این سفارش لغو شد"
+        text={unasked ? 'مهلت صفحه درگاه تمام شد، ولی نتیجه پرداخت از درگاه پرسیده نشد.' : 'پرداختی برای آن کامل نشد، یا پشتیبانی آن را لغو کرد.'}
+      />
       {note !== null && <Notice tone="warning">{note}</Notice>}
       <OrderFacts order={order} />
       <PayAgain order={order} label={AGAIN[order.type] ?? 'خرید دوباره'} />

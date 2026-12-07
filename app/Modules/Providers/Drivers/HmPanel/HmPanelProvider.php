@@ -14,7 +14,9 @@ use App\Modules\Providers\DTO\PanelStatus;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
+use App\Modules\Providers\Support\ConfigLinks;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\Raw;
 
@@ -31,7 +33,8 @@ use App\Modules\Providers\Support\Raw;
  * on: `expiryTime` in milliseconds, negative for a term from the first connection (ThreeXui\Support\ExpiryTime), and
  * the device limit as `limitIp`. The comment (which carries the Telegram id) is the client's `remark`, 3x-ui's comment.
  *
- * The subscription link is HMPanel's own (`/s/<token>`), or the server's prefix in front of the client's token.
+ * The subscription link is HMPanel's own (`/s/<token>`), or the server's prefix in front of the client's token; its
+ * configs are those HMPanel lists for that token (configsOf()).
  * HMPanel answers each key a limited number of calls a minute, so nothing here asks more than it must: no status (its
  * key API has no host statistics), the clients listed 200 at a time, a link's values looked up a few at most.
  */
@@ -282,6 +285,29 @@ final class HmPanelProvider implements ProviderInterface
     }
 
     /**
+     * The client read by name, then the configs HMPanel lists for its subscription (HmPanelClient::nodes()) — by its token
+     * as its link carries it (tokenOf()), else by HMPanel's own id, which that route takes too. The key API has no route
+     * for them and the client's row none. HMPanel reads them off the 3x-ui panel beneath it — its subscription pages
+     * first, then its API, then its other subscription addresses —, so the call is slow and asked for one client at a
+     * time: each subscription address that does not answer costs HMPanel two tries of 12 seconds, half a minute or more
+     * with one or two of them. A panel beneath that does not answer gives no nodes rather than a failure, so an empty list
+     * may mean that too; and HMPanel answering later than the server's timeout (30 seconds unless the owner set more) is
+     * a timeout here, which counts the server down. It mixes in nodes that only carry a remark (a loopback or
+     * documentation address), which ConfigLinks::clean() drops. A token no client has any more is the contract's
+     * NotFoundException.
+     */
+    public function configsOf(string $name): array
+    {
+        $client = $this->named($name) ?? throw new NotFoundException("HMPanel has no client \"{$name}\".");
+        $token = self::tokenOf($client) !== '' ? self::tokenOf($client) : Raw::string($client, 'id');
+        if ($token === '') {
+            throw new UnexpectedResponseException(200, 'The client HMPanel answered carries neither a subscription token nor an id.');
+        }
+
+        return ConfigLinks::clean(array_map(static fn(array $node): mixed => $node['link'] ?? null, Raw::objectsOf($this->client->nodes($token))));
+    }
+
+    /**
      * A client just made, switched off. One the panel will not switch off is taken back: nothing was made. One it will
      * not take back either is there switched on, a failure after the write (ProviderException::afterWrite()).
      *
@@ -442,7 +468,7 @@ final class HmPanelProvider implements ProviderInterface
     private function linkOf(array $client): ?string
     {
         if ($this->connection->subscriptionUrl !== null) {
-            $token = Raw::string($client, 'subToken') !== '' ? Raw::string($client, 'subToken') : Raw::string($client, 'subId');
+            $token = self::tokenOf($client);
 
             return $token !== '' ? $this->connection->subscriptionUrl . '/' . rawurlencode($token) : null;
         }
@@ -453,6 +479,17 @@ final class HmPanelProvider implements ProviderInterface
         }
 
         return str_starts_with($url, '/') ? $this->connection->baseUrl . $url : $url;
+    }
+
+    /**
+     * The client's subscription token, as its link carries it: its HMPanel token, else its 3x-ui subscription id; empty
+     * for neither.
+     *
+     * @param array<string, mixed> $client
+     */
+    private static function tokenOf(array $client): string
+    {
+        return Raw::string($client, 'subToken') !== '' ? Raw::string($client, 'subToken') : Raw::string($client, 'subId');
     }
 
     private static function path(string $id): string

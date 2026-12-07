@@ -49,12 +49,12 @@ final class RemnawaveDriverTest extends TestCase
         self::assertNotEmpty($notes('2.1'), 'the versions it needs');
         self::assertNotEmpty($notes("«\u{2068}Remnawave Settings\u{2069} ← \u{2068}API Tokens\u{2069}»", 'انقضا'), 'where the token is made, and that it expires');
         self::assertNotEmpty($notes('ریورس‌پراکسی', "\u{2068}http\u{2069}", 'شبکه خصوصی'), 'reached through its HTTPS proxy, or its own port over http from its own network alone');
-        self::assertNotEmpty($notes("\u{2068}users:*\u{2069}", "\u{2068}internal-squads:read\u{2069}", "\u{2068}system:read\u{2069}", 'همه پنل'), 'the scopes it needs first; * opens the whole panel');
+        self::assertNotEmpty($notes("\u{2068}users:*\u{2069}", "\u{2068}internal-squads:read\u{2069}", "\u{2068}subscriptions:read\u{2069}", "\u{2068}system:read\u{2069}", 'همه پنل'), 'the scopes it needs first — subscriptions:read for configs —; * opens the whole panel');
         self::assertNotEmpty($notes('«کلید دروازه»', "\u{2068}TinyAuth\u{2069}"), 'a portal in front');
         self::assertNotEmpty($notes('اسکوادهای داخلی'), 'its squads as the inbounds');
         self::assertNotEmpty($notes('لحظه فروش'), 'no term waiting for the first connection');
         self::assertNotEmpty($notes("\u{2068}HWID\u{2069}", "\u{2068}HWID Device Limit\u{2069}", 'صفر'), 'the devices are its HWID limit, held while the panel\'s HWID limit is on');
-        self::assertEquals((object) ['mark' => 'RW', 'vendor' => 'remnawave', 'docs_url' => 'https://github.com/remnawave/panel', 'inbounds' => true, 'link_rotation' => true], $card['traits']);
+        self::assertEquals((object) ['mark' => 'RW', 'vendor' => 'remnawave', 'docs_url' => 'https://github.com/remnawave/panel', 'inbounds' => true, 'link_rotation' => true, 'configs' => true], $card['traits']);
         self::assertSame(['base_url', 'auth_mode', 'api_token', 'gate_key', 'verify_tls', 'timeout', 'subscription_url', 'proxy_enabled', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'], array_column($card['fields'], 'name'), 'no username or password: the token is the one way in');
 
         $fields = array_column($card['fields'], null, 'name');
@@ -65,7 +65,7 @@ final class RemnawaveDriverTest extends TestCase
         self::assertSame($fields['api_token']['bound_to'], $fields['gate_key']['bound_to']);
         self::assertStringContainsString("\u{2068}X-Api-Key\u{2069}", (string) $fields['gate_key']['hint']);
         $tokenHint = (string) $fields['api_token']['hint'];
-        self::assertStringContainsString("\u{2068}users:*\u{2069}، \u{2068}internal-squads:read\u{2069} و \u{2068}system:read\u{2069}", $tokenHint, 'the scopes it needs');
+        self::assertStringContainsString("\u{2068}users:*\u{2069}، \u{2068}internal-squads:read\u{2069}، \u{2068}subscriptions:read\u{2069} و \u{2068}system:read\u{2069}", $tokenHint, 'the scopes it needs');
         self::assertLessThan(strpos($tokenHint, 'دسترسی *'), strpos($tokenHint, "\u{2068}users:*\u{2069}"), 'those first; * opens the whole panel');
         self::assertStringContainsString('همه پنل', $tokenHint);
     }

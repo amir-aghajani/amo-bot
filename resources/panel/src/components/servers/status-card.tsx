@@ -8,6 +8,7 @@ import { TextLink } from '@/components/text-link'
 import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
 import type { DriverDescription, DriverValues, Probe, ServerRow } from '@/lib/api-types'
 import { useMainShop, useSession } from '@/lib/auth'
+import { DELIVERY_LABELS, handsLink } from '@/lib/config-links'
 import { formatDate, formatNumber, timeAgo } from '@/lib/format'
 
 /**
@@ -46,7 +47,10 @@ function wayIn(driver: DriverDescription | undefined, mode: string): string | un
   return driver?.fields.find((field) => field.name === 'auth_mode')?.options.find((option) => option.value === mode)?.label
 }
 
-/** A server's status card: its connection and last check, whether it can sell, and its facts in its connector's words. */
+/**
+ * A server's status card: its connection and last check, whether it can sell, and its facts in its connector's words —
+ * what its customers get («تحویل سرویس») among them.
+ */
 export function StatusCard({ server, probe, driver }: { server: ServerRow; probe: Probe | null; driver?: DriverDescription }) {
   // None while this installation has not its connector: nothing of its connection to say.
   const connection = server.form && connectionOf(server.form)
@@ -65,7 +69,7 @@ export function StatusCard({ server, probe, driver }: { server: ServerRow; probe
         <ServerStatus server={server} />
         {/* A fresh check says it all; until then, what the last one left. */}
         {probe ? (
-          <ProbeResult probe={probe} driver={driver} />
+          <ProbeResult probe={probe} driver={driver} delivery={server.delivery} />
         ) : (
           server.last_error && (
             <Callout tone="danger" className="text-footnote">
@@ -98,25 +102,14 @@ export function StatusCard({ server, probe, driver }: { server: ServerRow; probe
               )}
             </Fact>
           )}
-          <Fact label="لینک اشتراک">
-            {server.serves_subscriptions ? (
-              connection?.subscriptionUrl ? (
-                <span className="break-all" dir="ltr">
-                  {connection.subscriptionUrl}
-                </span>
-              ) : (
-                'از تنظیمات پنل'
-              )
-            ) : server.serves_subscriptions === false ? (
-              <span>
-                <span className="text-danger">ساخته نمی‌شود</span>
-                {/* What to do, in the connector's words — said once: not again when the reason above carries it already. */}
-                {advice && !server.unsellable_reason?.includes(advice) && ` — ${advice}`}
-              </span>
-            ) : (
-              <span className="text-warning">نامشخص — سرور را بررسی کنید</span>
-            )}
-          </Fact>
+          {/* Configs on a panel that gives none: the reason above says so, and what to do. */}
+          <Fact label="تحویل سرویس">{DELIVERY_LABELS[server.delivery]}</Fact>
+          {/* Whether its panel serves links matters while its customers get one: a server delivering configs alone needs none. */}
+          {handsLink(server.delivery) && (
+            <Fact label="لینک اشتراک">
+              <SubscriptionLinks server={server} subscriptionUrl={connection?.subscriptionUrl ?? ''} advice={advice} />
+            </Fact>
+          )}
           <Fact label="اشتراک‌های فعال">
             <ActiveServices server={server} />
           </Fact>
@@ -144,6 +137,32 @@ export function StatusCard({ server, probe, driver }: { server: ServerRow; probe
       </CardContent>
     </Card>
   )
+}
+
+/**
+ * Whether its panel serves the links its customers get: the prefix they are made with (or the panel's own), not made —
+ * with what to do in the connector's words (`advice`), unless the reason it cannot sell says it already —, or unknown.
+ */
+function SubscriptionLinks({ server, subscriptionUrl, advice }: { server: ServerRow; subscriptionUrl: string; advice: string | null }) {
+  if (server.serves_subscriptions) {
+    return subscriptionUrl ? (
+      <span className="break-all" dir="ltr">
+        {subscriptionUrl}
+      </span>
+    ) : (
+      'از تنظیمات پنل'
+    )
+  }
+  if (server.serves_subscriptions === false) {
+    return (
+      <span>
+        <span className="text-danger">ساخته نمی‌شود</span>
+        {advice && !server.unsellable_reason?.includes(advice) && ` — ${advice}`}
+      </span>
+    )
+  }
+
+  return <span className="text-warning">نامشخص — سرور را بررسی کنید</span>
 }
 
 /**

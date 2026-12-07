@@ -149,8 +149,8 @@ The installation's own configuration lives in `config.php` (see [Configuration](
 at runtime lives in the `settings` table, each bot its own (`Settings\Services\Settings`).
 
 Both are edited through one field engine, `Core\Forms`. A `Form` is a named set of fields saved together — a settings
-card, a driver's form. A field (`Toggle`, `Number`, `Amount`, `Numbers`, `Text`, `EmailAddress`, `Url`, `Choice`,
-`Secret`, `PricedRows` — amounts each at a price —, and a module's own; `Ruled` wraps one with a rule against the
+card, a driver's form. A field (`Toggle`, `Number`, `Amount`, `Numbers`, `Text`, `Clock` — a time of day, "HH:MM" —,
+`EmailAddress`, `Url`, `Choice`, `Secret`, `PricedRows` — amounts each at a price —, and a module's own; `Ruled` wraps one with a rule against the
 form's other fields) has the name a screen uses, the key it is kept under, a default, a check (`read()`, which
 refuses with a message for the admin) and a reading of a kept value (`cast()`: a kept value the field would refuse reads as its
 default). `Form::check()` refuses a save as a whole before anything is kept; `checkSent()` checks a partial save (a

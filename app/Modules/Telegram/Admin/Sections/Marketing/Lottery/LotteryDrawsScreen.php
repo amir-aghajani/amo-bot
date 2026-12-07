@@ -95,7 +95,7 @@ final class LotteryDrawsScreen extends ListScreen
 
         return [
             'قرعه‌کشی شبانه: ' . Fmt::onOff(true),
-            '<blockquote>هر شب ساعت: <b>' . LotterySettingsScreen::clock((int) ($this->settings['lottery_hour'] ?? 0)) . '</b>' . "\n"
+            '<blockquote>هر شب ساعت: <b>' . Persian::digits(is_string($this->settings['lottery_time'] ?? null) ? $this->settings['lottery_time'] : '22:00') . '</b>' . "\n"
                 . 'برنده‌ها: <b>' . Fmt::number((int) ($this->settings['lottery_winners'] ?? 1)) . '</b>' . "\n"
                 . 'جایزه هر برنده: <b>' . Fmt::e($prize) . '</b></blockquote>',
         ];

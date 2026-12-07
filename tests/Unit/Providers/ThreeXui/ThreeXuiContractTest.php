@@ -52,6 +52,8 @@ final class ThreeXuiContractTest extends TestCase
         yield 'clients' => [static fn(ThreeXuiApi $api) => $api->clients(), ['GET /panel/api/clients/list']];
         yield 'client' => [static fn(ThreeXuiApi $api) => $api->client('amir_1'), ['GET /panel/api/clients/get/amir_1']];
         yield 'traffic' => [static fn(ThreeXuiApi $api) => $api->traffic('amir_1'), ['GET /panel/api/clients/traffic/amir_1']];
+        yield 'subLinks' => [static fn(ThreeXuiApi $api) => $api->subLinks('kq3xj8vr2mn9pl4w'), ['GET /panel/api/clients/subLinks/kq3xj8vr2mn9pl4w']];
+        yield 'clientLinks' => [static fn(ThreeXuiApi $api) => $api->clientLinks('amir_1'), ['GET /panel/api/clients/links/amir_1']];
         yield 'onlines' => [static fn(ThreeXuiApi $api) => $api->onlines(), ['POST /panel/api/clients/onlines']];
         yield 'addClient' => [static fn(ThreeXuiApi $api) => $api->addClient($client, [3, 5]), ['POST /panel/api/clients/add']];
         yield 'updateClient' => [static fn(ThreeXuiApi $api) => $api->updateClient('amir_1', $kept), ['POST /panel/api/clients/update/amir_1']];

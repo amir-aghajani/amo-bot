@@ -15,6 +15,7 @@ use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Exceptions\OrderNotPayableException;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderActions;
+use App\Modules\Payments\Contracts\NamingByHand;
 use App\Modules\Payments\Contracts\RefundedOrders;
 use App\Modules\Payments\Deposits\Services\DepositSettings;
 use App\Modules\Payments\Enums\CancelOutcome;
@@ -27,6 +28,7 @@ use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Referrals\Services\ReferralService;
 use App\Support\Money;
+use App\Support\Persian;
 use Illuminate\Database\ConnectionInterface;
 
 /**
@@ -83,12 +85,14 @@ final class PaymentActions
      * - refund: a paid payment whose order's delivery is not under way;
      * - check: an online payment opened on its gateway and not paid — waiting, its page closed, or cancelled —, whose
      *   gateway may have taken the money all the same (check()); never one held for support (OnlinePayments::isHeld());
+     * - transaction: one check() is allowed for, of a gateway support may give a return's word by hand (Contracts\
+     *   NamingByHand: BitPay.ir's transaction id) — a customer who paid and never came back (transaction());
      * - rikhtam: attach a deposit Rikhtam holds to it (Deposits\Services\RikhtamDeposits) — one it may approve, in a shop
      *   whose Rikhtam is connected.
      * One that went to the wallet once its order had closed (Payment::wentToWallet()) paid nothing of the order: its
      * money is the customer's, nothing to retry or refund.
      *
-     * @return array{approve: bool, reject: bool, cancel: bool, remind: bool, retry: bool, refund: bool, check: bool, rikhtam: bool}
+     * @return array{approve: bool, reject: bool, cancel: bool, remind: bool, retry: bool, refund: bool, check: bool, transaction: bool, rikhtam: bool}
      */
     public function allowed(Payment $payment): array
     {
@@ -98,6 +102,8 @@ final class PaymentActions
         $unpaid = $payment->status->isOpen();
         $paid = $payment->isPaid() && !$payment->wentToWallet();
         $approve = $card && $unpaid && $orderOpen;
+        $check = $this->isOnline($payment) && $payment->link !== null && !OnlinePayments::isHeld($payment)
+            && in_array($payment->status, [PaymentStatus::Pending, PaymentStatus::Failed, PaymentStatus::Cancelled], true);
 
         return [
             'approve' => $approve,
@@ -106,8 +112,8 @@ final class PaymentActions
             'remind' => $card && in_array($payment->status, [PaymentStatus::Pending, PaymentStatus::Failed], true) && $orderOpen,
             'retry' => $paid && OrderActions::stalled($order),
             'refund' => $paid && in_array($order->status, [OrderStatus::Paid, OrderStatus::Failed, OrderStatus::Fulfilled], true) && $order->refunded_amount === null,
-            'check' => $this->isOnline($payment) && $payment->link !== null && !OnlinePayments::isHeld($payment)
-                && in_array($payment->status, [PaymentStatus::Pending, PaymentStatus::Failed, PaymentStatus::Cancelled], true),
+            'check' => $check,
+            'transaction' => $check && $this->gateways->namedByHand($payment->method->driver),
             'rikhtam' => $approve && $this->deposits->rikhtamConnected(),
         ];
     }
@@ -271,20 +277,50 @@ final class PaymentActions
     /**
      * Asks an online payment's gateway what came of it (OnlinePayments::check()): paid, it is settled and the customer
      * told; closed, it fails. The gateway's word alone moves it. `$by`: who of support asked — the report of a hold the
-     * answer causes names them.
+     * answer causes names them. What it said, and whether it was asked at all: false when it had nothing to ask with — no
+     * customer's return named anything on the payment (OnlineVerdict::$unasked).
      *
+     * @return array{OnlineState, bool}
      * @throws ValidationException 422 on `status`
      * @throws GatewayUnavailableException the gateway could not say — nothing changed —, or its answer held it (`held`)
      */
-    public function check(Payment $payment, ?Actor $by = null): OnlineState
+    public function check(Payment $payment, ?Actor $by = null): array
     {
         $this->allow($payment, 'check');
 
-        return $this->online->check($payment, $by?->reviewer);
+        return $this->online->checkAsked($payment, $by?->reviewer);
     }
 
     /**
-     * @param 'approve'|'reject'|'cancel'|'remind'|'retry'|'refund'|'check' $action
+     * Asks an online payment's gateway about `$typed`, what its own panel shows of the payment — what the customer's
+     * return would have named, for one who paid and never came back (Contracts\NamingByHand: BitPay.ir's transaction
+     * id) —, kept on it and asked as a return's word is (OnlinePayments::heardReturn(), which says who gave it in the
+     * log): the gateway's own answer, and its checks of the amount and the payment's number, decide — paid by it, it is
+     * settled under `$by`'s name (into its order, or the wallet once the order closed) and the customer told, as a late
+     * answer of the gateway's would. Persian digits are read as digits.
+     *
+     * @throws ValidationException 422 on `status`; on `transaction`: none given, or not such an id of its gateway's
+     * @throws GatewayUnavailableException the gateway could not say — the word kept, asked again by the shop; `lost`
+     *                                     when it could not be kept either —, or its answer held it (`held`)
+     */
+    public function transaction(Payment $payment, string $typed, ?Actor $by = null): OnlineState
+    {
+        $this->allow($payment, 'transaction');
+        $typed = Persian::latinDigits(trim($typed));
+        if ($typed === '') {
+            throw ValidationException::on('transaction', 'شماره تراکنش را همان‌طور که پنل درگاه برای این پرداخت نشان می‌دهد وارد کنید.');
+        }
+        $gateway = $this->gateways->forPayment($payment);
+        $word = $gateway instanceof NamingByHand ? $gateway->typed($payment, $typed) : null;
+        if ($word === null) {
+            throw ValidationException::on('transaction', 'این شماره تراکنشی از این درگاه نیست؛ آن را همان‌طور که پنل درگاه برای این پرداخت نشان می‌دهد وارد کنید.');
+        }
+
+        return $this->online->heardReturn($payment, $word, $by?->reviewer);
+    }
+
+    /**
+     * @param 'approve'|'reject'|'cancel'|'remind'|'retry'|'refund'|'check'|'transaction' $action
      * @throws ValidationException 422 on `status`, worded by the state the payment and its order are in
      */
     private function allow(Payment $payment, string $action): void
@@ -298,7 +334,7 @@ final class PaymentActions
      * Why an action is not allowed, worded by the state the payment and its order are in now (the report group's buttons
      * say it too). `receipt` words why a receipt is not taken (PaymentService::awaitsReceipt()).
      *
-     * @param 'approve'|'reject'|'cancel'|'remind'|'retry'|'refund'|'check'|'receipt' $action
+     * @param 'approve'|'reject'|'cancel'|'remind'|'retry'|'refund'|'check'|'transaction'|'receipt' $action
      */
     public function refusal(Payment $payment, string $action): string
     {
@@ -311,11 +347,20 @@ final class PaymentActions
 
         // Held for support — what its gateway said does not fit it, it kept the money unsettled, closed it with money in,
         // or its driver is no longer installed —: its own note says which.
-        if ($action === 'check' && OnlinePayments::isHeld($payment)) {
+        $asks = in_array($action, ['check', 'transaction'], true);
+        if ($asks && OnlinePayments::isHeld($payment)) {
             return (in_array($payment->note, PaymentService::HELD_NOTES, true) ? $payment->note : PaymentService::NOTE_HELD) . '.';
         }
+        // A gateway that takes no word by hand: asked as it is.
+        if ($action === 'transaction' && !$status->isSettled() && $payment->link !== null && $kind === GatewayKind::Online && !$this->gateways->namedByHand($payment->method->driver)) {
+            return 'این درگاه شماره تراکنش نمی‌گیرد؛ نتیجه را با «استعلام از درگاه» بپرسید.';
+        }
+        // Opened on a gateway whose driver is no longer installed: nothing can ask it a transaction.
+        if ($action === 'transaction' && !$status->isSettled() && $payment->link !== null && $kind === null) {
+            return 'درایور درگاه این پرداخت دیگر در فروشگاه نصب نیست و شماره تراکنش نمی‌گیرد؛ پرداخت را در خود درگاه بررسی کنید.';
+        }
         // Unpaid, and no online payment opened on its gateway: nothing to ask it.
-        if ($action === 'check' && !$status->isSettled()) {
+        if ($asks && !$status->isSettled()) {
             return $online ? 'این پرداخت در درگاه باز نشد؛ چیزی برای استعلام ندارد.' : 'استعلام از درگاه فقط برای پرداخت آنلاین است.';
         }
         if ($status === PaymentStatus::Paid) {
@@ -323,7 +368,7 @@ final class PaymentActions
                 // Its money the customer's already: no refund to point a cancel to either.
                 in_array($action, ['cancel', 'retry', 'refund'], true) && $payment->wentToWallet() => 'این پرداخت بعد از بسته شدن سفارشش رسید و مبلغش به کیف پول مشتری رفت؛ نه تحویلی دارد نه بازپرداختی.',
                 $action === 'cancel' => 'این پرداخت انجام شده است و لغو نمی‌شود؛ برای برگرداندن مبلغ، بازپرداختش کنید.',
-                in_array($action, ['remind', 'check'], true) => 'این پرداخت انجام شده است.',
+                in_array($action, ['remind', 'check', 'transaction'], true) => 'این پرداخت انجام شده است.',
                 $action === 'refund' && $order->refunded_amount !== null => self::settled($order->refunded_amount),
                 $action === 'retry' => $order->status === OrderStatus::Fulfilled
                     ? 'سفارش این پرداخت تحویل شده است.'

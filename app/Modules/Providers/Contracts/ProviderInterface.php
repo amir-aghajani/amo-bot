@@ -19,9 +19,10 @@ use App\Modules\Providers\Exceptions\UnsupportedOperationException;
  * so a session or token it signed in for serves the calls that follow.
  *
  * Clients are addressed by their panel-wide name (ClientSpec::$name; what the panel takes as one is
- * Capabilities::$names), inbounds by the opaque key the connector reports (InboundInfo::$key). The customer gets the
- * subscription link the panel serves for the client (ClientInfo::$subscriptionUrl) and nothing else, so there are no
- * per-inbound config links here.
+ * Capabilities::$names), inbounds by the opaque key the connector reports (InboundInfo::$key). The customer gets what
+ * the server delivers (Server::delivery()): the subscription link the panel serves for the client
+ * (ClientInfo::$subscriptionUrl), its config links as the panel gives them (configsOf()), or both — the shop never
+ * builds a config link itself.
  *
  * Every method throws a ProviderException (or a subclass) on failure; a missing client is a NotFoundException where a
  * return value cannot say so. Whatever a panel cannot answer is a null on the DTO, or UnsupportedOperationException. A
@@ -55,7 +56,7 @@ interface ProviderInterface
     public function listInbounds(): array;
 
     /**
-     * Whether the panel hands out subscription links right now; a panel without them cannot be sold.
+     * Whether the panel hands out subscription links right now; a server delivering the link cannot be sold without them.
      *
      * @throws ProviderException
      */
@@ -139,4 +140,17 @@ interface ProviderInterface
      * @throws ProviderException
      */
     public function resetClientTraffic(string $name): void;
+
+    /**
+     * The client's config links as its panel gives them now — one per inbound or host it has, through the panel's admin
+     * API, never the customer's subscription address —, cleaned (Support\ConfigLinks::clean()): what a server delivering
+     * configs hands the customer. A panel draws random parts (Reality's server name and short id, host pools, the order)
+     * on every read, so two reads need not match: never compare whole links. Empty when the panel gives none.
+     *
+     * @return list<string>
+     * @throws UnsupportedOperationException when the connector cannot (Capabilities::$configs false)
+     * @throws NotFoundException when the panel has no such client
+     * @throws ProviderException
+     */
+    public function configsOf(string $name): array;
 }

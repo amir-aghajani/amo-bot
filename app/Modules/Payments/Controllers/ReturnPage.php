@@ -7,18 +7,20 @@ namespace App\Modules\Payments\Controllers;
 use App\Modules\Payments\Enums\OnlineState;
 use App\Modules\Payments\Exceptions\PaymentHeldException;
 use App\Modules\Payments\Models\Payment;
+use App\Modules\Payments\Services\PaymentService;
 use App\Support\Money;
 use Psr\Http\Message\ResponseInterface as Response;
 
 /**
  * The page a customer's browser lands on when an online gateway sends them back to the shop (Zarinpal, AqayePardakht,
- * Variza and Bluepal do, once paid or not; Aban, NOWPayments and Rikhtam from their pages on an https shop —
- * Rialit sends nobody back): what the shop's own asking found — paid, its money to the wallet, not yet, not paid, held for support —,
- * or that the gateway could not be asked or the address names no payment; and, for a customer with a Telegram account,
- * the way back to the bot (one of the website alone is pointed to their account on the site, which Payments does not
- * know the address of). Also the page that leads a customer on to a gateway's own page when the gateway takes them only
- * from the shop's address (go()). The only pages PHP answers: plain HTML with their own policy — no script, nothing
- * loaded, their styles inline.
+ * Variza, Bluepal, Zibal, NextPay, BitPay.ir, Vandar and PayPing do, once paid or not; Aban, NOWPayments and Rikhtam
+ * from their pages on an https shop — Rialit sends nobody back): what the shop's own asking found — paid, its money to
+ * the wallet, not yet, not paid, held for support (its money on its way back, for a gateway that hands it back) —, or
+ * that the gateway could not be asked — or is not, its payment opened under a credential its method no longer has
+ * (MOVED) — or the address names no payment; and, for a customer with a Telegram account, the way back to the bot (one
+ * of the website alone is pointed to their account on the site, which Payments does not know the address of). Also the page that leads a customer on to a gateway's own page when the gateway takes them only
+ * from the shop's address (go()), and the one that says a page opening once was replaced by a newer one (REPLACED). The
+ * only pages PHP answers: plain HTML with their own policy — no script, nothing loaded, their styles inline.
  */
 final class ReturnPage
 {
@@ -33,6 +35,25 @@ final class ReturnPage
 
     /** Neither paid nor refused: the gateway could not be asked. */
     public const UNANSWERED = 'unanswered';
+
+    /**
+     * Not paid as far as the shop knows, and the gateway answers only with what a return names (Contracts\NamingReturn) —
+     * none was kept to ask it with: nothing will tell the shop of a payment made, support checks it.
+     */
+    public const UNNAMED = 'unnamed';
+
+    /**
+     * Opened under another credential than its method has now (Contracts\CredentialBound: Zibal's merchant code, BitPay.ir's
+     * key changed since): its gateway is not asked about it, and it is held for support when the shop's asks of it end —
+     * support checks it.
+     */
+    public const MOVED = 'moved';
+
+    /**
+     * A page that opens once (Contracts\SingleUsePage) its customer was led on to, closed as the order's next checkout
+     * opened a new one (Services\PaymentService::NOTE_REPLACED): its old «پرداخت» link leads nowhere now.
+     */
+    public const REPLACED = 'replaced';
 
     /** The address names no payment. */
     public const UNKNOWN = 'unknown';
@@ -51,8 +72,14 @@ final class ReturnPage
         'closed' => ['❌ پرداخت انجام نشد', "سفارش \u{200E}#%d پرداخت نشد. اگر مبلغی از حسابتان کم شده است، با شماره سفارش به پشتیبانی پیام بدهید."],
         self::HELD => ['🎧 پرداخت شما به بررسی پشتیبانی رسید', PaymentHeldException::MESSAGE],
         self::UNANSWERED => ['⏳ نتیجه پرداخت هنوز معلوم نیست', "درگاه پرداخت الان پاسخ نمی‌دهد. اگر پرداخت سفارش \u{200E}#%d را کامل کرده‌اید، تا چند دقیقه دیگر خودکار بررسی و تایید می‌شود."],
+        self::UNNAMED => ['⏳ پرداخت شما هنوز تایید نشده است', "این درگاه پرداخت را خودکار به فروشگاه خبر نمی‌دهد. اگر پرداخت سفارش \u{200E}#%d را کامل کرده‌اید، با شماره سفارش به پشتیبانی پیام بدهید تا آن را در درگاه بررسی و تایید کند."],
+        self::MOVED => ['⏳ پرداخت شما هنوز تایید نشده است', "فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد. اگر پرداخت سفارش \u{200E}#%d را کامل کرده‌اید، دوباره پرداخت نکنید؛ پشتیبانی آن را در درگاه بررسی می‌کند و برای پیگیری می‌توانید با شماره سفارش به پشتیبانی پیام بدهید."],
+        self::REPLACED => ['🔄 صفحه تازه‌ای برای این سفارش باز شد', "این صفحه پرداخت دیگر باز نمی‌شود. برای پرداخت سفارش \u{200E}#%d از پیام تازه آن در ربات پرداخت کنید؛ اگر با این صفحه پرداخت کرده‌اید، با تایید درگاه ثبت می‌شود و اگر تایید نشود، درگاه مبلغ را به حساب شما برمی‌گرداند.", "این صفحه پرداخت دیگر باز نمی‌شود. برای پرداخت سفارش \u{200E}#%d از حساب خود در سایت فروشگاه دوباره پرداخت کنید؛ اگر با این صفحه پرداخت کرده‌اید، با تایید درگاه ثبت می‌شود و اگر تایید نشود، درگاه مبلغ را به حساب شما برمی‌گرداند."],
         self::UNKNOWN => ['این آدرس پرداختی را نشان نمی‌دهد', 'نشانی را درست باز کنید، یا از همان جایی که خرید کردید دوباره پرداخت کنید.'],
     ];
+
+    /** HELD's heading and words for one held as its gateway hands the money back (Services\PaymentService::NOTE_HELD_MONEY_BACK). */
+    private const MONEY_BACK = ['↩️ مبلغ پرداخت به حساب شما برمی‌گردد', PaymentHeldException::MONEY_BACK];
 
     /** The page leading on to the gateway's: its heading (%d: the order, marked as in WORDS), its words (%s: the sum) and its button. */
     private const GO = ["💳 پرداخت سفارش \u{200E}#%d", 'مبلغ %s را در درگاه بانکی پرداخت کنید؛ پس از پرداخت به این فروشگاه برمی‌گردید و نتیجه را می‌بینید.', 'ورود به درگاه پرداخت'];
@@ -61,14 +88,17 @@ final class ReturnPage
     private const WEBSITE = 'اگر از سایت فروشگاه خرید کرده‌اید، به سایت برگردید؛ سفارش در حساب شما آنجا هم دیده می‌شود.';
 
     /**
-     * The page as `$response`: what was found (an OnlineState's value, WALLET, HELD, UNANSWERED or UNKNOWN) about
-     * `$payment`'s order (null: the address named none), under the shop's name. Its customer with a Telegram account is
-     * shown «بازگشت به ربات» to `$bot` (its t.me address; null: none); one without is never told of the bot.
+     * The page as `$response`: what was found (an OnlineState's value, WALLET, HELD, UNANSWERED, UNNAMED, MOVED, REPLACED
+     * or UNKNOWN) about `$payment`'s order (null: the address named none), under the shop's name. Its customer with a
+     * Telegram account is shown «بازگشت به ربات» to `$bot` (its t.me address; null: none); one without is never told of
+     * the bot.
      */
     public static function respond(Response $response, string $found, ?Payment $payment, string $shop, ?string $bot, int $status = 200): Response
     {
         $telegram = $payment === null || $payment->order->user->telegram_id !== null;
-        $words = self::WORDS[$found] ?? self::WORDS[OnlineState::Waiting->value];
+        $words = $found === self::HELD && $payment?->note === PaymentService::NOTE_HELD_MONEY_BACK
+            ? self::MONEY_BACK
+            : self::WORDS[$found] ?? self::WORDS[OnlineState::Waiting->value];
         $text = $telegram ? $words[1] : ($words[2] ?? $words[1]);
         $back = $payment !== null && $telegram ? $bot : null;
 

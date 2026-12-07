@@ -135,7 +135,7 @@ export function AgentsList() {
                     </span>
                   </PhoneFacts>
                 </TableCell>
-                <TableCell className="max-md:whitespace-normal">
+                <TableCell className="whitespace-normal">
                   {agent.bot ? (
                     <div className="grid">
                       <AgentBotName bot={agent.bot} /> <span className="text-footnote text-muted-foreground">حجم: {formatBytes(agent.bot.traffic_balance)}</span>
@@ -150,7 +150,7 @@ export function AgentsList() {
                     <Dash />
                   )}
                 </TableCell>
-                <TableCell className="hidden md:table-cell">
+                <TableCell className="hidden whitespace-normal md:table-cell">
                   <RowTitleButton onClick={() => setEditing(agent)}>{agent.level.name}</RowTitleButton>
                   <span className="block text-footnote text-muted-foreground">{formatPricePerGb(agent.level.price_per_gb)}</span>
                 </TableCell>

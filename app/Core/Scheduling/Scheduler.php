@@ -7,6 +7,7 @@ namespace App\Core\Scheduling;
 use App\Core\Support\FileLock;
 use App\Core\Support\Files;
 use App\Support\LocalTime;
+use App\Support\Persian;
 use Illuminate\Support\Carbon;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
@@ -40,6 +41,12 @@ final class Scheduler
 
     /** The day a grid longer than a day counts from: Saturday 3 January 1970, two days after the Unix epoch's. */
     private const FIRST_SATURDAY = 2;
+
+    /** Minutes the day before's time of a daily job stays due past midnight at the least, whatever its task's interval. */
+    private const DAILY_GRACE = 60;
+
+    /** Minutes more it stays due for: a tick held up a little (Cron's own run late) still finds it. */
+    private const DAILY_SLACK = 5;
 
     /** @var array<string, array{task: class-string<Task>, key: string, interval: int, start: int, eachBot: bool}> */
     private array $tasks = [];
@@ -175,6 +182,55 @@ final class Scheduler
         return $passed === [] ? $instants[0] : max($passed);
     }
 
+    /**
+     * The day a job done once a day from a time the owner set — `$minute` of the shop's day: the daily report, the
+     * nightly draw — is due for at `$now` (a timestamp), and the moment it came due: the latest time the clock read
+     * `$minute` at or before now (lastTimeOfDay()). Today's is due for the rest of the day, however late the run (Cron
+     * stopped a while, the job switched on later in the day). Before today's time it is the day before's — a time past
+     * the task's last run of a day (23:55, looked at every 10 minutes from 00:00) is done at its first run after
+     * midnight —, due only while it is no more whole minutes ago than `$interval` (the task's, in minutes: how often it
+     * looks) or an hour, the larger, and DAILY_SLACK more: null once older, so switching the job on never does a day long
+     * past. The task's runs keep to the wall clock, so the hour a fall-back repeats between that time and now (the hour
+     * before midnight, in some zones) is not counted against it.
+     *
+     * @return array{day: string, at: int}|null
+     */
+    public static function dailyDue(int $now, int $minute, int $interval, \DateTimeZone $zone): ?array
+    {
+        [$day, $at] = self::lastTimeOfDay($now, $minute, $zone);
+        if ($day === gmdate('Y-m-d', self::wall($now, $zone))) {
+            return ['day' => $day, 'at' => $at];
+        }
+        // Seconds the clock went back between the two: real time that put no minute on the wall clock's grid.
+        $repeated = max(0, $zone->getOffset(new \DateTimeImmutable('@' . $at)) - $zone->getOffset(new \DateTimeImmutable('@' . $now)));
+
+        return intdiv($now - $at - $repeated, 60) <= max($interval, self::DAILY_GRACE) + self::DAILY_SLACK ? ['day' => $day, 'at' => $at] : null;
+    }
+
+    /**
+     * The latest time at or before `$now` (a timestamp) that `$zone`'s clock read `$minute` of its day: the day it was on
+     * that clock ("Y-m-d") and its moment — a minute a spring-forward skips at the jump, one a fall-back repeats at the
+     * latest of its two that came (slot()).
+     *
+     * @return array{string, int}
+     */
+    public static function lastTimeOfDay(int $now, int $minute, \DateTimeZone $zone): array
+    {
+        return [gmdate('Y-m-d', self::latest(self::wall($now, $zone), $minute, self::DAY)), self::slot($now, $minute, self::DAY, $zone)];
+    }
+
+    /**
+     * The first moment `$zone`'s clock reads `$minute` on `$day` ("Y-m-d" on that clock), as a timestamp: in a
+     * spring-forward's gap, the jump; of the hour a fall-back repeats, its first time.
+     */
+    public static function timeOfDay(string $day, int $minute, \DateTimeZone $zone): int
+    {
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $day, new \DateTimeZone('UTC'))
+            ?: throw new \LogicException("\"{$day}\" is no day.");
+
+        return self::instants($date->getTimestamp() + $minute * 60, $zone)[0];
+    }
+
     /** A time of day as the owner types and reads it (CLOCK_PATTERN), as a minute of the day; null for anything else. */
     public static function minuteOf(string $clock): ?int
     {
@@ -183,6 +239,23 @@ final class Scheduler
         }
 
         return (int) $parts[1] * 60 + (int) $parts[2];
+    }
+
+    /**
+     * A time of day as typed — Persian digits, «٫», ".", "：", "," or «،» for the colon, any space left out (a tab, a
+     * non-breaking one, as the panel's clockOf()), one digit for an hour or a minute, a bare hour — as "HH:MM"; anything
+     * else, so tidied, left for the field's pattern to refuse.
+     */
+    public static function typedClock(string $typed): string
+    {
+        // Persian::latinDigits() has made «٫» a "." already.
+        $latin = Persian::latinDigits(trim($typed));
+        $typed = str_replace(['.', '：', ',', '،'], ':', preg_replace('/\s+/u', '', $latin) ?? $latin);
+        if (preg_match('/^(\d{1,2})(?::(\d{1,2}))?$/', $typed, $parts) === 1) {
+            return sprintf('%02d:%02d', (int) $parts[1], (int) ($parts[2] ?? 0));
+        }
+
+        return $typed;
     }
 
     /** A minute of the day as "HH:MM". */

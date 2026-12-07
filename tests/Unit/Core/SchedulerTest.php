@@ -445,6 +445,36 @@ final class SchedulerTest extends TestCase
         self::assertSame('2026-03-30 02:30', $this->local($this->lastScheduler->nextRun(CountingTask::class, Carbon::parse('2026-03-29 01:00', 'UTC')->getTimestamp()), 'Europe/Berlin'), 'then 02:30 CEST the day after');
     }
 
+    public function testADailyTimeIsDueAllItsDayAndPastMidnightUntilAnHourOrTheIntervalAfterItAndAcrossTheClocksChanges(): void
+    {
+        $utc = new \DateTimeZone('UTC');
+        $at = static fn(string $time, string $zone = 'UTC'): int => Carbon::parse($time, $zone)->getTimestamp();
+        self::assertSame(['day' => '2026-11-26', 'at' => $at('2026-11-26 09:00')], Scheduler::dailyDue($at('2026-11-26 23:59'), 9 * 60, 10, $utc), 'today\'s, however late in the day');
+        self::assertNull(Scheduler::dailyDue($at('2026-11-26 23:50'), 23 * 60 + 55, 10, $utc), 'not yet: the 25th\'s is a day old');
+        self::assertSame(['day' => '2026-11-26', 'at' => $at('2026-11-26 23:55')], Scheduler::dailyDue($at('2026-11-27 00:00'), 23 * 60 + 55, 10, $utc), 'past midnight, still the 26th\'s');
+        self::assertSame('2026-11-26', Scheduler::dailyDue($at('2026-11-27 01:00:59'), 23 * 60 + 55, 10, $utc)['day'] ?? null, 'an hour and a few minutes\' slack, in whole minutes');
+        self::assertNull(Scheduler::dailyDue($at('2026-11-27 01:01'), 23 * 60 + 55, 10, $utc), 'past it');
+        self::assertSame('2026-11-26', Scheduler::dailyDue($at('2026-11-27 02:00'), 23 * 60 + 55, 120, $utc)['day'] ?? null, 'or the interval, the larger');
+        self::assertNull(Scheduler::dailyDue($at('2026-11-27 02:01'), 23 * 60 + 55, 120, $utc));
+        // Looked at hourly, a time just past the hour waits for the look at midnight: one two minutes late finds it.
+        self::assertSame('2026-11-26', Scheduler::dailyDue($at('2026-11-27 00:02'), 23 * 60 + 1, 60, $utc)['day'] ?? null, 'a tick held up');
+
+        // Tehran went back from 00:00 to 23:00 on 21 September 2021: the hour before midnight came twice. Looked at every
+        // two hours from 00:00, a 22:30 waits from the look at 22:00 for the one at midnight, two and a half hours later.
+        $repeat = new \DateTimeZone('Asia/Tehran');
+        self::assertSame(['day' => '2021-09-21', 'at' => $at('2021-09-21 18:00')], Scheduler::dailyDue($at('2021-09-21 20:30'), 22 * 60 + 30, 120, $repeat), 'the repeated hour not counted');
+        self::assertSame('2021-09-21', Scheduler::dailyDue($at('2021-09-21 20:30'), 22 * 60 + 1, 120, $repeat)['day'] ?? null, 'nor for a time just past the look before');
+        self::assertSame('2021-09-21', Scheduler::dailyDue($at('2021-09-21 21:05'), 22 * 60 + 30, 120, $repeat)['day'] ?? null, 'until the interval and the slack have passed on the clock (00:35)');
+        self::assertNull(Scheduler::dailyDue($at('2021-09-21 21:06'), 22 * 60 + 30, 120, $repeat), 'and no longer');
+
+        // Tehran went from 00:00 to 01:00 on 22 March 2021, and back from 00:00 to 23:00 on 21 September 2021.
+        $tehran = new \DateTimeZone('Asia/Tehran');
+        self::assertSame($at('2021-03-22 01:00', 'Asia/Tehran'), Scheduler::timeOfDay('2021-03-22', 30, $tehran), 'a time the clock skipped: the jump');
+        self::assertSame(['2021-03-22', $at('2021-03-22 01:00', 'Asia/Tehran')], Scheduler::lastTimeOfDay($at('2021-03-22 01:05', 'Asia/Tehran'), 30, $tehran));
+        self::assertSame($at('2021-09-21 19:05', 'UTC'), Scheduler::timeOfDay('2021-09-21', 23 * 60 + 35, $tehran), 'one it repeated: its first');
+        self::assertSame(['2021-09-21', $at('2021-09-21 20:05', 'UTC')], Scheduler::lastTimeOfDay($at('2021-09-21 20:10', 'UTC'), 23 * 60 + 35, $tehran), 'the latest of its two that came');
+    }
+
     public function testATimeOfDayIsReadAndWrittenAsHoursAndMinutes(): void
     {
         self::assertSame([3, 1439, 0], [Scheduler::minuteOf('00:03'), Scheduler::minuteOf('23:59'), Scheduler::minuteOf('00:00')]);

@@ -118,6 +118,20 @@ final class CustomerServicesTest extends BotTestCase
         self::assertSame([['⬅️ بازگشت']], $this->labels(0));
     }
 
+    public function testAServiceOnAServerDeliveringConfigsSaysHowManyAndItsLinkOnlyWhenItHasOne(): void
+    {
+        $this->server->update(['meta' => ['delivery' => 'configs']]);
+        $read = $this->owned('ali_1', ['subscription_url' => null, 'configs' => ['vless://a@de.example.com:443#DE-1', 'trojan://b@de.example.com:443#DE-2']]);
+        $unread = $this->owned('ali_2', ['configs' => null]);
+
+        $this->send($this->press("us:v:{$this->ali->id}:{$read->id}"));
+        self::assertStringEndsWith("\n👥 تعداد کاربر: ۱ کاربر\n📄 کانفیگ: ۲ عدد", $this->params(0)['text'], 'no link line for none');
+        self::assertStringNotContainsString('vless://', $this->params(0)['text'], 'the configs are the customer\'s, on their screen');
+
+        $this->send($this->press("us:v:{$this->ali->id}:{$unread->id}"));
+        self::assertStringEndsWith("\n🔗 لینک: <code>https://fake.test/sub/ali_2</code>\n📄 کانفیگ: هنوز خوانده نشده", $this->params(0)['text']);
+    }
+
     public function testAServicesViewSaysAllOfItAndOffersWhatItsStateAllows(): void
     {
         $id = $this->ali->id;

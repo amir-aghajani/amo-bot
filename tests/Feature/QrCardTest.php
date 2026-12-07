@@ -110,6 +110,17 @@ final class QrCardTest extends DatabaseTestCase
         self::assertTrue($logs->hasWarningThatContains('cannot be drawn as a code'));
     }
 
+    public function testAConfigIsDrawnAsALinkIsAndOneTooLongForACodeGivesNone(): void
+    {
+        $config = 'vless://8f1c2a7e-4b3d-4e6f-9a10-2c5d7e9f1b3a@de.example.com:443?type=grpc&security=reality&pbk=' . str_repeat('k', 43) . '&sid=6ba85179e30d4fc2&sni=www.example.com#DE-1';
+        $bytes = $this->service(QrCard::class)->render($config);
+        self::assertNotNull($bytes);
+        self::assertSame('image/jpeg', getimagesizefromstring($bytes)['mime'] ?? null);
+
+        // Past what a code holds (2331 bytes at the error correction used): «کد QR کانفیگ‌ها» leaves it out.
+        self::assertNull($this->service(QrCard::class)->render('vless://a@de.example.com:443?path=' . str_repeat('p', 2400)));
+    }
+
     /** The bot's own background, as the uploads folder keeps one: these bytes. */
     private function background(string $bytes): void
     {

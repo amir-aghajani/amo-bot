@@ -58,7 +58,8 @@ colleagues) — and the servers it can be bought on. «افزودن پلن» ope
   first connects and whole days after it —, and on S-UI a term from the first connection rounds up to whole days
   ([Servers](Servers.md#the-connectors)).
 - «تعداد کاربر» — how many devices may connect at the same time, 0 to 1000; `0` no limit. PasarGuard, Marzban, Hiddify
-  Manager and S-UI panels have no such limit, so it is not applied on their servers. It is where a service starts, and where every renewal on the
+  Manager, S-UI and Guard panels have no such limit, nor has a «پنل سفارشی» unless its recipe both sends and reads
+  one, so it is not applied on their servers. It is where a service starts, and where every renewal on the
   plan brings it back: extra devices («کاربر اضافه») raise the service's limit for the period they are bought for only
   ([below](#devices-and-renewals)).
 
@@ -70,7 +71,8 @@ colleagues) — and the servers it can be bought on. «افزودن پلن» ope
   on on the panel).
 
 A server whose panel has no inbounds (Hiddify Manager) offers no choice: its entry is the whole server, and each service
-gets every protocol the panel has switched on.
+gets every protocol the panel has switched on. So does a «پنل سفارشی» server: each service is the one user its recipe
+makes ([Custom panel](Custom-Panel.md)).
 
 An entry is changed by removing it (✕) and adding it again. The order of the entries is the order the customer's
 server buttons come in.
@@ -179,7 +181,8 @@ puts the limit back as it was ([Orders and payments](Orders-And-Payments.md#refu
    colleague's [agent price](#agent-price), the lower when both —, the plan's checkout note, and the ways to pay
    ([Payment methods](Payment-Methods.md)). Nothing is ordered until one is picked.
 4. Paid, the service is made on that server: **one client on the panel**, on every inbound of the plan's entry for it,
-   and the customer gets **one subscription link** — as a QR card, or as text.
+   and the customer gets what the server delivers: **its subscription link** — as a QR card, or as text —, **its
+   configs**, each on its own, or the link and then the configs ([what customers get](Servers.md#what-customers-get)).
 
 The client on the panel is named by the shop's pattern ([Bot settings](Bot-Settings.md#service-usernames)) — by
 default after the customer: their Telegram username and a number of their own (`amir_1`, `amir_2` …, counted across
@@ -196,7 +199,8 @@ list; press it to read why:
 
 - it is on no server (a server it was on was deleted);
 - none of its servers can sell now — each server's own reason is on the plan's form and on its badge: switched off,
-  never checked yet, not serving subscription links, full, or with no inbound for sale;
+  never checked yet, not serving the subscription links it hands over, giving no configs it hands over, full, or with no
+  inbound for sale;
 - in an agent's shop:
   - the main shop keeps the plan from sale — marked «پنهان‌شده توسط پشتیبانی» instead, and only the owner shows it
     again ([Agency](Agency.md#servers-and-plans-kept-from-an-agents-shop));

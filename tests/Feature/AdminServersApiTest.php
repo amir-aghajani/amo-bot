@@ -21,11 +21,14 @@ use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
 use Tests\HttpTestCase;
+use Tests\Support\FakeCustomPanel;
 use Tests\Support\FakePanel;
+use Tests\Unit\Providers\Custom\RecipeTest;
 
 /**
  * The servers API against a fake 3x-ui panel (FakePanel on the outgoing HTTP client): each connector described with the
- * whole server form; adding, editing and probing a server (each question to a good connection asked on its own); a check
+ * whole server form; adding, editing and probing a server (each question to a good connection asked on its own, and what
+ * the server it tested can do — a Hiddify, Guard or custom panel's answered in their own shapes); a check
  * that keeps what it could not learn; the inbound copy kept in step; why a server is not sold; and a delete refused while
  * services are on it.
  */
@@ -42,18 +45,18 @@ final class AdminServersApiTest extends HttpTestCase
     {
         $data = $this->decode($this->get('/api/admin/servers/drivers'));
 
-        self::assertSame(['3x-ui', 'pasarguard', 'hmpanel', 'marzban', 'rebecca', 'remnawave', 'nxpanel', 'hiddify', 's-ui'], array_column($data['drivers'], 'key'), 'in the order they are registered');
+        self::assertSame(['3x-ui', 'pasarguard', 'hmpanel', 'marzban', 'rebecca', 'remnawave', 'nxpanel', 'hiddify', 's-ui', 'guard', 'custom'], array_column($data['drivers'], 'key'), 'in the order they are registered');
         $driver = $data['drivers'][0];
         self::assertSame(['key' => '3x-ui', 'label' => '3X-UI'], ['key' => $driver['key'], 'label' => $driver['label']]);
-        self::assertSame(['mark' => '3X', 'vendor' => 'MHSanaei', 'docs_url' => 'https://github.com/MHSanaei/3x-ui', 'inbounds' => true, 'link_rotation' => true, 'no_links' => (new ThreeXuiDriver())->capabilities()->noLinks], $driver['traits'], 'what the picker draws it by, what its panels can do, and what to do when one serves no links');
+        self::assertSame(['mark' => '3X', 'vendor' => 'MHSanaei', 'docs_url' => 'https://github.com/MHSanaei/3x-ui', 'inbounds' => true, 'link_rotation' => true, 'configs' => true, 'no_links' => (new ThreeXuiDriver())->capabilities()->noLinks], $driver['traits'], 'what the picker draws it by, what its panels can do, and what to do when one serves no links');
         self::assertNotEmpty(array_filter($driver['notes'], static fn(string $note): bool => str_contains($note, 'نسخه 3')), 'the versions it needs');
         self::assertSame(
-            ['name', 'emoji_id', 'base_url', 'auth_mode', 'api_token', 'username', 'password', 'totp_secret', 'verify_tls', 'timeout', 'subscription_url', 'proxy_enabled', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'capacity', 'notes', 'is_active', 'button_style', 'button_row'],
+            ['name', 'emoji_id', 'base_url', 'auth_mode', 'api_token', 'username', 'password', 'totp_secret', 'verify_tls', 'timeout', 'subscription_url', 'proxy_enabled', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'delivery', 'capacity', 'notes', 'is_active', 'button_style', 'button_row'],
             array_column($driver['fields'], 'name'),
             'the server\'s name, the connector\'s connection, the server\'s own columns, its button in the bot',
         );
         self::assertSame(
-            ['verify_tls', 'timeout', 'subscription_url', 'proxy_enabled', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'capacity', 'notes', 'is_active', 'button_style', 'button_row'],
+            ['verify_tls', 'timeout', 'subscription_url', 'proxy_enabled', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'delivery', 'capacity', 'notes', 'is_active', 'button_style', 'button_row'],
             array_column(array_filter($driver['fields'], static fn(array $field): bool => $field['advanced']), 'name'),
             'under «تنظیمات پیشرفته»',
         );
@@ -160,8 +163,57 @@ final class AdminServersApiTest extends HttpTestCase
         self::assertStringNotContainsString('secret-uuid', (string) $response->getBody(), 'the panel\'s client settings never reach the browser');
         self::assertTrue($probe['serves_subscriptions']);
         self::assertTrue($probe['subscription_probed']);
+        self::assertSame($this->service(ProviderRegistry::class)->capabilities('3x-ui')->traits(), $probe['capabilities'], 'what its panel can do: the connector\'s');
         self::assertSame(0, Server::query()->count(), 'a probe must not persist anything');
         self::assertSame('Bearer tok-1', $this->panelHttp()->request(0)->getHeaderLine('Authorization'));
+    }
+
+    public function testAProbeSaysWhatTheServerItTestedCanDoWithWhatItLearnedOfItsLinks(): void
+    {
+        $hiddify = ['driver' => 'hiddify', 'name' => 'HD', 'base_url' => 'https://hd.example/Ad7Pq2Lm9Xc', 'auth_mode' => 'token', 'api_token' => '6F1C2A3B-4D5E-4F60-8A1B-2C3D4E5F6A7B', 'verify_tls' => true, 'timeout' => 30, 'proxy_enabled' => false, 'is_active' => true, 'delivery' => 'configs'];
+        $answers = static fn(string $mode, array $users): array => [
+            self::answer(['name' => 'Owner', 'uuid' => '6f1c2a3b-4d5e-4f60-8a1b-2c3d4e5f6a7b', 'mode' => $mode]), // the connection test
+            self::answer(['version' => '14.2.0']),
+            self::answer(['stats' => ['system' => ['cpu_percent' => 6.25, 'num_cpus' => 4, 'ram_used' => 1.0, 'ram_total' => 4.0, 'disk_used' => 8.0, 'disk_total' => 40.0, 'total_connections' => 12], 'top5' => []], 'usage_history' => []]),
+            self::answer(['users' => [], 'me_uuid' => '6f1c2a3b-4d5e-4f60-8a1b-2c3d4e5f6a7b'] + $users),
+        ];
+
+        // A Hiddify panel that tells where its links start: its configs are read under there — the draft knew none of it.
+        $this->panelHttp()->raw(...$answers('super_admin', ['link_domains' => [['domain' => 'hd.example', 'label' => 'hd.example', 'kind' => 'current', 'base' => 'https://hd.example/Us3rP4th/']]]));
+        $probe = $this->decode($this->postJson('/api/admin/servers/test', $hiddify))['probe'];
+        self::assertSame([true, true], [$probe['serves_subscriptions'], $probe['capabilities']['configs']]);
+
+        // One that tells none (an admin, not its super admin): no configs either, so no way round its missing links.
+        $this->panelHttp()->raw(...$answers('admin', []));
+        $probe = $this->decode($this->postJson('/api/admin/servers/test', $hiddify))['probe'];
+        self::assertSame([false, false], [$probe['serves_subscriptions'], $probe['capabilities']['configs']]);
+        self::assertSame(0, Server::query()->count());
+
+        // Guard's link is renewed by its key alone: no «تغییر لینک» on a server handing configs — said as the form holds
+        // it, whatever the connection did.
+        $guard = ['driver' => 'guard', 'name' => 'GD', 'base_url' => 'https://guard.example', 'auth_mode' => 'token', 'api_token' => 'gk_3f9a1c7e2b8d6a3f5e0c9b7a1d2e4f6a', 'verify_tls' => true, 'timeout' => 30, 'proxy_enabled' => false, 'is_active' => true];
+        foreach (['configs' => false, 'subscription' => true] as $delivery => $rotation) {
+            $this->panelHttp()->raw(new Response(401, ['Content-Type' => 'text/plain; charset=utf-8'], 'Invalid or expired credentials'));
+            $probe = $this->decode($this->postJson('/api/admin/servers/test', ['delivery' => $delivery] + $guard))['probe'];
+            self::assertSame([false, $rotation], [$probe['ok'], $probe['capabilities']['link_rotation']], $delivery);
+        }
+    }
+
+    public function testAProbeOfACustomPanelSaysWhetherItsDraftsRecipeReadsConfigs(): void
+    {
+        $this->outgoingFake(FakeCustomPanel::class);
+        $form = static fn(array $recipe): array => [
+            'driver' => 'custom', 'name' => 'Custom', 'base_url' => 'https://panel.example', 'username' => FakeCustomPanel::USERNAME, 'password' => FakeCustomPanel::PASSWORD,
+            'recipe' => $recipe, 'verify_tls' => true, 'timeout' => 30, 'proxy_enabled' => false, 'is_active' => true, 'delivery' => 'configs',
+        ];
+        $reads = RecipeTest::marzban();
+        $readsNone = $reads;
+        unset($readsNone['user']['configs']);
+
+        $probe = $this->decode($this->postJson('/api/admin/servers/test', $form($reads)))['probe'];
+        self::assertSame([true, true], [$probe['ok'], $probe['capabilities']['configs']], 'the recipe reads a user\'s configs');
+        $probe = $this->decode($this->postJson('/api/admin/servers/test', $form($readsNone)))['probe'];
+        self::assertSame([true, false], [$probe['ok'], $probe['capabilities']['configs']], 'nor configs where it reads none: the draft\'s own recipe, not the connector\'s best');
     }
 
     public function testCreatingAServerStoresEncryptedSecretsAndRunsAFirstCheck(): void
@@ -190,6 +242,7 @@ final class AdminServersApiTest extends HttpTestCase
             'proxy_port' => 1080,
             'proxy_username' => '',
             'proxy_password' => ['set' => false, 'hint' => ''],
+            'delivery' => 'subscription',
             'capacity' => 250,
             'notes' => 'Hetzner',
             'is_active' => true,
@@ -208,7 +261,7 @@ final class AdminServersApiTest extends HttpTestCase
         $server = Server::query()->findOrFail($data['server']['id']);
         self::assertSame('tok-1', $server->api_token, 'decrypted transparently by the cast');
         self::assertNotSame('tok-1', $server->getRawOriginal('api_token'), 'stored encrypted');
-        self::assertSame(['verify_tls' => false, 'timeout' => 30, 'button_row' => '1'], $server->meta);
+        self::assertSame(['verify_tls' => false, 'timeout' => 30, 'delivery' => 'subscription', 'button_row' => '1'], $server->meta);
         self::assertSame(1, $server->sort);
         $inbounds = $server->inbounds()->oldest('id')->get();
         self::assertSame(['1', '2'], $inbounds->pluck('remote_key')->all());
@@ -421,9 +474,9 @@ final class AdminServersApiTest extends HttpTestCase
         self::assertNull($reasons['Ready']);
         self::assertStringContainsString('بررسی نشده', (string) $reasons['Unchecked'], 'never checked: not known to serve links');
         // What to do is the connector's own: 3x-ui's subscription service switched on, Hiddify's «آدرس اشتراک» filled in.
-        self::assertSame('سرور لینک اشتراک نمی‌دهد؛ ' . (new ThreeXuiDriver())->capabilities()->noLinks, $reasons['NoLinks']);
+        self::assertSame('سرور لینک اشتراک نمی‌دهد؛ ' . (new ThreeXuiDriver())->capabilities()->noLinks . ' به جای آن می‌توانید «تحویل سرویس» سرور را «کانفیگ» کنید.', $reasons['NoLinks'], 'and 3x-ui gives configs: a way round it');
         self::assertSame('سرور لینک اشتراک نمی‌دهد؛ ' . $this->service(ProviderRegistry::class)->capabilities('hiddify')->noLinks, $reasons['HiddifyNoLinks']);
-        self::assertSame('سرور لینک اشتراک نمی‌دهد؛ سرور را دوباره بررسی کنید.', $reasons['MarzbanNoLinks'], 'a connector that says nothing: no advice of another\'s');
+        self::assertSame('سرور لینک اشتراک نمی‌دهد؛ سرور را دوباره بررسی کنید. به جای آن می‌توانید «تحویل سرویس» سرور را «کانفیگ» کنید.', $reasons['MarzbanNoLinks'], 'a connector that says nothing: no advice of another\'s — but Marzban gives configs: a way round it');
         self::assertStringContainsString('غیرفعال', (string) $reasons['Off']);
         self::assertStringContainsString('ظرفیت', (string) $reasons['Full']);
         self::assertStringContainsString('کانکتور', (string) $reasons['Gone'], 'its connector is not in this installation');
@@ -537,5 +590,11 @@ final class AdminServersApiTest extends HttpTestCase
     private static function tokenForm(): array
     {
         return ['driver' => '3x-ui', 'name' => 'DE-1', 'base_url' => 'https://panel.example:2053/base/', 'auth_mode' => 'token', 'api_token' => 'tok-1', 'verify_tls' => true, 'timeout' => 30, 'proxy_enabled' => false, 'is_active' => true];
+    }
+
+    /** A panel's JSON answer, as Hiddify's and Guard's APIs give every one. */
+    private static function answer(mixed $body): Response
+    {
+        return new Response(200, ['Content-Type' => 'application/json'], (string) json_encode($body));
     }
 }

@@ -163,7 +163,7 @@ final class SettingsStageTest extends ImportTestCase
 
     public function testAFieldTheShopHidesIsNotWrittenAndIsSaidSo(): void
     {
-        $this->service(BotSettingsScreen::class)->save('lottery', ['lottery_enabled' => false, 'lottery_hour' => 22, 'lottery_winners' => 1, 'lottery_prize' => 'traffic', 'lottery_traffic_gb' => 5, 'lottery_entries' => 'order', 'lottery_exclude_agents' => true]);
+        $this->service(BotSettingsScreen::class)->save('lottery', ['lottery_enabled' => false, 'lottery_time' => '22:00', 'lottery_winners' => 1, 'lottery_prize' => 'traffic', 'lottery_traffic_gb' => 5, 'lottery_entries' => 'order', 'lottery_exclude_agents' => true]);
         $lottery = new ImportedSettings('lottery', 'lottery', ['lottery.prize' => 'wallet', 'lottery.wallet' => '50000', 'lottery.winners' => 2, 'lottery.exclude_agents' => false], [], guard: 'lottery.enabled');
 
         $run = $this->write($lottery);

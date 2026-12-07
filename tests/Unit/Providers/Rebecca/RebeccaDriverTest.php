@@ -43,7 +43,7 @@ final class RebeccaDriverTest extends TestCase
         self::assertNotEmpty(array_filter($card['notes'], static fn(string $note): bool => str_contains($note, 'full access') && str_contains($note, 'محدودیت IP')), 'what another admin must be allowed');
         self::assertNotEmpty(array_filter($card['notes'], static fn(string $note): bool => str_contains($note, 'یک سرویس')), 'one service a plan');
         self::assertNotEmpty(array_filter($card['notes'], static fn(string $note): bool => str_contains($note, 'VLESS') && str_contains($note, 'VMess')), 'the configs a link claim reads');
-        self::assertEquals((object) ['mark' => 'RB', 'vendor' => 'rebeccapanel', 'docs_url' => 'https://github.com/rebeccapanel/Rebecca', 'inbounds' => true, 'link_rotation' => true], $card['traits']);
+        self::assertEquals((object) ['mark' => 'RB', 'vendor' => 'rebeccapanel', 'docs_url' => 'https://github.com/rebeccapanel/Rebecca', 'inbounds' => true, 'link_rotation' => true, 'configs' => true], $card['traits']);
         self::assertSame(['base_url', 'auth_mode', 'api_token', 'verify_tls', 'timeout', 'subscription_url', 'proxy_enabled', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'], array_column($card['fields'], 'name'), 'no username or password: bots come in with a key');
         self::assertSame(['token' => 'کلید API'], array_column(array_column($card['fields'], null, 'name')['auth_mode']['options'], 'label', 'value'), 'one way in, named');
         self::assertSame('https://panel.example.com:8000', array_column($card['fields'], null, 'name')['base_url']['placeholder']);

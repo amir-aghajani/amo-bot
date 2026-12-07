@@ -145,6 +145,12 @@ function Facts({ order }: { order: OrderRow }) {
           <span className={order.status === 'failed' ? 'text-danger' : undefined}>{order.notes}</span>
         </Fact>
       )}
+      {/* Delivered without something (configs a panel did not give beside the link): told to the owner alone. */}
+      {order.notes && order.status === 'fulfilled' && (
+        <Fact label="تحویل شد، ولی">
+          <span className="text-warning">{order.notes}</span>
+        </Fact>
+      )}
       <Fact label="ثبت">
         <span className="text-muted-foreground">{formatDate(order.created_at)}</span>
       </Fact>

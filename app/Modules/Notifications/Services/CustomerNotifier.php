@@ -35,6 +35,7 @@ use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Notifications\AgencyTermLines;
 use App\Modules\Telegram\Notifications\ServiceCard;
+use App\Modules\Telegram\Notifications\ServiceDelivery;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Texts\Html;
@@ -59,7 +60,8 @@ use App\Support\Persian;
  * that, their email. A payment's message replies to the customer's receipt when there is one. Buttons only where the
  * customer is asked something: the payment reminder, the short wallet, the service reminders, a service handed to them
  * and a ticket's notices.
- * A service itself is sent by Telegram\Notifications\ServiceCard, its caption what the website keeps.
+ * A service itself is sent by Telegram\Notifications\ServiceCard as its server delivers it — its card, its configs, or
+ * both —, the words of all of it what the website keeps.
  */
 final class CustomerNotifier
 {
@@ -90,9 +92,9 @@ final class CustomerNotifier
         $order = $payment->order;
         if ($order->status === OrderStatus::Fulfilled) {
             $this->tell($payment, NoticeType::PaymentSettled, function () use ($payment, $order): array {
-                $text = $this->card->settledText($order);
+                $settled = $this->card->settled($order);
 
-                return [$text, fn(int $chat): array => $this->card->sendSettled($chat, $order, self::replyingToReceipt($payment), $text)];
+                return [$settled instanceof ServiceDelivery ? $settled->words : $settled, fn(int $chat): array => $this->card->sendSettled($chat, $order, self::replyingToReceipt($payment), $settled)];
             });
         } elseif ($order->status === OrderStatus::Failed) {
             $this->tell($payment, NoticeType::PaymentSettled, fn(): array => $this->message($this->card->failedText($order), self::replyingToReceipt($payment)));
@@ -138,8 +140,9 @@ final class CustomerNotifier
     }
 
     /**
-     * An online payment reached the shop after its order had closed, its gateway's answer held for support (Payments\
-     * Services\OnlinePayments): not to pay again, support is checking it — with the way to support's chat when there is one.
+     * An online payment held for support after its order had closed — its gateway's answer, or one opened under a code or
+     * key changed since that could not be asked (Payments\Services\OnlinePayments): not to pay again, support is checking
+     * it — with the way to support's chat when there is one.
      */
     public function paymentHeld(Payment $payment): void
     {
@@ -273,13 +276,16 @@ final class CustomerNotifier
         });
     }
 
-    /** The service moved to another server: the new link, sent like a delivery (the QR card or the text). */
+    /**
+     * The service moved to another server: the new link, configs or both, as the new server delivers them, sent like a
+     * delivery (ServiceCard::deliver(): the QR card or the text, the configs after it or in its place).
+     */
     public function serviceMoved(Subscription $subscription): void
     {
         $this->tell($subscription, NoticeType::ServiceMoved, function () use ($subscription): array {
-            $caption = $this->card->text($subscription, BotText::ServiceMoved);
+            $delivery = $this->card->delivery($subscription, BotText::ServiceMoved);
 
-            return [$caption, fn(int $chat): array => $this->card->send($chat, $subscription, $caption)];
+            return [$delivery->words, fn(int $chat): array => $this->card->deliver($chat, $subscription, $delivery)];
         });
     }
 
@@ -304,8 +310,9 @@ final class CustomerNotifier
 
     /**
      * A service was handed to the customer (ServiceTransfers), by its previous owner or by support: what it is and where it
-     * stands now, with «📊 مشاهده سرویس» — its screen has the link. Its previous owner keeps that link: where its panel can
-     * change it (`$rotates`, ProvisioningService::rotates()), the notice says «تغییر لینک» cuts their devices off.
+     * stands now, with «📊 مشاهده سرویس» — its screen has the link or configs. Its previous owner keeps those: where its
+     * panel can change them (`$rotates`, ProvisioningService::rotates()), the notice says «تغییر لینک» cuts their devices
+     * off.
      */
     public function serviceReceived(Subscription $subscription, bool $rotates): void
     {

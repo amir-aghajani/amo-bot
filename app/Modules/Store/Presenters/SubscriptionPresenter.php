@@ -13,7 +13,6 @@ use App\Modules\Subscriptions\DTO\RenewalPreview;
 use App\Modules\Subscriptions\DTO\RenewalWindow;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\RenewalMethod;
-use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ServiceTerms;
 use App\Modules\Subscriptions\Services\SubscriptionDirectory;
@@ -43,6 +42,7 @@ final class SubscriptionPresenter
     {
         $plan = $subscription->plan;
         $server = $subscription->server;
+        $deliverable = $subscription->deliverable();
 
         return [
             'id' => $subscription->id,
@@ -53,8 +53,11 @@ final class SubscriptionPresenter
             'claimed_at' => $subscription->claimed_at?->toIso8601String(),
             'plan' => $plan === null ? null : ['id' => $plan->id, 'name' => $plan->name],
             'server' => ['id' => $server->id, 'name' => $server->name],
-            // The panel no longer has the client: the link it handed out works no more.
-            'link' => $subscription->status === SubscriptionStatus::Deleted ? null : $subscription->subscription_url,
+            // What the customer is handed, as its server delivers: the link and the configs while the delivery has them —
+            // neither once the panel no longer has the client, as what it handed out works no more.
+            'link' => $deliverable->link,
+            'configs' => $deliverable->configs,
+            'delivery' => $deliverable->delivery->value,
             'traffic' => self::traffic($subscription),
             'term' => self::term($subscription),
             'ended_at' => $subscription->ended_at?->toIso8601String(),

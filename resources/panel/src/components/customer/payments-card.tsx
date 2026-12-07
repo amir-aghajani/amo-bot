@@ -60,7 +60,7 @@ export function PaymentsCard({ customer }: { customer: UserRow }) {
                     <PaymentStatusCell payment={payment} />
                   </PhoneFacts>
                 </TableCell>
-                <TableCell className="hidden md:table-cell">
+                <TableCell className="hidden whitespace-normal md:table-cell">
                   <PaidFor order={payment.order} />
                 </TableCell>
                 <TableCell className="whitespace-nowrap tabular">{formatMoney(payment.amount)}</TableCell>

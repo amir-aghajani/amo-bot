@@ -26,8 +26,8 @@ Rough order of work. Items marked ✅ exist in the code today; `[ ]` are open.
 - [ ] The time columns moved from `TIMESTAMP` to `DATETIME` (an upgrade that keeps them in UTC): MySQL's `TIMESTAMP` ends at 2038-01-19, so until then no moment past `LocalTime::LAST_DAY` is kept — a purchase, a renewal, extra time, a prize, days given or an agent's term that would end later is refused with a message naming that day ([Database](Database.md#time-and-the-2038-bound))
 
 ## Customer flows (bot)
-- ✅ Buy plan: plan details → choose server → choose how to pay (wallet / card receipt / an online gateway's page) → the subscription link (the one thing a customer gets); clients named by the owner's pattern (`username_n` / `USER_n` by default) or the buyer's choice, with the Telegram id in the comment
-- ✅ My services: paged list, one screen per service (status, usage, expiry, last connection, online now; the row's last numbers when the panel is down), the link on request (QR card or text), «تغییر لینک», «تمدید خودکار», renewal by hand, a report of a problem (a support ticket about the service)
+- ✅ Buy plan: plan details → choose server → choose how to pay (wallet / card receipt / an online gateway's page) → what the server delivers: the subscription link, the client's configs each on its own, or both («تحویل سرویس»); clients named by the owner's pattern (`username_n` / `USER_n` by default) or the buyer's choice, with the Telegram id in the comment
+- ✅ My services: paged list, one screen per service (status, usage, expiry, last connection, online now; the row's last numbers when the panel is down), the link on request (QR card or text) and the configs (each a tap to copy, their QR cards on request), «تغییر لینک», «تمدید خودکار», renewal by hand, a report of a problem (a support ticket about the service)
 - ✅ Wallet: balance + ledger, top-up by preset or typed amount through the checkout; support's credit/debit from the users table
 - ✅ Notifications: payment settled / rejected / refunded, an online payment that came after its order closed gone to the wallet, a service ending soon or its traffic running low («یادآوری»), a service granted, moved, switched off or deleted, an automatic renewal
 - ✅ Referrals («زیرمجموعه‌گیری») and agency («نمایندگی»): invite links and commissions; agents' requests, levels, prepaid traffic and a bot of their own
@@ -51,7 +51,7 @@ Rough order of work. Items marked ✅ exist in the code today; `[ ]` are open.
   saving, one receipt waiting at a time, a card drawn at random among the method's cards with room today, support's
   private chat in place of a card; top-up buttons of random amounts, and a sum of its own for every card top-up
 - ✅ Card payments confirmed by the bank's deposit SMS, with no receipt («تایید خودکار واریز»): a sum of its own for every card payment, the SMS brought by ForApp or by Rikhtam, a deposit attached to its payment by hand
-- ✅ Online payments (CubePay, Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza, Bluepal, Rialit, Rikhtam's crypto, NOWPayments): the gateway's page — or its card in the bot —, «🔄 بررسی پرداخت», delivered as soon as the gateway says it was paid, a payment that does not fit held for support
+- ✅ Online payments (CubePay, Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza, Bluepal, Rialit, Rikhtam's crypto, NOWPayments, Zibal, NextPay, BitPay.ir, Vandar, PayPing): the gateway's page — or its card in the bot —, «🔄 بررسی پرداخت», delivered as soon as the gateway says it was paid, a payment that does not fit held for support
 - [ ] Subscription link endpoint `/sub/{uuid}` of our own (today the panel's native subscription URL is handed out)
 
 ## The shop's website
@@ -116,6 +116,10 @@ Rough order of work. Items marked ✅ exist in the code today; `[ ]` are open.
   clock
 - ✅ S-UI (1.6.8 and later), by an API token or an admin's login, every client's credentials made by the shop and its
   link kept unguessable
+- ✅ Guard (ErfJab's, the new Guard — not GuardCore), by an admin's API key or login, the panel owner's or a seller's, its
+  services sold as inbounds
+- ✅ «پنل سفارشی»: any other panel with an HTTP API, described by the owner in a recipe in the web panel, sold whole
+  once a full test run on the panel passed
 - [ ] Panels: WireGuard-based panels
 - ✅ Zarinpal (Iran's bank cards), an online gateway
 - ✅ AtlasPay (card-to-card it confirms from the bank's text, paid in its Telegram mini app), an online gateway
@@ -127,6 +131,11 @@ Rough order of work. Items marked ✅ exist in the code today; `[ ]` are open.
 - ✅ Bluepal (Iran's bank cards, through the bank's page), an online gateway
 - ✅ Rialit (paid on its page, its fee on the customer if the owner wishes, its unsigned webhook only a reason to ask), an online gateway
 - ✅ Rikhtam: crypto (Gram, Tether on TON or TRON, TRX) straight to the owner's wallet, an online gateway; and its bank deposits for «تایید خودکار واریز»
+- ✅ Zibal (Iran's bank cards, through a page on the shop's address; Zibal's test account), an online gateway
+- ✅ NextPay (Shetab cards through Shaparak), an online gateway
+- ✅ BitPay.ir (Iran's bank cards — the Iranian bitpay.ir; asked only with what the customer's return brings), an online gateway
+- ✅ Vandar (Iran's bank cards through Shaparak, through a page on the shop's address), an online gateway
+- ✅ PayPing (Iran's bank cards, its fee on the customer if the owner wishes; its server abroad for a shop outside Iran), an online gateway
 - [ ] Gateways: crypto of its own (direct TRX-USDT), IDPay-style IRR gateways, Telegram Stars — each an online gateway's driver now
 - [ ] Databases: PostgreSQL (a driver; the schema tooling's sequences after a rebuild, a case-insensitive search)
 

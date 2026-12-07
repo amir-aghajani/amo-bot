@@ -256,7 +256,7 @@ function PaymentsTable({
               <TableCell className="hidden md:table-cell">
                 <UserIdentity user={payment.user} />
               </TableCell>
-              <TableCell className="hidden xl:table-cell">
+              <TableCell className="hidden whitespace-normal xl:table-cell">
                 <PaidFor order={payment.order} />
               </TableCell>
               <TableCell className="tabular">{formatMoney(payment.amount)}</TableCell>

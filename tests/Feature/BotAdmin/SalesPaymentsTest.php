@@ -23,6 +23,7 @@ use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Models\User;
+use App\Support\Persian;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
@@ -648,6 +649,39 @@ final class SalesPaymentsTest extends BotTestCase
         self::assertStringNotContainsString('خود شماست', implode("\n", $this->said()));
         $this->send($this->tap(Nav::to('pyv', 'ck', $online->id), chat: 7100));
         self::assertStringContainsString('هنوز در درگاه پرداخت نشده است', (string) $this->popup());
+    }
+
+    /**
+     * A BitPay.ir payment whose customer paid and never came back: «استعلام از درگاه» says BitPay could not be asked, and
+     * «ثبت شماره تراکنش» takes the transaction id BitPay's panel shows — typed in Persian digits —, asked of BitPay as the
+     * return would have been (the panel's route): paid, it settles.
+     */
+    public function testAPaymentNoReturnNamedIsGivenTheTransactionIdTyped(): void
+    {
+        $this->owner();
+        $this->config(['app.url' => 'https://shop.example']);
+        $bitpay = $this->bitPayIr();
+        $orders = $this->service(OrderService::class);
+        $payment = $this->service(Checkout::class)->pay($this->ali, $this->bitPayIrMethod(), OrderType::WalletTopUp, '50000', fn(?OrderKey $key): Order => $orders->openTopUp($this->ali, 50000, $key))->payment()->refresh();
+        $paid = $bitpay->pay((string) $payment->reference);
+
+        $this->send($this->tap(Nav::to('pyv', 'show', $payment->id), chat: 7001));
+        self::assertContains(Nav::to('pyv', 'tx', $payment->id), $this->callbacks($this->windowCall()));
+        $this->send($this->tap(Nav::to('pyv', 'ck', $payment->id), chat: 7001));
+        self::assertStringContainsString('از درگاه پرسیده نشد', implode("\n", [...$this->said(), (string) $this->popup()]));
+
+        $this->send($this->tap(Nav::to('pyv', 'tx', $payment->id), chat: 7001));
+        self::assertStringContainsString('شماره تراکنش', $this->said()[0]);
+        self::assertStringContainsString("شماره فاکتورش {$payment->id} است", $this->said()[0]);
+        // Not a transaction id of BitPay's: the panel's refusal, in its words — nothing asked.
+        $this->send($this->message('12ab', chat: 7001));
+        self::assertStringContainsString('این شماره تراکنشی از این درگاه نیست', implode("\n", [...$this->said(), (string) $this->popup()]));
+        self::assertSame([PaymentStatus::Pending, null], [$payment->refresh()->status, $payment->invoice['heard'] ?? null]);
+        self::assertCount(0, $bitpay->callsTo('/gateway-result-second'));
+        $this->send($this->tap(Nav::to('pyv', 'tx', $payment->id), chat: 7001));
+        $this->send($this->message(Persian::digits($paid), chat: 7001));
+        self::assertSame([PaymentStatus::Paid, $paid], [$payment->refresh()->status, $payment->reference], 'through the panel\'s route');
+        self::assertStringContainsString('در درگاه پرداخت شده بود', implode("\n", $this->said()));
     }
 
     /** Telegram hands the receipt's picture over: a JPEG. */

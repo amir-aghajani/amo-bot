@@ -9,6 +9,7 @@ use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ProvisioningService;
+use App\Modules\Subscriptions\Services\ServiceConfigs;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Topic;
 use GuzzleHttp\Psr7\Response;
@@ -48,7 +49,7 @@ final class NxPanelConnectorTest extends HttpTestCase
         self::assertSame(201, $response->getStatusCode());
         self::assertSame('NX-Panel', $data['server']['driver_label']);
         self::assertSame(
-            ['auth_mode' => 'token', 'api_token' => true, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false],
+            ['auth_mode' => 'token', 'api_token' => true, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription'],
             array_map(static fn(mixed $value): mixed => is_array($value) ? $value['set'] : $value, array_diff_key($data['server']['form'], array_flip(['name', 'emoji_id', 'base_url', 'capacity', 'notes', 'is_active', 'button_style', 'button_row']))),
             'its connection as kept: its token, never shown, and no username or password',
         );
@@ -203,6 +204,26 @@ final class NxPanelConnectorTest extends HttpTestCase
             }
         }
         self::assertSame(0, ReportMessage::query()->where('topic', Topic::Errors->value)->count());
+    }
+
+    /**
+     * A server delivering configs («تحویل سرویس» «کانفیگ»): a running service's configs are the user's share links by its
+     * id, read and kept on its row; the next read goes by the id kept, held to the name.
+     */
+    public function testAServiceOnAServerDeliveringConfigsGetsItsShareLinks(): void
+    {
+        $server = $this->panelServer('NX', ['driver' => 'nxpanel', 'base_url' => 'https://nx.example:28431/k3Yp9', 'api_token' => self::TOKEN, 'serves_subscriptions' => true, 'meta' => ['delivery' => 'configs']]);
+        $subscription = $this->subscription($this->customer(['username' => 'amir', 'telegram_id' => 4242]), $this->plan(['traffic_gb' => 30, 'duration_hours' => 720]), $server, 'amir_1');
+        $configs = ['vless://b1c0e3f4-1234-4abc-8def-0123456789ab@de1.example.com:443?security=reality&type=tcp#DE-Reality', 'hysteria2://Tr0jan-Pass-0123456789@de2.example.com:8444/?sni=de2.example.com#DE-Hysteria'];
+        $this->panelHttp()->raw(
+            self::answer(['items' => [self::user([])], 'total' => 1, 'limit' => 1000, 'offset' => 0]),
+            self::answer(['links' => [$configs[0], 'https://sub.example.com/sub/a1b2c3d4e5f60718', $configs[1]]]),
+        );
+
+        self::assertSame($configs, $this->service(ServiceConfigs::class)->refresh($subscription));
+        self::assertSame($configs, $subscription->refresh()->configs, 'kept on the service');
+        self::assertSame(['GET /k3Yp9/api/v1/users', 'GET /k3Yp9/api/v1/users/7/links'], $this->panelHttp()->calls());
+        self::assertSame('Bearer ' . self::TOKEN, $this->panelHttp()->request(1)->getHeaderLine('Authorization'));
     }
 
     /**

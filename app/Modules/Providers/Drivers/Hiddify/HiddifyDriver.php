@@ -9,8 +9,8 @@ use App\Core\Forms\Fields\Choice;
 use App\Core\Forms\FieldSpec;
 use App\Core\Forms\Form;
 use App\Core\Security\Encrypter;
-use App\Modules\Providers\Contracts\PanelDriver;
 use App\Modules\Providers\Contracts\ProviderInterface;
+use App\Modules\Providers\Contracts\ShapedPerServer;
 use App\Modules\Providers\DTO\Capabilities;
 use App\Modules\Providers\DTO\ClientNameRule;
 use App\Modules\Providers\Models\Server;
@@ -24,9 +24,10 @@ use App\Modules\Providers\Support\PanelHttp;
  * admin path (`base_url`) —, that admin's UUID as the API key — the one way in: Hiddify's API takes an admin's UUID, no
  * password —, the zone of the panel server's clock (`meta.panel_timezone`: Hiddify's days and times are its), and the
  * shared options. Its client is HiddifyProvider; the user path a panel tells for the links outlives a request
- * (HiddifyPaths, its file named with the shop's Encrypter).
+ * (HiddifyPaths, its file named with the shop's Encrypter). Its servers give configs only where the shop knows that
+ * path (ShapedPerServer: capabilitiesOf()).
  */
-final class HiddifyDriver implements PanelDriver
+final class HiddifyDriver implements ShapedPerServer
 {
     private const KEY = 'hiddify';
 
@@ -43,6 +44,9 @@ final class HiddifyDriver implements PanelDriver
         'Europe/Moscow' => 'مسکو (نصب برای روسیه)',
         'Asia/Shanghai' => 'شانگهای (نصب برای چین)',
     ];
+
+    /** Why a server serves no link the shop knows, and what the owner does then (Capabilities::$noLinks). */
+    private const NO_LINKS = 'پنل مسیر لینک کاربران را نگفت (به ادمین غیر سوپر ادمین در نسخه‌های پیش از 14 نمی‌گوید، و پنلی با کاربران خیلی زیاد ممکن است به‌موقع جواب ندهد): «آدرس اشتراک» را در تنظیمات پیشرفته سرور پر کنید و سرور را دوباره بررسی کنید.';
 
     /** An admin's UUID, in either case (sent in lower case). */
     private const UUID_PATTERN = '/^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/';
@@ -122,16 +126,38 @@ final class HiddifyDriver implements PanelDriver
      * renews its link and every config (rotation) — where PHP can mint the keys (sodium). Hiddify takes any name; the shop's
      * are held to Latin letters, digits and `_ . @ -`, at most 64: the name is the client's only label in the panel and in
      * its configs' titles, and so it reads alike in every app. Its terms are whole days, rounded up (wholeDays). Its links
-     * are served once the shop knows where they start (noLinks): there is no subscription service to switch on.
+     * are served once the shop knows where they start (noLinks): there is no subscription service to switch on. Its user
+     * API there gives a user's configs (configs) — at most: a server's own are capabilitiesOf()'s.
      */
     public function capabilities(): Capabilities
     {
-        return new Capabilities(
-            linkRotation: HiddifyKeys::available(),
-            names: new ClientNameRule(min: 1, max: 64, characters: 'A-Za-z0-9_.@-'),
-            wholeDays: true,
-            noLinks: 'پنل مسیر لینک کاربران را نگفت (به ادمین غیر سوپر ادمین در نسخه‌های پیش از 14 نمی‌گوید، و پنلی با کاربران خیلی زیاد ممکن است به‌موقع جواب ندهد): «آدرس اشتراک» را در تنظیمات پیشرفته سرور پر کنید و سرور را دوباره بررسی کنید.',
-        );
+        return self::capabilitiesWith(configs: true);
+    }
+
+    /**
+     * What a Hiddify server can do: its configs come from the user API under where its links start, so only while the
+     * shop knows where — the server's «آدرس اشتراک», or the user path its panel told at its last check
+     * (servers.serves_subscriptions) —; else it gives none, and is not offered as a way round its missing links.
+     */
+    public function capabilitiesOf(Server $server): Capabilities
+    {
+        return self::capabilitiesWith(configs: self::linksStartKnown($server));
+    }
+
+    /**
+     * A server delivering configs alone whose links' start the shop does not know: never checked, or a panel that told
+     * none — in Hiddify's own words. A delivery with the link has the link's own reasons (ServerReadiness).
+     */
+    public function problemOf(Server $server): ?string
+    {
+        $delivery = $server->delivery();
+        if (!$delivery->configs() || $delivery->link() || self::linksStartKnown($server)) {
+            return null;
+        }
+
+        return $server->serves_subscriptions === null
+            ? 'سرور هنوز بررسی نشده است؛ کانفیگ‌ها از مسیر لینک کاربران پنل گرفته می‌شوند و تا آن مسیر معلوم نشود، سرور فروخته نمی‌شود.'
+            : 'کانفیگ‌ها از مسیر لینک کاربران پنل گرفته می‌شوند؛ ' . self::NO_LINKS;
     }
 
     public function connect(Server $server, PanelHttp $http): ProviderInterface
@@ -148,5 +174,25 @@ final class HiddifyDriver implements PanelDriver
             // One tried before it is saved keeps the path for its client's life alone.
             $id > 0 ? new HiddifyPaths($this->encrypter, $this->pathsFolder, $id . "\0" . $connection->baseUrl . "\0" . strtolower(trim((string) $credentials->token))) : null,
         );
+    }
+
+    private static function capabilitiesWith(bool $configs): Capabilities
+    {
+        return new Capabilities(
+            linkRotation: HiddifyKeys::available(),
+            names: new ClientNameRule(min: 1, max: 64, characters: 'A-Za-z0-9_.@-'),
+            wholeDays: true,
+            configs: $configs,
+            noLinks: self::NO_LINKS,
+        );
+    }
+
+    /**
+     * Whether the shop knows where the server's links start, from its row alone (no call to the panel): its «آدرس
+     * اشتراک», or the user path its panel told at its last check.
+     */
+    private static function linksStartKnown(Server $server): bool
+    {
+        return PanelConnection::addresses($server)[1] !== '' || $server->serves_subscriptions === true;
     }
 }

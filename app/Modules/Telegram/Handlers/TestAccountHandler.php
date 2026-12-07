@@ -113,7 +113,8 @@ final class TestAccountHandler implements Handler
     }
 
     /**
-     * `test:{server}`: the test made there and sent as its card in place of the screen, with a button to its own screen.
+     * `test:{server}`: the test made there and sent as its server delivers it (ServiceCard::deliver(): its card, its
+     * configs, or both) in place of the screen, with a button to its own screen.
      * A refusal — the quota, or a server that gives no test now (an old screen's, a forged one) — redraws the screen
      * as home() judges it now. A panel's failure is logged, and nothing of the quota is spent; a test made that
      * Telegram would not take still counts, and the customer gets a word with the same button. A customer the shop asks
@@ -141,7 +142,7 @@ final class TestAccountHandler implements Handler
         $ctx->delete();
         $open = $this->buttons->serviceOnly($subscription->id);
         try {
-            $this->card->send($ctx->chatId(), $subscription, BotText::TestDelivered, ['reply_markup' => $open]);
+            $this->card->deliver($ctx->chatId(), $subscription, BotText::TestDelivered, ['reply_markup' => $open]);
         } catch (TelegramApiException $e) {
             $this->logger->warning('Made test account {id} but could not send it: {message}', ['id' => $subscription->id, 'message' => $e->getMessage()]);
             $ctx->reply($this->texts->get(BotText::TestUnsent), ['reply_markup' => $open]);

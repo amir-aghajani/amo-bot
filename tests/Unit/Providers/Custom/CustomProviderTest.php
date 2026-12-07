@@ -1,0 +1,669 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Unit\Providers\Custom;
+
+use App\Core\Security\Encrypter;
+use App\Modules\Providers\Drivers\Custom\Answer;
+use App\Modules\Providers\Drivers\Custom\CustomApiException;
+use App\Modules\Providers\Drivers\Custom\CustomDriver;
+use App\Modules\Providers\Drivers\Custom\CustomPass;
+use App\Modules\Providers\Drivers\Custom\CustomProvider;
+use App\Modules\Providers\Drivers\Custom\Exchange;
+use App\Modules\Providers\Drivers\Custom\Recipe\Recipe;
+use App\Modules\Providers\Drivers\Marzban\MarzbanTokens;
+use App\Modules\Providers\DTO\ClientLink;
+use App\Modules\Providers\DTO\ClientSpec;
+use App\Modules\Providers\DTO\Expiry;
+use App\Modules\Providers\Enums\AuthenticationFailure;
+use App\Modules\Providers\Exceptions\AuthenticationException;
+use App\Modules\Providers\Exceptions\ConnectionException;
+use App\Modules\Providers\Exceptions\NotFoundException;
+use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Exceptions\UnexpectedResponseException;
+use App\Modules\Providers\Exceptions\UnsupportedOperationException;
+use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\Support\PanelHttp;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Response;
+use Illuminate\Support\Carbon;
+use Psr\Log\NullLogger;
+use Tests\Support\FakePanel;
+use Tests\TestCase;
+
+/**
+ * The contract on «پنل سفارشی», against a fake panel speaking a Marzban-like API as the fixture's recipe describes it:
+ * a create read back with get, every write on a user read first, a switch without its own request sent as the update,
+ * a name taken, a write whose answer never came, a get held to the name asked, a list past its total, configs from the
+ * user or their own request, and a sign-in by password kept across requests and renewed once when the panel refuses it.
+ */
+final class CustomProviderTest extends TestCase
+{
+    private const TOKEN = 'tok-3f9a1c7e2b8d6a3f';
+    private const NOW = '2026-12-07 10:00:00';
+    private const GIB = 1024 ** 3;
+
+    private FakePanel $panel;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Carbon::setTestNow(new Carbon(self::NOW, 'UTC'));
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    public function testACreateSendsItsRequestThenReadsTheUserWithGet(): void
+    {
+        $deadline = Carbon::now()->getTimestamp() + 30 * 86400;
+        $provider = $this->provider([self::json(200, ['ignored' => true]), self::json(200, self::user(['expire' => $deadline]))]);
+
+        $client = $provider->createClient([], new ClientSpec('ali_1', 10 * self::GIB, Expiry::at(new \DateTimeImmutable("@{$deadline}")), comment: 'tg:42'));
+
+        self::assertSame(['POST /api/user', 'GET /api/user/ali_1'], $this->panel->calls());
+        self::assertSame('Bearer ' . self::TOKEN, $this->panel->request(0)->getHeaderLine('Authorization'));
+        self::assertSame(['username' => 'ali_1', 'proxies' => ['vless' => []], 'inbounds' => [], 'expire' => $deadline, 'data_limit' => 10 * self::GIB, 'data_limit_reset_strategy' => 'no_reset', 'status' => 'active', 'note' => 'tg:42'], $this->panel->params(0));
+        self::assertStringContainsString('"inbounds":{}', (string) $this->panel->request(0)->getBody(), 'an empty object stays one');
+        self::assertSame('ali_1', $client->name);
+        self::assertTrue($client->enabled);
+        self::assertSame(self::GIB, $client->totalBytes, 'the client is get\'s');
+        self::assertSame('https://panel.example/sub/abc', $client->subscriptionUrl);
+        self::assertSame($deadline, $client->expiry->deadline()?->getTimestamp());
+    }
+
+    public function testATermFromTheFirstConnectionGoesByTheOnHoldCreate(): void
+    {
+        $provider = $this->provider([self::json(200, []), self::json(200, self::user(['status' => 'on_hold', 'expire' => null, 'on_hold_expire_duration' => 86400]))]);
+
+        $client = $provider->createClient([], new ClientSpec('ali_1', 0, Expiry::afterFirstUse(86400)));
+
+        self::assertSame(['username' => 'ali_1', 'proxies' => ['vless' => []], 'inbounds' => [], 'data_limit' => 0, 'status' => 'on_hold', 'on_hold_expire_duration' => 86400, 'note' => ''], $this->panel->params(0));
+        self::assertSame(86400, $client->expiry->pendingSeconds());
+        self::assertTrue($client->enabled, 'on hold reads as switched on');
+    }
+
+    public function testAClientWantedOffThatThePanelMadeOnIsSwitchedOffRightAfter(): void
+    {
+        $provider = $this->provider([self::json(200, []), self::json(200, self::user()), self::json(200, []), self::json(200, self::user(['status' => 'disabled']))]);
+
+        $client = $provider->createClient([], new ClientSpec('ali_1', self::GIB, enabled: false));
+
+        self::assertSame(['POST /api/user', 'GET /api/user/ali_1', 'PUT /api/user/ali_1', 'GET /api/user/ali_1'], $this->panel->calls());
+        self::assertSame('disabled', $this->panel->params(2)['status']);
+        self::assertFalse($client->enabled);
+    }
+
+    public function testANameTakenIsTheConflictTheShopTriesItsNextNameOn(): void
+    {
+        $provider = $this->provider([self::json(409, ['detail' => 'User already exists'])]);
+
+        $failure = self::failure(static fn() => $provider->createClient([], new ClientSpec('ali_1')));
+        self::assertInstanceOf(CustomApiException::class, $failure);
+        self::assertSame(409, $failure->httpStatus);
+        self::assertSame('User already exists', $failure->panelMessage);
+        self::assertFalse($failure->mayHaveBeenDone());
+        self::assertFalse($failure->hidesAnothersClient());
+        self::assertSame(['POST /api/user'], $this->panel->calls(), 'nothing read after');
+    }
+
+    public function testAWriteWhoseAnswerNeverCameMayHaveBeenDone(): void
+    {
+        $provider = $this->provider([]);
+        $this->panel->refuse(new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds with 0 bytes received', new Request('POST', 'https://panel.example/api/user')));
+        $failure = self::failure(static fn() => $provider->createClient([], new ClientSpec('ali_1')));
+        self::assertInstanceOf(ConnectionException::class, $failure);
+        self::assertTrue($failure->mayHaveBeenDone());
+
+        // The panel's own 5xx to a write, and a read after a write that failed, may have come after it was done too.
+        $provider = $this->provider([self::json(502, ['detail' => 'database is locked'])]);
+        $failure = self::failure(static fn() => $provider->createClient([], new ClientSpec('ali_1')));
+        self::assertInstanceOf(CustomApiException::class, $failure);
+        self::assertTrue($failure->mayHaveBeenDone());
+        self::assertSame('database is locked', $failure->panelMessage);
+
+        $provider = $this->provider([self::json(200, []), self::json(500, ['detail' => 'oops'])]);
+        self::assertTrue(self::failure(static fn() => $provider->createClient([], new ClientSpec('ali_1')))->mayHaveBeenDone());
+    }
+
+    public function testAnUpdateReadsTheUserFirstThenSendsItAndReadsItBack(): void
+    {
+        $deadline = Carbon::now()->getTimestamp() + 86400;
+        $provider = $this->provider([self::json(200, self::user()), self::json(200, []), self::json(200, self::user(['data_limit' => 2 * self::GIB, 'expire' => $deadline]))]);
+
+        $client = $provider->updateClient(new ClientSpec('ali_1', 2 * self::GIB, Expiry::at(new \DateTimeImmutable("@{$deadline}"))));
+
+        self::assertSame(['GET /api/user/ali_1', 'PUT /api/user/ali_1', 'GET /api/user/ali_1'], $this->panel->calls());
+        self::assertSame(['expire' => $deadline, 'data_limit' => 2 * self::GIB, 'data_limit_reset_strategy' => 'no_reset', 'status' => 'active', 'note' => ''], $this->panel->params(1));
+        self::assertSame(2 * self::GIB, $client->totalBytes);
+
+        // A user the panel has not: no update sent.
+        $provider = $this->provider([self::json(404, ['detail' => 'User not found'])]);
+        self::assertInstanceOf(NotFoundException::class, self::failure(static fn() => $provider->updateClient(new ClientSpec('ali_1'))));
+        self::assertSame(['GET /api/user/ali_1'], $this->panel->calls());
+
+        // A read before the write that timed out sent no write.
+        $provider = $this->provider([]);
+        $this->panel->refuse(new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds', new Request('GET', 'https://panel.example/api/user/ali_1')));
+        self::assertFalse(self::failure(static fn() => $provider->updateClient(new ClientSpec('ali_1')))->mayHaveBeenDone());
+    }
+
+    public function testASwitchWithoutItsOwnRequestIsTheUpdateWithTheUsersValues(): void
+    {
+        $expire = Carbon::now()->getTimestamp() + 5 * 86400;
+        $provider = $this->provider([self::json(200, self::user(['expire' => $expire])), self::json(200, [])]);
+
+        $provider->setClientEnabled('ali_1', false);
+
+        self::assertSame(['GET /api/user/ali_1', 'PUT /api/user/ali_1'], $this->panel->calls());
+        self::assertSame(['expire' => $expire, 'data_limit' => self::GIB, 'data_limit_reset_strategy' => 'no_reset', 'status' => 'disabled'], $this->panel->params(1), 'the note the shop never read is left out, not blanked');
+
+        // Already off: nothing sent.
+        $provider = $this->provider([self::json(200, self::user(['status' => 'disabled']))]);
+        $provider->setClientEnabled('ali_1', false);
+        self::assertSame(['GET /api/user/ali_1'], $this->panel->calls());
+
+        // With its own request.
+        $recipe = self::recipe();
+        $recipe['requests']['disable'] = ['method' => 'POST', 'path' => '/api/user/{{username}}/disable', 'query' => [], 'headers' => [], 'body' => ['type' => 'none', 'json' => '', 'form' => []]];
+        $provider = $this->provider([self::json(200, self::user()), self::json(200, [])], $recipe);
+        $provider->setClientEnabled('ali_1', false);
+        self::assertSame(['GET /api/user/ali_1', 'POST /api/user/ali_1/disable'], $this->panel->calls());
+    }
+
+    public function testDeleteResetAndRotateReadTheUserFirst(): void
+    {
+        $provider = $this->provider([self::json(200, self::user()), self::json(200, [])]);
+        $provider->deleteClient('ali_1');
+        self::assertSame(['GET /api/user/ali_1', 'DELETE /api/user/ali_1'], $this->panel->calls());
+
+        $provider = $this->provider([self::json(200, self::user()), self::json(200, [])]);
+        $provider->resetClientTraffic('ali_1');
+        self::assertSame(['GET /api/user/ali_1', 'POST /api/user/ali_1/reset'], $this->panel->calls());
+
+        $provider = $this->provider([self::json(200, self::user()), self::json(200, []), self::json(200, self::user(['subscription_url' => '/sub/new']))]);
+        self::assertSame('https://panel.example/sub/new', $provider->rotateClientCredentials('ali_1')->subscriptionUrl);
+        self::assertSame(['GET /api/user/ali_1', 'POST /api/user/ali_1/revoke_sub', 'GET /api/user/ali_1'], $this->panel->calls());
+
+        // Gone already: what a delete's caller takes for done.
+        $provider = $this->provider([self::json(404, ['detail' => 'User not found'])]);
+        self::assertInstanceOf(NotFoundException::class, self::failure(static fn() => $provider->deleteClient('ali_1')));
+
+        $recipe = self::recipe();
+        unset($recipe['requests']['rotate'], $recipe['requests']['reset']);
+        $provider = $this->provider([], $recipe);
+        self::assertInstanceOf(UnsupportedOperationException::class, self::failure(static fn() => $provider->rotateClientCredentials('ali_1')));
+        self::assertInstanceOf(UnsupportedOperationException::class, self::failure(static fn() => $provider->resetClientTraffic('ali_1')));
+        self::assertNull($provider->findClientByLink(ClientLink::find('https://sub.example/x/abcdefghijklmnop') ?? self::fail()), 'a link finds no client: nothing to claim');
+        self::assertSame([], $this->panel->calls());
+    }
+
+    public function testARequestThatNeedsAnIdGetDidNotReadIsNeverSent(): void
+    {
+        $recipe = self::recipe();
+        $recipe['user']['id'] = 'uid';
+        $recipe['requests']['delete']['path'] = '/api/users/{{id}}';
+        $provider = $this->provider([self::json(200, self::user())], $recipe);
+
+        $failure = self::failure(static fn() => $provider->deleteClient('ali_1'));
+
+        self::assertNotInstanceOf(CustomApiException::class, $failure, 'no panel refused anything');
+        self::assertStringContainsString('شناسه کاربر', $failure->getMessage());
+        self::assertStringContainsString('حذف کاربر', $failure->getMessage());
+        self::assertFalse($failure->mayHaveBeenDone(), 'nothing was sent');
+        self::assertSame(['GET /api/user/ali_1'], $this->panel->calls(), 'never DELETE /api/users/');
+    }
+
+    public function testARequestAValueWouldBreakIsNeverSent(): void
+    {
+        $recipe = self::recipe();
+        $recipe['requests']['create']['headers'] = [['X-Note', '{{comment}}']];
+        $provider = $this->provider([], $recipe);
+
+        $failure = self::failure(static fn() => $provider->createClient([], new ClientSpec('ali_1', comment: "line one\r\nX-Evil: 1")));
+
+        self::assertNotInstanceOf(CustomApiException::class, $failure);
+        self::assertStringContainsString('«ساخت کاربر»', $failure->getMessage());
+        self::assertStringContainsString('«هدرها»', $failure->getMessage());
+        self::assertFalse($failure->mayHaveBeenDone());
+        self::assertSame([], $this->panel->calls());
+
+        // A JSON body a value cannot be written into (bytes that are no UTF-8): named by the editor's label of the part.
+        $provider = $this->provider([]);
+        $failure = self::failure(static fn() => $provider->createClient([], new ClientSpec('ali_1', comment: "tg:\xff")));
+        self::assertStringContainsString('«بدنه درخواست»', $failure->getMessage());
+        self::assertFalse($failure->mayHaveBeenDone());
+        self::assertSame([], $this->panel->calls());
+    }
+
+    public function testAnUpdateThatLeftTheUserSwitchedOtherwiseSwitchesIt(): void
+    {
+        // An update that sends no switch, on a user switched off: a renewal must leave it on.
+        $recipe = self::recipe();
+        $recipe['requests']['update']['body']['json'] = '{"expire": "{{expire_unix}}", "data_limit": "{{traffic_bytes}}"}';
+        $recipe['requests']['enable'] = ['method' => 'POST', 'path' => '/api/user/{{username}}/enable', 'query' => [], 'headers' => [], 'body' => ['type' => 'none', 'json' => '', 'form' => []]];
+        $off = self::user(['status' => 'disabled']);
+        $provider = $this->provider([self::json(200, $off), self::json(200, []), self::json(200, $off), self::json(200, []), self::json(200, self::user())], $recipe);
+
+        $client = $provider->updateClient(new ClientSpec('ali_1', self::GIB, Expiry::at(new \DateTimeImmutable('@' . (Carbon::now()->getTimestamp() + 86400)))));
+
+        self::assertTrue($client->enabled);
+        self::assertSame(['GET /api/user/ali_1', 'PUT /api/user/ali_1', 'GET /api/user/ali_1', 'POST /api/user/ali_1/enable', 'GET /api/user/ali_1'], $this->panel->calls());
+
+        // A switch that fails then comes after the write.
+        $provider = $this->provider([self::json(200, $off), self::json(200, []), self::json(200, $off), self::json(400, ['detail' => 'no'])], $recipe);
+        self::assertTrue(self::failure(static fn() => $provider->updateClient(new ClientSpec('ali_1')))->mayHaveBeenDone());
+    }
+
+    public function testAWebPageIsNoWordOfThePanelsNotEvenItsNotFound(): void
+    {
+        $page = static fn(int $status): Response => new Response($status, ['Content-Type' => 'text/html'], '<html><head><title>' . $status . '</title></head><body><h1>Not Found</h1><p>token tok-3f9a1c7e2b8d6a3f</p></body></html>');
+        $recipe = self::recipe();
+        $recipe['errors']['not_found'] = ['path' => 'detail', 'contains' => 'not found'];
+
+        // The get answered by a web server's 404: never "no such user" — the panel out of reach.
+        $failure = self::failure(fn() => $this->provider([$page(404)], $recipe)->findClient('ali_1'));
+        self::assertInstanceOf(UnexpectedResponseException::class, $failure);
+        self::assertTrue($failure->unavailable());
+        self::assertSame(404, $failure->httpStatus);
+        self::assertStringNotContainsString(self::TOKEN, $failure->excerpt, 'what it quotes is masked');
+        self::assertStringContainsString('••••', $failure->excerpt);
+
+        // A proxy's page to a write: the panel may have taken it.
+        $failure = self::failure(fn() => $this->provider([self::json(200, self::user()), $page(502)])->updateClient(new ClientSpec('ali_1')));
+        self::assertInstanceOf(UnexpectedResponseException::class, $failure);
+        self::assertTrue($failure->mayHaveBeenDone());
+
+        // The panel's own words, in JSON, stay a refusal — masked too.
+        $failure = self::failure(fn() => $this->provider([self::json(200, self::user()), self::json(400, ['detail' => 'token tok-3f9a1c7e2b8d6a3f may not do that'])])->updateClient(new ClientSpec('ali_1')));
+        self::assertInstanceOf(CustomApiException::class, $failure);
+        self::assertSame('token •••• may not do that', $failure->panelMessage);
+    }
+
+    public function testAWriteIsAWriteWhateverMethodThePanelTakesItBy(): void
+    {
+        $recipe = self::recipe();
+        $recipe['requests']['disable'] = ['method' => 'GET', 'path' => '/api/user/{{username}}/disable', 'query' => [], 'headers' => [], 'body' => ['type' => 'none', 'json' => '', 'form' => []]];
+        $provider = $this->provider([self::json(200, self::user()), self::json(502, ['detail' => 'upstream timed out'])], $recipe);
+
+        $failure = self::failure(static fn() => $provider->setClientEnabled('ali_1', false));
+
+        self::assertInstanceOf(CustomApiException::class, $failure);
+        self::assertTrue($failure->mayHaveBeenDone(), 'a 5xx to a write, sent as a GET');
+        self::assertFalse(self::failure(fn() => $this->provider([self::json(502, ['detail' => 'upstream timed out'])])->findClient('ali_1'))->mayHaveBeenDone(), 'a read is no write');
+    }
+
+    public function testTheConnectionTestOfAGetThatListsUsersPassesOnAListWithoutTheName(): void
+    {
+        $recipe = self::recipe();
+        $recipe['requests']['get'] = ['method' => 'GET', 'path' => '/api/users', 'query' => [['search', '{{username}}']], 'headers' => [], 'body' => ['type' => 'none', 'json' => '', 'form' => []]];
+        $recipe['user']['root'] = 'users';
+        $recipe['user']['many'] = true;
+
+        $this->provider([self::json(200, ['users' => []])], $recipe)->testConnection();
+        $this->provider([self::json(200, ['users' => [self::user()]])], $recipe)->testConnection();
+        self::assertMatchesRegularExpression('#^GET /api/users$#', $this->panel->calls()[0], 'one get of a name no user has');
+        self::assertStringStartsWith('search=amonone', $this->panel->request(0)->getUri()->getQuery());
+
+        // An answer that is no list where the recipe says is still a failure.
+        self::assertInstanceOf(CustomApiException::class, self::failure(fn() => $this->provider([self::json(200, ['users' => ['a' => 1]])], $recipe)->testConnection()));
+    }
+
+    public function testTheListIsReadAtOnceUnlessItHasMoreThanItGave(): void
+    {
+        $provider = $this->provider([self::json(200, ['users' => [self::user(), self::user(['username' => 'sara_2'])], 'total' => 2])]);
+        self::assertSame(['ali_1', 'sara_2'], array_map(static fn($client) => $client->name, $provider->listClients()));
+        self::assertSame('offset=0&limit=500', $this->panel->request(0)->getUri()->getQuery());
+
+        $provider = $this->provider([self::json(200, ['users' => [self::user()], 'total' => 900])]);
+        self::assertInstanceOf(UnsupportedOperationException::class, self::failure(static fn() => $provider->listClients()), 'the sync then asks client by client');
+
+        $recipe = self::recipe();
+        unset($recipe['requests']['list'], $recipe['list']);
+        $provider = $this->provider([], $recipe);
+        self::assertInstanceOf(UnsupportedOperationException::class, self::failure(static fn() => $provider->listClients()));
+    }
+
+    public function testAListsTotalIsAWholeCountThatNeverOverflows(): void
+    {
+        // A number past what an integer holds (1e20 in the JSON): more than any list gives, never a warning and garbage.
+        $huge = self::json(200, ['users' => [self::user()], 'total' => 1e20]);
+        $provider = $this->provider([$huge, $huge]);
+        self::assertSame(PHP_INT_MAX, $provider->listed()['total']);
+        self::assertInstanceOf(UnsupportedOperationException::class, self::failure(static fn() => $provider->listClients()), 'the sync asks client by client');
+
+        foreach ([[-3, 0], ['12', 12], [2.9, 2], ['many', null]] as [$written, $read]) {
+            self::assertSame($read, $this->provider([self::json(200, ['users' => [], 'total' => $written])])->listed()['total'], (string) json_encode($written));
+        }
+    }
+
+    public function testConfigsComeFromTheUserOrTheirOwnRequest(): void
+    {
+        $provider = $this->provider([self::json(200, self::user())]);
+        self::assertSame(['vless://u@h.example:443#a'], $provider->configsOf('ali_1'));
+
+        $recipe = self::recipe();
+        unset($recipe['user']['configs']);
+        $recipe['user']['id'] = 'id';
+        $recipe['requests']['configs'] = ['method' => 'GET', 'path' => '/sub/{{id}}', 'query' => [], 'headers' => [], 'body' => ['type' => 'none', 'json' => '', 'form' => []]];
+        $recipe['configs_answer'] = ['path' => '', 'format' => 'text'];
+        $provider = $this->provider([self::json(200, self::user()), new Response(200, ['Content-Type' => 'text/plain'], base64_encode("vless://u@h.example:443#a\ntrojan://p@h.example:443#b"))], $recipe);
+        self::assertSame(['vless://u@h.example:443#a', 'trojan://p@h.example:443#b'], $provider->configsOf('ali_1'));
+        self::assertSame(['GET /api/user/ali_1', 'GET /sub/17'], $this->panel->calls(), 'its id read by get first');
+
+        $recipe = self::recipe();
+        unset($recipe['user']['configs']);
+        self::assertInstanceOf(UnsupportedOperationException::class, self::failure(fn() => $this->provider([], $recipe)->configsOf('ali_1')));
+    }
+
+    public function testAGetIsHeldToTheNameAskedAndAListToOneUserOfIt(): void
+    {
+        self::assertNull($this->provider([self::json(404, ['detail' => 'User not found'])])->findClient('ali_1'));
+
+        $provider = $this->provider([self::json(200, self::user(['username' => 'other']))]);
+        self::assertInstanceOf(CustomApiException::class, self::failure(static fn() => $provider->findClient('ali_1')));
+
+        $recipe = self::recipe();
+        $recipe['requests']['get'] = ['method' => 'GET', 'path' => '/api/users', 'query' => [['search', '{{username}}']], 'headers' => [], 'body' => ['type' => 'none', 'json' => '', 'form' => []]];
+        $recipe['user']['root'] = 'users';
+        $recipe['user']['many'] = true;
+        self::assertSame('ali_1', $this->provider([self::json(200, ['users' => [self::user(['username' => 'ali_10']), self::user()]])], $recipe)->findClient('ali_1')?->name);
+        self::assertNull($this->provider([self::json(200, ['users' => [self::user(['username' => 'ali_10'])]])], $recipe)->findClient('ali_1'), 'none of its name is none');
+
+        $provider = $this->provider([self::json(200, ['users' => [self::user(), self::user()]])], $recipe);
+        $failure = self::failure(static fn() => $provider->findClient('ali_1'));
+        self::assertInstanceOf(CustomApiException::class, $failure);
+        self::assertFalse($failure->unavailable(), 'no server down for it');
+        self::assertStringContainsString('دو کاربر', $failure->hint);
+    }
+
+    public function testARefusalInASuccessIsReadByItsOkTest(): void
+    {
+        $recipe = self::recipe();
+        $recipe['requests']['update']['ok'] = ['path' => 'success', 'equals' => true];
+        $provider = $this->provider([self::json(200, self::user()), self::json(200, ['success' => false, 'detail' => 'over the seller\'s quota'])], $recipe);
+
+        $failure = self::failure(static fn() => $provider->updateClient(new ClientSpec('ali_1')));
+        self::assertInstanceOf(CustomApiException::class, $failure);
+        self::assertSame('over the seller\'s quota', $failure->panelMessage);
+        self::assertStringContainsString('ویرایش کاربر', $failure->hint);
+    }
+
+    public function testTheConnectionTestIsItsRequestOrTheGetOfANameNoUserHas(): void
+    {
+        $provider = $this->provider([self::json(404, ['detail' => 'User not found'])]);
+        $provider->testConnection();
+        self::assertMatchesRegularExpression('#^GET /api/user/amonone[0-9a-f]{12}$#', $this->panel->calls()[0]);
+
+        $provider = $this->provider([self::json(200, self::user())]);
+        $failure = self::failure(static fn() => $provider->testConnection());
+        self::assertInstanceOf(CustomApiException::class, $failure);
+        self::assertStringContainsString('کاربر پیدا نشد', $failure->hint);
+
+        $provider = $this->provider([new Response(401, [], 'Unauthorized')]);
+        $failure = self::failure(static fn() => $provider->testConnection());
+        self::assertInstanceOf(AuthenticationException::class, $failure);
+        self::assertSame(AuthenticationFailure::Token, $failure->failure);
+
+        $recipe = self::recipe();
+        $recipe['requests']['test'] = ['method' => 'GET', 'path' => '/api/system', 'query' => [], 'headers' => [], 'body' => ['type' => 'none', 'json' => '', 'form' => []]];
+        $provider = $this->provider([self::json(200, ['version' => '0.8.4'])], $recipe);
+        $provider->testConnection();
+        self::assertSame(['GET /api/system'], $this->panel->calls());
+    }
+
+    public function testASignInByPasswordIsKeptAcrossRequestsAndRenewedOnceWhenRefused(): void
+    {
+        $tokens = new MarzbanTokens($this->service(Encrypter::class), $this->scratchDir() . '/panel-tokens');
+        $this->panel = new FakePanel();
+        $driver = new CustomDriver($tokens, $this->service(CustomPass::class));
+        $provider = fn(): CustomProvider => $driver->connectWith(self::saved(), new PanelHttp($this->panel->client(), new NullLogger()), Recipe::parse(RecipeTest::marzban()));
+
+        $this->panel->raw(self::json(200, ['access_token' => 'jwt-1', 'token_type' => 'bearer']), self::json(200, self::user()), self::json(200, self::user()));
+        $provider()->findClient('ali_1');
+        $provider()->findClient('ali_1');
+        self::assertSame(['POST /api/admin/token', 'GET /api/user/ali_1', 'GET /api/user/ali_1'], $this->panel->calls(), 'the next request signs in no more');
+        self::assertSame(['username' => 'admin', 'password' => 'Secret-Pass1'], $this->panel->params(0));
+        self::assertSame('Bearer jwt-1', $this->panel->request(2)->getHeaderLine('Authorization'));
+        $kept = glob($this->scratchDirOf($tokens) . '/*') ?: [];
+        self::assertCount(1, $kept);
+        self::assertStringNotContainsString('jwt-1', (string) file_get_contents($kept[0]), 'kept encrypted');
+
+        // Refused: forgotten, signed in to once more, sent again.
+        $this->panel->reset();
+        $this->panel->raw(new Response(401, [], '{"detail": "Could not validate credentials"}'), self::json(200, ['access_token' => 'jwt-2']), self::json(200, self::user()));
+        self::assertSame('ali_1', $provider()->findClient('ali_1')?->name);
+        self::assertSame(['GET /api/user/ali_1', 'POST /api/admin/token', 'GET /api/user/ali_1'], $this->panel->calls());
+        self::assertSame('Bearer jwt-2', $this->panel->request(2)->getHeaderLine('Authorization'));
+
+        // Its minutes up: signed in again.
+        Carbon::setTestNow(Carbon::now()->addMinutes(61));
+        $this->panel->reset();
+        $this->panel->raw(self::json(200, ['access_token' => 'jwt-3']), self::json(200, self::user()));
+        $provider()->findClient('ali_1');
+        self::assertSame(['POST /api/admin/token', 'GET /api/user/ali_1'], $this->panel->calls());
+    }
+
+    public function testASessionOfCookiesIsSentBackAndATestRunSeesNoSecret(): void
+    {
+        $recipe = RecipeTest::marzban();
+        $recipe['auth']['login']['token_path'] = '';
+        $this->panel = new FakePanel();
+        $this->panel->raw(new Response(302, ['Set-Cookie' => ['session=s3cr3t-cookie; Path=/; HttpOnly'], 'Location' => '/panel']), self::json(200, self::user(['note' => 'cookie s3cr3t-cookie'])));
+        $provider = $this->service(CustomDriver::class)->connectWith(self::saved(exists: false), new PanelHttp($this->panel->client(), new NullLogger()), Recipe::parse($recipe));
+        $seen = [];
+        $provider->client()->record(static function (Exchange $exchange) use (&$seen): void {
+            $seen[] = $exchange;
+        });
+
+        $provider->findClient('ali_1');
+
+        self::assertSame('session=s3cr3t-cookie', $this->panel->request(1)->getHeaderLine('Cookie'));
+        self::assertCount(2, $seen);
+        $shown = (string) json_encode(array_map(static fn(Exchange $exchange): array => $exchange->toArray(), $seen), JSON_UNESCAPED_UNICODE);
+        self::assertStringNotContainsString('s3cr3t-cookie', $shown);
+        self::assertStringNotContainsString('Secret-Pass1', $shown);
+        self::assertStringContainsString('session=••••', $shown);
+        self::assertStringContainsString('password=••••', $shown);
+    }
+
+    public function testASignInIsHeldToItsOkTestAndA404OrA5xxIsNoRefusalOfThePassword(): void
+    {
+        $recipe = RecipeTest::marzban();
+        $recipe['auth']['login']['request']['ok'] = ['path' => 'success', 'equals' => true];
+        $signIn = function (Response $answer) use ($recipe): ProviderException {
+            $this->panel = new FakePanel();
+            $this->panel->raw($answer, self::json(200, self::user()));
+            $provider = $this->service(CustomDriver::class)->connectWith(self::saved(exists: false), new PanelHttp($this->panel->client(), new NullLogger()), Recipe::parse($recipe));
+
+            return self::failure(static fn() => $provider->findClient('ali_1'));
+        };
+
+        // A 200 that says no, with a cookie all the same: no sign-in.
+        $refused = $signIn(new Response(200, ['Content-Type' => 'application/json', 'Set-Cookie' => 'session=abc; Path=/'], '{"success": false, "access_token": "", "detail": "wrong password"}'));
+        self::assertInstanceOf(AuthenticationException::class, $refused);
+        self::assertSame(AuthenticationFailure::Login, $refused->failure);
+        self::assertSame('wrong password', $refused->panelMessage);
+        self::assertSame(['POST /api/admin/token'], $this->panel->calls(), 'nothing sent with it');
+
+        foreach ([404 => self::json(404, ['detail' => 'Not Found']), 502 => self::json(502, ['detail' => 'Bad Gateway']), 403 => new Response(403, ['Content-Type' => 'text/html'], '<html><body>Forbidden</body></html>')] as $status => $answer) {
+            $failure = $signIn($answer);
+            self::assertInstanceOf(UnexpectedResponseException::class, $failure, "HTTP {$status}: the address or the path, not the password");
+            self::assertSame($status, $failure->httpStatus);
+            self::assertFalse($failure->mayHaveBeenDone());
+        }
+    }
+
+    public function testWhatASignInGaveBesideItsTokenIsNeverShown(): void
+    {
+        $this->panel = new FakePanel();
+        $this->panel->raw(self::json(200, ['access_token' => 'jwt-abcdef-1', 'refresh_token' => 'refresh-secret-998877', 'token_type' => 'bearer', 'detail' => 'welcome']), self::json(200, self::user()));
+        $provider = $this->service(CustomDriver::class)->connectWith(self::saved(exists: false), new PanelHttp($this->panel->client(), new NullLogger()), Recipe::parse(RecipeTest::marzban()));
+        $seen = [];
+        $provider->client()->record(static function (Exchange $exchange) use (&$seen): void {
+            $seen[] = $exchange;
+        });
+
+        $provider->findClient('ali_1');
+
+        $shown = (string) json_encode($seen[0]->toArray(), JSON_UNESCAPED_UNICODE);
+        self::assertStringNotContainsString('jwt-abcdef-1', $shown);
+        self::assertStringNotContainsString('refresh-secret-998877', $shown);
+        self::assertStringContainsString('welcome', $shown, 'what is no credential stays readable');
+    }
+
+    public function testASessionOfCookiesTheSignInPageRedirectsFromIsRenewedOnce(): void
+    {
+        $tokens = new MarzbanTokens($this->service(Encrypter::class), $this->scratchDir() . '/panel-tokens');
+        $driver = new CustomDriver($tokens, $this->service(CustomPass::class));
+        $recipe = RecipeTest::marzban();
+        $recipe['auth']['login']['token_path'] = '';
+        unset($recipe['auth']['login']['send']);
+        $this->panel = new FakePanel();
+        $provider = fn(): CustomProvider => $driver->connectWith(self::saved(), new PanelHttp($this->panel->client(), new NullLogger()), Recipe::parse($recipe));
+
+        $this->panel->raw(new Response(200, ['Set-Cookie' => 'session=one; Path=/']), self::json(200, self::user()));
+        $provider()->findClient('ali_1');
+
+        // Its session ended on the panel: a page panel sends the next request to its sign-in page.
+        $this->panel->reset();
+        $this->panel->raw(new Response(302, ['Location' => '/login']), new Response(200, ['Set-Cookie' => 'session=two; Path=/']), self::json(200, self::user()));
+        self::assertSame('ali_1', $provider()->findClient('ali_1')?->name);
+        self::assertSame(['GET /api/user/ali_1', 'POST /api/admin/token', 'GET /api/user/ali_1'], $this->panel->calls());
+        self::assertSame('session=two', $this->panel->request(2)->getHeaderLine('Cookie'));
+    }
+
+    public function testALongAnswerIsShownShortAndMaskedWithNoSecretInPart(): void
+    {
+        $secret = 'tok-3f9a1c7e2b8d6a3f';
+        $request = new Exchange('GET', 'https://panel.example/api/users', [], null);
+        // Three megabytes of users, as a list and as an object by their names: cut before they are masked, their strings
+        // only once masked.
+        $users = array_map(static fn(int $i): array => ['username' => "user_{$i}", 'note' => str_repeat('x', 1990) . $secret . str_repeat('y', 50)], range(1, 1500));
+        foreach (['a list' => $users, 'an object by name' => array_combine(array_column($users, 'username'), $users)] as $case => $long) {
+            $answer = Answer::of(self::json(200, ['users' => $long]));
+            $before = memory_get_usage();
+            memory_reset_peak_usage();
+
+            $shown = $request->answered($answer, [$secret])->toArray();
+
+            // Masked and written out whole first, the answer would take its megabytes over again (about 8 and 16).
+            self::assertLessThan(4 * 1024 * 1024, memory_get_peak_usage() - $before, "{$case}: cut before it is masked");
+            self::assertTrue($shown['cut'], $case);
+            self::assertNotNull($shown['answer']);
+            self::assertLessThanOrEqual(Exchange::ANSWER_MOST, strlen($shown['answer']), $case);
+            self::assertIsArray(json_decode($shown['answer'], true), "{$case}: still JSON");
+            self::assertStringNotContainsString(substr($secret, 0, 6), $shown['answer'], "{$case}: no secret, not even its start");
+        }
+
+        // One that only reads long: shown whole once re-encoded.
+        $pretty = (string) json_encode(['users' => array_fill(0, 500, ['username' => 'ali'])], JSON_PRETTY_PRINT);
+        self::assertGreaterThan(Exchange::ANSWER_MOST, strlen($pretty));
+        self::assertFalse($request->answered(Answer::of(new Response(200, [], $pretty)), [])->toArray()['cut']);
+    }
+
+    public function testALongTextAnswerShowsNoPartOfASecretItsCutWentThrough(): void
+    {
+        $secret = 'tok-0123456789abcdef0123456789abcdef0123';
+        // Past a megabyte of text: the secret near the start, and again just past what is shown — masking the first
+        // shortens the text, so the start of the second comes into it.
+        $body = str_repeat('a', 100) . $secret . str_repeat('b', Exchange::ANSWER_MOST + 10 - 100 - strlen($secret)) . $secret . str_repeat('c', 1024 * 1024 + 10);
+
+        $shown = (new Exchange('GET', 'https://panel.example/api/users', [], null))->answered(Answer::of(new Response(200, ['Content-Type' => 'text/plain'], $body)), [$secret])->toArray();
+
+        self::assertTrue($shown['cut']);
+        self::assertLessThanOrEqual(Exchange::ANSWER_MOST, strlen((string) $shown['answer']));
+        self::assertStringContainsString(Exchange::MASK, (string) $shown['answer']);
+        self::assertStringNotContainsString(substr($secret, 0, 6), (string) $shown['answer'], 'not even its start');
+        self::assertStringEndsWith('b', (string) $shown['answer']);
+    }
+
+    /**
+     * A provider of the fixture's recipe — signing in with a token unless `$recipe` says otherwise — on a fake panel
+     * answering `$responses` in order.
+     *
+     * @param list<Response> $responses
+     * @param array<string, mixed>|null $recipe
+     */
+    private function provider(array $responses, ?array $recipe = null): CustomProvider
+    {
+        $this->app();
+        $this->panel = new FakePanel();
+        $this->panel->raw(...$responses);
+        $parsed = Recipe::parse($recipe ?? self::recipe());
+        $server = new Server(['name' => 'CP', 'driver' => 'custom', 'base_url' => 'https://panel.example', 'api_token' => self::TOKEN, 'meta' => ['recipe' => $parsed->toArray()]]);
+
+        return $this->service(CustomDriver::class)->connectWith($server, new PanelHttp($this->panel->client(), new NullLogger()), $parsed);
+    }
+
+    /** @return array<string, mixed> The fixture's recipe, signing in with the form's token */
+    private static function recipe(): array
+    {
+        $recipe = RecipeTest::marzban();
+        $recipe['auth'] = ['mode' => 'token', 'token' => ['in' => 'header', 'name' => 'Authorization', 'value' => 'Bearer {{token}}']];
+
+        return $recipe;
+    }
+
+    /** A saved server signing in by password, as the fixture's recipe does. */
+    private static function saved(bool $exists = true): Server
+    {
+        $server = new Server(['name' => 'CP', 'driver' => 'custom', 'base_url' => 'https://panel.example', 'username' => 'admin', 'password' => 'Secret-Pass1', 'api_token' => null, 'proxy_enabled' => false, 'proxy_host' => null, 'proxy_port' => null, 'proxy_username' => null, 'proxy_password' => null, 'meta' => ['recipe' => Recipe::parse(RecipeTest::marzban())->toArray()]]);
+        $server->id = 7;
+        $server->exists = $exists;
+
+        return $server;
+    }
+
+    private function scratchDirOf(MarzbanTokens $tokens): string
+    {
+        $directory = (new \ReflectionProperty($tokens, 'directory'))->getValue($tokens);
+        self::assertIsString($directory);
+
+        return $directory;
+    }
+
+    /**
+     * A Marzban-like user.
+     *
+     * @param array<string, mixed> $with
+     * @return array<string, mixed>
+     */
+    private static function user(array $with = []): array
+    {
+        return $with + [
+            'id' => 17,
+            'username' => 'ali_1',
+            'status' => 'active',
+            'used_traffic' => 1024,
+            'data_limit' => self::GIB,
+            'expire' => Carbon::now()->getTimestamp() + 86400,
+            'on_hold_expire_duration' => null,
+            'subscription_url' => '/sub/abc',
+            'links' => ['vless://u@h.example:443#a'],
+            'online_at' => null,
+        ];
+    }
+
+    private static function json(int $status, mixed $body): Response
+    {
+        return new Response($status, ['Content-Type' => 'application/json'], (string) json_encode($body));
+    }
+
+    /** @param \Closure(): mixed $call */
+    private static function failure(\Closure $call): ProviderException
+    {
+        try {
+            $call();
+        } catch (ProviderException $e) {
+            return $e;
+        }
+
+        self::fail('expected a ProviderException');
+    }
+}

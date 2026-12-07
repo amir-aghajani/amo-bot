@@ -19,6 +19,7 @@ use App\Modules\Providers\Models\Server;
 use App\Modules\Store\Exceptions\CheckoutRefusedException;
 use App\Modules\Store\Models\Website;
 use App\Modules\Store\Services\CustomerCheckout;
+use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\WalletSettings;
 use App\Support\Money;
@@ -99,6 +100,20 @@ final class StoreCheckoutTest extends HttpTestCase
         self::assertSame('380000.00', $this->customer->balance());
         self::assertCount(1, FakeProvider::$created, 'one client on its panel');
         self::assertSame([], $this->telegram()->sentTo(self::TELEGRAM_ID), 'the website shows it: the bot says nothing');
+    }
+
+    public function testAPurchaseOnAServerDeliveringConfigsAnswersItsConfigsInPlaceOfALink(): void
+    {
+        $this->wallet($this->customer, '500000');
+        $this->server->forceFill(['meta' => ['delivery' => 'configs'] + ($this->server->meta ?? [])])->save();
+
+        $response = $this->placeOrder($this->website, $this->plan, $this->server, $this->walletMethod());
+
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        $delivered = $this->decode($response)['checkout']['subscription'];
+        self::assertSame(['configs', null], [$delivered['delivery'], $delivered['link']], 'no link handed over');
+        self::assertSame(Subscription::query()->sole()->configs, $delivered['configs']);
+        self::assertCount(1, (array) $delivered['configs'], 'the configs its panel gave as it was made');
     }
 
     public function testAWalletPurchaseWhoseDeliveryFailedSaysWhyInAWord(): void

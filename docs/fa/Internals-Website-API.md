@@ -218,7 +218,12 @@ Session کجا ایستاده (`session`: روش ورودش، اینکه رمز 
   <code dir="ltr">update()</code> مقدار `auto_renew` و `label` (نام دلخواه کاربر برای سرویس، `subscriptions.label`) را با هم
   می‌سنجد، و نام فقط تا وقتی سرویس هنوز مال اوست نوشته می‌شود — <code dir="ltr">ProvisioningService::newOwner()</code> وقتی
   سرویس دست به دست می‌شود آن را پاک می‌کند —؛ <code dir="ltr">qrCard()</code> کارت QR ربات را می‌کشد (`Telegram\Qr\QrCard`)،
-  ۳۰ تا در دقیقه، و وقتی نمی‌تواند یک 503 (`QrCardUnavailableException`).
+  از لینک، یا از یک کانفیگ با جایش (<code dir="ltr">?config=N</code>)، هر کدام فقط تا وقتی تحویل سرویس آن را می‌دهد
+  (<code dir="ltr">Subscription::deliverable()</code>)، ۳۰ تا در دقیقه، و وقتی نمی‌تواند یا چنین کانفیگی نیست یک 503
+  (`QrCardUnavailableException`، برای کانفیگ <code dir="ltr">config()</code>). سرویس آنچه را تحویل می‌دهد همان‌طور نشان
+  می‌دهد که `SubscriptionPresenter` از <code dir="ltr">deliverable()</code> می‌خواند — `link`، `configs`، `delivery` —،
+  پس هر پاسخ تحویلی (پیش‌فاکتور، کد هدیه، پرداخت آنلاین، تست) همین را دنبال می‌کند؛ به‌روزرسانی، کانفیگ‌ها را از راه
+  <code dir="ltr">ProvisioningService::look()</code> دوباره می‌خواند.
 - **فروش‌های ویژه** (`StoreSales`): فروش‌های ویژه در جریان (<code dir="ltr">Sale::running()</code>)، برای یک بنر؛ قیمت‌ها از
   قبل آن‌ها را دارند.
 - **برنامه‌ها**: `CustomerTestAccounts` یک تست رایگان را از راه `Subscriptions\Services\TestAccounts` و زیر سهمیه ربات می‌دهد؛
@@ -242,7 +247,9 @@ Session کجا ایستاده (`session`: روش ورودش، اینکه رمز 
   هم تا وقتی صفحه‌اش پول می‌گیرد همین‌طور، <code dir="ltr">OrderPresenter::link()</code>)؛ درخواست
   `POST /payments/{id}/check` از راه <code dir="ltr">Payments\Services\OnlinePayments::check()</code> از درگاه می‌پرسد، تنها
   راهی که هر ورودی می‌پرسد، با محدودیت تعداد برای هر کاربر، و درگاهی که در دسترس نیست یک 503 است
-  (<code dir="ltr">CheckoutRefusedException::unreachable()</code>) که جزئیاتش لاگ می‌شود؛ پرداختی که برای پشتیبانی نگه داشته
+  (<code dir="ltr">CheckoutRefusedException::unreachable()</code>) که جزئیاتش لاگ می‌شود —
+  <code dir="ltr">moved()</code> برای پرداختی که با کد مرچنت یا کلیدی باز شده که روشش از آن وقت عوض کرده
+  (<code dir="ltr">GatewayRegistry::credentialMoved()</code>): دوباره پرداخت نکند، پشتیبانی آن را بررسی می‌کند —؛ پرداختی که برای پشتیبانی نگه داشته
   شده و هنوز منتظر است — از پیش، یا با همین پرسیدن — یک 422 است (`PaymentHeldException`)، همان‌طور که پیش‌فاکتور سفارشش، و
   سفارشش هیچ `link`ی برایش نشان نمی‌دهد (<code dir="ltr">OrderPresenter::link()</code>)؛ وضعیتش هر چه باشد، `note` آن متنی
   برای کاربر است، هرگز متن فروشگاه برای پشتیبانی.

@@ -40,7 +40,8 @@ final class Notices
      * the account is signed in to) the email gets it too beside the chat. Runs in the customer's shop, as
      * CustomerNotifier calls it: its bot speaks and its name signs the email.
      *
-     * @param string $text The notice as the bot words it — Telegram HTML; the caption, when it goes as a QR card
+     * @param string $text The notice as the bot words it — Telegram HTML; the caption, when it goes as a QR card, and a
+     *                     service's configs too, when they go after it or in its place (Telegram\Notifications\ServiceDelivery::$words)
      * @param Order|Subscription|Ticket|null $subject What it is about — the customer's own order, service or ticket, what their website links it to —; null for none
      * @param \Closure(int): mixed $telegram
      */

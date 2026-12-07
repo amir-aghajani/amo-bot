@@ -6,6 +6,7 @@ import { keys, queryClient } from '@/apps/app/lib/query'
 import { fieldProblem, problemOf, store } from '@/apps/app/lib/store'
 import { Choices } from '@/apps/app/parts/checkout/choice'
 import { Outcome } from '@/apps/app/screens/pay/parts/outcome'
+import { HandedOver } from '@/apps/app/screens/services/parts/configs'
 import { result } from '@/apps/app/telegram/haptics'
 import { Button, MainAction } from '@/apps/app/ui/button'
 import { Screen } from '@/apps/app/ui/screen'
@@ -14,6 +15,7 @@ import { Empty, ErrorView, LoadingBlocks, Notice } from '@/apps/app/ui/states'
 import { IconTile } from '@/apps/app/ui/visuals'
 import { ApiError } from '@/lib/api'
 import type { StoreSubscription, StoreTestAccountResponse } from '@/lib/api-types'
+import { HANDED_WORDS } from '@/lib/config-links'
 import { formatBytes, formatDeadline, formatDuration, MEGABYTE, UNLIMITED } from '@/lib/format'
 
 /*
@@ -99,14 +101,15 @@ export default function TestAccountScreen() {
   )
 }
 
-/** The test account just made: what it is, and the way to it. */
+/** The test account just made: what it is, what it hands over to copy (its link, its configs), and the way to it. */
 function Taken({ subscription }: { subscription: StoreSubscription }) {
   const navigate = useNavigate()
   const { traffic, term } = subscription
 
   return (
     <Screen back="/">
-      <Outcome tone="success" icon={CircleCheckBig} title="اکانت تست شما آماده است" text="در صفحه سرویس، لینک اتصال را بردارید و در برنامه خود وارد کنید." />
+      <Outcome tone="success" icon={CircleCheckBig} title="اکانت تست شما آماده است" text={`${HANDED_WORDS[subscription.delivery]} را از اینجا یا صفحه سرویس بردارید و در برنامه خود وارد کنید.`} />
+      <HandedOver service={subscription} />
       <Section>
         <Fact label="نام سرویس">
           <span className="ltr">{subscription.name}</span>

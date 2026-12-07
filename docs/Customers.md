@@ -257,7 +257,7 @@ role and the ban.
 
 **The main column** — their latest five of each, every row opening what the list itself opens:
 
-- **«سرویس‌ها»** — a service's dialog: its link, usage, and everything [Services](Services.md) does to it.
+- **«سرویس‌ها»** — a service's dialog: its link or configs, usage, and everything [Services](Services.md) does to it.
 - **«پرداخت‌ها»** — a payment's dialog, with «بعدی» through their payments ([Orders and payments](Orders-And-Payments.md)).
 - **«سفارش‌ها»** — an order's dialog.
 - **«تیکت‌ها»** — the ticket's own page ([Support tickets](Support-Tickets.md)).

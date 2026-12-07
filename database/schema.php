@@ -558,7 +558,9 @@ return [
 
         /*
          * A customer's service: one client on one panel. `remote_name` is the client's panel-wide name ("amir_1",
-         * "USER_7") and `subscription_url` the one link the customer gets. Counters, quota and term mirror the panel as
+         * "USER_7"); `subscription_url` its subscription link and `configs` its config links as last read — what the
+         * customer gets of them is the server's delivery («تحویل سرویس»): a server delivering configs may have a panel
+         * that serves no link (null), and configs stay null until read. Counters, quota and term mirror the panel as
          * of `last_synced_at`; `status` is the shop's own. A change made on the panel holds the row with a lease, so two
          * never interleave. `is_test` marks a free test account: no plan, never renewed, removed once it ends while its
          * shop cleans up. `ended_at` is when it ended — its deadline, or when the shop found its traffic used up or its
@@ -582,7 +584,8 @@ return [
             $table->string('remote_name', 191);
             // The customer's own name for it («نام دلخواه»), shown beside its client name; null for none.
             $table->string('label', 32)->nullable();
-            $table->string('subscription_url', 500);
+            $table->string('subscription_url', 500)->nullable();
+            $table->json('configs')->nullable();
             $table->string('status', 16)->default('active');
             $table->unsignedBigInteger('traffic_limit_bytes')->default(0);
             $table->unsignedBigInteger('upload_bytes')->default(0);
@@ -807,7 +810,8 @@ return [
          * `orders` — a purchase (`plan_id` and the chosen `server_id`), a renewal or an extra (`subscription_id`), a
          * wallet top-up, or an agent's traffic (`traffic_bytes`). `status` moves pending → paid → processing → fulfilled
          * (or failed), every step a compare-and-swap so nothing is delivered twice. `notes` is why it failed or was
-         * cancelled, in words anyone may read; `diagnosis` the panel's failure in full, shown to the owner alone.
+         * cancelled, in words anyone may read; `diagnosis` the panel's failure in full — or, on a delivered order, what
+         * it was handed over without (configs a panel did not give beside the link) —, shown to the owner alone.
          * `created_by` and `support_note` mark one support made for its customer by hand, paid at once: free, from the
          * wallet, or by the outside row — money support took outside the shop, another built-in row of every shop.
          *

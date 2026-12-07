@@ -210,8 +210,12 @@ services only add the API's shape and limits.
   links are rate-limited per customer, and a panel failure is told as its summary, never the owner's diagnosis.
   `update()` takes `auto_renew` and `label` (the customer's name for it, `subscriptions.label`) judged together, the
   label written only while the service is still theirs — `ProvisioningService::newOwner()` clears it when the service
-  changes hands —; `qrCard()` draws the bot's QR card (`Telegram\Qr\QrCard`), 30 a minute, a 503
-  (`QrCardUnavailableException`) when it cannot.
+  changes hands —; `qrCard()` draws the bot's QR card (`Telegram\Qr\QrCard`) of the link, or of a config by its index
+  (`?config=N`), either only while the service's delivery hands it over (`Subscription::deliverable()`), 30 a minute, a
+  503 (`QrCardUnavailableException`, `config()` for a config) when it cannot or there is no such config. A service shows
+  what it hands over as `SubscriptionPresenter` reads `deliverable()` — `link`, `configs`, `delivery` —, so every
+  delivered payload (a checkout, a gift code, an online payment, a test) follows; the refresh reads the configs again
+  through `ProvisioningService::look()`.
 - **Sales** (`StoreSales`): the timed sales running (`Sale::running()`), for a banner; prices already carry them.
 - **Programs**: `CustomerTestAccounts` gives a free test through `Subscriptions\Services\TestAccounts` under the bot's
   quota; `CustomerWheel` spins `Rewards\Services\LuckyWheel` with `tell: false` and answers where it landed for the
@@ -232,7 +236,9 @@ services only add the API's shape and limits.
   the payment by the gateway's `initiate()`, which calls nothing — so does an order's pending payment while its page
   takes money, `OrderPresenter::link()`); `POST /payments/{id}/check` asks the gateway through
   `Payments\Services\OnlinePayments::check()`, the one way any door asks, rate-limited per customer, and a gateway out
-  of reach is a 503 (`CheckoutRefusedException::unreachable()`) with its detail logged; a payment held for support and
+  of reach is a 503 (`CheckoutRefusedException::unreachable()`) with its detail logged — `moved()` for a payment opened
+  under a merchant code or key its method has changed since (`GatewayRegistry::credentialMoved()`): not to pay again,
+  support checks it —; a payment held for support and
   still waiting — before, or by that very ask — is a 422 (`PaymentHeldException`), as a checkout of its order is, and
   its order shows no `link` for it (`OrderPresenter::link()`); whatever its status, its `note` is the customer's words
   for it, never the shop's words to support.

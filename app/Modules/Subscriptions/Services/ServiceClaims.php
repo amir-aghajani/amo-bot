@@ -8,9 +8,11 @@ use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Security\RateLimiter;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Providers\Drivers\Custom\CustomDriver;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Subscriptions\Enums\ClaimRefusal;
@@ -30,7 +32,9 @@ use Psr\Log\LoggerInterface;
  * «افزودن سرویس با لینک»: a customer adds to their account a service support made on a panel by hand, by sending its
  * subscription link or one of its configs — in the bot or on the website. The shop's panels are asked whose it is
  * (ProvisioningService::findByLink()), one after another, the first that has it winning, and the client becomes the
- * customer's service as its panel has it (ProvisioningService::adopt()), with no plan until a renewal gives it one
+ * customer's service as its panel has it (ProvisioningService::adopt()) — refused when its server hands over the link
+ * and the panel serves none for it; its configs read where its server delivers them (ServiceConfigs::refresh()) —,
+ * with no plan until a renewal gives it one
  * (CustomerRenewal). It changes owner as a transferred service does (ProvisioningService::newOwner(), then relabel(): its
  * client on the panel takes the customer's Telegram id and comment). The first to send it gets it: a client the shop
  * keeps already — any customer's, in any shop — is refused, as is the old client a move left on a panel (its service is
@@ -54,6 +58,7 @@ final class ServiceClaims
     public function __construct(
         private readonly ServiceClaimSettings $settings,
         private readonly ProvisioningService $provisioning,
+        private readonly ServiceConfigs $configs,
         private readonly ProviderRegistry $providers,
         private readonly ShopReports $reports,
         private readonly RateLimiter $limiter,
@@ -81,7 +86,8 @@ final class ServiceClaims
         $this->limiter->enforce([['claim|' . $user->id, self::TRIES, self::WINDOW_SECONDS]], self::TOO_MANY);
 
         ['server' => $server, 'client' => $client, 'observed' => $observed] = $this->find($link);
-        if ($client->subscriptionUrl === null) {
+        // A server delivering configs alone hands over no link: one its panel serves none for is claimed all the same.
+        if ($server->delivery()->link() && $client->subscriptionUrl === null) {
             throw ServiceClaimRefusedException::because(ClaimRefusal::NoLink);
         }
         $kept = self::kept($server, $client->name);
@@ -105,14 +111,19 @@ final class ServiceClaims
             throw self::refusal($user, $kept);
         }
         $this->provisioning->relabel($claimed);
+        // Where its server delivers configs, the customer gets them as with any service of theirs: read now, once it is theirs.
+        $this->configs->refresh($claimed);
 
         return $claimed;
     }
 
     /**
      * The first of the shop's panels, in the servers' order, with a client the link is for, and when it answered. A panel
-     * in backoff is not asked and one that fails is logged; either is passed over, and the link is then "not found" only
-     * if every panel answered. A server whose connector is not installed cannot be asked at all, and is passed over.
+     * in backoff is not asked and one that fails is logged — a list it cannot read through for the link
+     * (UnsupportedOperationException) too —; either is passed over, and the link is then "not found" only if every panel
+     * answered. A server that can never have it is passed over unasked, before its backoff counts: one whose connector is
+     * not installed, and a custom panel's («پنل سفارشی»), whose clients are never found by a link (asking it would record
+     * an answer no panel gave).
      *
      * @return array{server: Server, client: ClientInfo, observed: Carbon}
      * @throws ServiceClaimRefusedException
@@ -121,7 +132,7 @@ final class ServiceClaims
     {
         $unanswered = false;
         foreach (Server::query()->orderBy('sort')->orderBy('id')->get() as $server) {
-            if (!$this->providers->has($server->driver)) {
+            if (!$this->providers->has($server->driver) || $server->driver === CustomDriver::KEY) {
                 continue;
             }
             if ($server->isBackingOff()) {

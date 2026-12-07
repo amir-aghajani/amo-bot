@@ -16,6 +16,7 @@ use App\Modules\Rewards\Models\CashbackRule;
 use App\Modules\Rewards\Models\LotteryDraw;
 use App\Modules\Rewards\Services\Lottery;
 use App\Modules\Rewards\Services\LotterySettings;
+use App\Modules\Settings\Services\Settings;
 use App\Modules\Users\Models\User;
 use App\Support\Validation;
 use Illuminate\Support\Carbon;
@@ -128,7 +129,7 @@ final class AdminLoyaltyApiTest extends HttpTestCase
         $plan = $this->plan();
         $lottery = $this->putJson('/api/admin/bot/settings/lottery', [
             'lottery_enabled' => true,
-            'lottery_hour' => '۲۱',
+            'lottery_time' => '۲۱:۳۰',
             'lottery_winners' => 3,
             'lottery_prize' => 'plan',
             'lottery_plan_id' => $plan->id,
@@ -137,12 +138,13 @@ final class AdminLoyaltyApiTest extends HttpTestCase
         ]);
         self::assertSame(200, $lottery->getStatusCode(), (string) $lottery->getBody());
         $settings = $this->decode($lottery)['settings'];
-        self::assertSame([true, 21, 3, 'plan', $plan->id, '50000.00', 'buyer', false], [$settings['lottery_enabled'], $settings['lottery_hour'], $settings['lottery_winners'], $settings['lottery_prize'], $settings['lottery_plan_id'], $settings['lottery_wallet'], $settings['lottery_entries'], $settings['lottery_exclude_agents']], 'the wallet\'s amount not read with a plan prize: kept as it was');
+        self::assertSame([true, '21:30', 3, 'plan', $plan->id, '50000.00', 'buyer', false], [$settings['lottery_enabled'], $settings['lottery_time'], $settings['lottery_winners'], $settings['lottery_prize'], $settings['lottery_plan_id'], $settings['lottery_wallet'], $settings['lottery_entries'], $settings['lottery_exclude_agents']], 'the wallet\'s amount not read with a plan prize: kept as it was');
         self::assertSame($plan->id, $this->service(LotterySettings::class)->prize()?->plan?->id);
+        self::assertSame(21 * 60 + 30, $this->service(LotterySettings::class)->minute());
 
         $refused = $this->unchecked()->putJson('/api/admin/bot/settings/lottery', [
             'lottery_enabled' => 'yes',
-            'lottery_hour' => 24,
+            'lottery_time' => '24:00',
             'lottery_winners' => 0,
             'lottery_prize' => 'plan',
             'lottery_plan_id' => 999,
@@ -153,8 +155,19 @@ final class AdminLoyaltyApiTest extends HttpTestCase
         $errors = $this->decode($refused)['errors'];
         self::assertSame([Validation::NOT_A_SWITCH], $errors['lottery_enabled']);
         self::assertSame([PrizePlan::NOT_A_PLAN], $errors['lottery_plan_id']);
-        self::assertSame(['lottery_enabled', 'lottery_hour', 'lottery_winners', 'lottery_plan_id', 'lottery_entries'], array_keys($errors));
-        self::assertSame(422, $this->putJson('/api/admin/bot/settings/lottery', ['lottery_enabled' => true, 'lottery_hour' => 22, 'lottery_winners' => 1, 'lottery_prize' => 'wallet', 'lottery_wallet' => '500', 'lottery_entries' => 'order', 'lottery_exclude_agents' => true])->getStatusCode(), 'a prize of 1,000 Toman at least');
+        self::assertSame(['lottery_enabled', 'lottery_time', 'lottery_winners', 'lottery_plan_id', 'lottery_entries'], array_keys($errors));
+        self::assertSame(422, $this->putJson('/api/admin/bot/settings/lottery', ['lottery_enabled' => true, 'lottery_time' => '22:00', 'lottery_winners' => 1, 'lottery_prize' => 'wallet', 'lottery_wallet' => '500', 'lottery_entries' => 'order', 'lottery_exclude_agents' => true])->getStatusCode(), 'a prize of 1,000 Toman at least');
+    }
+
+    public function testTheDrawsTimeReadsAnHourKeptBeforeOnTheDot(): void
+    {
+        // The hour alone an older version kept reads on the dot; a kept value that is no time reads as the default.
+        $settings = $this->service(Settings::class);
+        foreach ([[21, '21:00', 1260], [0, '00:00', 0], [24, '22:00', 1320], ['25:00', '22:00', 1320], ['21', '22:00', 1320]] as [$kept, $reads, $minute]) {
+            $settings->set('lottery.hour', $kept);
+            self::assertSame($reads, $this->decode($this->get('/api/admin/bot/settings'))['settings']['lottery_time'], var_export($kept, true) . ' kept');
+            self::assertSame($minute, $this->service(LotterySettings::class)->minute());
+        }
     }
 
     public function testTheDrawsAreListedNewestFirstWithTheirWinners(): void

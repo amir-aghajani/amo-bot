@@ -8,6 +8,8 @@ use App\Modules\Catalog\Models\Plan;
 use App\Modules\Orders\Exceptions\RequestKeyReusedException;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Models\RequestKey;
+use App\Modules\Providers\DTO\Capabilities;
+use App\Modules\Providers\DTO\ClientNameRule;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Store\Models\Website;
 use App\Modules\Subscriptions\Enums\ClientNameMode;
@@ -135,6 +137,22 @@ final class StoreClientNamesTest extends HttpTestCase
         $again = $this->placeOrder($this->website, $this->plan, $this->server, $card, $name);
 
         self::assertSame('vpn12', Order::query()->sole()->client_name, 'kept as it is read');
+        self::assertSame(200, $again->getStatusCode(), (string) $again->getBody());
+        self::assertSame($first['order']['id'], $this->decode($again)['checkout']['order']['id'], 'the name its order keeps, typed as before');
+    }
+
+    /** On a panel of lower-case names alone (Guard's) a name typed in capitals is kept lowered — and asked so again with its key. */
+    public function testATypedNameInCapitalsForAPanelOfLowerCaseMadeAgainWithItsKeyIsTheSameRequest(): void
+    {
+        FakeProvider::$capabilities = new Capabilities(inbounds: true, names: new ClientNameRule(min: 3, max: 30, characters: 'a-z0-9_', lowercase: true));
+        $this->botSettings('client_names', ['name_custom' => true]);
+        $card = $this->cardMethod();
+        $name = ['name_mode' => 'custom', 'client_name' => 'Amir'];
+
+        $first = $this->decode($this->placeOrder($this->website, $this->plan, $this->server, $card, $name))['checkout'];
+        $again = $this->placeOrder($this->website, $this->plan, $this->server, $card, $name);
+
+        self::assertSame('amir', Order::query()->sole()->client_name, 'kept lowered, as the panel takes it');
         self::assertSame(200, $again->getStatusCode(), (string) $again->getBody());
         self::assertSame($first['order']['id'], $this->decode($again)['checkout']['order']['id'], 'the name its order keeps, typed as before');
     }

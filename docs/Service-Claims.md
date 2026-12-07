@@ -31,12 +31,15 @@ They send the link to the bot — anywhere the bot waits for nothing else —, o
   or Shadowsocks config does. On an NX-Panel server a config counts by its UUID, password or Shadowsocks key, matched
   against the panel's 3,000 oldest users; on a
   Hiddify Manager server by the user's UUID, which every config carries as its id, its password or its Shadowsocks 2022
-  key; on an S-UI server by its UUID, password or key, matched against the panel's first 2,000 clients
-  ([Servers](Servers.md#the-connectors)).
+  key; on an S-UI server by its UUID, password or key, matched against the panel's first 2,000 clients; on a Guard
+  server by its UUID or password, matched against every user's server key — a link's access key matching one user
+  wins over a config matching another, and two users matched alike claim nothing ([Servers](Servers.md#the-connectors)).
 
-A subscription link names its client by a part the panel put in it: NX-Panel's user's subscription id,
-Hiddify's user's UUID, S-UI's client's name on the panel — for a client the shop made, which ends in a secret tail; a
-client made by hand on S-UI has no tail, so its name is no secret: it is found by a config alone.
+A subscription link names its client by a part the panel put in it: NX-Panel's user's subscription id, Hiddify's user's
+UUID, Guard's user's 32-character access key, S-UI's client's name on the panel — for a client the shop made, which ends
+in a secret tail; a client made by hand on S-UI has no tail, so its name is no secret: it is found by a config alone. A
+«پنل سفارشی» server's users are not found by a link at all: a link or a config of theirs claims nothing, and its panel
+is never asked, so one out of reach never makes the answer "try again" ([Custom panel](Custom-Panel.md#limits)).
 
 A message may hold the link among other words, or several of a service's configs: its links are read together, five
 at most, so an unrelated address beside them does no harm.
@@ -52,7 +55,10 @@ services, as its panel has it: its traffic, its term (a deadline — what is lef
 waiting for the first connection), its IP limit. One you switched off on the panel while it still runs comes switched
 off, as if support had switched it off here ([Services](Services.md#a-services-dialog)); one that ended — its time or
 traffic used up, switched off by the panel or not — comes ended, to renew, and while the shop removes ended services
-([Bot settings](Bot-Settings.md#ended-services)) their hours count from the claim, not from an end long past.
+([Bot settings](Bot-Settings.md#ended-services)) their hours count from the claim, not from an end long past. On a
+server that delivers configs ([what customers get](Servers.md#what-customers-get)), its configs are read as it is
+added, and a client its panel serves no subscription link for comes all the same when the server hands over configs
+alone.
 
 A link the bot does not take is said in a word, every one a bot text you may reword
 ([Bot texts reference](Bot-Texts-Reference.md)):
@@ -63,8 +69,8 @@ A link the bot does not take is said in a word, every one a bot text you may rew
 | None of the panels has the client | after «➕ افزودن سرویس»: no service was found with this link; sent at no step, it is any message the bot does not understand |
 | Another customer has it already | it is in another account; if it is theirs, they contact support |
 | It is the customer's own already | it is in their services already, with «📊 مشاهده سرویس» |
-| The panel serves no subscription link for it | to contact support: a customer gets a subscription link and nothing else ([Servers](Servers.md)) |
-| A panel that might have it did not answer | to try again a little later |
+| The panel serves no subscription link for it, on a server that hands over the link | to contact support: a customer there gets the subscription link ([Servers](Servers.md#what-customers-get)) |
+| A panel that might have it did not answer, or could not look through all its users | to try again a little later |
 | More than 10 links in 10 minutes | to try again in so many minutes: each link sent asks every panel |
 
 A link sent while the customer is in the middle of something else — writing a ticket, typing an amount — is part of

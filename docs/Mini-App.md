@@ -23,22 +23,31 @@ Each part shows only while the shop offers it, as the bot's buttons do.
   it struck through. The checkout takes the location, the service's name where the shop lets buyers choose one, a
   discount code and the way to pay. A service the customer builds ([Custom services](Custom-Services.md)) and a free
   test account ([Test accounts](Test-Accounts.md)) are beside the plans.
-- **Paying** — the shop's own ways, as in the bot: the wallet, card-to-card — the card and the amount to copy (the amount
-  in Rial), then a photo of the receipt sent from the phone — or one of the shop's online gateways, whose page opens in
-  Telegram and whose outcome the app follows by itself ([Payment methods](Payment-Methods.md)). The mini app adds no way
-  to pay, and offers each customer the methods the bot would ([who may use a method](Payment-Methods.md#who-may-use-a-method)).
+- **Paying** — the shop's own ways, as in the bot: the wallet, card-to-card — the card and the amount to copy (the
+  amount in Rial), then a photo of the receipt sent from the phone — or one of the shop's online gateways, whose page
+  opens in Telegram and whose outcome the app follows by itself ([Payment methods](Payment-Methods.md)) — for a gateway
+  the shop could not ask, BitPay.ir with no return from its page, it says so, even once the page timed out, never that
+  no payment was made, and sends a customer who paid to support; its «پرداخت دوباره» stays, with a line that it is only
+  for someone who has not paid. So does a waiting payment whose page the shop no longer shows — opened in the other
+  mode, or under a merchant code or key changed since —, beside «بررسی پرداخت». The mini app adds no way to pay, and
+  offers each customer the methods the bot would ([who may use a method](Payment-Methods.md#who-may-use-a-method)).
   While an unpaid order would expire within a day, its pay screen says until when — «مهلت پرداخت: تا ساعت ۱۴:۳۰», «فردا»
   before the hour for tomorrow; a receipt for an order that expired, or from a customer on the method's block list, is
   refused in the same words as on the website. Ordering again («پرداخت دوباره») opens the checkout with the order's
-  discount code, checked again there.
+  discount code, checked again there. A payment held for support says so in the payment's own words, on the pay screen
+  and the invoice — one its gateway gives the money back for says that, in place of «دوباره پرداخت نکنید».
 - **Services** — each service's page: its usage, end and devices, its subscription link to copy and the shop's QR card
-  (enlarged with a tap, kept with a long press on a phone, or downloaded on a computer), and «اتصال سریع», which adds the link with one tap to each app whose
-  guide in «آموزش» has an import address — v2rayNG, Happ, Hiddify and Streisand by default, those of the customer's
-  device first ([Tutorials](Tutorials.md#quick-connect-addresses)) —; Telegram opens only web addresses, so the tap goes
-  through a small page of the shop's that hands the link to the app at a tap on its button, and says to install the app
-  and tap again when it did not open.
-  Then renewing — early too, within the shop's renewal window —, extra traffic, time and devices, «تمدید خودکار» (while
-  on, always to turn off), a new link, the customer's own name for the service
+  (enlarged with a tap, kept with a long press on a phone, or downloaded on a computer), and «اتصال سریع», which adds
+  the link with one tap to each app whose guide in «آموزش» has an import address — v2rayNG, Happ, Hiddify and Streisand
+  by default, those of the customer's device first ([Tutorials](Tutorials.md#quick-connect-addresses)) —; Telegram opens
+  only web addresses, so the tap goes through a small page of the shop's that hands the link to the app at a tap on its
+  button, and says to install the app and tap again when it did not open. All of it while the service has a link: on a
+  server that delivers configs ([what customers get](Servers.md#what-customers-get)), «کانفیگ‌ها» lists each config
+  under its name and protocol, a tap copies it, its QR card shown beside it at a tap — kept while the page is open, and
+  downloadable on a computer —, and «کپی همه» copies them all; «اتصال سریع» is for the link alone. Configs not read yet
+  say they are not available now. The pay outcome and a free test just taken show the configs too, when the service
+  delivered has them. Then renewing — early too, within the shop's renewal window —, extra traffic, time and devices,
+  «تمدید خودکار» (while on, always to turn off), a new link, the customer's own name for the service
   ([Services](Services.md#a-customers-own-name-for-a-service)), handing it to another customer, a ticket about it, and
   adding a service by its link ([Services added by their link](Service-Claims.md)).
 - **Wallet** — the balance, a top-up, the history of the wallet and of the orders — each order's invoice, which

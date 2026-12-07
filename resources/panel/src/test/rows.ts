@@ -18,6 +18,8 @@ export function subscriptionRow(overrides: Partial<SubscriptionRow> = {}): Subsc
     status: 'active',
     name: 'amir_1',
     link: 'https://sub.example.com/s/Zx81',
+    configs: null,
+    delivery: 'subscription',
     is_test: false,
     claimed_at: null,
     user: { id: 10, name: 'امیر', username: 'amir', telegram_id: 123456789, email: null },

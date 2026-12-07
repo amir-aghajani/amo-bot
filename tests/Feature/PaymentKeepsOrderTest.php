@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Modules\Bots\Models\Bot;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\OnlinePayments;
+use App\Modules\Payments\Services\PaymentService;
+use App\Modules\Payments\Tasks\OnlinePaymentsTask;
+use App\Modules\Settings\Services\Settings;
 use App\Modules\Users\Models\User;
 use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -19,7 +23,8 @@ use Tests\DatabaseTestCase;
  * (Payment::whereKeepsOrder(), what Order::expirable() reads) agree on every case: its money with support (a receipt in
  * review, support's private chat, an online payment held, a bank deposit held for a blocked customer), money in at its
  * gateway, and an online page the shop still asks about — open, closed within the late hours, or still pending (its last
- * ask due, until the review hours cap it). So do the held queue (Payment::whereHeld()) and its PHP
+ * ask due, until the review hours cap it), each counted from its gateway's verify window's end (ASK_UNTIL) when that is
+ * later than its page's. So do the held queue (Payment::whereHeld()) and its PHP
  * twin (OnlinePayments::awaitsDecision()).
  */
 final class PaymentKeepsOrderTest extends DatabaseTestCase
@@ -85,6 +90,17 @@ final class PaymentKeepsOrderTest extends DatabaseTestCase
         yield 'no late hours, closed a minute ago, asked while open' => ['online', $page(PaymentStatus::Pending, -1, -2), 0, self::REVIEW, true];
         yield 'no late hours, failed, closed a minute ago' => ['online', $page(PaymentStatus::Failed, -1, -2), 0, self::REVIEW, false];
         yield 'no late hours, closed a minute ago, asked since, still pending' => ['online', $page(PaymentStatus::Pending, -1, 0), 0, self::REVIEW, true];
+        // Its gateway's verify window past its page (ASK_UNTIL): the late and review hours count from its end.
+        $until = static fn(int $minutes): array => ['until' => $minutes];
+        yield 'no late hours, failed, closed a minute ago, its gateway still verifying' => ['online', $page(PaymentStatus::Failed, -1, 0, $until(10)), 0, self::REVIEW, true];
+        yield 'no late hours, failed, its gateway\'s window over a minute ago' => ['online', $page(PaymentStatus::Failed, -20, 0, $until(-1)), 0, self::REVIEW, false];
+        yield 'failed, closed 3 h ago, its gateway\'s window over an hour ago' => ['online', $page(PaymentStatus::Failed, -180, -5, $until(-60)), self::LATE, self::REVIEW, true];
+        yield 'failed, its gateway\'s window over the late hours ago' => ['online', $page(PaymentStatus::Failed, -180, -5, $until(-121)), self::LATE, self::REVIEW, false];
+        yield 'pending, closed past the review hours, its gateway\'s window over within them' => ['online', $page(PaymentStatus::Pending, -49 * 60, -5, $until(-47 * 60)), self::LATE, self::REVIEW, true];
+        yield 'a window ending before its page counts for nothing' => ['online', $page(PaymentStatus::Failed, -180, -5, $until(-200)), self::LATE, self::REVIEW, false];
+        // A service handed on: its open page, and its gateway's window after it, alone keep it.
+        yield 'no hours, failed, its gateway still verifying' => ['online', $page(PaymentStatus::Failed, -1, 0, $until(10)), 0, 0, true];
+        yield 'no hours, pending, its gateway\'s window over' => ['online', $page(PaymentStatus::Pending, -20, 0, $until(-1)), 0, 0, false];
     }
 
     /** @param array<string, mixed> $columns */
@@ -96,6 +112,11 @@ final class PaymentKeepsOrderTest extends DatabaseTestCase
         self::assertSame($keeps, $payment->keepsOrder($late, $review), 'the PHP rule');
         self::assertSame($keeps, Payment::whereKeepsOrder(Payment::query()->whereKey($payment->id), $late, $review)->exists(), 'its SQL twin');
         self::assertSame(!$keeps, Order::expirable($late, $review)->whereKey($payment->order_id)->exists(), 'the expiry\'s query');
+        $this->service(Settings::class)->set('schedule.online_payments_late_hours', $late, Bot::MAIN);
+        $this->service(Settings::class)->set('schedule.online_payments_review_hours', max($review, 1), Bot::MAIN);
+        if ($review > 0) {
+            self::assertSame(!$keeps, $this->service(PaymentService::class)->expire($payment->order, now()), 'the expiry itself');
+        }
     }
 
     /** @return iterable<string, array{array<string, mixed>, bool}> */
@@ -135,7 +156,8 @@ final class PaymentKeepsOrderTest extends DatabaseTestCase
             'link' => $columns['link'] ?? null,
             'link_expires_at' => $minutes($columns['expires'] ?? null),
             'checked_at' => $minutes($columns['checked'] ?? null),
-            'invoice' => $columns['invoice'] ?? null,
+            // Its gateway's ASK_UNTIL, minutes from now as the other times are, a Unix time as open() keeps it.
+            'invoice' => isset($columns['until']) ? [OnlinePaymentsTask::ASK_UNTIL => $minutes($columns['until'])?->getTimestamp()] + ($columns['invoice'] ?? []) : ($columns['invoice'] ?? null),
             'reviewer' => $columns['reviewer'] ?? null,
         ]);
 

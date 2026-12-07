@@ -128,8 +128,10 @@ final class NxPanelClientTest extends TestCase
     {
         $this->panel->raw(self::json(404, ['error' => 'user not found']));
         self::assertInstanceOf(NotFoundException::class, self::failure(fn() => $this->client()->get('/users/7')));
+        $this->panel->raw(self::json(404, ['error' => 'user not found']));
+        self::assertInstanceOf(NotFoundException::class, self::failure(fn() => $this->client()->get('/users/7/links')), 'its config links are its own route too');
 
-        foreach (['/me', '/templates', '/users'] as $path) {
+        foreach (['/me', '/templates', '/users', '/users/7/app-configs'] as $path) {
             $this->panel->raw(self::json(404, ['error' => 'not found']));
             $failure = self::failure(fn() => $this->client()->get($path));
             self::assertInstanceOf(UnexpectedResponseException::class, $failure, $path);

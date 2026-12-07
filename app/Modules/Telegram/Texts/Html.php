@@ -6,8 +6,9 @@ namespace App\Modules\Telegram\Texts;
 
 /**
  * Telegram HTML that goes into a text as it is — a part the admin worded (BotTexts::part()), lines of them, or the shop's
- * own words checked as the bot texts are when they were saved (a device's note in «آموزش‌ها»). Any other value
- * BotTexts::render() takes is plain text and gets escaped; nothing else builds an Html out of a value.
+ * own words checked as the bot texts are when they were saved (a device's note in «آموزش‌ها»), or a service's configs
+ * each escaped into its `<code>` (Notifications\ServiceCard's `%configs%`). Any other value BotTexts::render() takes is
+ * plain text and gets escaped; nothing else builds an Html out of a value.
  */
 final readonly class Html implements \Stringable
 {

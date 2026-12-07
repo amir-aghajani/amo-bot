@@ -10,6 +10,7 @@ use App\Modules\Payments\Drivers\OnlinePage;
 use App\Modules\Payments\DTO\OnlineInvoice;
 use App\Modules\Payments\DTO\OnlineRequest;
 use App\Modules\Payments\DTO\OnlineVerdict;
+use App\Modules\Payments\Enums\UnverifiedHold;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Models\Payment;
 use GuzzleHttp\ClientInterface;
@@ -21,7 +22,8 @@ use GuzzleHttp\ClientInterface;
  * then back to the shop's callback address in their browser (only a reason to ask). What came of it is verify's word —
  * the one call its pin may make about a transaction: 1 paid now, 2 verified before (both paid), 0 not paid — yet, while
  * its page takes money; closed after —, -10 for another amount (held). Its sandbox — the pin `sandbox` — moves no money,
- * and a payment is verified only with a pin of the service it was opened on: the other knows nothing it can trust of it.
+ * and a payment is verified only with a pin of the service it was opened on: the other knows nothing it can trust of it
+ * — one opened on the sandbox is closed once the pin is live.
  * Its details kept on the payment (`payments.invoice`): the transaction's id, the Toman it was created for, the bank's
  * page and whether it is the sandbox's. The transaction's id is the payment's reference; its page — the shop's, leading
  * on to the bank's — is shown at the order's sum.
@@ -94,18 +96,18 @@ final class AqayePardakhtGateway implements OnlineGateway
         if (!is_string($id) || preg_match(self::TRANSACTION, $id) !== 1 || !is_int($amount)) {
             throw new GatewayUnavailableException("Payment #{$payment->id} keeps no AqayePardakht transaction and amount.");
         }
-        // Opened on the sandbox and the pin live now, or the other way round: not asked while it is (a sandbox that answered
-        // "paid" for a live transaction would deliver for nothing). The task gives it up after the late hours all the same;
-        // once the pin is switched back, an ask settles it — support's, the customer's, the callback. No pin: call() says so.
+        // Opened on the sandbox and the pin live now: no money moved on it, and a sandbox "paid" would deliver it for
+        // nothing — closed, never asked (Services\OnlinePayments closes it before asking). Opened live and the sandbox pin
+        // on now: not asked while it is (the sandbox knows nothing it can trust of a live transaction); the task gives it
+        // up after the late hours all the same, and once the live pin is back an ask settles it — support's, the
+        // customer's, the callback. No pin: call() says so.
         $opened = $invoice['sandbox'] ?? null;
-        if ($this->pin !== '' && is_bool($opened) && $opened !== ($this->pin === self::SANDBOX_PIN)) {
-            throw new GatewayUnavailableException(sprintf(
-                'Payment #%d was opened on AqayePardakht\'s %s, and its method now has %s: it is not verified while the method has that pin; put the %s pin back, then ask the gateway again («استعلام از درگاه»)',
-                $payment->id,
-                $opened ? 'sandbox' : 'live gateway',
-                $opened ? 'a live pin' : 'the sandbox pin',
-                $opened ? 'sandbox' : 'live',
-            ));
+        $sandbox = $this->pin === self::SANDBOX_PIN;
+        if ($this->pin !== '' && $opened === true && !$sandbox) {
+            return OnlineVerdict::closed();
+        }
+        if ($this->pin !== '' && $opened === false && $sandbox) {
+            throw new GatewayUnavailableException(sprintf('Payment #%d was opened on AqayePardakht\'s live gateway, and its method now has the sandbox pin: it is not verified while the method has that pin; put the live pin back, then ask the gateway again («استعلام از درگاه»)', $payment->id));
         }
 
         [$status, $answer] = $this->call('/verify', ['amount' => $amount, 'transid' => $id]);
@@ -115,7 +117,8 @@ final class AqayePardakhtGateway implements OnlineGateway
             in_array($code, self::PAID, true) => OnlineVerdict::paid($id),
             // Not paid: maybe not yet — the customer may still be on the bank's page.
             $code === self::NOT_PAID => self::whilePageOpen($payment),
-            $code === self::OTHER_AMOUNT => throw new GatewayUnavailableException(self::refusal("would not verify transaction {$id} for payment #{$payment->id}'s amount", $status, $answer), held: true),
+            // Not verified: support's note says so, never that the gateway confirmed it.
+            $code === self::OTHER_AMOUNT => throw new GatewayUnavailableException(self::refusal("would not verify transaction {$id} for payment #{$payment->id}'s amount", $status, $answer), held: true, unverified: UnverifiedHold::Unknown),
             default => throw new GatewayUnavailableException(self::refusal("did not say what came of transaction {$id}", $status, $answer)),
         };
     }

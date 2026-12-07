@@ -9,6 +9,7 @@ use App\Modules\Store\Exceptions\ProgramOffException;
 use App\Modules\Store\Models\Website;
 use App\Modules\Store\Services\CustomerTestAccounts;
 use App\Modules\Subscriptions\Enums\TestRefusal;
+use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Models\TestAccount;
 use App\Modules\Users\Models\User;
 use App\Support\Traffic;
@@ -69,6 +70,22 @@ final class StoreTestAccountsTest extends HttpTestCase
         self::assertSame(['offers' => [], 'refusal' => TestRefusal::Used->message()], $this->decode($this->get($this->storeApi($this->website, '/test-account'))));
         $this->assertRefusedUnder('status', TestRefusal::Used->message(), $this->postJson($this->storeApi($this->website, '/test-account'), ['server_id' => $this->server->id]));
         self::assertCount(1, FakeProvider::$created);
+    }
+
+    public function testATestOnAServerDeliveringBothHandsItsLinkAndConfigs(): void
+    {
+        $this->server->forceFill(['meta' => ['delivery' => 'both'] + ($this->server->meta ?? [])])->save();
+
+        $response = $this->postJson($this->storeApi($this->website, '/test-account'), ['server_id' => $this->server->id]);
+
+        self::assertSame(201, $response->getStatusCode(), (string) $response->getBody());
+        $test = $this->decode($response)['subscription'];
+        $made = Subscription::query()->sole();
+        self::assertSame(['both', $made->subscription_url, $made->configs], [$test['delivery'], $test['link'], $test['configs']]);
+        self::assertNotNull($test['link']);
+        self::assertSame(['test_ali_1'], FakeProvider::$configsAsked, 'its configs, read as it was made');
+        self::assertCount(1, (array) $test['configs']);
+        self::assertStringStartsWith('vless://', (string) $test['configs'][0]);
     }
 
     public function testAQuotaWithAWindowSaysWhenTheNextOneMayBeTaken(): void

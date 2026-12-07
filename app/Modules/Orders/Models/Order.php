@@ -83,7 +83,9 @@ use Illuminate\Support\Carbon;
  * @property list<array<string, mixed>>|null $discounts Its discount lines as kept (discountLines())
  * @property int|null $discount_code_id The code it was made with: one of the code's uses while it is neither cancelled nor refunded
  * @property string|null $notes Why the delivery failed (safe for any reader of the shop) or why it was cancelled
- * @property string|null $diagnosis The owner-only detail of a panel that failed the delivery (OrderDirectory::notes())
+ * @property string|null $diagnosis The owner-only detail of a panel that failed the delivery, or of what a delivered
+ *                                  order was handed over without — configs a panel did not give beside the link
+ *                                  (OrderDirectory::notes())
  * @property string|null $created_by Who made it by hand for its customer (Services\ManualOrders): the name a decision
  *                                   keeps; null for an order the customer made
  * @property string|null $support_note The note support wrote on an order it made

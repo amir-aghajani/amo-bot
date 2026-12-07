@@ -28,7 +28,8 @@ use Tests\Support\FakePanel;
  * save of clients — a form of object, action and data: a new client's whole row with its inbounds, links and the 15
  * credential sets under the shop's name with a secret tail; an edit's row with every column (S-UI zeroes one left out)
  * and both counters at 0 only for a reset (S-UI's reset of one client); a delete's bare id —, and the closing of an old
- * name's connections after a new link. Never apiv2/resetTraffic, which resets and switches on every client.
+ * name's connections after a new link. A client's configs are reads alone: its full row, and the inbounds for those
+ * switched off. Never apiv2/resetTraffic, which resets and switches on every client.
  * A reflection guard keeps a case per ProviderInterface method.
  */
 final class SuiContractTest extends TestCase
@@ -81,6 +82,7 @@ final class SuiContractTest extends TestCase
         yield 'findClient' => [static fn(ProviderInterface $p) => $p->findClient('amir_1', presence: true), [$list, ['clients' => [$row]], ['user' => ['amir_1']], $settings], ['GET clients', 'GET clients?id=7', 'GET onlines', 'GET settings'], false];
         yield 'listClients' => [static fn(ProviderInterface $p) => $p->listClients(), [$list, ['clients' => [$row]], $settings], ['GET clients', 'GET clients?id=7', 'GET settings'], false];
         yield 'findClientByLink (a config)' => [static fn(ProviderInterface $p) => $p->findClientByLink(ClientLink::find('vless://' . self::UUID . '@s.example:443#amir') ?? throw new \LogicException()), [$list, $settings, ['clients' => [$row]]], ['GET clients', 'GET settings', 'GET clients?id=7,8'], false];
+        yield 'configsOf' => [static fn(ProviderInterface $p) => $p->configsOf('amir_1'), [$list, ['clients' => [$row]], $inbounds], ['GET clients', 'GET clients?id=7', 'GET inbounds'], false];
         yield 'resetClientTraffic' => [static fn(ProviderInterface $p) => $p->resetClientTraffic('amir_1'), [$list, ['clients' => [$row]], $echo, ['clients' => [['up' => 0, 'down' => 0, 'totalUp' => 1024 ** 2, 'totalDown' => 1024 ** 3] + $row]]], ['GET clients', 'GET clients?id=7', 'POST save', 'GET clients?id=7'], true];
     }
 

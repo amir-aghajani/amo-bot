@@ -8,7 +8,9 @@ use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
 use App\Core\Http\Json;
 use App\Modules\Auth\Principal;
+use App\Modules\Payments\Enums\OnlineState;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
+use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Services\PaymentActions;
 use App\Modules\Payments\Services\PaymentDirectory;
@@ -22,7 +24,8 @@ use Psr\Log\LoggerInterface;
 
 /**
  * The payments screen: the list, a receipt's picture, and the modal's operations — approve, reject, cancel, remind, retry
- * the delivery, refund, and ask an online payment's gateway — each PaymentActions', which tells the customer. An
+ * the delivery, refund, ask an online payment's gateway, and give it a transaction id its panel shows — each
+ * PaymentActions', which tells the customer. An
  * operation answers the payment's row as it stands after it. The list's selection dismisses receipts waiting for review
  * in bulk (ReceiptDismissals).
  */
@@ -31,11 +34,30 @@ final class PaymentsController extends ApiController
     /** What the admin reads while an online payment's gateway cannot be asked (its reason is the log's). */
     public const GATEWAY_DOWN = 'درگاه پرداخت الان جواب نمی‌دهد و چیزی تغییر نکرد؛ کمی بعد دوباره استعلام کنید.';
 
+    /** …while a transaction id support gave cannot be asked about: kept on the payment, the shop's own asks have it. */
+    public const GATEWAY_DOWN_KEPT = 'درگاه پرداخت الان جواب نمی‌دهد؛ شماره تراکنش روی پرداخت ماند و فروشگاه خودش دوباره از درگاه می‌پرسد. اگر تا چند دقیقه دیگر تایید نشد، دوباره ثبتش کنید.';
+
+    /** …and it could not be kept on the payment either (GatewayUnavailableException::$lost): nothing will ask about it. */
+    public const GATEWAY_DOWN_UNKEPT = 'درگاه پرداخت الان جواب نمی‌دهد و شماره تراکنش روی پرداخت نماند؛ کمی بعد دوباره ثبتش کنید.';
+
+    /**
+     * What the admin reads when the payment was opened under a merchant code or key its method no longer has (Payments\
+     * GatewayRegistry::credentialMoved()): its gateway is not asked with the one it has now — no outage to wait out.
+     */
+    public const GATEWAY_MOVED = 'این پرداخت با کد مرچنت یا کلید قبلی درگاه باز شده است و با کد یا کلیدی که روش پرداخت الان دارد از درگاه پرسیده نمی‌شود؛ برای استعلام، همان کد یا کلید قبلی را در روش پرداخت برگردانید، یا پرداخت را در پنل درگاه با همان کد یا کلید بررسی کنید.';
+
+    /** …of a transaction id support gave: kept on the payment, asked once the old code or key is back. */
+    public const GATEWAY_MOVED_KEPT = self::GATEWAY_MOVED . ' شماره تراکنش روی پرداخت ماند.';
+
+    /** …and not kept on the payment either (GatewayUnavailableException::$lost). */
+    public const GATEWAY_MOVED_UNKEPT = self::GATEWAY_MOVED . ' شماره تراکنش روی پرداخت نماند.';
+
     public function __construct(
         private readonly PaymentDirectory $payments,
         private readonly PaymentActions $actions,
         private readonly Receipts $receipts,
         private readonly ReceiptDismissals $dismissals,
+        private readonly GatewayRegistry $gateways,
         private readonly LoggerInterface $logger,
     ) {}
 
@@ -131,9 +153,10 @@ final class PaymentsController extends ApiController
 
     /**
      * POST /payments/{id}/check — ask an online payment's gateway what came of it, acting on its word (PaymentActions::
-     * check()); `state` says what it said. A 503 in the admin's words while the gateway cannot be asked: the log says why.
-     * An answer that does not fit the payment, or one closing it after the gateway had said money came in on it, holds it
-     * for support: a 422 on `status`, as every ask of it from then on.
+     * check()); `state` says what it said, `asked` false when the gateway could not be asked at all (nothing to ask it
+     * with: no customer's return named anything on it). A 503 in the admin's words while the gateway cannot be asked: the
+     * log says why. An answer that does not fit the payment, or one closing it after the gateway had said money came in
+     * on it, holds it for support: a 422 on `status`, as every ask of it from then on.
      *
      * @param array<string, string> $args
      * @throws ValidationException 422 on `status`: not to be asked, or held for support by this ask
@@ -141,20 +164,25 @@ final class PaymentsController extends ApiController
     public function check(Request $request, Response $response, array $args): Response
     {
         $payment = $this->find($args);
-        try {
-            $state = $this->actions->check($payment, Principal::of($request)->actor());
-        } catch (GatewayUnavailableException $e) {
-            if ($e->held) {
-                // Held by this very ask, not "nothing changed": the gateway's answer did not fit it, or closed it with money
-                // in (OnlinePayments logs it).
-                throw ValidationException::on('status', $this->actions->refusal($payment->refresh(), 'check'));
-            }
-            $this->logger->warning('Payment {id}\'s gateway could not be asked from a panel: {detail}', ['id' => $payment->id, 'detail' => $e->detail]);
 
-            return Json::error($response, self::GATEWAY_DOWN, 503);
-        }
+        return $this->asked($response, $payment, 'check', fn(): array => $this->actions->check($payment, Principal::of($request)->actor()));
+    }
 
-        return $this->json($response, ['payment' => $this->payments->present($payment->refresh()->load(PaymentDirectory::RELATIONS)), 'state' => $state->value]);
+    /**
+     * POST /payments/{id}/transaction — {transaction}: a transaction id read from the gateway's own panel, for an online
+     * payment whose customer paid and never came back (PaymentActions::transaction()), kept on it and asked of the gateway
+     * as their return would have been — paid by it, the settlement names who gave it —; answered as check() is (`asked`
+     * true). A 422 on `transaction` for none, or what is not such an id of its gateway's.
+     *
+     * @param array<string, string> $args
+     * @throws ValidationException 422 on `status` or `transaction`
+     */
+    public function transaction(Request $request, Response $response, array $args): Response
+    {
+        $payment = $this->find($args);
+        $typed = Input::text($this->input($request), 'transaction');
+
+        return $this->asked($response, $payment, 'transaction', fn(): array => [$this->actions->transaction($payment, $typed, Principal::of($request)->actor()), true]);
     }
 
     /**
@@ -178,6 +206,40 @@ final class PaymentsController extends ApiController
         $payment = $this->find($args);
 
         return $this->row($response, $this->actions->refund($payment, Principal::of($request)->actor(), $this->note($request, PaymentService::REFUND_NOTE_MAX)));
+    }
+
+    /**
+     * An ask of the payment's gateway (`$ask`: what it said, and whether it was asked) answered with the payment as it
+     * stands after: a 503 in the admin's words while the gateway cannot be asked (the log says why) — of a transaction id,
+     * whether it was kept on the payment or not; of one opened under a merchant code or key its method no longer has,
+     * that it is not asked until that is back (GATEWAY_MOVED) —; held by this very ask — the gateway's answer did not fit
+     * it, or closed it with money in —, a 422 on `status` in its note's words.
+     *
+     * @param 'check'|'transaction' $action
+     * @param \Closure(): array{OnlineState, bool} $ask
+     * @throws ValidationException
+     */
+    private function asked(Response $response, Payment $payment, string $action, \Closure $ask): Response
+    {
+        try {
+            [$state, $asked] = $ask();
+        } catch (GatewayUnavailableException $e) {
+            if ($e->held) {
+                // Held by this very ask, not "nothing changed" (OnlinePayments logs it).
+                throw ValidationException::on('status', $this->actions->refusal($payment->refresh(), $action));
+            }
+            $this->logger->warning('Payment {id}\'s gateway could not be asked from a panel: {detail}', ['id' => $payment->id, 'detail' => $e->detail]);
+            // Opened under a code or key its method no longer has: not asked until that is back — no outage to wait out.
+            $moved = $this->gateways->credentialMoved($payment);
+
+            return Json::error($response, match (true) {
+                $action !== 'transaction' => $moved ? self::GATEWAY_MOVED : self::GATEWAY_DOWN,
+                $e->lost => $moved ? self::GATEWAY_MOVED_UNKEPT : self::GATEWAY_DOWN_UNKEPT,
+                default => $moved ? self::GATEWAY_MOVED_KEPT : self::GATEWAY_DOWN_KEPT,
+            }, 503);
+        }
+
+        return $this->json($response, ['payment' => $this->payments->present($payment->refresh()->load(PaymentDirectory::RELATIONS)), 'state' => $state->value, 'asked' => $asked]);
     }
 
     /** @param array<string, string> $args */

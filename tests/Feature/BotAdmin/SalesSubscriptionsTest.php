@@ -9,9 +9,12 @@ use App\Modules\Catalog\Models\Plan;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Nav;
+use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Telegram\Messages;
+use App\Modules\Telegram\Notifications\ServiceCard;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Models\User;
 use App\Support\Traffic;
@@ -287,6 +290,29 @@ final class SalesSubscriptionsTest extends BotTestCase
         self::assertSame($ids($third, $second, $first), $rows(), 'the newest first again');
     }
 
+    /** A config pasted after a sentence longer than the old 100-character cut is still found, here as in the panels. */
+    public function testAConfigPastedAfterALongSentenceFindsItsService(): void
+    {
+        $this->owner();
+        $this->server->update(['meta' => ['delivery' => 'configs']]);
+        $vless = 'vless://b1c0e3f4-1234-4abc-8def-0123456789ab@de.example.com:443?type=tcp&security=reality#DE';
+        $service = $this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1', ['subscription_url' => null, 'configs' => [$vless]]);
+        $other = $this->subscription($this->ali, $this->plan, $this->server, 'ali_r_2', ['subscription_url' => null, 'configs' => ['vless://aaaaaaaa-1234-4abc-8def-0123456789ab@de.example.com:443#DE']]);
+        $typed = 'سلام، این کانفیگ از دیروز عصر وصل نمی‌شود و هر چه برنامه را بستم و باز کردم فرقی نکرد، لطفا بررسی کنید چه شده است: ' . $vless;
+        self::assertGreaterThan(100, mb_strpos($typed, 'vless://'), 'the config starts past the old cut');
+
+        $this->send($this->tap(Nav::to('sb', 'search'), chat: 7001));
+        $this->send($this->message($typed, chat: 7001));
+        self::assertContains(Nav::to('sbv', 'show', $service->id, 'from.sb'), $this->callbacks($this->windowCall()), 'the services list');
+        self::assertNotContains(Nav::to('sbv', 'show', $other->id, 'from.sb'), $this->callbacks($this->windowCall()));
+        self::assertStringContainsString('🔎 «' . Fmt::cut($typed, 40) . '»', $this->said()[0], 'the header repeats only its start');
+
+        $this->send($this->tap(Nav::to(Screens::SEARCH), chat: 7001));
+        $this->send($this->message($typed, chat: 7001));
+        self::assertContains(Nav::to('sbv', 'show', $service->id, 'from.sr.found'), $this->callbacks($this->windowCall()), 'the search across the shop');
+        self::assertStringContainsString('🔎 «' . Fmt::ltr(Fmt::cut($typed, 40)) . '»', implode("\n", $this->said()));
+    }
+
     public function testTheServiceCardOffersItsLinkToCopy(): void
     {
         $this->owner();
@@ -296,6 +322,60 @@ final class SalesSubscriptionsTest extends BotTestCase
         $copied = array_values(array_filter(array_map(static fn(array $button): ?string => $button['copy_text']['text'] ?? null, array_merge(...$this->inlineKeyboard(0)))));
         self::assertSame(['https://fake.test/sub/ali_r_1'], $copied, 'the link, copied at a tap');
         self::assertStringContainsString('▱', $this->said()[0], 'the traffic used, as a bar');
+    }
+
+    public function testTheServiceCardShowsItsConfigsAsItsServerDeliversThem(): void
+    {
+        $this->owner();
+        $this->server->update(['meta' => ['delivery' => 'configs']]);
+        $configs = ['vless://a@de.example.com:443?type=tcp&security=none#DE-1', 'trojan://b@de.example.com:443'];
+        $service = $this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1', ['subscription_url' => null, 'configs' => $configs]);
+
+        $this->send($this->tap(Nav::to('sbv', 'show', $service->id), chat: 7001));
+        $card = $this->said()[0];
+        self::assertStringContainsString('📄 کانفیگ‌ها</b>', $card);
+        self::assertStringContainsString("DE-1\n<code>vless://a@de.example.com:443?type=tcp&amp;security=none#DE-1</code>", $card, 'each copyable, its name over it');
+        self::assertStringContainsString('<code>trojan://b@de.example.com:443</code>', $card);
+        self::assertStringNotContainsString('لینک اشتراک</b>', $card, 'no link handed over: no link section');
+        self::assertSame([], array_values(array_filter(array_map(static fn(array $button): ?string => $button['copy_text']['text'] ?? null, array_merge(...$this->inlineKeyboard(0))))), 'no link to copy');
+
+        // Many long ones: what fits, and how many more.
+        $many = array_map(static fn(int $n): string => sprintf('vless://%d@de.example.com:443?path=%s#DE-%d', $n, str_repeat('p', 600), $n), range(1, 10));
+        $service->update(['configs' => $many]);
+        $this->send($this->tap(Nav::to('sbv', 'show', $service->id), chat: 7001));
+        self::assertMatchesRegularExpression('/و [۰-۹]+ کانفیگ دیگر/u', $this->said()[0]);
+        self::assertStringNotContainsString("\n…", $this->said()[0], 'the card never cut');
+
+        // Delivering both, with none read yet: the link and the configs' word.
+        $this->server->update(['meta' => ['delivery' => 'both']]);
+        $service->update(['configs' => null, 'subscription_url' => 'https://fake.test/sub/ali_r_1']);
+        $this->send($this->tap(Nav::to('sbv', 'show', $service->id), chat: 7001));
+        self::assertStringContainsString('<code>https://fake.test/sub/ali_r_1</code>', $this->said()[0]);
+        self::assertStringContainsString('هنوز از پنل خوانده نشده است', $this->said()[0]);
+    }
+
+    public function testTheConfigsNamesReadAsTheCustomersAndAGoneServicesOrALongFirstOneAreSaidSo(): void
+    {
+        $this->owner();
+        $this->server->update(['meta' => ['delivery' => 'configs']]);
+        $named = 'trojan://b@de.example.com:443#DE%0A' . str_repeat('x', 70);
+        $service = $this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1', ['subscription_url' => null, 'configs' => [$named]]);
+
+        $this->send($this->tap(Nav::to('sbv', 'show', $service->id), chat: 7001));
+        self::assertStringContainsString(Fmt::e((string) ServiceCard::configName($named)) . "\n<code>", $this->said()[0], 'the name the customer reads over it');
+        self::assertStringStartsWith('DE x', (string) ServiceCard::configName($named), 'on one line');
+
+        // One config longer than the card has room for: how many there are, not «و ۱ کانفیگ دیگر».
+        $service->update(['configs' => [sprintf('vless://1@de.example.com:443?path=%s#DE-1', str_repeat('p', 2100))]]);
+        $this->send($this->tap(Nav::to('sbv', 'show', $service->id), chat: 7001));
+        self::assertStringContainsString('۱ کانفیگ، که برای نشان دادن در این صفحه بیش از حد بلند است', $this->said()[0]);
+        self::assertStringNotContainsString('کانفیگ دیگر', $this->said()[0]);
+
+        // Gone before its configs were ever read: never «با «به‌روزرسانی از پنل» خوانده می‌شود».
+        $service->forceFill(['configs' => null, 'status' => SubscriptionStatus::Deleted])->save();
+        $this->send($this->tap(Nav::to('sbv', 'show', $service->id), chat: 7001));
+        self::assertStringContainsString('پیش از حذف سرویس از پنل خوانده نشده بود', $this->said()[0]);
+        self::assertStringNotContainsString('به‌روزرسانی از پنل', $this->said()[0]);
     }
 
     public function testARunningServiceShowsItsTimeUsedAndAnEndedOneItsEnd(): void

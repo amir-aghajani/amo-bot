@@ -11,6 +11,7 @@ use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\DTO\ClientSpec;
 use App\Modules\Providers\DTO\Expiry;
 use App\Modules\Providers\Enums\AuthMode;
+use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Enums\CoreState;
 use App\Modules\Providers\Exceptions\ConnectionException;
 use App\Modules\Providers\Exceptions\NotFoundException;
@@ -680,6 +681,148 @@ final class HiddifyProviderTest extends TestCase
 
         self::assertInstanceOf(ProviderException::class, self::failure(static fn() => $provider->rotateClientCredentials('amir_1')));
         self::assertSame(['GET ' . self::INFO, 'GET ' . self::API . '/me/'], $this->panel->calls(), 'nothing changed');
+    }
+
+    /**
+     * GET all-configs of the user API (configs_api.py AllConfigsAPI), under where the customer's links start — the
+     * server's prefix here —, as the user itself: its UUID the key, never the admin's. Only its rows of the category
+     * "config" — of none, as older panels give them, those that name a protocol — are configs; the subscription rows (web
+     * addresses, an app's installer link), a row that carries an error and a pseudo-config (a node's info on a loopback)
+     * are not.
+     */
+    public function testConfigsAreAskedOfTheUserApiAsTheUserUnderWhereItsLinksStart(): void
+    {
+        $vless = 'vless://' . self::MINE . '@hd.example:443?security=reality&type=tcp&sni=www.example.org&pbk=pUbK3y#amir_1%20vless%20reality';
+        $trojan = 'trojan://' . self::MINE . '@cdn.example:443?security=tls&type=ws&host=cdn.example#amir_1%20trojan%20ws';
+        $ss = 'ss://' . base64_encode('2022-blake3-aes-256-gcm:c2VydmVy:' . base64_encode(hex2bin(str_replace('-', '', self::MINE)) ?: '')) . '@hd.example:8443#amir_1%20ss';
+        $provider = $this->provider([self::listOf($this->user()), self::json([
+            ['name' => 'Auto', 'domain' => 'ALL', 'link' => self::PREFIX . '/' . self::MINE . '/auto/?asn=unknown#amir_1', 'protocol' => '', 'transport' => '', 'security' => '', 'type' => '', 'category' => 'subscription'],
+            ['name' => 'Full Xray', 'domain' => 'ALL', 'link' => self::PREFIX . '/' . self::MINE . '/xray/?asn=unknown#amir_1', 'protocol' => '', 'transport' => '', 'security' => '', 'type' => '', 'category' => 'subscription'],
+            ['name' => 'vless reality hd.example', 'domain' => 'direct', 'link' => $vless, 'protocol' => 'vless', 'transport' => 'tcp', 'security' => 'reality', 'type' => 'hd.example', 'category' => 'config'],
+            ['name' => 'Wireguard', 'domain' => 'Wireguard', 'link' => self::PREFIX . '/' . self::MINE . '/wireguard/#amir_1', 'protocol' => '', 'transport' => '', 'security' => '', 'type' => '', 'category' => 'subscription'],
+            ['name' => 'trojan ws CDN', 'domain' => 'cdn', 'link' => $trojan, 'protocol' => 'trojan', 'transport' => 'WS', 'security' => 'tls', 'type' => 'cdn.example', 'category' => 'config'],
+            ['name' => 'broken', 'domain' => 'direct', 'link' => 'Error: template failed to render', 'protocol' => 'vless', 'transport' => '', 'security' => '', 'type' => '', 'category' => 'config'],
+            ['name' => 'info', 'domain' => 'Node', 'link' => 'socks://127.0.0.1:1080#Days%20left%3A%2030', 'protocol' => 'socks', 'transport' => '', 'security' => '', 'type' => '127.0.0.1', 'category' => 'config'],
+            ['name' => 'shadowsocks hd.example', 'domain' => 'direct', 'link' => $ss, 'protocol' => 'ss', 'transport' => '', 'security' => '', 'type' => 'hd.example'],
+            ['name' => 'trojan ws CDN', 'domain' => 'cdn', 'link' => str_replace('%20ws', '%20sub', $trojan), 'protocol' => 'trojan', 'transport' => 'WS', 'security' => 'tls', 'type' => 'cdn.example', 'category' => 'subscription'],
+        ])], prefix: self::PREFIX);
+
+        self::assertSame([$vless, $trojan, $ss], $provider->configsOf('amir_1'));
+        self::assertSame(['GET ' . self::API . '/user/', 'GET /Us3rP4th/api/v2/user/all-configs/'], $this->panel->calls(), 'the user read by the admin API, then its configs by the user API — never its UUID in a path');
+        $asked = $this->panel->request(1);
+        self::assertSame('sub.example.com', $asked->getUri()->getHost(), 'where its links start, never the admin\'s address');
+        self::assertSame(self::MINE, $asked->getHeaderLine('Hiddify-API-Key'), 'the user\'s own UUID');
+        self::assertStringNotContainsString(self::KEY, (string) json_encode($asked->getHeaders()), 'the admin\'s key goes nowhere near the user API');
+        self::assertStringStartsWith('Amo-Connector/', $asked->getHeaderLine('User-Agent'), 'no word of Hiddify\'s bot list');
+
+        // An older panel's rows, without a category: a config's names its protocol, a subscription's — an app's installer
+        // link too, and one that looks like a config (Shadowrocket's sub://, its address in base64) — none.
+        $provider = $this->provider([self::listOf($this->user()), self::json([
+            ['name' => 'Auto', 'domain' => 'ALL', 'link' => self::PREFIX . '/' . self::MINE . '/auto/#amir_1', 'protocol' => '', 'transport' => '', 'security' => '', 'type' => ''],
+            ['name' => 'Shadowrocket', 'domain' => 'ALL', 'link' => 'sub://' . base64_encode(self::PREFIX . '/' . self::MINE . '/all.txt') . '#amir_1', 'protocol' => '', 'transport' => '', 'security' => '', 'type' => ''],
+            ['name' => 'Hiddify', 'domain' => 'ALL', 'link' => 'hiddify://import/' . self::PREFIX . '/' . self::MINE . '/#amir_1', 'protocol' => '', 'transport' => '', 'security' => '', 'type' => ''],
+            ['name' => 'Clash Meta', 'domain' => 'ALL', 'link' => 'clashmeta://install-config?url=' . rawurlencode(self::PREFIX . '/' . self::MINE . '/clash/meta/all.yml') . '&name=amir_1', 'protocol' => '', 'transport' => '', 'security' => '', 'type' => ''],
+            ['name' => 'Clash', 'domain' => 'ALL', 'link' => 'clash://install-config?url=' . self::PREFIX . '/' . self::MINE . '/clash/all.yml&name=amir_1', 'protocol' => '', 'transport' => '', 'security' => '', 'type' => '', 'category' => ''],
+            ['name' => 'Singbox', 'domain' => 'ALL', 'link' => 'sing-box://import-remote-profile?url=' . self::PREFIX . '/' . self::MINE . '/singbox/#amir_1', 'transport' => '', 'security' => '', 'type' => ''],
+            ['name' => 'vless reality hd.example', 'domain' => 'direct', 'link' => $vless, 'protocol' => 'vless', 'transport' => 'tcp', 'security' => 'reality', 'type' => 'hd.example'],
+        ])], prefix: self::PREFIX);
+        self::assertSame([$vless], $provider->configsOf('amir_1'));
+
+        // None at all, and an answer that is no list.
+        $provider = $this->provider([self::listOf($this->user()), self::json([])], prefix: self::PREFIX);
+        self::assertSame([], $provider->configsOf('amir_1'));
+        $provider = $this->provider([self::listOf($this->user()), self::json(['msg' => 'ok'])], prefix: self::PREFIX);
+        self::assertInstanceOf(UnexpectedResponseException::class, self::failure(static fn() => $provider->configsOf('amir_1')));
+    }
+
+    /** Without a prefix, the start the panel tells (14.x's users page) — the same the customer's link has. */
+    public function testConfigsAreAskedWhereThePanelSaysItsLinksStart(): void
+    {
+        $provider = $this->provider([
+            self::listOf($this->user()),
+            self::json(['version' => '14.2.0']),
+            self::json(['users' => [], 'link_domains' => [['domain' => 'hd.example', 'kind' => 'current', 'base' => 'https://hd.example/Us3rP4th/']]]),
+            self::json([['name' => 'vless', 'domain' => 'direct', 'link' => 'vless://' . self::MINE . '@hd.example:443?security=tls#amir_1', 'protocol' => 'vless', 'transport' => 'tcp', 'security' => 'tls', 'type' => 'hd.example', 'category' => 'config']]),
+        ]);
+
+        self::assertSame(['vless://' . self::MINE . '@hd.example:443?security=tls#amir_1'], $provider->configsOf('amir_1'));
+        self::assertSame(['GET ' . self::API . '/user/', 'GET ' . self::INFO, 'GET ' . self::API . '/users/', 'GET /Us3rP4th/api/v2/user/all-configs/'], $this->panel->calls());
+        self::assertSame('hd.example', $this->panel->request(3)->getUri()->getHost());
+
+        // An admin before 14 is told no start: there is no user API to ask.
+        $provider = $this->provider([self::listOf($this->user()), self::json(['version' => '13.0.3']), self::json(['mode' => 'admin', 'uuid' => self::KEY])]);
+        $failure = self::failure(static fn() => $provider->configsOf('amir_1'));
+        self::assertFalse($failure->unavailable(), 'nothing wrong with the panel');
+        self::assertSame(['GET ' . self::API . '/user/', 'GET ' . self::INFO, 'GET ' . self::API . '/me/'], $this->panel->calls());
+    }
+
+    /** Hiddify gives a switched-off or used-up user its real configs: only an active one's are given. */
+    public function testConfigsOfAUserThatIsNotActiveAreNone(): void
+    {
+        foreach (['switched off' => ['enable' => false], 'out of time or traffic' => ['is_active' => false]] as $case => $overrides) {
+            $provider = $this->provider([self::listOf($this->user($overrides))], prefix: self::PREFIX);
+            self::assertSame([], $provider->configsOf('amir_1'), $case);
+            self::assertSame(['GET ' . self::API . '/user/'], $this->panel->calls(), "{$case}: not asked");
+        }
+
+        // A panel that says no `is_active`: its switch alone.
+        $user = $this->user();
+        unset($user['is_active']);
+        $provider = $this->provider([self::listOf($user), self::json([])], prefix: self::PREFIX);
+        self::assertSame([], $provider->configsOf('amir_1'));
+        self::assertCount(2, $this->panel->calls());
+    }
+
+    public function testConfigsOfAUserThePanelDoesNotHaveAreNotFound(): void
+    {
+        $provider = $this->provider([self::none()], prefix: self::PREFIX);
+
+        self::assertInstanceOf(NotFoundException::class, self::failure(static fn() => $provider->configsOf('amir_1')));
+        self::assertSame(['GET ' . self::API . '/user/'], $this->panel->calls());
+    }
+
+    /**
+     * A read where the links start that times out is the server's failure as any timeout is — the server left alone for
+     * a while, so no look waits the timeout out again —, with what to check there.
+     */
+    public function testATimeoutWhereTheLinksStartLeavesTheServerAloneWithWhatToCheck(): void
+    {
+        $provider = $this->provider([self::listOf($this->user())], prefix: self::PREFIX);
+        $this->panel->refuse(new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds with 0 bytes received', new Request('GET', 'x')));
+        $failure = self::failure(static fn() => $provider->configsOf('amir_1'));
+
+        self::assertInstanceOf(ConnectionException::class, $failure);
+        self::assertSame(ConnectionFailure::Timeout, $failure->failure);
+        self::assertTrue($failure->unavailable(), 'the server is left alone for it');
+        self::assertStringContainsString('«آدرس اشتراک»', $failure->hint);
+    }
+
+    /**
+     * Where the links start reaching no user API of this panel's — the UUID unknown there (401), the decoy site, a path
+     * that is no user path, nothing taking the connection there, a proxy's error page, a redirect (https for http) — is
+     * said so about that read alone, with what to check: the admin API works.
+     */
+    public function testAStartOfTheLinksThatIsNotThisPanelsIsSaidSoAboutThatReadAlone(): void
+    {
+        $answers = [
+            'the UUID unknown there' => [self::json(['msg' => 'Unauthorized'], 401), 'به همین پنل نمی‌رسد'],
+            'the decoy site' => [new Response(200, ['Content-Type' => 'text/html'], '<html><body><h1>Welcome to our blog</h1></body></html>'), 'به همین پنل نمی‌رسد'],
+            'no user path' => [self::json(['msg' => 'invalid request'], 400), 'به همین پنل نمی‌رسد'],
+            'nothing taking the connection' => [new ConnectException('cURL error 7: Failed to connect to sub.example.com port 443 after 4 ms: Connection refused', new Request('GET', 'x')), 'به همین پنل نمی‌رسد'],
+            'a proxy\'s error page' => [new Response(502, ['Content-Type' => 'text/html'], '<html><body><h1>502 Bad Gateway</h1></body></html>'), 'به همین پنل نمی‌رسد'],
+            'a redirect' => [new Response(301, ['Location' => 'https://sub.example.com/Us3rP4th/api/v2/user/all-configs/']), "\u{2068}https\u{2069} به‌جای \u{2068}http\u{2069}"],
+        ];
+        foreach ($answers as $case => [$answer, $hint]) {
+            $provider = $this->provider([self::listOf($this->user())], prefix: self::PREFIX);
+            $answer instanceof Response ? $this->panel->raw($answer) : $this->panel->refuse($answer);
+            $failure = self::failure(static fn() => $provider->configsOf('amir_1'));
+
+            self::assertInstanceOf(HiddifyApiException::class, $failure, $case);
+            self::assertFalse($failure->unavailable(), "{$case}: the server is not left alone for it");
+            self::assertStringContainsString('«آدرس اشتراک»', $failure->hint, $case);
+            self::assertStringContainsString($hint, $failure->hint, $case);
+            self::assertStringNotContainsString(self::MINE, $failure->getMessage(), "{$case}: the customer's UUID masked");
+        }
     }
 
     /**

@@ -3,6 +3,7 @@ import { Callout } from '@/components/callout'
 import { inboundName } from '@/components/servers/inbounds-card'
 import { StatusDot } from '@/components/status-badge'
 import type { DriverDescription, PanelStatusInfo, Probe } from '@/lib/api-types'
+import { DELIVERY_LABELS, handsConfigs, handsLink, type Delivery } from '@/lib/config-links'
 import { formatBytes, formatNumber, formatPercent, formatSpan } from '@/lib/format'
 
 /**
@@ -36,9 +37,12 @@ function Stat({ label, value, sub }: { label: string; value: string; sub?: strin
 /**
  * What a connection test found: a verdict line, the host's vitals, the inbounds on offer — or, on a connector (`driver`)
  * whose panels have none, that the server is sold whole —, and whether subscription links are served, with what to do in
- * the connector's words when they are not.
+ * the connector's words when they are not. A server whose customers get configs alone (`delivery`, the subscription link
+ * when not said) is no less sellable without them — while its panel gives configs: the probe's own word on the server it
+ * tested (`capabilities`, where a Hiddify server whose links' start is unknown, or a custom recipe reading none, says
+ * no), else its connector's at most. A server delivering configs that gives none is said to be unsellable so.
  */
-export function ProbeResult({ probe, driver }: { probe: Probe; driver?: DriverDescription }) {
+export function ProbeResult({ probe, driver, delivery = 'subscription' }: { probe: Probe; driver?: DriverDescription; delivery?: Delivery }) {
   if (!probe.ok) {
     return (
       <Callout tone="danger" icon={TriangleAlert} className="py-3">
@@ -61,6 +65,8 @@ export function ProbeResult({ probe, driver }: { probe: Probe; driver?: DriverDe
   // Said only once the connector says so, as the inbounds card does: while its description is read, the server is one with inbounds.
   const soldWhole = driver?.traits.inbounds === false
   const advice = noLinksAdvice(driver)
+  // Whether the server gives configs: the probe's word, else its connector's; unknown (undefined) while neither is read.
+  const givesConfigs = probe.capabilities?.configs ?? (driver === undefined ? undefined : driver.traits.configs === true)
 
   return (
     // Said as it appears, as a failure is (an alert): the test's verdict is the answer to the button just pressed.
@@ -113,10 +119,18 @@ export function ProbeResult({ probe, driver }: { probe: Probe; driver?: DriverDe
           </ul>
         )}
 
-        {probe.serves_subscriptions ? (
-          <p className="text-footnote text-muted-foreground">سرور اشتراک (Subscription) پنل فعال است؛ مشتری لینک اشتراک می‌گیرد.</p>
+        {handsConfigs(delivery) && givesConfigs === false ? (
+          <p className="text-footnote text-warning">پنل این سرور کانفیگ نمی‌دهد و با «تحویل سرویس» «{DELIVERY_LABELS[delivery]}» قابل فروش نیست.</p>
+        ) : !handsLink(delivery) ? (
+          <p className="text-footnote text-muted-foreground">مشتری کانفیگ‌های کلاینت را جدا می‌گیرد؛ لینک اشتراک لازم نیست.</p>
+        ) : probe.serves_subscriptions ? (
+          <p className="text-footnote text-muted-foreground">سرور اشتراک (Subscription) پنل فعال است؛ مشتری {delivery === 'both' ? 'لینک اشتراک و کانفیگ‌ها را' : 'لینک اشتراک'} می‌گیرد.</p>
         ) : probe.subscription_probed ? (
-          <p className="text-footnote text-warning">لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست.{advice && ` ${advice}`}</p>
+          <p className="text-footnote text-warning">
+            لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست.{advice && ` ${advice}`}
+            {/* Another way to sell, where the server gives configs: the server form's «تحویل سرویس». */}
+            {givesConfigs === true && ' به جای آن می‌توانید «تحویل سرویس» را «کانفیگ» کنید.'}
+          </p>
         ) : (
           <p className="text-footnote text-warning">وضعیت سرور اشتراک (Subscription) مشخص نشد؛ سرور را دوباره بررسی کنید.</p>
         )}

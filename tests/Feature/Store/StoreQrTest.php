@@ -12,6 +12,7 @@ use App\Modules\Store\Exceptions\QrCardUnavailableException;
 use App\Modules\Store\Models\Website;
 use App\Modules\Store\Services\CustomerSubscriptions;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
+use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Qr\QrBackground;
 use App\Modules\Users\Models\User;
 use Illuminate\Support\Carbon;
@@ -21,7 +22,8 @@ use Tests\HttpTestCase;
 
 /**
  * A service's QR card, as the bot sends it with a delivery: the customer's own service with a link alone, never cached;
- * a 503 when the server cannot draw it, and 30 a minute at most.
+ * a config's card for a server delivering configs; a 503 when the server cannot draw it (or has no such config), and 30
+ * a minute at most.
  */
 #[RequiresPhpExtension('gd')]
 final class StoreQrTest extends HttpTestCase
@@ -70,6 +72,73 @@ final class StoreQrTest extends HttpTestCase
             $response = $this->get($this->storeApi($this->website, "/subscriptions/{$subscription->id}/qr"));
             self::assertSame([404, ErrorHandler::NOT_FOUND], [$response->getStatusCode(), $this->decode($response)['message']], $subscription->remote_name);
         }
+    }
+
+    public function testAConfigsCardIsThatConfigDrawnOnTheShopsCard(): void
+    {
+        $server = $this->sellingServer('Rome', ['meta' => ['delivery' => 'both']]);
+        $subscription = $this->subscription($this->customer, $this->plan, $server, 'ali_1', ['configs' => [
+            'vless://0d1f-uuid@de.example.com:443?security=reality#Rome%20VLESS',
+            'trojan://secret@de.example.com:8443#Rome%20Trojan',
+        ]]);
+        $card = function (string $query) use ($subscription): string {
+            $response = $this->get($this->storeApi($this->website, "/subscriptions/{$subscription->id}/qr{$query}"));
+            self::assertSame(200, $response->getStatusCode(), $query . ': ' . $response->getBody());
+            self::assertSame(['image/jpeg', 'private, no-cache'], [$response->getHeaderLine('Content-Type'), $response->getHeaderLine('Cache-Control')]);
+
+            return (string) $response->getBody();
+        };
+
+        $link = $card('');
+        $first = $card('?config=0');
+        $second = $card('?config=1');
+
+        foreach ([$first, $second] as $config) {
+            $size = getimagesizefromstring($config);
+            self::assertNotFalse($size);
+            self::assertSame(['image/jpeg', 1024, 1024], [$size['mime'], $size[0], $size[1]], "the shipped background's card, as the link's");
+        }
+        self::assertCount(3, array_unique([$link, $first, $second]), 'each its own code');
+    }
+
+    public function testNoConfigAtThePlaceOrOneTooLongForACodeIsA503AndCounts(): void
+    {
+        $configsServer = $this->sellingServer('Paris', ['meta' => ['delivery' => 'configs']]);
+        $long = 'vless://0d1f-uuid@de.example.com:443?type=xhttp&extra=' . str_repeat('a', 3000) . '#long';
+        $subscription = $this->subscription($this->customer, $this->plan, $configsServer, 'ali_1', ['subscription_url' => null, 'configs' => ['trojan://secret@de.example.com:8443#Paris', $long]]);
+        $unread = $this->subscription($this->customer, $this->plan, $configsServer, 'ali_2', ['subscription_url' => null]);
+        $linkOnly = $this->subscription($this->customer, $this->plan, $this->server, 'ali_3', ['configs' => ['trojan://secret@de.example.com:8443#Berlin']]);
+        $refused = function (Subscription $service, string $query): void {
+            $response = $this->get($this->storeApi($this->website, "/subscriptions/{$service->id}/qr{$query}"));
+            self::assertSame([503, QrCardUnavailableException::CONFIG], [$response->getStatusCode(), $this->decode($response)['message']], "{$service->remote_name}{$query}");
+        };
+
+        $refused($subscription, '?config=1');
+        $refused($subscription, '?config=2');
+        $refused($unread, '?config=0');
+        $refused($linkOnly, '?config=0');
+        $this->unchecked();
+        $refused($subscription, '?config=first');
+
+        foreach (range(6, CustomerSubscriptions::QR_CARDS) as $n) {
+            $refused($subscription, '?config=' . (2 + $n));
+        }
+        $response = $this->get($this->storeApi($this->website, "/subscriptions/{$subscription->id}/qr?config=0"));
+        self::assertSame([429, '60'], [$response->getStatusCode(), $response->getHeaderLine('Retry-After')], 'every card asked counts, a config the service has not among them');
+    }
+
+    public function testTheLinksCardOfAServiceHandedNoLinkIsA404ItsConfigsCardsAreNot(): void
+    {
+        $configsServer = $this->sellingServer('Paris', ['meta' => ['delivery' => 'configs']]);
+        $subscription = $this->subscription($this->customer, $this->plan, $configsServer, 'ali_1', ['configs' => ['trojan://secret@de.example.com:8443#Paris']]);
+        $deleted = $this->subscription($this->customer, $this->plan, $configsServer, 'ali_2', ['status' => SubscriptionStatus::Deleted, 'configs' => ['trojan://secret@de.example.com:8443#Paris']]);
+
+        $response = $this->get($this->storeApi($this->website, "/subscriptions/{$subscription->id}/qr"));
+        self::assertSame([404, ErrorHandler::NOT_FOUND], [$response->getStatusCode(), $this->decode($response)['message']], 'its server hands no link: a link it keeps has no card');
+        self::assertSame(200, $this->get($this->storeApi($this->website, "/subscriptions/{$subscription->id}/qr?config=0"))->getStatusCode());
+
+        $response = $this->get($this->storeApi($this->website, "/subscriptions/{$deleted->id}/qr?config=0"));
+        self::assertSame([404, ErrorHandler::NOT_FOUND], [$response->getStatusCode(), $this->decode($response)['message']], 'gone from its panel: none of its configs works');
     }
 
     public function testACardTheServerCannotDrawIsA503(): void

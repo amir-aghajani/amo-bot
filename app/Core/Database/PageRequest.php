@@ -55,6 +55,15 @@ final class PageRequest
         return Input::text($this->query, $name);
     }
 
+    /**
+     * The search box as the term is read (Page::term()) but up to Page::TYPED_MAX: for a list that also looks for what a
+     * text pasted whole carries — a config with a sentence around it, longer than any term.
+     */
+    public function typed(): string
+    {
+        return Page::term($this->query, Page::TYPED_MAX);
+    }
+
     /** The search box as a row's number — "12" or "#12" — or null when it is not one. */
     public function number(): ?int
     {

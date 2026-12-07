@@ -18,6 +18,7 @@ use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
+use App\Modules\Providers\Support\ConfigLinks;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\Raw;
 use Ramsey\Uuid\Uuid;
@@ -38,7 +39,8 @@ use Ramsey\Uuid\Uuid;
  *
  * NX-Panel switches a user off itself (`enable` false, a `disabledReason` of its own) when its time or traffic runs out,
  * and back on when a write puts it within them again; only a person's off ("manual") is a client switched off to the
- * shop. Its subscription link is the user's `subUrl`, or the server's prefix in front of its subscription id. A token
+ * shop. Its subscription link is the user's `subUrl`, or the server's prefix in front of its subscription id; its configs
+ * are the share links the panel gives for it (configsOf()). A token
  * answers a limited number of calls a minute (120 by default), so the users are listed 1,000 at a time, and a claim by
  * a config's credentials reads only the first few thousand.
  */
@@ -385,6 +387,36 @@ final class NxPanelProvider implements ProviderInterface
     }
 
     /**
+     * The user read (user(): by the id kept, held to its name — an id freed and taken by another user never hands over that
+     * one's configs), then its share links (GET /users/{id}/links): the entries its plain subscription carries, every node
+     * its templates reach, one link each. Empty when its templates reach no node. The panel's 404 there is the user
+     * deleted meanwhile — its id is dropped — once a read of the user by that id says so; with the user still there, it
+     * is a release without the route, as Go's own 404 right after the user was read is: that panel gives no configs
+     * (UnsupportedOperationException), which says nothing against the server.
+     */
+    public function configsOf(string $name): array
+    {
+        $id = Raw::int($this->user($name), 'id');
+        try {
+            $answer = $this->client->get(self::path($id) . '/links');
+        } catch (NotFoundException $e) {
+            if ($this->stillThere($id, $name)) {
+                throw new UnsupportedOperationException('The NX-Panel panel answered the route of a user\'s config links as one it does not have, the user still there: a release before it gives no configs. Update NX-Panel to deliver configs.', 0, $e);
+            }
+            unset($this->ids[$name]);
+
+            throw $e;
+        } catch (UnexpectedResponseException $e) {
+            throw $e->httpStatus === 404 ? new UnsupportedOperationException('The NX-Panel panel does not have the route of a user\'s config links: a release before it gives no configs. Update NX-Panel to deliver configs.', 0, $e) : $e;
+        }
+        if (!array_key_exists('links', $answer)) {
+            throw new UnexpectedResponseException(200, 'an answer without the links', hint: self::HINT_USER);
+        }
+
+        return ConfigLinks::clean(Raw::stringsOf($answer['links']));
+    }
+
+    /**
      * The scopes of `$needed` a token with `$scopes` lacks: none for one without any (unrestricted within its role), a
      * `:read` covered by its `:write`.
      *
@@ -453,6 +485,21 @@ final class NxPanelProvider implements ProviderInterface
         }
 
         return $this->named($name) ?? throw new NotFoundException("NX-Panel has no user \"{$name}\".");
+    }
+
+    /**
+     * Whether the user `$name` is still at NX-Panel's id `$id`: read by that id alone, held to its name — never searched
+     * for afresh, which another user by a similar name could answer.
+     *
+     * @throws ProviderException
+     */
+    private function stillThere(int $id, string $name): bool
+    {
+        try {
+            return Raw::string($this->client->get(self::path($id)), 'name') === $name;
+        } catch (NotFoundException) {
+            return false;
+        }
     }
 
     /**

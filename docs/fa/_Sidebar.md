@@ -15,6 +15,7 @@
   - [پنل‌ها](Panels.md)
   - [مدیریت فروشگاه از ربات](Bot-Management.md)
   - [سرورها](Servers.md)
+  - [پنل سفارشی](Custom-Panel.md)
   - [پلن‌ها](Plans.md)
   - [روش‌های پرداخت](Payment-Methods.md)
   - [کاربران](Customers.md)

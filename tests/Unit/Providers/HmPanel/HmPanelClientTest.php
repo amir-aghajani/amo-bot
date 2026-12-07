@@ -139,6 +139,31 @@ final class HmPanelClientTest extends TestCase
         self::assertSame('Admin not found', $failure->panelMessage);
     }
 
+    public function testAClientsConfigsAreAskedByItsTokenWhichNoMessageRepeats(): void
+    {
+        $nodes = [['link' => 'vless://b1c0e3f4-1234-4abc-8def-0123456789ab@de.example.com:443?type=tcp&security=reality#Germany-amir_1', 'protocol' => 'VLESS', 'tag' => 'Germany-amir_1']];
+        $this->panel->raw(self::json(200, $nodes));
+
+        self::assertSame($nodes, $this->client()->nodes('9f8e/7d6c'));
+        self::assertSame('/api/subscriptions/9f8e%2F7d6c/nodes', $this->panel->request(0)->getUri()->getPath(), 'the token is one part of the path');
+
+        // A token no client has is no such client; the failure names the route, never the token.
+        $this->panel->raw(self::json(404, ['statusCode' => 404, 'message' => 'Subscription not found', 'error' => 'Not Found']));
+        $failure = self::failure(fn() => $this->client()->nodes('9f8e7d6c5b'));
+        self::assertInstanceOf(NotFoundException::class, $failure);
+        self::assertStringContainsString('/subscriptions/{token}/nodes', $failure->getMessage());
+        self::assertStringNotContainsString('9f8e7d6c5b', $failure->getMessage());
+
+        // Anywhere else the same words are the panel's refusal, as before.
+        $this->panel->raw(self::json(404, ['statusCode' => 404, 'message' => 'Subscription not found', 'error' => 'Not Found']));
+        self::assertInstanceOf(HmPanelApiException::class, self::failure(fn() => $this->client()->get('/v1/clients/lookup', ['key' => 'amir_1'])));
+
+        $this->panel->raw(self::json(500, ['statusCode' => 500, 'message' => 'Internal server error']));
+        $failure = self::failure(fn() => $this->client()->nodes('9f8e7d6c5b'));
+        self::assertInstanceOf(HmPanelApiException::class, $failure);
+        self::assertStringNotContainsString('9f8e7d6c5b', $failure->getMessage());
+    }
+
     public function testThePanelsRefusalsCarryItsMessageInOneLine(): void
     {
         $this->panel->raw(self::json(400, ['statusCode' => 400, 'message' => 'Email "amir_1" is already in use on a selected panel.', 'error' => 'Bad Request']));

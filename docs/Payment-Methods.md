@@ -379,7 +379,7 @@ was pressed; and after the gateway's key was changed at Rikhtam, the new one was
 ## Every online gateway
 
 The online gateways are CubePay, Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza, Bluepal, Rialit,
-Rikhtam's crypto payments and NOWPayments — each below. The customer pays on the gateway's page (or to the card it gives to show), the
+Rikhtam's crypto payments, NOWPayments, Zibal, NextPay, BitPay.ir, Vandar and PayPing — each below. The customer pays on the gateway's page (or to the card it gives to show), the
 gateway confirms it, and the order is delivered with no receipt and nobody to approve it. What follows holds for each of
 them.
 
@@ -402,22 +402,59 @@ the page with the exact sum and copy buttons, protected as a card transfer's mes
 **One page a payment.** Tapping the method again while its page has more than three minutes left shows the same page —
 two taps at the same moment too: the shop keeps one page a payment. After that, the gateway is first asked about the old
 page, since a bank's text can reach it minutes after the transfer. Paid there, the order is delivered and no new page
-opens; otherwise a new payment opens a new page.
+opens; otherwise a new payment opens a new page. A page is never shown again once it was opened in the other mode — test
+or live — than its method is in now, or, for Zibal and BitPay.ir, under a merchant code or key changed since: a new one
+opens.
 
 **The gateway's word, never a call's.** A gateway may call the shop's address the moment it confirms a payment. The shop
 never takes the call as proof: it asks the gateway itself, then delivers the order and tells the customer — once,
 however many times it is told. Calls about one payment make it ask six times a minute at most; a call past that is
 answered with what the shop already knows. Rialit's webhook, which nothing signs, and Rikhtam's word that a crypto
-invoice was paid are such calls too: each only names a payment for the shop to ask about. NOWPayments' notice is believed
-only signed with your IPN secret, and only that far: it names which of NOWPayments' payments the shop asks about
-([below](#nowpayments)). The shop also asks:
+invoice was paid are such calls too: each only names a payment for the shop to ask about. NOWPayments' notice is
+believed only signed with your IPN secret, and only that far: it names which of NOWPayments' payments the shop asks
+about ([below](#nowpayments)). A payment opened in a gateway's test mode (Zarinpal's sandbox, Zibal's test account,
+AbanGateway's or BitPay's test key, AqayePardakht's `sandbox` pin) is never asked once its method is live: it is closed
+at once, its note «در حالت آزمایشی باز شده بود» — no money moved on it, and a test service's "paid" would deliver its
+order for nothing. The shop also asks:
 
 - when the customer taps «🔄 بررسی پرداخت» (a website can ask too);
 - when support presses «استعلام از درگاه» on the payments screen;
-- by itself: every few minutes while a page is open, then every quarter of an hour for two hours after it closed — the
+- by itself: every few minutes while a page is open — for NextPay, PayPing and Vandar, until the time they give the shop
+  to verify a payment has passed too (below) —, then every quarter of an hour for two hours after that — the
   defaults of [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule); a
-  payment failed or cancelled meanwhile too. So a lost call delays nothing for long (with the cron or the poller
-  running: [Running in production](Running-In-Production.md#the-scheduler)).
+  payment failed or cancelled meanwhile too. Each run asks those still at the first pace first, and keeps two of its ten
+  asks for the others. So a lost call delays nothing for long (with the cron or the poller
+  running: [Running in production](Running-In-Production.md#the-scheduler)) — but for
+  [BitPay.ir](#bitpayir), which can be asked only with what the customer's return brings (below).
+
+**Gateways that hand the money back.** NextPay and PayPing give the customer's money back when the shop has not verified
+a payment within 10 minutes, Vandar after 20 minutes — counted from when the payment was opened or from when the
+customer reached the bank's page: its documentation says both. The shop verifies the moment the customer comes back; for
+one who does not, the scheduler asks at «بررسی پرداخت‌های آنلاین»'s «فاصله پرسیدن، صفحه پرداخت باز» not only while the
+page is open but until that window has passed for a payment made in the page's last moment: 12 minutes past the page's
+end for NextPay and PayPing, 42 minutes after the payment was opened for Vandar. So keep «فاصله پرسیدن، صفحه پرداخت باز»
+at a few minutes (3 by default) — «فاصله پرسیدن، صفحه بسته» starts only once that window is over —, and keep the cron or
+the poller running ([«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)). The hours the shop still asks
+after a page closed, and those its order is kept, count from the window's end too. Money a gateway handed back never
+reached you: the payment closes, and the customer pays again — but one the gateway had said money came in on, or one
+paid another amount than asked that the shop therefore never verified, is [held for you](#a-payment-held-for-you) with a
+note saying the gateway gives the money back.
+
+**A gateway asked only with what the customer's return brings.** BitPay.ir answers about a payment only by the
+transaction id it writes in the address it sends the customer back to, and cannot look a payment up by the shop's id.
+The shop keeps what each return names on the payment — the newest five ids; a newer one takes the oldest one's place,
+which is asked about once more as it goes, and a return to a payment already paid answers paid — then «🔄 بررسی پرداخت»,
+support's «استعلام از درگاه» and the scheduler ask with it too. An id a return named, or support gave, that nothing will
+ask about again — dropped while the shop's asks are held back, not kept, or its gateway out of reach as it was asked
+once more — is named in the log and in the report group's «خطاها» («⚠️ شماره تراکنش پرداخت آنلاین از درگاه پرسیده نشد»,
+saying where the id came from; three times a payment a day at most), for support to give by hand («ثبت شماره تراکنش»). A
+customer who pays and closes BitPay's page without coming back leaves the shop nothing to ask with, and the shop never
+takes that for "not paid": while the page is open, «🔄 بررسی پرداخت» says the gateway was not asked; once it closed, the
+payment fails with a note of its own — «مهلت پرداخت در درگاه تمام شد و بازگشتی از صفحه درگاه به فروشگاه نرسید؛ این درگاه
+بدون شماره تراکنشی که در بازگشت می‌دهد استعلام نمی‌شود. اگر پرداخت انجام شده است، پشتیبانی آن را در پنل درگاه بررسی و
+ثبت می‌کند» —, and the customer is told to write to support rather than pay again. Support reads the transaction id in
+BitPay's panel and gives it with «ثبت شماره تراکنش» ([BitPay.ir](#bitpayir)). PayPing's return names what its verify
+takes too: the shop keeps it and verifies with it first, and asks PayPing's report for a customer who never comes back.
 
 **A gateway that answers no question.** Variza cannot be asked about a payment. Its one word is the webhook it signs with
 a secret only it and the shop know, sent to the shop's one address for it ([below](#variza)). The shop believes a
@@ -426,7 +463,8 @@ answer — once, however many times it is sent. A webhook no method signs is ref
 پرداخت», the customer's return, support's «استعلام از درگاه» and the scheduler read what the webhook said.
 
 **A page that closed unpaid** fails its payment («مهلت پرداخت در درگاه تمام شد»), and the customer starts again. Two
-hours after its page closed (by default, «پرسیدن پس از بسته شدن صفحه»), the shop stops asking about it. **Until then its
+hours after its page closed (by default, «پرسیدن پس از بسته شدن صفحه»; for NextPay, PayPing and Vandar, after their
+window above), the shop stops asking about it. **Until then its
 order is kept**: an order whose page still takes money, or whose page the shop still asks its gateway about once it
 closed — within those hours, and a payment still waiting after that until the shop's last ask closes it —, never
 expires, not by «مهلت سفارش پرداخت‌نشده»
@@ -437,8 +475,10 @@ follows the setting alone.
 
 **Money in, not settled yet.** A gateway may say money came in on a payment it has not settled yet: AtlasPay with a
 receipt in review, or an underpayment whose rest the customer said they would pay; AbanGateway with an invoice split
-into parts and paid in part; NOWPayments with a coin being confirmed, or on its way to you. The shop does not give
-up on such a payment: it asks every quarter of an hour until 48 hours after its page closed (by default), and settles it
+into parts and paid in part; NOWPayments with a coin being confirmed, or on its way to you; PayPing with a paid payment
+it is still confirming. The shop does not give
+up on such a payment: it asks every quarter of an hour until 48 hours after its page closed (by default; for PayPing,
+after its window above), and settles it
 as soon as the gateway does. Meanwhile its order never expires — not by a discount code's hold nor by the unpaid limit
 —, so a payment settled late delivers it. Still unsettled then, the payment is [held for you](#a-payment-held-for-you).
 Should the gateway close it unsettled before — AtlasPay rejecting the receipt, AbanGateway's invoice paid in part
@@ -454,21 +494,35 @@ a service's money goes to the customer's wallet, a top-up comes back out of it.
 **A gateway that will not open a page** — out of reach, a secret it does not take, an account not ready — refuses the
 checkout. The customer reads «درگاه پرداخت الان در دسترس نیست؛ …» and picks another way, the order is left open, and the
 log says what the gateway said. A gateway that cannot be asked about a payment changes nothing: the customer is told to
-try again a little later («الان نمی‌شود از درگاه پرسید؛ …»), and the scheduler asks again.
+try again a little later («الان نمی‌شود از درگاه پرسید؛ …»), and the scheduler asks again. A payment opened under a
+[Zibal](#zibal) merchant code or [BitPay.ir](#bitpayir) key changed since is not asked at all: the customer reads that
+the shop does not get its result from the gateway by itself, and, should they have paid, not to pay again but to write
+to support («فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ …»; in the bot a text you may reword, «پرداخت با کد
+قبلی درگاه»), and it is [held for you](#a-payment-held-for-you) once the shop's asks of it end — unless its gateway had
+already said, under the code or key it was opened with, that it was not paid.
 
-**The page a customer comes back to.** Zarinpal, AbanGateway, AqayePardakht, Variza, Bluepal and NOWPayments — and
+**The page a customer comes back to.** Zarinpal, AbanGateway, AqayePardakht, Variza, Bluepal, NOWPayments, Zibal,
+NextPay, BitPay.ir, Vandar and PayPing — and
 Rikhtam's crypto payments, on a shop whose address begins with `https://` — send the customer's browser back to the
 shop's address, by a link or by a form their page posts (Rialit sends no one back: the customer returns to the bot or
-the website themselves). That visit, too, only makes the shop ask the gateway (or, for Variza, read what its webhook said). The browser is shown a small page of
+the website themselves). That visit, too, only makes the shop ask the gateway (or, for Variza, read what its webhook said; for BitPay.ir and PayPing, keep the id it names and ask with it). The browser is shown a small page of
 what came of it, under the shop's name:
 
 - «✅ پرداخت شما تایید شد» — the order paid; or «💰 مبلغ به کیف پول شما اضافه شد» — money that came once its order had
   closed, in their wallet;
-- «⏳ پرداخت شما هنوز تایید نشده است» — nothing yet: once paid it is confirmed by itself within minutes;
+- «⏳ پرداخت شما هنوز تایید نشده است» — nothing yet: once paid it is confirmed by itself within minutes; or, for BitPay.ir
+  and a return that named no transaction of the payment's, that this gateway does not tell the shop by itself: should
+  they have paid, they message support with the order's number; or, for a payment opened under a merchant code or key
+  changed since, that the shop does not get its result from the gateway by itself: should they have paid, not to pay
+  again — support checks it at the gateway;
 - «❌ پرداخت انجام نشد» — not paid: should money have left their account, they message support with the order's
   number;
-- «🎧 پرداخت شما به بررسی پشتیبانی رسید» — [held for support](#a-payment-held-for-you): not to pay again;
-- «⏳ نتیجه پرداخت هنوز معلوم نیست» — the gateway not answering now: it is asked again by itself.
+- «🎧 پرداخت شما به بررسی پشتیبانی رسید» — [held for support](#a-payment-held-for-you): not to pay again; or «↩️ مبلغ
+  پرداخت به حساب شما برمی‌گردد» for one its gateway never verified and gives the money back;
+- «⏳ نتیجه پرداخت هنوز معلوم نیست» — the gateway not answering now: it is asked again by itself;
+- «🔄 صفحه تازه‌ای برای این سفارش باز شد» — the old «💳 پرداخت» of a payment whose page opens once ([Vandar](#vandar)),
+  replaced by a new one: they pay from the new message; paid on the old page, it is settled once the gateway confirms
+  it, and the gateway gives the money back if it does not.
 
 A customer with a Telegram account gets «بازگشت به ربات» under it, and is told the result comes in the bot (or, had they
 bought on the website, to go back there). A customer of the website alone is never told of the bot: the page says to
@@ -477,23 +531,47 @@ look at their account on the shop's site.
 ### A payment held for you
 
 A payment the shop cannot take at its gateway's word is **held for support**: one its gateway confirmed for another
-order or amount (an underpayment AtlasPay accepted, among them), one on which the gateway kept money unsettled for 48
-hours (by default: [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)), one the gateway closed after it
-said money had come in on it (above), one whose gateway's signed notices named payments of its own the shop could not
-follow up — more than it follows, or still unanswered by then ([NOWPayments](#nowpayments)) —, and one still waiting on
-a gateway no longer installed, once it is asked about ([below](#a-method-no-longer-installed)). The payments screen's
-note says which.
+order or amount (an underpayment AtlasPay accepted, among them), one paid another amount than asked that the gateway
+would not verify — or whose verify answered a code that does not say —, one on which the gateway kept money unsettled
+for 48 hours (by default: [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)), one the gateway closed or
+gave back after it said money had come in on it (above), one whose gateway's signed notices named payments of its own
+the shop could not follow up — more than it follows, or still unanswered by then ([NOWPayments](#nowpayments)) —, one
+whose customer's returns named transactions the gateway still could not answer about by then ([BitPay.ir](#bitpayir)
+after a key change), one opened under a [Zibal](#zibal) merchant code or BitPay.ir key changed since that the shop could
+not ask about while asking it — whatever became of it meanwhile: waiting, failed, or cancelled as its order was paid on
+a new page —, once its late hours passed (a failed or cancelled one only within a day of that; never one its gateway had
+said was not paid under the code or key it was opened with — closed «مهلت پرداخت در درگاه تمام شد», or cancelled already
+(its order paid on another page) when it said so —, nor one closed as opened in test mode), and one still waiting on a
+gateway no longer installed, once it is asked about ([below](#a-method-no-longer-installed)). The payments screen's note
+says which, and whether the gateway confirmed it:
+
+- «درگاه این پرداخت را با سفارش یا مبلغ دیگری تایید کرد؛ پشتیبانی باید آن را در درگاه بررسی کند» — the gateway confirmed
+  it: the money is at the gateway, for another order or amount;
+- «درگاه این پرداخت را تایید نکرد و پولش را به مشتری برمی‌گرداند؛ پشتیبانی نباید آن را دستی تایید کند» — never verified,
+  and the gateway gives the money back to the payer (Vandar paid another amount than asked, NextPay's or PayPing's
+  another amount, PayPing giving back a payment it had said was being confirmed): nothing of it is yours to deliver;
+- «درگاه این پرداخت را تایید نکرد یا روشن نگفت که تایید کرده است؛ پشتیبانی تا پولش را در پنل درگاه نبیند نباید آن را
+  دستی تایید کند» — the shop never verified it, or the gateway would not say whether it had (Zarinpal, AqayePardakht and
+  Zibal paid another amount, NextPay's «done before» and «repeated», a Zibal or BitPay.ir payment opened under a
+  merchant code or key changed since, as above): its panel shows what came of the money.
+
+Whatever its note:
 
 - The shop asks its gateway about it no more; the log says what the gateway said.
 - The report group's «خطاها» hears of it once: the customer, the order, the method, the gateway's id for it and why
-  ([Report group](Telegram-Group.md#the-topics)).
+  ([Report group](Telegram-Group.md#the-topics)) — for one opened under a merchant code or key changed since, whether
+  still waiting or not, that the shop never asks the gateway about it with that code or key and the customer may have
+  paid with it: look it up in the gateway's panel under the old one.
 - While it still waits — pending, or failed with its page —, its order never expires by itself and is paid no other
   way: its page is no longer offered, and paying the order again — by any method — pays nothing, so the customer never
   pays twice.
 - The customer who asks about it or pays its order again is sent to support. The bot says «پرداخت شما برای بررسی به
-  پشتیبانی رسید؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.» (a text you may reword) with
-  «💬 پیام به پشتیبانی». The website and the page a gateway sends them back to say the same, naming the order
-  («پرداخت سفارش #… برای بررسی به پشتیبانی رسیده است؛ …»); the website also shows it as the payment's note.
+  پشتیبانی رسید؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.» (a text you may reword) with «💬 پیام به
+  پشتیبانی». The website and the page a gateway sends them back to say the same, naming the order («پرداخت سفارش #… برای
+  بررسی به پشتیبانی رسیده است؛ …»); the website also shows it as the payment's note. One its gateway never verified and
+  gives the money back (the second note above) is told so in place of «دوباره پرداخت نکنید» — «درگاه این پرداخت را تایید
+  نکرد و مبلغ آن را به حساب شما برمی‌گرداند؛ …», in the bot a text of its own you may reword («پرداخت آنلاین برگشتی»),
+  on the website and the page a gateway sends them back to under «↩️ مبلغ پرداخت به حساب شما برمی‌گردد».
 - The payments screen marks it and says why
   ([Orders and payments](Orders-And-Payments.md#a-payment-held-for-support)): check it at the gateway and settle it with
   the customer yourself — only «لغو پرداخت» is offered for it. Cancelled, it holds nothing more: the customer's check
@@ -505,13 +583,22 @@ tell anyone the money arrived, so:
 
 - it is listed with the held payments — the tab «نگه داشته شده», the dashboard's count — until you decide it, and the
   report group's note says its order had closed;
-- the customer is told at once that their payment reached the shop and support is checking it: «🎧 پرداخت شما برای سفارش
-  #… پس از بسته شدن آن سفارش به فروشگاه رسید و پشتیبانی در حال بررسی آن است؛ دوباره پرداخت نکنید و برای پیگیری به
-  پشتیبانی پیام بدهید.» (a bot text, «پرداخت در بررسی پشتیبانی پس از بسته شدن سفارش»), with the way to support's chat,
-  and on the website as a notice;
+- the customer is told at once that their payment reached support's review: «🎧 پرداخت شما برای سفارش #… پس از بسته
+  شدن آن سفارش به بررسی پشتیبانی رسید؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.» (a bot text,
+  «پرداخت در بررسی پشتیبانی پس از بسته شدن سفارش»), with the way to support's chat, and on the website as a notice;
 - check it at the gateway and give the customer what is theirs by hand — their wallet, or an order you make for them —,
   then press «لغو پرداخت»: on such a payment it cancels and moves nothing and tells nobody — your name and note go on
   it («پرداخت #… تسویه‌شده ثبت شود؟», «ثبت تسویه», «تسویه‌شده ثبت شد») and it leaves the held list.
+
+One the gateway gives the money back on (the second note above) is listed the same way, but the customer is told
+nothing — no money of theirs reached the shop —, and the report group's line says the gateway is giving the money back:
+check it in the gateway's panel, then press «لغو پرداخت».
+
+So is one opened under a merchant code or key changed since, cancelled with its order (paid on a new page, say) and held
+as the shop's asks of it end: it may have been paid without anyone knowing, but its customer is told nothing unprompted
+— most never paid that page. The report group's line says its order had closed, that the shop never asks the gateway
+about it with that code or key and the customer may have paid with it: look it up in the gateway's panel under the old
+one, give the customer what is theirs by hand should it have been paid, then press «لغو پرداخت».
 
 ## CubePay
 
@@ -587,7 +674,7 @@ Setting it up:
 | «نام روش» | What the checkout's button says |
 | «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)) |
 | «مرچنت کد» | Your gateway's code from the Zarinpal panel |
-| «حالت آزمایشی (sandbox)» | Zarinpal's test service: any code in its shape is taken and no money moves — but a payment there still delivers its order. Only for trying it out; the list says «حالت آزمایشی: پولی جابه‌جا نمی‌شود» while it is on. A payment is always asked about where it was opened: switching it leaves the payments already opened as they were — but a page opened in the other mode is not shown again: a new one opens |
+| «حالت آزمایشی (sandbox)» | Zarinpal's test service: any code in its shape is taken and no money moves — but a payment there still delivers its order. Only for trying it out; the list says «حالت آزمایشی: پولی جابه‌جا نمی‌شود» while it is on. A payment opened live is still asked about live while you try the sandbox out; one opened in the sandbox is closed without asking once the switch is off, its note «در حالت آزمایشی باز شده بود» — an old sandbox link "paid" then would deliver for nothing. A page opened in the other mode is not shown again: a new one opens |
 | «فعال» | Whether the checkout offers it |
 
 How a payment goes ([every online gateway](#every-online-gateway) has the rest):
@@ -600,8 +687,9 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
   before coming back loses nothing: the scheduler asks Zarinpal too.
 - Zarinpal's fee is yours by default. When you set Zarinpal to have the buyer pay it («کارمزد بر عهده خریدار» in its
   panel), the customer is shown the sum with it and the fee apart.
-- A payment the bank refused, or the customer cancelled, fails at once; one Zarinpal confirmed for another amount than
-  asked is [held for you](#a-payment-held-for-you). A code Zarinpal does not take — a wrong code, a domain not
+- A payment the bank refused, or the customer cancelled, fails at once; one paid another amount than asked, which
+  Zarinpal will not verify, is [held for you](#a-payment-held-for-you), its note saying the gateway did not confirm it.
+  A code Zarinpal does not take — a wrong code, a domain not
   registered, a gateway not active yet — refuses the checkout, the log saying what Zarinpal said.
 
 ## AtlasPay
@@ -664,7 +752,7 @@ Setting it up:
 |---|---|
 | «نام روش» | What the checkout's button says |
 | «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)) |
-| «کلید API» | Your key from AbanGateway's panel. A test key (`ag_test_…`) moves no money — but an invoice paid by AbanGateway's simulation still delivers its order; the list says «حالت آزمایشی: پولی جابه‌جا نمی‌شود» while it is set. A page opened with the other kind of key (test or live) is not shown again after the key is switched: a new one opens |
+| «کلید API» | Your key from AbanGateway's panel. A test key (`ag_test_…`) moves no money — but an invoice paid by AbanGateway's simulation still delivers its order; the list says «حالت آزمایشی: پولی جابه‌جا نمی‌شود» while it is set. A payment opened with a test key is closed without asking once the key is live, its note «در حالت آزمایشی باز شده بود»; a page opened with the other kind of key (test or live) is not shown again after the key is switched: a new one opens |
 | «نمایش کارت در ربات و سایت» | On (the default): the card, its holder and the exact sum come under the page with copy buttons, so the customer can pay without opening AbanGateway's page |
 | «فعال» | Whether the checkout offers it |
 
@@ -707,7 +795,7 @@ Setting it up:
 |---|---|
 | «نام روش» | What the checkout's button says |
 | «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)) |
-| «کد پین درگاه» | Your gateway's pin from the AqayePardakht panel; `sandbox` for its test service, where no money moves — but a payment there still delivers its order. The list says «حالت آزمایشی: پولی جابه‌جا نمی‌شود» while it is set. Switching between a live pin and `sandbox`: a payment opened under the other is not verified while the pin differs — the scheduler closes it as failed after its late hours; switched back, the customer's «🔄 بررسی پرداخت» or support's «استعلام از درگاه» settles one that was really paid —, and its page is not shown again: a new one opens |
+| «کد پین درگاه» | Your gateway's pin from the AqayePardakht panel; `sandbox` for its test service, where no money moves — but a payment there still delivers its order. The list says «حالت آزمایشی: پولی جابه‌جا نمی‌شود» while it is set. Switching between a live pin and `sandbox`: a payment opened on `sandbox` is closed without asking once the pin is live, its note «در حالت آزمایشی باز شده بود»; one opened live is not verified while the `sandbox` pin is set — the scheduler closes it as failed after its late hours; switched back, the customer's «🔄 بررسی پرداخت» or support's «استعلام از درگاه» settles one that was really paid —; and a page opened under the other is not shown again: a new one opens |
 | «فعال» | Whether the checkout offers it |
 
 How a payment goes ([every online gateway](#every-online-gateway) has the rest):
@@ -722,8 +810,8 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
   came of it ([above](#every-online-gateway)). A customer who closes the bank's page before coming back loses nothing:
   the scheduler asks too, and so can «🔄 بررسی پرداخت».
 - Not paid yet is waited for while the page takes money — the customer may still be at the bank —, and closes its
-  payment once the page closed; a payment AqayePardakht verifies for another amount than asked is
-  [held for you](#a-payment-held-for-you).
+  payment once the page closed; a payment paid another amount than asked, which AqayePardakht will not verify, is
+  [held for you](#a-payment-held-for-you), its note saying the gateway did not confirm it.
 - A pin AqayePardakht does not take, a gateway not approved yet or switched off there, or a shop address on another
   domain than the one registered for the gateway refuses the checkout, the log saying what AqayePardakht said.
 
@@ -1042,6 +1130,266 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
 - A key NOWPayments does not take, a sum below a coin's least, a coin it does not know, a method saved without a rate
   or IPN secret, or a shop not on `https://` refuses the checkout, the log saying what NOWPayments said.
 
+## Zibal
+
+«افزودن روش پرداخت» › «زیبال»: an [online gateway](#every-online-gateway) for Iran's bank cards. The customer pays with
+any card on Zibal's page, comes back to the shop, and the order is delivered with no receipt and nobody to approve it.
+
+Setting it up:
+
+1. In your Zibal panel, make a gateway whose website is the shop's: the domain of the shop's address («آدرس سایت»,
+   `APP_URL`, [Panel settings](Panel-Settings.md#the-app)) — a subdomain of it counts. Zibal sends the customer back
+   there and takes no other return address. If you held the gateway to server IPs in Zibal's panel, add the shop's
+   server's IP there too.
+2. Copy its merchant code («کد مرچنت»), which Zibal's panel shows once the gateway is made.
+3. Here: «افزودن روش پرداخت» › «زیبال», a label, the code, and the bounds — Zibal takes 100 to 400,000,000 Toman a
+   payment, or less if it set your gateway a lower limit.
+
+| Field | What it is |
+|---|---|
+| «نام روش» | What the checkout's button says |
+| «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)) |
+| «حالت آزمایشی» | Zibal's public test account (the merchant `zibal`): no merchant code needed and no money moves — but a payment there still delivers its order. Only for trying it out; the list says «حالت آزمایشی: پولی جابه‌جا نمی‌شود» while it is on. Your own code, if you typed one, is kept meanwhile. A payment opened on the test account is asked about there while the method is on it, and closed without asking once the method is live, its note «در حالت آزمایشی باز شده بود» — an old test link "paid" then would deliver for nothing; a page opened in the other mode is not shown again: a new one opens |
+| «کد مرچنت» | Your gateway's merchant code from Zibal's panel, asked while «حالت آزمایشی» is off. `zibal` here is the test account too. A payment is asked only with the code it was opened with: after you change the code, those opened with the old one are not asked, and once their late hours pass they are [held for you](#a-payment-held-for-you) as never confirmed, whether still open or cancelled because its order was paid on the new page (a cancelled one only within a day after its late hours) — put the old code back first to settle them; one given up on before you changed the code, or one Zibal had said was not paid under the old code (closed «مهلت پرداخت در درگاه تمام شد», or cancelled already as its order was paid on the new page), stays as it closed. Its customer, back from such a page, reads that support checks it. A page opened under the old code is not offered again: a new one opens |
+| «فعال» | Whether the checkout offers it |
+
+How a payment goes ([every online gateway](#every-online-gateway) has the rest):
+
+- «💳 پرداخت» opens a short page on the shop's own address — the order and its sum, and «ورود به درگاه پرداخت» —, and
+  that button opens Zibal's page. The short page is needed because Zibal opens its page only for a visitor who comes
+  from the gateway's website (the shop's), and a button in Telegram or a page of the shop's website does not come from
+  there. The shop keeps a page for 15 minutes (Zibal says nothing of its own limit).
+- Zibal sends the customer's browser back to the shop, paid or not: that visit — whatever its address says — only makes
+  the shop ask Zibal (inquiry, then verify), and the browser is shown [what came of it](#every-online-gateway). A
+  customer who closes the page before coming back loses nothing: the scheduler asks Zibal too, and so can «🔄 بررسی
+  پرداخت». The payment's reference is Zibal's track id, then the bank's reference once paid.
+- Zibal takes its fee itself (its panel says how much); the page asks the order's own sum. Not paid yet
+  is waited for while the page takes money; cancelled, refused by the bank, refunded or reversed closes the payment. One
+  Zibal says was paid another amount than asked is [held for you](#a-payment-held-for-you), never verified — its note
+  saying the gateway did not confirm it —, and so is one Zibal verified without naming its amount anywhere.
+- A merchant code Zibal does not know, a gateway not active there or its contract not signed, the shop's address not
+  on the gateway's website, the shop's server not among the gateway's IPs, no return address reaching Zibal (the
+  shop's address not set), or too little in the wallet Zibal takes its fee from refuses the checkout; the log says what
+  Zibal said and what it means.
+
+## NextPay
+
+«افزودن روش پرداخت» › «نکست‌پی»: an [online gateway](#every-online-gateway) for any Shetab bank card, through Shaparak.
+The customer pays on the bank's page, comes back to the shop, and the order is delivered with no receipt and nobody to
+approve it.
+
+Setting it up:
+
+1. Open an account at nextpay.org — by its FAQ no documents are asked, your identity is checked automatically. In its
+   panel, «ایجاد درگاه جدید» of the type «وب سرویس مستقیم», made for the domain of the shop's address («آدرس سایت»,
+   `APP_URL`, [Panel settings](Panel-Settings.md#the-app)): the customer comes back to that address.
+2. Copy its key («کلید مجوزدهی», `api_key`: 36 characters, `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`).
+3. Here: «افزودن روش پرداخت» › «نکست‌پی», a label, the key, and the bounds. NextPay takes up to 100,000,000 Toman a day
+   from each payer; it has a least amount too, which it does not publish.
+
+| Field | What it is |
+|---|---|
+| «نام روش» | What the checkout's button says |
+| «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)) |
+| «کلید مجوزدهی» | Your gateway's key from NextPay's panel. NextPay has no test service: try it with a small real payment |
+| «فعال» | Whether the checkout offers it |
+
+How a payment goes ([every online gateway](#every-online-gateway) has the rest):
+
+- «💳 پرداخت» opens NextPay's page, which leads on to the bank's. The shop keeps a page for 20 minutes (NextPay says
+  nothing of its own limit).
+- The customer's browser comes back to the shop, paid or not: that visit only makes the shop ask NextPay (its verify,
+  which confirms and answers at once; only an answer of HTTP 2xx is its word, anything else is asked again), and the
+  browser is shown [what came of it](#every-online-gateway).
+  **NextPay hands the money back to the payer when the shop has not verified it within 10 minutes**: the shop verifies
+  the moment the customer comes back, and for one who does not, the scheduler asks at the open page's pace until 12
+  minutes after the page's end — keep «فاصله پرسیدن، صفحه پرداخت باز» at a few minutes
+  ([gateways that hand the money back](#every-online-gateway)).
+- NextPay's fee is, by its FAQ, 1% under 80,000 Toman and a flat 800 Toman above; in its panel you choose who pays it.
+  When the payer does, NextPay's page asks a little more than the order's sum, which the shop takes — the bot and the
+  website show the order's own sum, and the order is paid at its own price. **The payer paying it is untried on a live
+  account**: the shop verifies with the order's own amount, so should NextPay add the fee to the transaction's amount
+  instead, every such payment is refused at its verify and held as money going back — keep the fee on yourself in
+  NextPay's panel until you have tried one with the payer paying.
+- Still at the bank is waited for; refused or cancelled closes the payment. One NextPay says was paid for another order,
+  for less than asked or for more than its highest fee (800 Toman) above it is [held for you](#a-payment-held-for-you)
+  as confirmed; one it will not verify for another amount is held too, its note saying NextPay gives the money back;
+  and one whose verify answers a code its documentation does not explain («done before», «repeated») is held saying the
+  gateway did not confirm it: check the transaction in NextPay's panel. The payment's reference is NextPay's
+  transaction id (`trans_id`), then Shaparak's reference once paid.
+- A wrong or blocked key, a merchant account or gateway not set up or approved yet, or a return address NextPay will not
+  take (the shop's address not the gateway's site, or too long) refuses the checkout; the log says what NextPay said and
+  what it means.
+
+## BitPay.ir
+
+«افزودن روش پرداخت» › «بیت‌پی»: an [online gateway](#every-online-gateway) for Iran's bank cards — the Iranian bitpay.ir,
+not the crypto processor bitpay.com. The customer pays on BitPay's page and the bank's, comes back to the shop, and the
+order is delivered with no receipt and nobody to approve it.
+
+Setting it up:
+
+1. At bitpay.ir, open a commercial account, then ask for a gateway («مدیریت درگاه › درخواست درگاه»): the site's
+   address with its `http://` or `https://` — the shop's address («آدرس سایت», `APP_URL`,
+   [Panel settings](Panel-Settings.md#the-app)), on the same subdomain, or BitPay opens no payment —, a Persian name,
+   the gateway's type (واسط, ملت or مستقیم هوشمند), the wallet, who pays the fee, your tax code, IBAN and postal code.
+   BitPay reviews it in 8 to 24 working hours (up to 72); a filtered site, a site with no cart or support page, or wrong
+   tax or postal details are its usual refusals.
+2. Once it is approved, copy the gateway's API key: 52 characters, at the bottom of «مدیریت درگاه».
+3. Here: «افزودن روش پرداخت» › «بیت‌پی», a label, the key, and the bounds — BitPay takes 500 Toman and up a payment, and
+   states no most.
+
+| Field | What it is |
+|---|---|
+| «نام روش» | What the checkout's button says |
+| «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)) |
+| «کلید API» | Your gateway's key from BitPay's panel. To try it out, BitPay's published test key, which the field's hint gives: no money moves — but a payment there still delivers its order; the list says «حالت آزمایشی: پولی جابه‌جا نمی‌شود» while it is set. Switching between it and a live key: a payment opened on the test service is closed without asking once the key is live, its note «در حالت آزمایشی باز شده بود»; one opened live is not asked about while the test key is set (put the live key back, then «استعلام از درگاه»); and a page opened under the other — or under a key changed since — is not shown again: a new one opens. A payment is asked only with the key it was opened with (the shop keeps a fingerprint of it, never the key): after you change the key, one opened with the old one whose customer's transaction was kept waits, and is [held for you](#a-payment-held-for-you) once «مهلت پول تسویه‌نشده» after its page closed has passed; one cancelled (its order paid on a new page) or failed, its transaction kept too, is held once its late hours pass, within a day of that — never one BitPay had said was not paid under the old key (closed «مهلت پرداخت در درگاه تمام شد», or cancelled already when it said so); its customer, back from BitPay, reads that support checks it — put the old key back to settle them |
+| «فعال» | Whether the checkout offers it |
+
+**Its limit: a customer who never comes back.** BitPay answers about a payment only by the transaction id it writes in
+the address it sends the customer back to, and has no lookup by the shop's id. The shop keeps the id each return brings
+and asks BitPay with it — at that return, and afterwards at «🔄 بررسی پرداخت», support's «استعلام از درگاه» and the
+scheduler's asks. **A customer who pays and closes BitPay's page without coming back to the shop cannot be confirmed
+by the shop by itself**: «🔄 بررسی پرداخت» says the gateway was not asked while the page is open; then the payment
+fails with its own note («مهلت پرداخت در درگاه تمام شد و بازگشتی از صفحه درگاه به فروشگاه نرسید؛ …»), never as a
+plain unpaid page, and the customer is told to write to support rather than pay again. Support's «استعلام از درگاه» on
+it says BitPay could not be asked. A return that comes later still settles it (or credits their wallet, its order
+closed by then).
+
+**«ثبت شماره تراکنش».** Should such a customer write to support, find the payment in BitPay's panel: its «شماره فاکتور»
+is the payment's number in the shop (the `#` of the payment, not of its order). Copy its «شماره تراکنش», open the
+payment on «پرداخت‌ها» and press «ثبت شماره تراکنش» — offered beside «استعلام از درگاه», whenever that is —, and type it
+(Persian digits are read as digits); in the bot, «🔢 ثبت شماره تراکنش» on the payment asks for it. The shop asks BitPay
+with it, as the customer's return would have, and believes only BitPay's answer: paid for the Rial asked and this
+payment's number, the order is paid and delivered and the customer told — or, its order closed meanwhile, the money goes
+to their wallet —, and the payment names you as the one who gave the id (the log says so too); paid for anything else,
+it is held for you. BitPay out of reach answers so, and says whether the id stayed kept on the payment — kept, the shop
+asks with it again by itself; not kept, give it again a little later. An id that is not one of BitPay's (not a number)
+is refused.
+
+How a payment goes ([every online gateway](#every-online-gateway) has the rest):
+
+- «💳 پرداخت» opens BitPay's page itself. The shop keeps a page for 20 minutes (BitPay says nothing of its own limit).
+- BitPay sends the customer's browser back with the transaction's id: the shop keeps it, asks BitPay (verify), and the
+  browser is shown [what came of it](#every-online-gateway). A return naming another payment's BitPay id names nothing;
+  a payment keeps the newest five ids, a newer one taking the oldest one's place, which is asked about once more as it
+  goes, and a return to a payment already paid answers paid. A return while the shop's asks about the payment are held
+  back keeps its id all the same. An id nothing will ask about again — dropped while the asks were held back, not kept,
+  or BitPay out of reach as it was asked once more — is named in the log and in the report group's «خطاها» (three times
+  a payment a day at most): give it by hand with «ثبت شماره تراکنش».
+- Paid — now, or verified before — for the Rial asked and this payment's own invoice number, the order is delivered,
+  once; paid for anything else is [held for you](#a-payment-held-for-you). Only an answer of HTTP 200 is BitPay's word;
+  anything else is asked again. The payment's reference is BitPay's id of it (`id_get`), then the transaction's
+  (`trans_id`) once paid.
+- BitPay's fee: 0.5% for a «واسط» gateway, at most 5,000 Toman; 1% for «ملت» and «مستقیم هوشمند», at most 10,000
+  Toman. You choose who pays it; when the buyer does, they pay it on BitPay's page on top of the order's sum.
+- A key BitPay does not know, a gateway not active (or its request still in review), the shop's address not the site
+  the gateway was registered for, or BitPay not reaching the bank just now refuses the checkout; the log says what
+  BitPay said and what it means.
+
+## Vandar
+
+«افزودن روش پرداخت» › «وندار»: an [online gateway](#every-online-gateway) for Iran's bank cards, through Shaparak. The
+customer pays on the bank's page, comes back to the shop, and the order is delivered once Vandar confirms it, with no
+receipt and nobody to approve it.
+
+Setting it up:
+
+1. In Vandar's dashboard, make a payment gateway with the website's address, its `https://` or `http://` exactly as the
+   shop's address («آدرس سایت», `APP_URL`, [Panel settings](Panel-Settings.md#the-app)) has it, and choose who pays the
+   fee; a shared gateway is active within 12 hours, a dedicated one in up to 72 (with an activation fee of its own). The
+   shop's address must be on the domain the gateway was issued for, or a subdomain of it — add each subdomain to the
+   gateway's settings. If Vandar asks for a server IP, give it the outgoing IP of the shop's server (ask your host's
+   support for it).
+2. Copy the gateway's API key from its details in the dashboard («درگاه پرداخت», its «جزییات»).
+3. Here: «افزودن روش پرداخت» › «وندار», a label, the key, and the bounds — Vandar takes 100 Toman and up a payment;
+   the most a payment, and how many and how much a day, come from your business's level at Vandar.
+
+| Field | What it is |
+|---|---|
+| «نام روش» | What the checkout's button says |
+| «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)) |
+| «کلید API» | Your gateway's key from Vandar's dashboard. To try it out before the gateway is approved, ask Vandar's support for a test key (of its «سند باکس» business), then put the real key in its place: a payment on it still delivers its order, and the shop cannot tell a test key from a live one, so the list says nothing of it |
+| «فعال» | Whether the checkout offers it |
+
+How a payment goes ([every online gateway](#every-online-gateway) has the rest):
+
+- «💳 پرداخت» opens a short page on the shop's own address — the order and its sum, and «ورود به درگاه پرداخت» —, and
+  that button opens the bank's page: Vandar opens it only for a visitor who comes from the gateway's domain (the
+  shop's), as [AqayePardakht](#aqayepardakht) and [Zibal](#zibal) do. The shop keeps a page for 20 minutes.
+- **The bank's page opens once.** Once the shop's page has sent the customer on to it, its address is spent: tapping the
+  method again — or a website's checkout sent again with its key — closes that payment and opens a new one, with a new
+  page. The closed one is still asked of Vandar a while, so money paid on it after all still settles the order; its note
+  says so («صفحه تازه‌ای برای این سفارش باز شد؛ اگر با این صفحه پرداخت شده باشد، با تایید درگاه ثبت می‌شود و اگر تایید
+  نشود، درگاه مبلغ را برمی‌گرداند»), and its old «💳 پرداخت» shows a page saying a new page was opened, to pay from the
+  new message — and that one paid on the old page is settled once Vandar confirms it, its money given back if not.
+- The bank sends the customer's browser back to the shop, paid or not: that visit only makes the shop ask Vandar and
+  verify the payment, and the browser is shown [what came of it](#every-online-gateway). **Vandar holds a paid payment
+  for the shop's verify for 20 minutes, then gives the money back** — counted from when the payment was opened or from
+  when the customer reached the bank's page, its documentation says both: the shop verifies at the customer's return,
+  and otherwise the scheduler asks at the open page's pace until 42 minutes after the payment was opened — keep «فاصله
+  پرسیدن، صفحه پرداخت باز» at a few minutes ([gateways that hand the money back](#every-online-gateway)).
+- Vandar takes its fee itself; when its gateway has the customer pay it, the bank's page asks a little
+  more than the order's sum, which the shop takes up to Vandar's fee — the bot and the website show the order's own sum.
+- The amount Vandar says was paid is checked before its verify, which Vandar answers once: paid less than asked, or more
+  than Vandar's fee on top, it is never verified — [held for you](#a-payment-held-for-you), its note saying Vandar gives
+  the money back to the customer. Another factor number on it (the id the shop sent with the payment) is only written in
+  the log: the token binds the payment. Expired or failed closes the payment at once, and the customer pays again on a new page; not paid yet is
+  waited for while the page is open and closes after; any other refusal is waited for, and the hours after the page
+  closed decide. The payment's reference is Vandar's token, then its `transId` once paid.
+- A wrong key, the shop's server not the IP registered at Vandar, the shop's address not on the gateway's domain — or
+  too long: Vandar takes a return address under 255 characters —, more than your business's level takes in one payment
+  or in a day, or too many requests refuses the checkout; the log says what Vandar said and what it means.
+
+## PayPing
+
+«افزودن روش پرداخت» › «پی‌پینگ»: an [online gateway](#every-online-gateway) for Iran's bank cards. The customer pays with
+any card on PayPing's page, comes back to the shop, and the order is delivered with no receipt and nobody to approve it.
+
+Setting it up:
+
+1. Open a business at payping.ir; PayPing activates it only with an enamad and an active tax file. The shop's address
+   («آدرس سایت», `APP_URL`, [Panel settings](Panel-Settings.md#the-app)) must be on the domain registered for the
+   business: PayPing refuses any other return address (a test token takes any).
+2. Make a token in PayPing's panel: «اتصالات» › «توسعه‌دهندگان» › «ایجاد توکن», confirmed by SMS and shown once — copy it
+   then. Give it access to make, verify and read payments — without read, a customer who comes back is still confirmed,
+   but one who never comes back cannot be, and the log says the token lacks it; its allowed IPs, if you set any, must
+   hold the shop server's outgoing IP; its expiry may be up to 50 years ahead — an expired token stops the gateway until
+   a new one is set here.
+3. Here: «افزودن روش پرداخت» › «پی‌پینگ», a label, the token, the server switch, and the bounds — PayPing takes 1,000 to
+   400,000,000 Toman a payment (a test token at most 2,000 a payment and 50,000 in all).
+
+| Field | What it is |
+|---|---|
+| «نام روش» | What the checkout's button says |
+| «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)) |
+| «توکن» | The token PayPing's panel showed once as it made it, without the word `Bearer`. PayPing has no test service of its own: its test token is a token like any other, so the list says nothing of it |
+| «اتصال به سرور خارج» | For a shop whose server is outside Iran: the shop calls PayPing's server abroad (`api.payping.io`) instead of `api.payping.ir`, as PayPing's own guide asks of such shops. Off for a server in Iran |
+| «فعال» | Whether the checkout offers it |
+
+How a payment goes ([every online gateway](#every-online-gateway) has the rest):
+
+- «💳 پرداخت» opens PayPing's page. The shop keeps a page for 20 minutes (PayPing says nothing of its own limit).
+- The customer's browser comes back to the shop, paid or not, posting the paid try's reference: the shop keeps it on
+  the payment (when it is for the payment's own code) and verifies with it first, never believing it — only PayPing's
+  verify is believed —, and otherwise asks PayPing's report, then verifies the paid try; the browser is shown
+  [what came of it](#every-online-gateway). **PayPing gives the money back when the shop has not verified it within 10
+  minutes**: the shop verifies at the customer's return, and otherwise the scheduler asks at the open page's pace until
+  12 minutes after the page's end — keep «فاصله پرسیدن، صفحه پرداخت باز» at a few minutes
+  ([gateways that hand the money back](#every-online-gateway)).
+- PayPing's fee, on its base plan, is 1% (at most 5,000 Toman) plus 500 Toman and VAT; who pays it is the business's
+  fee setting at PayPing. When the payer does, the customer is shown the sum with it and the fee apart, as for Zarinpal.
+- A paid payment PayPing is still confirming is [money in, not settled yet](#every-online-gateway); failed closes it,
+  and so does given back — but one PayPing had said it was confirming is held for you, its note saying the money goes
+  back to the customer. One paid another amount, which PayPing will not verify, is [held for you](#a-payment-held-for-you)
+  the same way, PayPing giving the money back; one verified for another amount or order, and one PayPing calls verified
+  that its verify then refuses, are held as confirmed. «Verified before» is taken only with an amount — the verify's, or
+  else the report's — that is the payment's. The payment's reference is PayPing's payment code, then the paid try's
+  reference once paid.
+- A token wrong, expired or without the payment permissions, the shop server's IP not among the token's allowed IPs,
+  the shop's address off the business's domain, a business blocked or with no active gateway, a test token past its
+  limits, or an amount above PayPing's refuses the checkout; the log says what PayPing said and what it means.
+
 ## The list
 
 - **▲▼** — the order of the checkout's buttons.
@@ -1112,6 +1460,6 @@ different amount, and its receipt is told apart at a glance.
 - **A daily cap is a guard, not a bank's limit**: it counts what the shop asked for on the card today — by the day each
   payment was made, so one made before midnight and paid after it counts for the day before —, not what the bank
   received.
-- **CubePay, Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza, Bluepal, Rialit, Rikhtam's crypto payments and
-  NOWPayments are the online gateways so far** ([Roadmap](Roadmap.md)); another way to pay is a driver
-  ([Drivers](Drivers.md#a-payment-gateway)).
+- **CubePay, Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza, Bluepal, Rialit, Rikhtam's crypto payments,
+  NOWPayments, Zibal, NextPay, BitPay.ir, Vandar and PayPing are the online gateways so far** ([Roadmap](Roadmap.md));
+  another way to pay is a driver ([Drivers](Drivers.md#a-payment-gateway)).

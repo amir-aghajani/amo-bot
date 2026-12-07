@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Sales;
 
+use App\Modules\Providers\Enums\Delivery;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
@@ -19,11 +20,12 @@ use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Telegram\Messages;
+use App\Modules\Telegram\Notifications\ServiceCard;
 
 /**
  * One service (the panel's service dialog, GET /subscriptions/{id}): its summary card as of the panel's last answer
  * (who, plan, server, devices, renewal, moments), its traffic and its time each with a bar of what is used, its link —
- * tapped or «📋 کپی لینک», copied —, and every operation its state allows (`actions`): «📥 به‌روزرسانی از پنل»,
+ * tapped or «📋 کپی لینک», copied — and its configs as its server delivers them («تحویل سرویس»), and every operation its state allows (`actions`): «📥 به‌روزرسانی از پنل»,
  * «🎁 افزایش زمان و حجم» (ExtendScreen), switch it off (asked first, a note for the customer or none) or on, move it to
  * another server (a server picked, asked first; a previous server that does not answer asks whether to move without
  * it), hand it to another customer (their Telegram id, whom it names shown before anything is sent) and delete it —
@@ -42,10 +44,19 @@ final class SubscriptionScreen extends BaseScreen
     public const MOVE = Sales::MOVE . ' انتقال به سرور دیگر';
 
     /** What moving a service does (the panel's move dialog). */
-    private const MOVING = 'سرویس با زمان و حجم باقی‌مانده‌اش روی سرور مقصد ساخته و از سرور قبلی حذف می‌شود؛ لینکش عوض می‌شود و لینک جدید در تلگرام یا با ایمیل برای مشتری می‌رود. اگر سرور قبلی جواب ندهد، می‌پرسیم بدون حذف از آن ادامه دهیم یا انتقال لغو شود.';
+    private const MOVING = 'سرویس با زمان و حجم باقی‌مانده‌اش روی سرور مقصد ساخته و از سرور قبلی حذف می‌شود؛ لینک و کانفیگ‌هایش عوض می‌شود و آنچه سرور مقصد تحویل می‌دهد (لینک اشتراک، کانفیگ‌ها یا هر دو) در تلگرام یا با ایمیل برای مشتری می‌رود. اگر سرور قبلی جواب ندهد، می‌پرسیم بدون حذف از آن ادامه دهیم یا انتقال لغو شود.';
 
     /** A server's own screen, in the owner's management (the Owner section's): the service's server opens it. */
     private const SERVER = 'svv';
+
+    /** The configs' section, in a word. */
+    private const CONFIGS = '📄';
+
+    /**
+     * The most of the screen the configs take (characters of HTML): the rest of the card stays whole under Telegram's
+     * length (View), the configs past it counted.
+     */
+    private const CONFIGS_MOST = 2000;
 
     public function show(Admin $admin, array $args): View
     {
@@ -315,6 +326,46 @@ final class SubscriptionScreen extends BaseScreen
         ];
     }
 
+    /**
+     * The service's configs as last read from its panel (HTML lines): each copyable, its name over it as the customer
+     * reads it (ServiceCard::configName()), as many as CONFIGS_MOST holds and how many more — or, the first already too
+     * long for it, how many there are —; or that none were read yet (a gone service's, never will be), or the panel gave
+     * none. A gone service's work no more.
+     *
+     * @param list<string>|null $configs
+     * @return list<string>
+     */
+    private static function configs(?array $configs, bool $dead): array
+    {
+        if ($configs === null) {
+            return [$dead ? '<i>پیش از حذف سرویس از پنل خوانده نشده بود.</i>' : '<i>هنوز از پنل خوانده نشده است؛ با «به‌روزرسانی از پنل» خوانده می‌شود.</i>'];
+        }
+        if ($configs === []) {
+            return ['<i>پنل برای این سرویس کانفیگی نداد.</i>'];
+        }
+
+        $lines = [];
+        $used = 0;
+        foreach ($configs as $i => $config) {
+            $name = ServiceCard::configName($config);
+            $line = ($name === null ? '' : Fmt::e($name) . "\n") . Fmt::code($config);
+            if ($used + mb_strlen($line) > self::CONFIGS_MOST) {
+                $lines[] = $i === 0
+                    ? Fmt::number(count($configs)) . ' کانفیگ، که برای نشان دادن در این صفحه بیش از حد بلند است؛ همه در پنل مدیریت دیده می‌شوند.'
+                    : 'و ' . Fmt::number(count($configs) - $i) . ' کانفیگ دیگر؛ همه در پنل مدیریت دیده می‌شوند.';
+
+                break;
+            }
+            $lines[] = $line;
+            $used += mb_strlen($line) + 1;
+        }
+        if ($dead) {
+            $lines[] = '<i>این کانفیگ‌ها دیگر کار نمی‌کنند.</i>';
+        }
+
+        return $lines;
+    }
+
     /** @param array<string, mixed> $service */
     private function view(Admin $admin, array $service): View
     {
@@ -341,10 +392,18 @@ final class SubscriptionScreen extends BaseScreen
             'آخرین پرسش از پنل' => Sales::when($service, 'last_synced_at') ?? 'هنوز نه',
             'شماره' => Fmt::id($id),
         ]);
+        $delivery = Delivery::of($service['delivery'] ?? null);
+        $configs = is_array($service['configs'] ?? null) ? array_values(array_filter($service['configs'], is_string(...))) : null;
         $view->section('📶 حجم')->lines(...self::usage(Json::part($service, 'traffic')))
-            ->section('⏳ زمان')->lines(...self::time($service))
-            ->section(Sales::LINK . ' لینک اشتراک')
-            ->line($dead ? Fmt::ltr($link) . "\n<i>این لینک دیگر کار نمی‌کند.</i>" : Fmt::code($link));
+            ->section('⏳ زمان')->lines(...self::time($service));
+        // What the customer is handed, as its server delivers it («تحویل سرویس»): the link, the configs, or both.
+        if ($delivery->link() || $link !== '') {
+            $view->section(Sales::LINK . ' لینک اشتراک')
+                ->line($dead ? Fmt::ltr($link) . "\n<i>این لینک دیگر کار نمی‌کند.</i>" : Fmt::code($link));
+        }
+        if ($delivery->configs() || ($configs ?? []) !== []) {
+            $view->section(self::CONFIGS . ' کانفیگ‌ها')->lines(...self::configs($configs, $dead));
+        }
         if ($claimed && $plan === null && !$test) {
             $view->note('بدون پلن: مشتری هنگام تمدید یکی از پلن‌هایی را که روی سرور این سرویس فروخته می‌شوند انتخاب می‌کند.');
         }

@@ -137,7 +137,8 @@ A panel no connector of the shop speaks to says so in amber, and its services st
 `marzban` Marzban (or PasarGuard, for a Marzban panel Faoxima marks as speaking PasarGuard's API), `pasarguard`
 PasarGuard, `x-ui_single` 3X-UI — v3 and later: a panel Faoxima reached by its old login may be older, and the review
 warns of it —, `rebecca` Rebecca, from the `rk_…` API key Faoxima kept for it, `remnawave` Remnawave, from the API
-token Faoxima kept for it; `guard`, `WGDashboard` and `jovadpanel` have no connector yet ([Servers](Servers.md#the-connectors)). Its «فروش دستی» panels hold configs sold by
+token Faoxima kept for it; `guard` is the older GuardCore, whose API the shop's Guard connector does not speak — it
+speaks to the new Guard alone —, and `WGDashboard` and `jovadpanel` have no connector yet ([Servers](Servers.md#the-connectors)). Its «فروش دستی» panels hold configs sold by
 hand, no clients: they are not listed.
 
 MirzaBot's become: `marzban` Marzban (or PasarGuard, for a panel MirzaBot added as PasarGuard — its «نسخه پنل» 1),
@@ -443,7 +444,8 @@ MirzaBot, one not removed, no hand-sold config, and none it marked `disabled` (a
 taken off the panel); for both, one they believed gone from its panel only once it is found there (below) — on a panel
 chosen in the review is found on its server by its client's name,
 and **taken as it stands on the panel**: its subscription link, the traffic it used, its end and its switch. **Nothing
-on the panel changes**, not even its comment. Then:
+on the panel changes**, not even its comment. On a server that delivers configs ([what customers
+get](Servers.md#what-customers-get)), its configs are read the first time its customer opens it. Then:
 
 - with the plan it was bought from, when that plan came — found by its product's name among the products sold on its
   panel (a name may repeat, a product for each panel), or, for a product renamed or deleted since, by its traffic, days
@@ -461,10 +463,12 @@ The link is the panel's own, or the server's «آدرس اشتراک» in front 
 links through its own address (Faoxima's and MirzaBot's «لینک ساب اختصاصی»), those stop with it: the review warns of
 it, and customers find the new link in this bot.
 
-A service is left out, and named in the report, when its client is not on its panel, the panel gives no link for it,
-its customer did not come, or the shop keeps that client already for someone else (its name compared exactly; one this
-customer has is linked to it). **A panel that did not answer** for three steps leaves its services for later: run the
-import again once it answers.
+A service is left out, and named in the report, when its client is not on its panel (on a «پنل سفارشی» server, whose
+list of users may come back short, a client the list does not show is read on its own before it counts as not there),
+the panel gives no link for it where its server hands over the link (a server delivering configs alone takes it without
+one), its customer did not come, or the shop keeps that client already for someone else (its name compared exactly; one
+this customer has is linked to it). **A panel that did not answer** for three steps leaves its services for later: run
+the import again once it answers.
 
 **One the other bot believed gone from its panel** (`disabledn`: both bots set it whenever the panel answered «not
 found», wrongly too, for a client's name they asked for unencoded) is looked for there all the same — only the newest
@@ -724,7 +728,7 @@ comes, and the card-to-card method for a card not brought before, the shop havin
 - The other bot's resellers' bots — and, unless chosen, their customers —, and those customers' wallets, which the
   resellers' bots keep in their own files, not in the database.
 - Stock and hand-sold configs, and services on panels the other bot no longer has.
-- Services on panels the import brings none from — Faoxima's Guard, WGDashboard and JovadPanel panels, MirzaBot's
+- Services on panels the import brings none from — Faoxima's Guard (the older GuardCore), WGDashboard and JovadPanel panels, MirzaBot's
   Marzneshin, WGDashboard, IBSng, MikroTik and the rest —: their customers and balances still come.
 - Payments still on their way, requests to delete a service or have money back, and Faoxima's queued renewals: settle
   them there before the last backup ([warnings](#what-stays-behind-and-warnings)).
@@ -766,7 +770,7 @@ When an import ends — done, failed or cancelled — its report opens: «انت
 |---|---|
 | «روی پنلش پیدا نشد» | Its client is not on the panel: deleted there, or on another panel |
 | «پنلش جواب نداد» | The panel did not answer for three steps, or refused (why, in the detail — on a non-sudo Marzban admin's server, another admin's users are refused with what to do): run the import again once it answers |
-| «پنل لینک اشتراکی برایش نمی‌دهد» | The panel gave no subscription link for the client |
+| «پنل لینک اشتراکی برایش نمی‌دهد» | The panel gave no subscription link for the client, on a server that hands over the link. Turn its subscription service on, or make the server's «تحویل سرویس» «کانفیگ» ([what customers get](Servers.md#what-customers-get)), then run the import again |
 | «این سرویس از قبل برای مشتری دیگری در فروشگاه هست» | The shop keeps that client already, for another customer — its service's number in the detail |
 | «مشتری‌اش منتقل نشده بود» | Its customer did not come (no Telegram id, say) — a service, a customer's tests or rule, a ticket |
 | «پنلش به‌عنوان سرور اضافه نشد» | Adding the panel was refused, or it did not answer (why, in the detail); its services stayed behind. Add it in «سرورها» — a self-signed certificate with «بررسی گواهی TLS» off —, then run the import again choosing it |

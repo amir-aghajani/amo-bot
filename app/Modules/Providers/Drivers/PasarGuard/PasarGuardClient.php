@@ -14,7 +14,8 @@ use App\Modules\Providers\Support\PanelHttp;
 use Psr\Http\Message\ResponseInterface;
 
 /**
- * HTTP transport for the PasarGuard API (FastAPI, under /api at the panel's root): JSON in, JSON out.
+ * HTTP transport for the PasarGuard API (FastAPI, under /api at the panel's root): JSON in, JSON out — but for a
+ * user's subscription in a format of lines, read as text (text()).
  *
  * It signs in with an API key (`X-Api-Key`, PasarGuard 5.1+), or trades an admin's username and password at
  * POST /api/admin/token (an OAuth2 password form) for a bearer token it keeps. The client lives a while
@@ -115,6 +116,27 @@ final class PasarGuardClient
     }
 
     /**
+     * GET a route that answers plain text — a user's subscription in one of its formats of lines —: its body. A refusal
+     * is the typed failure any call's is (failure(): the API refuses in JSON); a web page in place of the text is no
+     * answer of the API. The body is never quoted in an error: it holds the user's credentials.
+     *
+     * @throws ProviderException
+     */
+    public function text(string $path): string
+    {
+        $response = $this->authorized('GET', $path, []);
+        $status = $response->getStatusCode();
+        if ($status >= 300) {
+            throw $this->failure('GET', $path, $response);
+        }
+        if (str_contains(strtolower($response->getHeaderLine('Content-Type')), 'html')) {
+            throw new UnexpectedResponseException($status, hint: self::HINT_NOT_API);
+        }
+
+        return (string) $response->getBody();
+    }
+
+    /**
      * @param array<string, mixed> $options Guzzle request options
      * @return array<string, mixed>
      * @throws ProviderException
@@ -187,33 +209,50 @@ final class PasarGuardClient
     }
 
     /**
-     * The answer's JSON body, or the typed failure it stands for. `$method` and `$path` name the call in the log.
+     * The answer's JSON body, or the typed failure it stands for (failure()). `$method` and `$path` name the call in the
+     * log.
      *
      * @return array<string, mixed>
      * @throws ProviderException
      */
     private function decode(string $method, string $path, ResponseInterface $response): array
     {
-        $status = $response->getStatusCode();
-        if (PanelHttp::isRedirect($response)) {
-            throw PanelHttp::redirected($response, self::HINT_REDIRECT);
+        if ($response->getStatusCode() >= 300) {
+            throw $this->failure($method, $path, $response);
         }
 
-        // Every answer of the API is JSON, its refusals included; anything else came from something else.
+        // Every answer of the API is JSON; anything else came from something else.
         $raw = (string) $response->getBody();
         $body = $raw === '' ? [] : json_decode($raw, true);
-        if (!is_array($body) || ($raw === '' && $status >= 400)) {
+        if (!is_array($body)) {
             throw self::notTheApi($response);
         }
-        if ($status < 300) {
-            return $body;
+
+        return $body;
+    }
+
+    /**
+     * The typed failure an answer that is no success stands for: a redirect, something that is not the API, or the
+     * panel's refusal — every refusal of the API is JSON, with its `detail`.
+     */
+    private function failure(string $method, string $path, ResponseInterface $response): ProviderException
+    {
+        $status = $response->getStatusCode();
+        if (PanelHttp::isRedirect($response)) {
+            return PanelHttp::redirected($response, self::HINT_REDIRECT);
+        }
+
+        $raw = (string) $response->getBody();
+        $body = $raw === '' ? null : json_decode($raw, true);
+        if (!is_array($body)) {
+            return self::notTheApi($response);
         }
 
         $detail = self::detail($body);
 
         // A 403 is a key without the right only when the panel says "Permission denied"; its other 403s — an admin out of
         // traffic, a role's rule, another admin's user on a panel before 5.0 — are refusals of the call, either way in.
-        throw match (true) {
+        return match (true) {
             $status === 401 => AuthenticationException::rejectedToken($status, self::HINT_KEY),
             $status === 403 && $detail === self::DISABLED => AuthenticationException::loginFailed($detail, false, self::HINT_DISABLED),
             $status === 403 && $this->credentials->usesToken() && str_starts_with($detail, self::DENIED) => AuthenticationException::insufficientScope($detail, self::HINT_KEY_SCOPE),

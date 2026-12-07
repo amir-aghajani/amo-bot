@@ -30,6 +30,7 @@ use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Models\ServerInbound;
 use App\Modules\Providers\ProviderRegistry;
+use App\Modules\Providers\Services\ProviderErrorPresenter;
 use App\Modules\Providers\Services\ServerHealth;
 use App\Modules\Providers\Services\ServerReadiness;
 use App\Modules\Providers\Support\PanelConnection;
@@ -117,6 +118,15 @@ final class ProvisioningService
     public const ROTATE_INACTIVE = 'لینک فقط برای سرویس فعال عوض می‌شود.';
     public const ROTATE_UNSUPPORTED = 'سرور این سرویس تغییر لینک را پشتیبانی نمی‌کند.';
 
+    /** Why a client made on a server delivering configs alone is taken back: its panel failed to give them, or gave none. */
+    public const NO_CONFIGS = 'برای کلاینت کانفیگی نداد؛ سرور را دوباره بررسی کنید.';
+
+    /**
+     * The owner's word on a sale on a server delivering the link and configs whose panel failed to give them, or gave
+     * none: delivered with the link alone (create()).
+     */
+    public const NO_CONFIGS_YET = 'برای کلاینت کانفیگی نداد؛ لینک اشتراک تحویل شد و کانفیگ‌ها وقتی مشتری سرویس را باز کند دوباره خوانده می‌شوند.';
+
     /** The order whose delivery the calls to panels under way are for (delivering()); null outside one. */
     private ?Order $delivering = null;
 
@@ -127,6 +137,7 @@ final class ProvisioningService
         private readonly ClientNaming $naming,
         private readonly RenewalSettings $renewal,
         private readonly CustomerExtras $extras,
+        private readonly ServiceConfigs $configs,
         private readonly Sleeper $sleeper,
         private readonly ConnectionInterface $db,
         private readonly ChangeFeed $feed,
@@ -149,11 +160,13 @@ final class ProvisioningService
      * Create the client for a paid purchase and its service row — of its plan, on every inbound the plan sells on the
      * server chosen, or one the customer built (Order::package()), on every inbound its server sells —, named as
      * ClientNaming::forPurchase() says, or the pattern's next while its panel has a client by that name (named()).
-     * `$complete` (the order's completion) runs in the transaction that writes the row; if that transaction fails, the
-     * client is deleted from the panel again so a retry leaves nothing behind.
+     * `$complete` (the order's completion) runs in the transaction that writes the row, with the owner's words for what
+     * the service was handed over without, if anything (create()); if that transaction fails, the client is deleted from
+     * the panel again so a retry leaves nothing behind.
      *
-     * @param \Closure(Subscription): void $complete
-     * @throws NoServerAvailableException when it cannot be delivered now, or the panel gave no link
+     * @param \Closure(Subscription, string|null): void $complete
+     * @throws NoServerAvailableException when it cannot be delivered now, or the panel gave no link its server delivers,
+     *                                    or no configs where they are all it delivers (create())
      * @throws TermTooLongException when its term would end past the last day the shop keeps: no panel asked
      * @throws ProviderException
      */
@@ -175,12 +188,12 @@ final class ProvisioningService
                 'duration_hours' => $package->hours,
                 // «تمدید خودکار» starts as the admin set it for new services, on a plan that can renew itself at all.
                 'auto_renew' => $plan !== null && $this->renewal->autoRenewByDefault() && $this->renewal->autoRenews($plan),
-            ], static function (Subscription $subscription) use ($order, $package, $complete): void {
+            ], static function (Subscription $subscription, ?string $shortfall) use ($order, $package, $complete): void {
                 // What it delivered is kept: a prorated refund counts what is left of it, whatever its plan says later.
                 $order->forceFill(['subscription_id' => $subscription->id, 'delivered_bytes' => $package->bytes, 'delivered_hours' => $package->hours])->save();
                 // Whoever words the delivery reads the service off this order.
                 $order->setRelation('subscription', $subscription);
-                $complete($subscription);
+                $complete($subscription, $shortfall);
             });
             $onPanel = $this->hasClient($server);
             $subscription = $this->named($this->naming->forPurchase($order, $server, $onPanel), $create, $onPanel, fn(): string => $this->naming->next($user, $server));
@@ -258,7 +271,8 @@ final class ProvisioningService
      *
      * @param Collection<int, ServerInbound> $inbounds
      * @param \Closure(Subscription): void $issued
-     * @throws NoServerAvailableException when the panel serves no subscription links, or gave no link
+     * @throws NoServerAvailableException when the panel serves no subscription links, or gave no link its server
+     *                                    delivers, or no configs where they are all it delivers (create())
      * @throws ProviderException
      */
     public function provisionTest(User $user, Server $server, Collection $inbounds, TestTerms $terms, \Closure $issued): Subscription
@@ -318,10 +332,12 @@ final class ProvisioningService
 
     /**
      * Keep a client the shop did not make as the customer's service — one they claimed by its link (ServiceClaims): its
-     * row as the panel answered (`$client`, asked at `$observedAt`) through values(), marked claimed, the customer's as
-     * any new owner's (newOwner()), its IP limit the panel's, and no plan unless `$carried` brings one (a stale record of
-     * the customer's: its plan and «تمدید خودکار»; an import of another bot's service: its plan, with `claimed_at` null —
-     * one sold from that plan, no claim).
+     * row as the panel answered (`$client`, asked at `$observedAt`) through values() — its link the panel's, none from a
+     * panel that serves none (whether its server may do without is the caller's: a server delivering configs) —, its
+     * configs not read here (ServiceClaims reads them once it is claimed; an import leaves them to the customer's first
+     * look), marked claimed, the customer's as any new owner's (newOwner()), its IP limit the panel's, and no plan unless
+     * `$carried` brings one (a stale record of the customer's: its plan and «تمدید خودکار»; an import of another bot's
+     * service: its plan, with `claimed_at` null — one sold from that plan, no claim).
      * - Ended by time or traffic, it comes ended, to renew — whether or not the panel switched it off (3x-ui switches a
      *   client off by itself once it is used up) —, and its removal (ServiceCleanup) counts from the claim, not from an
      *   end long past.
@@ -336,7 +352,7 @@ final class ProvisioningService
      */
     public function adopt(User $user, Server $server, ClientInfo $client, Carbon $observedAt, \Closure $claimed, array $carried = []): Subscription
     {
-        $link = $client->subscriptionUrl ?? throw new \LogicException("Client {$client->name} on {$server->name} has no subscription link to keep.");
+        $link = $client->subscriptionUrl;
         $deadline = $client->expiry->deadline();
         $hoursLeft = $deadline !== null && $deadline->getTimestamp() > $observedAt->getTimestamp() ? (int) ceil(($deadline->getTimestamp() - $observedAt->getTimestamp()) / ServiceTerms::HOUR) : 0;
 
@@ -699,7 +715,7 @@ final class ProvisioningService
             }
 
             $limit = $subscription->next_period_ip_limit ?? $subscription->ip_limit;
-            $asks = $subscription->next_period_bytes !== null || ($limit !== $subscription->ip_limit && $this->providers->capabilities($subscription->server->driver)->ipLimit);
+            $asks = $subscription->next_period_bytes !== null || ($limit !== $subscription->ip_limit && $this->providers->capabilities($subscription->server)->ipLimit);
             $client = $asks ? $this->read($subscription, $lease, required: false) : null;
             $over = ServiceTerms::periodOver($subscription);
             $terms = $client !== null ? ServiceTerms::nextPeriod($subscription) : null;
@@ -790,9 +806,11 @@ final class ProvisioningService
     }
 
     /**
-     * The service for its customer's own screen (the bot's, the website's): inspect() with presence. A panel in backoff
-     * (Server::isBackingOff()) is not asked, so the customer does not wait out its timeout; a panel that fails is logged.
-     * Either way the caller learns it could not read the service — the row's copy is never passed off as fresh.
+     * The service for its customer's own screen (the bot's, the website's): inspect() with presence, then its configs read
+     * again where its server delivers them (ServiceConfigs::refresh(), which keeps the last ones when its panel fails
+     * them). A panel in backoff (Server::isBackingOff()) is not asked, so the customer does not wait out its timeout; a
+     * panel that fails is logged. Either way the caller learns it could not read the service — the row's copy is never
+     * passed off as fresh.
      *
      * @throws ServiceNotReadException
      */
@@ -803,12 +821,15 @@ final class ProvisioningService
         }
 
         try {
-            return $this->inspect($subscription, presence: true);
+            $client = $this->inspect($subscription, presence: true);
         } catch (ProviderException $e) {
             $this->logger->warning('Could not inspect subscription {id} on {server}: {message}', ['id' => $subscription->id, 'server' => $subscription->server->name, 'message' => $e->getMessage()]);
 
             throw new ServiceNotReadException($e);
         }
+        $this->configs->refresh($subscription);
+
+        return $client;
     }
 
     /**
@@ -861,7 +882,7 @@ final class ProvisioningService
     /** Whether the service's panel can give its client a new link («تغییر لینک»): the bot shows the button by it. */
     public function rotates(Subscription $subscription): bool
     {
-        return $this->providers->capabilities($subscription->server->driver)->linkRotation;
+        return $this->providers->capabilities($subscription->server)->linkRotation;
     }
 
     /** Whether rotateLink() would work now: the service runs and its panel can rotate. */
@@ -872,8 +893,12 @@ final class ProvisioningService
 
     /**
      * «تغییر لینک»: fresh credentials and a fresh subscription link for the client, so the old link — and every device
-     * on it — stops working; limits, expiry and counters stay. The row learns the new link; the caller sends it — to the
-     * customer it read the service as, so a service handed to another since, or no longer running, is not rotated.
+     * on it — stops working; limits, expiry and counters stay. The row learns the new link (none from a panel that serves
+     * none, on a server delivering configs alone) and, where its server delivers configs, the new configs, read at once:
+     * the old ones died with the credentials, so a panel that fails to give them — or a server that delivers none now —
+     * leaves none kept (null); the rotation stands all the same, and the customer reads them on the service's screen
+     * later. The caller sends what it got — to the customer it read the service as, so a service handed to another
+     * since, or no longer running, is not rotated.
      *
      * @throws ValidationException 422 on `status`: the service does not run, its panel cannot rotate, or it changed hands
      * @throws ProviderException|ServiceBusyException
@@ -893,14 +918,30 @@ final class ProvisioningService
                 throw ValidationException::on('status', self::ROTATE_INACTIVE);
             }
             $observed = now();
-            $client = $this->held($lease, $subscription->server, static fn(ProviderInterface $panel): ClientInfo => $panel->rotateClientCredentials($subscription->remote_name));
-            // The old link is dead either way; without a new one there is nothing honest to keep.
-            if ($client->subscriptionUrl === null) {
+            $server = $subscription->server;
+            $delivery = $server->delivery();
+            $client = $this->held($lease, $server, static fn(ProviderInterface $panel): ClientInfo => $panel->rotateClientCredentials($subscription->remote_name));
+            // The old link is dead either way; without a new one there is nothing honest to keep where the link is handed over.
+            if ($delivery->link() && $client->subscriptionUrl === null) {
                 throw new ProviderException("The panel rotated the credentials of {$subscription->remote_name} but serves no subscription link for it.");
             }
-            $this->record($subscription, $client, $observed, $lease);
+            $configs = null;
+            if ($delivery->configs()) {
+                // One more call to the panel: the hold renewed first, as held() does — a slow rotation may have used it
+                // up. Lost meanwhile, record() still writes what the panel took.
+                $lease->renew();
+                try {
+                    $configs = $this->configs->required($server, $subscription->remote_name);
+                } catch (ProviderException $e) {
+                    $this->logger->warning('Rotated the link of subscription {id} on {server}, but could not read its new config links: {message}', ['id' => $subscription->id, 'server' => $server->name, 'message' => $e->getMessage()]);
+                }
+            }
+            // The panel's link, or none: a link the rotation killed is never kept — nor configs, whatever the server
+            // delivers now (switched back to configs, it would hand out dead ones).
+            $this->record($subscription, $client, $observed, $lease, ['subscription_url' => $client->subscriptionUrl]);
+            self::keepConfigs($subscription, $configs);
 
-            $this->logger->info('Rotated the link of subscription {id} on {server}', ['id' => $subscription->id, 'server' => $subscription->server->name]);
+            $this->logger->info('Rotated the link of subscription {id} on {server}', ['id' => $subscription->id, 'server' => $server->name]);
 
             return $subscription;
         });
@@ -1091,6 +1132,13 @@ final class ProvisioningService
      * delete the old panel refuses takes the new client back — nothing moved —, unless the old client is found switched
      * off all the same: then the move stands and the old one is left behind, written down.
      *
+     * What the customer gets there follows the target's delivery («تحویل سرویس»), as a sale's does (create()): a target
+     * that hands over the link must give the new client one, one that hands over configs alone must give it some (read
+     * before the old client is touched) — else the new client goes back and nothing moved, a panel's failure kept behind
+     * the reason (a target out of reach holds a batch move: ServerMigrations). One that hands over both moves without
+     * configs it fails to give: the link carries them. The row takes the target's link (none from a panel that serves
+     * none) and its configs (none from a target that delivers none, or gave none).
+     *
      * A call that may have been done though no answer came (ProviderException::mayHaveBeenDone(): a timeout) is asked
      * about on its panel, so a customer is never left with no service, nor a client made twice: the old client's delete —
      * gone, the move stands; still there, the new client goes back; no answer, the move stands and the old client is left
@@ -1159,10 +1207,32 @@ final class ProvisioningService
             } catch (ProviderException $e) {
                 throw MoveException::targetServer($target, $e);
             }
-            if ($client->subscriptionUrl === null) {
+            $delivery = $target->delivery();
+            if ($delivery->link() && $client->subscriptionUrl === null) {
                 $this->takeBack($target, $client->name, $left);
 
-                throw MoveException::targetServer($target, 'برای کلاینت لینک اشتراک نساخت؛ ' . ServerReadiness::noLinks($this->providers->capabilities($target->driver)));
+                throw MoveException::targetServer($target, 'برای کلاینت لینک اشتراک نساخت؛ ' . ServerReadiness::noLinks($this->providers->capabilities($target)));
+            }
+            // The configs the target hands over, read while taking the new client back still leaves the customer the old
+            // one. One moved switched off has none to read until it runs again (a panel may give a switched-off client
+            // notice configs in place of its own): the service's screen reads them then. A target handing over the link
+            // too takes the move without them, as a sale there does (create()).
+            $configs = null;
+            if ($delivery->configs() && $subscription->isActive()) {
+                if (!$lease->renew()) {
+                    $this->takeBack($target, $client->name, $left);
+
+                    throw new ServiceBusyException();
+                }
+                $read = $this->madeConfigs($target, $client->name);
+                $configs = is_array($read) && $read !== [] ? $read : null;
+                if ($configs === null && !$delivery->link()) {
+                    $this->takeBack($target, $client->name, $left);
+
+                    // The panel's failure behind the reason: one out of reach holds a batch move until it answers
+                    // (ServerMigrations), and the owner reads it in the owner's words.
+                    throw MoveException::targetServer($target, self::NO_CONFIGS, $read instanceof ProviderException ? $read : null);
+                }
             }
 
             // The old client off its panel. A delete the panel refused in its own words, or that may have been done though
@@ -1199,8 +1269,11 @@ final class ProvisioningService
             }
 
             try {
-                $this->db->transaction(function () use ($subscription, $client, $observed, $lease, $target, $leftBehind, $left, $source, $previous, $prior): void {
-                    $this->record($subscription, $client, $observed, $lease, ['server_id' => $target->id, 'remote_name' => $client->name, 'prior_used_bytes' => $prior]);
+                $this->db->transaction(function () use ($subscription, $client, $configs, $observed, $lease, $target, $leftBehind, $left, $source, $previous, $prior): void {
+                    // The target's link, or none (a link of the previous server's is no longer the customer's), and the
+                    // target's configs, or none.
+                    $this->record($subscription, $client, $observed, $lease, ['server_id' => $target->id, 'remote_name' => $client->name, 'prior_used_bytes' => $prior, 'subscription_url' => $client->subscriptionUrl]);
+                    self::keepConfigs($subscription, $configs);
                     if ($leftBehind) {
                         $left($source, $previous);
                     }
@@ -1535,7 +1608,7 @@ final class ProvisioningService
             } catch (ProviderException) {
                 throw $e;
             }
-            if ($client === null || !self::took($client, $spec, $sentAt, $this->providers->capabilities($server->driver))) {
+            if ($client === null || !self::took($client, $spec, $sentAt, $this->providers->capabilities($server))) {
                 throw $e;
             }
             $this->logger->info('{server} took the update of client {name} though it did not answer; it is recorded', ['server' => $server->name, 'name' => $spec->name]);
@@ -1873,39 +1946,65 @@ final class ProvisioningService
     /**
      * Make the client on the server's `$inbounds` (makeOn(): one the panel made though no answer came is found and kept)
      * and its service row — `$row`'s own columns, the rest as the panel answered —, `$complete` in the transaction that
-     * writes it. The customer gets one subscription link and nothing else: a panel that stopped serving links since its
-     * last check gets no client, and one that answers without a link, or a transaction that fails, has the client taken
-     * back.
+     * writes it. The customer gets what the server delivers («تحویل سرویس», Server::delivery()), and the sale fails rather
+     * than hand over less:
+     * - the subscription link: a panel that stopped serving links since its last check gets no client, and one that
+     *   answers without a link has the client taken back;
+     * - configs: read at once (madeConfigs()). On a server delivering configs alone, a panel that fails to give them, or
+     *   gives none, has the client taken back (its failure kept behind the reason, for the owner's diagnosis); such a
+     *   server never asks about links, and keeps whatever link the panel gave (or none). One delivering the link too
+     *   hands the link over without them — it carries every config —, the configs read at the next look, and tells
+     *   `$complete` so in the owner's words (NO_CONFIGS_YET, then the panel's own): a panel that keeps failing them is
+     *   noticed on the orders it delivers.
+     * A transaction that fails has the client taken back too.
      *
      * @param Collection<int, ServerInbound> $inbounds
      * @param array<string, mixed> $row
-     * @param \Closure(Subscription): void $complete
+     * @param \Closure(Subscription, string|null): void $complete
      * @throws NoServerAvailableException|ProviderException
      */
     private function create(Server $server, Collection $inbounds, ClientSpec $spec, array $row, \Closure $complete): Subscription
     {
-        if (!$this->onPanel($server, static fn(ProviderInterface $panel): bool => $panel->servesSubscriptions())) {
-            throw new NoServerAvailableException("پنل «{$server->name}» لینک اشتراک نمی‌دهد؛ " . ServerReadiness::noLinks($this->providers->capabilities($server->driver)));
+        $delivery = $server->delivery();
+        if ($delivery->link() && !$this->onPanel($server, static fn(ProviderInterface $panel): bool => $panel->servesSubscriptions())) {
+            throw new NoServerAvailableException("پنل «{$server->name}» لینک اشتراک نمی‌دهد؛ " . ServerReadiness::noLinks($this->providers->capabilities($server)));
         }
 
         $observed = now();
         $client = $this->makeOn($server, $inbounds->pluck('remote_key')->values()->all(), $spec);
-        if ($client->subscriptionUrl === null) {
+        if ($delivery->link() && $client->subscriptionUrl === null) {
             $this->takeBack($server, $spec->name);
 
             throw new NoServerAvailableException("پنل «{$server->name}» برای کلاینت لینک اشتراک نساخت؛ سرور را دوباره بررسی کنید.");
         }
 
         try {
-            return $this->db->transaction(static function () use ($server, $spec, $row, $client, $observed, $complete): Subscription {
+            $configs = null;
+            $shortfall = null;
+            if ($delivery->configs()) {
+                // One more call to the panel: the delivery shows it is alive first, as onPanel() does.
+                $this->beat();
+                $read = $this->madeConfigs($server, $client->name);
+                $configs = is_array($read) && $read !== [] ? $read : null;
+                if ($configs === null && !$delivery->link()) {
+                    // Never the panel's own failure past this point — named() would read a refusal as a name taken —, but
+                    // kept behind the reason, for the owner's diagnosis (OrderService).
+                    throw new NoServerAvailableException("پنل «{$server->name}» " . self::NO_CONFIGS, 0, $read instanceof ProviderException ? $read : null);
+                }
+                if ($configs === null) {
+                    $shortfall = "پنل «{$server->name}» " . self::NO_CONFIGS_YET . ($read instanceof ProviderException ? ' ' . ProviderErrorPresenter::describe($read) : '');
+                }
+            }
+
+            return $this->db->transaction(static function () use ($server, $spec, $row, $client, $configs, $shortfall, $observed, $complete): Subscription {
                 $subscription = new Subscription($row + [
                     'server_id' => $server->id,
                     'remote_name' => $client->name,
                     'status' => SubscriptionStatus::Active,
                     'ip_limit' => $spec->ipLimit,
                 ]);
-                $subscription->fill(self::mirror($subscription, $client, $observed))->save();
-                $complete($subscription);
+                $subscription->fill(self::mirror($subscription, $client, $observed) + ['configs' => $configs])->save();
+                $complete($subscription, $shortfall);
 
                 return $subscription;
             });
@@ -1914,6 +2013,41 @@ final class ProvisioningService
 
             throw $e;
         }
+    }
+
+    /**
+     * The configs of a client just made on the server — a sale's (create()), a moved service's on its target (move()) —
+     * as its panel gives them now (ServiceConfigs::required()): the list (empty when it gave none), or the panel's
+     * failure; either shortfall logged. Whether the delivery can do without them is the caller's.
+     *
+     * @return list<string>|ProviderException
+     */
+    private function madeConfigs(Server $server, string $name): array|ProviderException
+    {
+        try {
+            $configs = $this->configs->required($server, $name);
+        } catch (ProviderException $e) {
+            $this->logger->warning('{server} made client {name} but did not give its config links: {message}', ['server' => $server->name, 'name' => $name, 'message' => $e->getMessage()]);
+
+            return $e;
+        }
+        if ($configs === []) {
+            $this->logger->warning('{server} made client {name} but gave no config links for it', ['server' => $server->name, 'name' => $name]);
+        }
+
+        return $configs;
+    }
+
+    /**
+     * Keep configs a change read onto its held row — through the model, whose cast writes the list as JSON: a lease's
+     * write is a plain UPDATE (Lease::write()). Nothing is written when the row has them already.
+     *
+     * @param list<string>|null $configs
+     */
+    private static function keepConfigs(Subscription $subscription, ?array $configs): void
+    {
+        $subscription->configs = $configs;
+        $subscription->save();
     }
 
     /**

@@ -32,8 +32,10 @@ use Psr\Http\Message\ResponseInterface;
  * refused: 401; an admin's sign-in token, or one without the scope a call needs or deleted: 403 — never "another admin's
  * user": Remnawave has one kind of admin), NotFoundException (only Remnawave's own "user not found"),
  * UnexpectedResponseException (a route the panel does not have, a redirect, a web page: a wrong address, a portal in
- * front, a Remnawave before 2.1) and RemnawaveApiException (the panel said no, in its `message`). The token and the gate
- * key travel in headers only and reach no message; nor does a subscription's short id a lookup carries in its path.
+ * front, a Remnawave before 2.1) and RemnawaveApiException (the panel said no, in its `message`; a subscription's route
+ * refused for the `subscriptions:read` a token made before the shop read configs lacks — that read alone, no server
+ * down). The token and the gate key travel in headers only and reach no message; nor does a subscription's short id a
+ * lookup carries in its path.
  */
 final class RemnawaveClient
 {
@@ -49,10 +51,14 @@ final class RemnawaveClient
     /** What the shop's calls carry in a path that is a customer's secret: a subscription's short id. */
     private const SECRET_PATH = '#/by-short-uuid/([^/?]+)#';
 
+    /** The routes of a user's subscription (its config links), which Remnawave 2.8 and later give a token with `subscriptions:read`. */
+    private const SUBSCRIPTION_ROUTE = '#^/api/subscriptions/#';
+
     /** What to do about a refusal, in Remnawave's own terms — appended to the generic explanation. */
     private const HINT_TOKEN = "توکن \u{2068}API\u{2069} اشتباه است، مال پنل دیگری است یا تاریخش گذشته (هر توکن \u{2068}Remnawave\u{2069} مدت اعتبار دارد)؛ در «\u{2068}Remnawave Settings\u{2069} ← \u{2068}API Tokens\u{2069}» پنل توکن تازه‌ای بسازید.";
     private const HINT_ADMIN_TOKEN = "این توکن ورود یک ادمین است، نه توکن \u{2068}API\u{2069}؛ در «\u{2068}Remnawave Settings\u{2069} ← \u{2068}API Tokens\u{2069}» پنل یک توکن \u{2068}API\u{2069} بسازید و همان را وارد کنید.";
-    private const HINT_SCOPE = "توکن \u{2068}API\u{2069} دسترسی این کار را ندارد یا در پنل حذف شده است؛ در «\u{2068}Remnawave Settings\u{2069} ← \u{2068}API Tokens\u{2069}» توکن تازه‌ای با دسترسی‌های \u{2068}users:*\u{2069}، \u{2068}internal-squads:read\u{2069} و \u{2068}system:read\u{2069} بسازید.";
+    private const HINT_SCOPE = "توکن \u{2068}API\u{2069} دسترسی این کار را ندارد یا در پنل حذف شده است؛ در «\u{2068}Remnawave Settings\u{2069} ← \u{2068}API Tokens\u{2069}» توکن تازه‌ای با دسترسی‌های \u{2068}users:*\u{2069}، \u{2068}internal-squads:read\u{2069}، \u{2068}subscriptions:read\u{2069} و \u{2068}system:read\u{2069} بسازید.";
+    private const HINT_SCOPE_SUBSCRIPTIONS = "توکن \u{2068}API\u{2069} دسترسی \u{2068}subscriptions:read\u{2069} را ندارد، که پنل از نسخه 2.8 برای دادن کانفیگ‌های یک کاربر می‌خواهد. دسترسی‌های یک توکن بعد از ساخت عوض نمی‌شود: در «\u{2068}Remnawave Settings\u{2069} ← \u{2068}API Tokens\u{2069}» توکن تازه‌ای با دسترسی‌های \u{2068}users:*\u{2069}، \u{2068}internal-squads:read\u{2069}، \u{2068}subscriptions:read\u{2069} و \u{2068}system:read\u{2069} بسازید و به‌جای توکن فعلی بدهید.";
     private const HINT_ADDRESS = "آدرس پنل همان آدرس دامنه‌ای است که داشبورد \u{2068}Remnawave\u{2069} با آن باز می‌شود، بدون مسیر صفحه‌ها (مثل \u{2068}https://panel.example.com\u{2069})، و نسخه پنل باید 2.1 یا بالاتر باشد.";
     private const HINT_REDIRECT = "معمولا \u{2068}https\u{2069} به‌جای \u{2068}http\u{2069}، آدرس دیگری برای پنل، یا دروازه ورودی (\u{2068}Caddy\u{2069} یا \u{2068}TinyAuth\u{2069}) جلوی پنل که «کلید دروازه» نگرفت یا آن را نپذیرفت.";
     private const HINT_NOT_API = 'احتمالا آدرس پنل اشتباه است، مثلا آدرس یکی از صفحه‌های پنل، صفحه اشتراک یا سایتی دیگر.';
@@ -249,6 +255,9 @@ final class RemnawaveClient
 
         $failure = match (true) {
             $status === 401 => new AuthenticationException("The panel refused the API token (HTTP 401): {$said}", AuthenticationFailure::Token, $said, self::HINT_TOKEN, httpStatus: 401),
+            // The panel names no scope: a subscription's route is the one subscriptions:read opens, which a token made before
+            // the shop read configs lacks — a refusal of that read alone: the users' routes, the link, work all the same.
+            $status === 403 && $said !== self::ADMIN_TOKEN && preg_match(self::SUBSCRIPTION_ROUTE, $shown) === 1 => new RemnawaveApiException($method, $shown, 403, $said, $code, self::HINT_SCOPE_SUBSCRIPTIONS),
             // A valid token all the same — an admin's sign-in — that may call no API route: a scope it lacks, in effect.
             $status === 403 => AuthenticationException::insufficientScope($said, $said === self::ADMIN_TOKEN ? self::HINT_ADMIN_TOKEN : self::HINT_SCOPE),
             $status === 404 && in_array($code, self::USER_NOT_FOUND, true) => new NotFoundException("Remnawave {$method} {$shown}: {$said}"),

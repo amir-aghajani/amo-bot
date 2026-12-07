@@ -225,7 +225,7 @@ toastها — به بالاترین پنجره portal می‌شوند (`componen
 | فهرستی که ادمین ترتیبش را تعیین می‌کند | `OrderHead`/`OrderCell`، `EditMenu`، `RemoveConfirm` (components/sortable-list)، `useEditor` + `EditorModal` |
 | پنجره‌ها | `Modal`، `ConfirmModal`، `DetailModal` + `DetailFooter`، `PickerModal` (یک درایور انتخاب کنید، بعد فرمش) |
 | عملیات یک ردیف | `useOperations` + `OperationsSection` (components/operations) |
-| فرم‌ها | `Field`، `FieldGroup` (چند کنترل که یک فیلدند)، `FormPart`، `CheckList`، `HourSelect`، `FormActions`، `SaveFooter`، `SectionCard`، `Disclosure`، `SwitchRow`، `SecretField`، `NoteInput`، `DriverFields`/`DriverPicker` |
+| فرم‌ها | `Field`، `FieldGroup` (چند کنترل که یک فیلدند)، `FormPart`، `CheckList`، `TimePicker` (هر ساعت و دقیقه‌ای، روی یک ساعت)، `FormActions`، `SaveFooter`، `SectionCard`، `Disclosure`، `SwitchRow`، `SecretField`، `NoteInput`، `DriverFields`/`DriverPicker` |
 | بازخورد | `ErrorState`، `Callout`، `EmptyState`، `PageStrip` (نوار زیر نوار بالا: اتصال، فروشگاه نماینده‌ای که چیزی نمی‌فروشد)، `StatCard`/`StatGrid`، `StatusBadge`/`StatusDot`/`CountBadge`، `InfoTip`/`InfoBadge`، `ProgressBar`، `Rating` (پنج ستاره یک امتیاز، برای نظرات و تیکت‌ها یکسان) |
 | آدم‌ها و لینک‌ها | `UserIdentity`، `CustomerFacts`، `TelegramChatLink`، `TextLink`، `BackLink`، `Reviewer`، `ApiPicture` |
 | جابه‌جایی | `PageTabs` — تنها کنترل تب/انتخاب (عمدا بدون segmented control) |
@@ -398,11 +398,12 @@ true است که سرور چیز دیگری ذخیره کند. تب جزئیات
 کنار یک کارت تنظیمات ربات برای کلید و قاعده‌های برنامه. برنامه‌ای که خاموش است این را بالای فهرست‌هایش می‌گوید (`ProgramOff`)؛
 برنامه‌ای که دکمه منویش در کیبورد ذخیره‌شده نیست هم همین‌طور (`MenuButtonNotice`). بخش‌های مشترک:
 
-- ماژول `components/discounts/window` — بازه زمانی یک کد یا فروش ویژه. هر سر آن به شکل یک روز شمسی و یک ساعت به ساعت فروشگاه
-  تایپ می‌شود، به شکل `YYYY-MM-DDTHH:00` فرستاده می‌شود (سرور منطقه زمانی فروشگاه را اعمال می‌کند) و در همان منطقه پس خوانده
-  می‌شود، ساعت مرورگر هر چه باشد؛ پایانی که با دقیقه ذخیره شده (<code dir="ltr">keptWindowEnd()</code>، مثلا ۱۸:۳۰ یک کد
-  واردشده) همان‌طور فرستاده می‌شود تا وقتی روز یا ساعتش عوض نشده. `WindowField` یک سر را می‌کشد؛ `OrderKindsField` و `PlansField` فهرست‌های تیک «اعمال روی»
-  هستند، که در آن‌ها «همه» یعنی همه، حالا و آینده (`null`).
+- ماژول `lib/discount-window` (که `components/discounts/window` دوباره صادرش می‌کند؛ با تست) — بازه زمانی یک کد، یک فروش
+  ویژه یا یک نمایندگی. هر سر آن یک روز شمسی است که تایپ می‌شود و یک زمان که روی یک ساعت انتخاب می‌شود (`TimePicker`)، به
+  ساعت فروشگاه؛ به شکل `YYYY-MM-DDTHH:MM` فرستاده می‌شود (سرور منطقه زمانی فروشگاه را اعمال می‌کند) و در همان منطقه تا
+  دقیقه پس خوانده می‌شود، ساعت مرورگر هر چه باشد — پس پایان ذخیره‌شده همان‌طور که بود برمی‌گردد. `WindowField` یک سر را
+  می‌کشد؛ `OrderKindsField` و `PlansField` فهرست‌های تیک «اعمال روی» هستند، که در آن‌ها «همه» یعنی همه، حالا و آینده
+  (`null`).
 - ماژول `components/rewards/prize-fields` — `PlanSelect` و `PrizeAmountField`، که خانه‌های گردونه، جایزه قرعه‌کشی، کدهای هدیه و
   جایزه دعوت از آن‌ها استفاده می‌کنند. هر پلنی را می‌شود داد، حتی پلنی که در فروش نیست.
 
@@ -433,13 +434,16 @@ true است که سرور چیز دیگری ذخیره کند. تب جزئیات
 ### سرورها، هدیه‌های زمان و حجم و نمایندگی
 
 سرورهای مالک فروشگاه (`apps/admin/pages/servers.tsx` و `server-detail.tsx`، `components/servers`) از راه یک `PickerModal` از
-کانکتورها اضافه می‌شوند؛ `ServerForm` فرم کانکتور را از روی توصیفش می‌کشد و با `useProbe` امتحانش می‌کند. در صفحه
+کانکتورها اضافه می‌شوند؛ `ServerForm` فرم کانکتور را از روی توصیفش می‌کشد و با `useProbe` امتحانش می‌کند — روی «پنل
+سفارشی» آزمایش کامل و درخواست‌های آزمایشی ویرایشگر دستورها را هم اجرا می‌کند، و مجوز آزمایشی را که موفق شده همراه ذخیره
+می‌فرستد ([درایورها](Drivers.md#کانکتور-پنل-vpn)). در صفحه
 سرور، این فرم مثل کارت‌های تنظیمات از نسخه سرور پیروی می‌کند (`follow`): ذخیره‌ای که در این میان جای دیگری انجام شود (تبی
 دیگر، یک تازه‌سازی زنده) با `ChangedElsewhere` روی پیش‌نویس گفته می‌شود، و «دیدن نسخه تازه» آن نسخه تازه‌تر را می‌آورد.
 مقدار `last_error` یک ردیف سرور تشخیص است و `last_error_detail` جزئیات فنی
 (<code dir="ltr">ProviderErrorPresenter::split()</code> تک‌خطی را که سرور نگه می‌دارد جدا می‌کند)؛ `LastError`
 (`components/servers/server-status`) جزئیات را در خطی جدا و چپ به راست می‌کشد — در ⓘ فهرست و در کارت وضعیت —، همان‌طور
-که `ProbeResult` جزئیات یک تست اتصال را.
+که `ProbeResult` جزئیات یک تست اتصال را. `ProbeResult` اینکه سرور آزمایش‌شده کانفیگ می‌دهد یا نه را از `capabilities`
+تست اتصال می‌خواند.
 
 هدیه (همان «افزودن زمان و حجم» یک سرور) و هدیه همگانی `components/grants` را شریک‌اند، و «انتقال سرویس‌ها»ی یک سرور
 `components/servers/migrations-card` است: تا وقتی یک هدیه یا انتقال در جریان است و کارتش روی صفحه است، `useJobRunner`

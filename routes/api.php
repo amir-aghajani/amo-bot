@@ -29,6 +29,7 @@ use App\Modules\Admin\Api\ConfigSettingsController;
 use App\Modules\Admin\Api\CustomEmojisController;
 use App\Modules\Admin\Api\CustomerDiscountController;
 use App\Modules\Admin\Api\CustomerGroupsController;
+use App\Modules\Admin\Api\CustomPanelsController;
 use App\Modules\Admin\Api\DashboardController;
 use App\Modules\Admin\Api\DepositsController;
 use App\Modules\Admin\Api\DiscountCodesController;
@@ -201,6 +202,8 @@ return static function (App $app): void {
         $shop->post('/payments/{id:[0-9]+}/remind', [PaymentsController::class, 'remind']);
         // Asking an online payment's gateway moves it only on the gateway's word, as the customer's own question does.
         $shop->post('/payments/{id:[0-9]+}/check', [PaymentsController::class, 'check']);
+        // A transaction id from the gateway's panel moves it only on the gateway's word too: asked as the return would be.
+        $shop->post('/payments/{id:[0-9]+}/transaction', [PaymentsController::class, 'transaction']);
         $shop->post('/payments/{id:[0-9]+}/retry', [PaymentsController::class, 'retry']);
         $shop->post('/payments/{id:[0-9]+}/refund', [PaymentsController::class, 'refund'])->setArgument(StaffGrant::ARGUMENT, StaffGrant::Refunds->value);
 
@@ -404,6 +407,8 @@ return static function (App $app): void {
         $owner->get('/servers', [ServersController::class, 'index']);
         $owner->post('/servers', [ServersController::class, 'store']);
         $owner->post('/servers/test', [ServersController::class, 'test']);
+        $owner->post('/servers/custom/trial', [CustomPanelsController::class, 'trial']);
+        $owner->post('/servers/custom/try', [CustomPanelsController::class, 'try']);
         $owner->get('/servers/{id:[0-9]+}', [ServersController::class, 'show']);
         $owner->put('/servers/{id:[0-9]+}', [ServersController::class, 'update']);
         $owner->delete('/servers/{id:[0-9]+}', [ServersController::class, 'destroy']);

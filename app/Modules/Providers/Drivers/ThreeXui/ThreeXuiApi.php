@@ -99,6 +99,31 @@ final class ThreeXuiApi
     }
 
     /**
+     * GET /clients/subLinks/{subId} — the config links the subscription by this id serves, one string each, as a list
+     * instead of its base64 body: the inbounds of its clients that are switched on and not left out of subscriptions, and
+     * the outside links an admin added to them. Read with the subscription server off too; an id no client has is none.
+     *
+     * @return list<string>
+     * @throws ProviderException
+     */
+    public function subLinks(string $subId): array
+    {
+        return Raw::stringsOf($this->client->get(self::CLIENTS . '/subLinks/' . rawurlencode($subId)));
+    }
+
+    /**
+     * GET /clients/links/{email} — the client's config links on every inbound it is attached to, switched off or not (the
+     * panel's «Copy URL»), one string each.
+     *
+     * @return list<string>
+     * @throws NotFoundException|ProviderException
+     */
+    public function clientLinks(string $email): array
+    {
+        return Raw::stringsOf($this->onClient($email, fn(): mixed => $this->client->get(self::CLIENTS . '/links/' . rawurlencode($email))));
+    }
+
+    /**
      * POST /clients/onlines — the emails connected within the panel's heartbeat window, on every node.
      *
      * @return list<string>
@@ -193,15 +218,16 @@ final class ThreeXuiApi
     }
 
     /**
-     * A write on one client, its "not found" — however the panel words it — a NotFoundException.
+     * A call on one client — a write, or a read that must tell a missing client from an empty answer —, its "not found"
+     * however the panel words it a NotFoundException; its `obj` otherwise.
      *
      * @param \Closure(): mixed $call
      * @throws NotFoundException|ProviderException
      */
-    private function onClient(string $email, \Closure $call): void
+    private function onClient(string $email, \Closure $call): mixed
     {
         try {
-            $call();
+            return $call();
         } catch (ThreeXuiApiException $e) {
             throw self::isNotFound($e) ? self::missing($email, $e) : $e;
         }

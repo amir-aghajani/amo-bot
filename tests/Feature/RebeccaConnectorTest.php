@@ -13,6 +13,7 @@ use App\Modules\Providers\Models\ServerInbound;
 use App\Modules\Providers\Services\ServerService;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ProvisioningService;
+use App\Modules\Subscriptions\Services\ServiceConfigs;
 use App\Modules\Users\Services\WalletService;
 use GuzzleHttp\Psr7\Response;
 use Tests\HttpTestCase;
@@ -54,7 +55,7 @@ final class RebeccaConnectorTest extends HttpTestCase
         self::assertSame(201, $response->getStatusCode());
         self::assertSame('Rebecca', $data['server']['driver_label']);
         self::assertSame(
-            ['auth_mode' => 'token', 'api_token' => true, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false],
+            ['auth_mode' => 'token', 'api_token' => true, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription'],
             array_map(static fn(mixed $value): mixed => is_array($value) ? $value['set'] : $value, array_diff_key($data['server']['form'], array_flip(['name', 'emoji_id', 'base_url', 'capacity', 'notes', 'is_active', 'button_style', 'button_row']))),
             'its connection as kept: its key, never shown, and no username or password',
         );
@@ -219,9 +220,33 @@ final class RebeccaConnectorTest extends HttpTestCase
         self::assertSame(2, ServerInbound::query()->where('server_id', $xui->id)->where('is_selectable', true)->count());
     }
 
-    private function rebeccaServer(): Server
+    /**
+     * A server delivering configs: the service's are the links of its user's detail, kept on the service without the
+     * panel's info hosts (host `x`); a user whose service lost its hosts then has none, kept as none.
+     */
+    public function testAServiceOnAServerDeliveringConfigsKeepsTheLinksOfItsUsersDetail(): void
     {
-        return $this->panelServer('RB', ['driver' => 'rebecca', 'base_url' => 'https://rb.example:8000', 'api_token' => self::KEY, 'serves_subscriptions' => true]);
+        $server = $this->rebeccaServer(['delivery' => 'configs']);
+        $service = $this->subscription($this->customer(['username' => 'amir', 'telegram_id' => 4242]), $this->plan(['traffic_gb' => 30, 'duration_hours' => 720], $server), $server, 'amir_1');
+        $config = 'vless://b1c0e3f4-1234-4abc-8def-0123456789ab@de1.example.com:443?security=reality&type=tcp&sni=www.speedtest.net&fp=chrome&pbk=pKey&sid=6ba85179#Germany';
+        $this->panelHttp()->raw(
+            self::answer(self::user(['status' => 'active', 'links' => ['vless://b1c0e3f4-1234-4abc-8def-0123456789ab@x:443?encryption=none#%F0%9F%93%8A%20Traffic', $config]])),
+            self::answer(self::user(['status' => 'active', 'links' => ['vless://b1c0e3f4-1234-4abc-8def-0123456789ab@x:443?encryption=none#%F0%9F%93%8A%20Traffic']])),
+        );
+        $configs = $this->service(ServiceConfigs::class);
+
+        self::assertSame([$config], $configs->refresh($service));
+        self::assertSame([$config], $service->refresh()->configs);
+
+        self::assertSame([], $configs->refresh($service));
+        self::assertSame([], $service->refresh()->configs, 'read, and none: not "never read"');
+        self::assertSame(['GET /api/user/amir_1', 'GET /api/user/amir_1'], $this->panelHttp()->calls());
+    }
+
+    /** @param array<string, mixed> $meta */
+    private function rebeccaServer(array $meta = []): Server
+    {
+        return $this->panelServer('RB', ['driver' => 'rebecca', 'base_url' => 'https://rb.example:8000', 'api_token' => self::KEY, 'serves_subscriptions' => true] + ($meta !== [] ? ['meta' => $meta] : []));
     }
 
     /**

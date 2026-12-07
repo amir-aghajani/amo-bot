@@ -179,6 +179,16 @@ final class PageTest extends DatabaseTestCase
         self::assertSame('', Page::term(['search' => ['nested']]), 'not a scalar');
     }
 
+    public function testTheSearchBoxIsAlsoReadWholeUpToItsMostForWhatAPastedTextCarries(): void
+    {
+        $pasted = "\u{200E} این کانفیگ وصل نمی‌شود: vless://b1c0e3f4-1234-4abc-8def-0123456789ab@de.example.com:443#DE ";
+        $request = PageRequest::fromQuery(['search' => $pasted]);
+
+        self::assertSame(trim(str_replace("\u{200E}", '', $pasted)), $request->typed(), 'read as the term is, not cut to it');
+        self::assertStringStartsWith($request->term, $request->typed());
+        self::assertSame(Page::TYPED_MAX, mb_strlen(PageRequest::fromQuery(['search' => str_repeat('x', Page::TYPED_MAX + 10)])->typed()));
+    }
+
     public function testANumberCopiedFromABotMessageStillNamesItsRow(): void
     {
         // The bot's «سفارش #12» carries a left-to-right mark before the «#»; an isolate may come along from the panel.

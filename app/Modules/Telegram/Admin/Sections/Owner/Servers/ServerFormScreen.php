@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Owner\Servers;
 
+use App\Modules\Providers\Enums\Delivery;
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Owner\Forms\DescribedForm;
@@ -21,13 +22,20 @@ use App\Modules\Telegram\Admin\Ui\Words as UiWords;
  * /servers/drivers): a new server walks its basic fields, then its card; an existing one's «تنظیمات اتصال» open on the
  * card, secrets kept unless typed again or cleared. «🧪 تست اتصال» asks the panel with the draft before anything is
  * saved — a saved server's test sends its id, so its kept secrets stand in —; a new server is asked as it is added, and
- * its page shows what its panel answered.
+ * its page shows what its panel answered. A connector whose form has a part only the web panel draws («پنل سفارشی»'s
+ * recipe) is added there; its servers' other settings edit here, that part kept as it is (DescribedForm).
  *
  * Actions besides the form's: `new` (driver key), `edit` (server id), `test`.
  */
 final class ServerFormScreen extends FormScreen
 {
     public const ID = 'svf';
+
+    /** A server whose form has a part only the web panel draws («پنل سفارشی»'s recipe), added from the bot. */
+    public const ADD_ON_WEB = 'دستورهای این پنل (نحوه ورود، درخواست هر کار و جای مقدارها در جواب‌ها) در پنل وب تعریف و با «آزمایش کامل» آزموده می‌شوند؛ این سرور را از پنل وب، بخش سرورها اضافه کنید. بعد از آن، بقیه تنظیماتش را اینجا هم می‌توانید ویرایش کنید.';
+
+    /** The card of such a server's connection: what is edited where. */
+    public const WEB_ONLY = 'دستورهای این پنل فقط در پنل وب ویرایش می‌شوند؛ بقیه تنظیمات اینجا. بعد از تغییر آدرس پنل یا تحویل سرویس، آزمایش کامل را در پنل وب دوباره اجرا و ذخیره کنید تا سرور دوباره فروخته شود.';
 
     public function allows(AdminSeat $seat): bool
     {
@@ -71,6 +79,11 @@ final class ServerFormScreen extends FormScreen
     protected function intro(View $view, Admin $admin, array $state): void
     {
         if (!self::isNew($state)) {
+            $driver = ServerWords::driver($admin, (string) ($state['driver'] ?? ''));
+            if ($driver !== null && DescribedForm::webOnly(Json::rows($driver, 'fields'))) {
+                $view->line('<i>' . self::WEB_ONLY . '</i>');
+            }
+
             return;
         }
         $view->line('<i>اطلاعات اتصال به پنل را وارد کنید؛ قبل از ذخیره می‌توانید اتصال را تست کنید.</i>');
@@ -84,7 +97,10 @@ final class ServerFormScreen extends FormScreen
     protected function extra(View $view, Admin $admin, array $state): void
     {
         if (is_array($state['probe'] ?? null)) {
-            $view->section('🧪 نتیجه تست اتصال')->lines(...ServerWords::probe($state['probe'], ServerWords::driver($admin, (string) ($state['driver'] ?? ''))));
+            // Read with the draft's «تحویل سرویس», as the panel's form reads it: a server delivering configs needs no links.
+            // Whether the draft's panel gives configs is the probe's own word on it (its capabilities).
+            $delivery = Delivery::of(self::draftOf($state)['delivery'] ?? null);
+            $view->section('🧪 نتیجه تست اتصال')->lines(...ServerWords::probe($state['probe'], ServerWords::driver($admin, (string) ($state['driver'] ?? '')), $delivery));
         }
         $view->row(Button::to('🧪 تست اتصال', self::ID, 'test'));
     }
@@ -97,6 +113,11 @@ final class ServerFormScreen extends FormScreen
                 if ($driver === null) {
                     return $admin->open(ServerDriversScreen::ID);
                 }
+                if (DescribedForm::webOnly(Json::rows($driver, 'fields'))) {
+                    return View::make(UiWords::add('سرور') . ' ' . Fmt::e((string) ($driver['label'] ?? '')), UiWords::ROOT, Fmt::bare(ServersScreen::TITLE))
+                        ->line(self::ADD_ON_WEB)
+                        ->back(ServerDriversScreen::ID);
+                }
 
                 return $this->begin($admin, [
                     'key' => 0,
@@ -108,7 +129,12 @@ final class ServerFormScreen extends FormScreen
             case 'edit':
                 $id = self::id($args);
                 $server = (array) ($admin->api->get("/servers/{$id}")['server'] ?? []);
-                $state = ['key' => $id, 'driver' => (string) ($server['driver'] ?? ''), 'name' => (string) ($server['name'] ?? ''), 'stored' => Json::part($server, 'form')];
+                $state = [
+                    'key' => $id,
+                    'driver' => (string) ($server['driver'] ?? ''),
+                    'name' => (string) ($server['name'] ?? ''),
+                    'stored' => Json::part($server, 'form'),
+                ];
                 $edited = $this->form($admin, $state);
                 if ($edited === null) {
                     $admin->alert(ServerWords::NO_FORM);

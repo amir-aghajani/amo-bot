@@ -53,7 +53,7 @@ final class SubscriptionsController extends ApiController
     }
 
     /**
-     * POST /subscriptions/{id}/sync — the panel's numbers again
+     * POST /subscriptions/{id}/sync — the panel's numbers again, and its configs on a server that delivers them
      *
      * @param array<string, string> $args
      */
