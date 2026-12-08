@@ -1,24 +1,115 @@
 import { describe, expect, it } from 'vitest'
-import { allowedIn, insideString, jsonInsertion, placeholdersIn, placeholdersOf, unquotedPlaceholder } from '@/lib/custom-panel/placeholders'
+import { allowedIn, insideString, isPlaceholder, jsonInsertion, placeholdersIn, placeholdersOf, unquotedPlaceholder } from '@/lib/custom-panel/placeholders'
+import type { RequestSlot } from '@/lib/custom-panel/recipe'
+
+/** Templates::allowed() on the server, transcribed: what each request may hold, in a terms recipe and a package one. */
+const USER = [
+  'username',
+  'id',
+  'traffic_bytes',
+  'traffic_kb',
+  'traffic_mb',
+  'traffic_gb',
+  'expire_unix',
+  'expire_unix_ms',
+  'expire_iso',
+  'expire_date',
+  'expire_days',
+  'on_hold_seconds',
+  'on_hold_days',
+  'ip_limit',
+  'telegram_id',
+  'comment',
+  'enabled',
+  'status',
+  'uuid',
+  'random',
+  'now_unix',
+]
+const CLIENT = ['username', 'id', 'uuid', 'random', 'now_unix']
+const PANEL = ['random', 'now_unix']
+const TERMS = ['traffic_bytes', 'traffic_kb', 'traffic_mb', 'traffic_gb', 'expire_unix', 'expire_unix_ms', 'expire_iso', 'expire_date', 'expire_days', 'on_hold_seconds', 'on_hold_days', 'ip_limit']
+const PAGING = ['page', 'offset', 'page_size']
+const without = (names: string[], left: string[]) => names.filter((name) => !left.includes(name))
+function sorted(names: string[]): string[] {
+  const copy = [...names]
+  copy.sort()
+  return copy
+}
+
+function serverAllowed(slot: RequestSlot, packages: boolean): string[] {
+  const terms = packages ? TERMS : []
+  switch (slot) {
+    case 'create':
+    case 'create_on_hold':
+      return without([...USER, 'secret', ...(packages ? ['package'] : [])], ['id', ...terms])
+    case 'update':
+    case 'update_on_hold':
+      return without([...USER, 'second_id'], terms)
+    case 'get':
+      return without(CLIENT, ['id'])
+    case 'delete':
+    case 'enable':
+    case 'disable':
+    case 'reset':
+    case 'configs':
+      return [...CLIENT, 'second_id']
+    case 'rotate':
+      return [...CLIENT, 'second_id', 'secret']
+    case 'renew':
+      return [...CLIENT, 'second_id', 'package']
+    case 'add_days':
+      return [...CLIENT, 'second_id', 'add_days']
+    case 'list':
+    case 'packages':
+      return [...PANEL, ...PAGING]
+    case 'login':
+      return ['username', 'password', 'uuid', 'random', 'now_unix']
+    default:
+      return PANEL
+  }
+}
+
+const SLOTS: RequestSlot[] = [
+  'login',
+  'create',
+  'get',
+  'update',
+  'delete',
+  'enable',
+  'disable',
+  'reset',
+  'list',
+  'rotate',
+  'configs',
+  'test',
+  'create_on_hold',
+  'update_on_hold',
+  'packages',
+  'renew',
+  'add_days',
+  'balance',
+]
 
 describe('where each placeholder may stand', () => {
-  it('offers every user placeholder to create and update, and only the naming ones to get and delete', () => {
-    expect(allowedIn('create', 'traffic_gb')).toBe(true)
-    expect(allowedIn('update_on_hold', 'on_hold_days')).toBe(true)
-    expect(allowedIn('get', 'traffic_gb')).toBe(false)
-    expect(placeholdersOf('delete').map((each) => each.name)).toEqual(['username', 'id', 'uuid', 'random', 'now_unix'])
+  it.each(SLOTS.flatMap((slot) => [false, true].map((packages) => [slot, packages] as const)))('offers %s (package recipe: %s) what the server allows there', (slot, packages) => {
+    expect(sorted(placeholdersOf(slot, packages).map((each) => each.name))).toEqual(sorted(serverAllowed(slot, packages)))
   })
 
-  it('offers a list or a test only what names no user, and the sign-in its credentials', () => {
-    expect(placeholdersOf('list').map((each) => each.name)).toEqual(['random', 'now_unix'])
-    expect(allowedIn('test', 'username')).toBe(false)
-    expect(allowedIn('login', 'password')).toBe(true)
+  it('knows every placeholder the server has, and refuses one of another request', () => {
+    for (const name of [...USER, 'password', 'token', 'package', 'second_id', 'add_days', 'secret', ...PAGING]) expect(isPlaceholder(name)).toBe(true)
+    expect(isPlaceholder('plan')).toBe(false)
+    expect(allowedIn('create', 'package')).toBe(false)
+    expect(allowedIn('create', 'package', true)).toBe(true)
+    expect(allowedIn('update', 'traffic_gb', true)).toBe(false)
+    expect(allowedIn('get', 'secret')).toBe(false)
     expect(allowedIn('create', 'password')).toBe(false)
     expect(allowedIn('create', 'token')).toBe(false)
   })
 
   it('says what each becomes', () => {
-    expect(placeholdersOf('create').every((each) => each.about !== '')).toBe(true)
+    expect(SLOTS.every((slot) => placeholdersOf(slot, true).every((each) => each.about !== ''))).toBe(true)
+    expect(SLOTS.every((slot) => placeholdersOf(slot).every((each) => each.about !== ''))).toBe(true)
   })
 })
 

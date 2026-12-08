@@ -1,10 +1,11 @@
 import { under, underItem } from '@/lib/custom-panel/paths'
-import type { Recipe, RecipeValue, Scalar } from '@/lib/custom-panel/recipe'
+import type { PackagesMap, Recipe, RecipeFlag, RecipeValue, Scalar } from '@/lib/custom-panel/recipe'
 
 /*
  * The places of a panel's answers a recipe reads, in the owner's words: a user's fields (from get's answer, each item
- * of list's), the list's, the configs request's, the sign-in's token — and what a node of an answer the owner clicks
- * can fill, its path written as the server reads it: a user's field under the user's place, the others whole.
+ * of list's), the list's, the configs request's, a package panel's packages and credit, the sign-in's token — and what
+ * a node of an answer the owner clicks can fill, its path written as the server reads it: a user's field under the
+ * user's place, a package's under its item, the others whole.
  */
 
 /** A unit a value may be in, with its words. */
@@ -13,7 +14,7 @@ export interface Unit {
   label: string
 }
 
-const TRAFFIC: Unit[] = [
+export const TRAFFIC: Unit[] = [
   { value: 'bytes', label: 'بایت' },
   { value: 'kb', label: 'کیلوبایت' },
   { value: 'mb', label: 'مگابایت' },
@@ -62,27 +63,53 @@ export const VALUE_FIELDS: Record<ValueField, { label: string; units: Unit[]; re
 
 export const VALUE_FIELD_ORDER: ValueField[] = ['used', 'upload', 'download', 'limit', 'expire', 'on_hold', 'online', 'ip_limit']
 
+/** A package's value in the «خواندن پکیج‌ها» answer (PackagesMap). */
+export type PackageField = 'key' | 'title' | 'traffic' | 'days' | 'devices' | 'price'
+
+/** Each package value in the owner's words. */
+export const PACKAGE_FIELDS: Record<PackageField, string> = {
+  key: 'شناسه پکیج',
+  title: 'نام پکیج',
+  traffic: 'حجم پکیج',
+  days: 'روزهای پکیج',
+  devices: 'تعداد کاربر پکیج',
+  price: 'قیمت پکیج',
+}
+
+const PACKAGE_FIELD_ORDER: PackageField[] = ['key', 'title', 'traffic', 'days', 'devices', 'price']
+
+/** The two places of a user's username and password, in the owner's words. */
+export const CREDENTIAL_LABELS = { username: 'نام کاربری', password: 'رمز' } as const
+
 /** A value field as it starts once a path is given it: in its first unit. */
 function newValue(field: ValueField, path: string): RecipeValue {
   const unit = VALUE_FIELDS[field].units[0]
   return unit === undefined ? { path } : { path, unit: unit.value }
 }
 
-/** Which request's answer is shown to map: the user's (get), the list's, the configs request's, the sign-in's. */
-export type AnswerKind = 'get' | 'list' | 'configs' | 'login'
+/** Which request's answer is shown to map: the user's (get), the list's, the configs request's, the packages', the credit's, the sign-in's. */
+export type AnswerKind = 'get' | 'list' | 'configs' | 'packages' | 'balance' | 'login'
 
 /** A place of the recipe a clicked node can fill. */
 type Target =
   | { kind: 'root'; many: boolean }
   | { kind: 'name' }
   | { kind: 'id' }
+  | { kind: 'second_id' }
   | { kind: 'value'; field: ValueField }
   | { kind: 'enabled' }
+  | { kind: 'ended' }
   | { kind: 'link' }
   | { kind: 'configs' }
+  | { kind: 'credentials'; part: 'username' | 'password' }
+  | { kind: 'user_total' }
   | { kind: 'list_items' }
   | { kind: 'list_total' }
   | { kind: 'configs_answer' }
+  | { kind: 'packages_items' }
+  | { kind: 'package'; field: PackageField }
+  | { kind: 'balance_available' }
+  | { kind: 'balance_blocked' }
   | { kind: 'token' }
 
 /** What a click on a node offers: the place, its words, and the path it writes there. */
@@ -100,19 +127,37 @@ function isRecord(value: unknown): boolean {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function isScalarValue(value: unknown): value is Scalar {
+  return value === null || ['string', 'number', 'boolean'].includes(typeof value)
+}
+
+/** A count as a panel writes one: a number, or digits. */
+function countLike(value: unknown): boolean {
+  return typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value))
+}
+
 /** A list of strings, or one string: what config links come as. */
 function linesLike(value: unknown): boolean {
   return typeof value === 'string' || (isList(value) && value.every((item) => typeof item === 'string'))
 }
+
+/** The places of a user a credential reads, by their words. */
+const credentialLabel = (part: 'username' | 'password') => `نام کاربری و رمز › ${CREDENTIAL_LABELS[part]}`
 
 /** The user's own fields, for a node at `path` (relative to the user) holding `value`. */
 function userChoices(path: string, value: unknown): Choice[] {
   const choices: Choice[] = []
   if (path === '') return choices
   if (!isRecord(value) && !isList(value)) {
-    choices.push({ target: { kind: 'name' }, label: 'نام کاربر', path }, { target: { kind: 'id' }, label: 'شناسه کاربر', path })
+    choices.push({ target: { kind: 'name' }, label: 'نام کاربر', path }, { target: { kind: 'id' }, label: 'شناسه کاربر', path }, { target: { kind: 'second_id' }, label: 'شناسه دوم', path })
     for (const field of VALUE_FIELD_ORDER) choices.push({ target: { kind: 'value', field }, label: VALUE_FIELDS[field].label, path })
-    choices.push({ target: { kind: 'enabled' }, label: 'روشن بودن', path }, { target: { kind: 'link' }, label: 'لینک اشتراک', path })
+    choices.push(
+      { target: { kind: 'enabled' }, label: 'روشن بودن', path },
+      { target: { kind: 'ended' }, label: 'تمام شده', path },
+      { target: { kind: 'link' }, label: 'لینک اشتراک', path },
+      { target: { kind: 'credentials', part: 'username' }, label: credentialLabel('username'), path },
+      { target: { kind: 'credentials', part: 'password' }, label: credentialLabel('password'), path },
+    )
   }
   if (linesLike(value)) choices.push({ target: { kind: 'configs' }, label: 'کانفیگ‌ها', path })
   return choices
@@ -123,10 +168,17 @@ function userPath(recipe: Recipe, path: string): string | null {
   return recipe.user.many ? underItem(path, recipe.user.root) : under(path, recipe.user.root)
 }
 
+/** A package's own values, for a scalar node at `path` (relative to the package). */
+function packageChoices(path: string, value: unknown): Choice[] {
+  if (path === '' || isRecord(value) || isList(value)) return []
+  return PACKAGE_FIELD_ORDER.map((field) => ({ target: { kind: 'package', field }, label: PACKAGE_FIELDS[field], path }))
+}
+
 /**
  * What a node of an answer can fill — `path` its path in the answer (null when it cannot be written), `value` what it
- * holds —, by which request's answer it is: get's (the user's place, then the user's fields under it), list's (its
- * items and total, the user's fields in an item), the configs request's, the sign-in's token.
+ * holds —, by which request's answer it is: get's (the user's place, the count of a list of users, then the user's
+ * fields under it), list's (its items and total, the user's fields in an item), the configs request's, the packages'
+ * (their list, a package's values in an item), the credit's, the sign-in's token.
  */
 export function choicesFor(recipe: Recipe, kind: AnswerKind, path: string | null, value: unknown): Choice[] {
   if (path === null) return []
@@ -136,17 +188,31 @@ export function choicesFor(recipe: Recipe, kind: AnswerKind, path: string | null
       if (isRecord(value)) choices.push({ target: { kind: 'root', many: false }, label: 'خود کاربر اینجاست', path })
       if (isList(value) && value.some(isRecord)) choices.push({ target: { kind: 'root', many: true }, label: 'لیست کاربرها؛ کاربر با نامش پیدا می‌شود', path })
       const inUser = userPath(recipe, path)
+      // A search's count stands beside its list of users, never in one.
+      if (recipe.user.many && inUser === null && countLike(value)) choices.push({ target: { kind: 'user_total' }, label: 'تعداد کل در جواب', path })
       return inUser === null ? choices : [...choices, ...userChoices(inUser, value)]
     }
     case 'list': {
       const choices: Choice[] = []
       if (isList(value)) choices.push({ target: { kind: 'list_items' }, label: 'کاربرهای لیست', path })
-      if (typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value))) choices.push({ target: { kind: 'list_total' }, label: 'تعداد کل کاربرها', path })
+      if (countLike(value)) choices.push({ target: { kind: 'list_total' }, label: 'تعداد کل کاربرها', path })
       const inItem = recipe.list?.items === undefined ? null : underItem(path, recipe.list.items)
       return inItem === null ? choices : [...choices, ...userChoices(inItem, value)]
     }
     case 'configs':
       return linesLike(value) ? [{ target: { kind: 'configs_answer' }, label: 'کانفیگ‌ها', path }] : []
+    case 'packages': {
+      const choices: Choice[] = isList(value) ? [{ target: { kind: 'packages_items' }, label: 'جای پکیج‌ها', path }] : []
+      const inItem = recipe.packages === undefined ? null : underItem(path, recipe.packages.items ?? '')
+      return inItem === null ? choices : [...choices, ...packageChoices(inItem, value)]
+    }
+    case 'balance':
+      return isScalarValue(value) && path !== ''
+        ? [
+            { target: { kind: 'balance_available' }, label: 'اعتبار مانده', path },
+            { target: { kind: 'balance_blocked' }, label: 'مسدود بودن', path },
+          ]
+        : []
     case 'login':
       return typeof value === 'string' && path !== '' ? [{ target: { kind: 'token' }, label: 'توکن ورود', path }] : []
   }
@@ -159,11 +225,22 @@ function userFieldsAt(recipe: Recipe, path: string): string[] {
   const labels: string[] = []
   if (user.name === path) labels.push('نام کاربر')
   if (user.id === path) labels.push('شناسه کاربر')
+  if (user.second_id === path) labels.push('شناسه دوم')
   for (const field of VALUE_FIELD_ORDER) if (user[field]?.path === path) labels.push(VALUE_FIELDS[field].label)
   if (user.enabled.path === path) labels.push('روشن بودن')
+  if (user.ended?.path === path) labels.push('تمام شده')
   if (user.link?.path === path) labels.push('لینک اشتراک')
   if (user.configs?.path === path) labels.push('کانفیگ‌ها')
+  if (user.credentials?.username === path) labels.push(CREDENTIAL_LABELS.username)
+  if (user.credentials?.password === path) labels.push(CREDENTIAL_LABELS.password)
   return labels
+}
+
+/** A package's values whose path is `path` (relative to the package), by their words. */
+function packageFieldsAt(map: PackagesMap, path: string): string[] {
+  if (path === '') return []
+  const paths: Record<PackageField, string | undefined> = { key: map.key, title: map.title, traffic: map.traffic.path, days: map.days, devices: map.devices, price: map.price }
+  return PACKAGE_FIELD_ORDER.filter((field) => paths[field] === path).map((field) => PACKAGE_FIELDS[field])
 }
 
 /** The places of the recipe that read the node at `path` of an answer of `kind`, by their words: the tree's marks. */
@@ -172,6 +249,7 @@ export function mappedAt(recipe: Recipe, kind: AnswerKind, path: string | null):
   switch (kind) {
     case 'get': {
       const labels = path === recipe.user.root ? [recipe.user.many ? 'لیست کاربرها' : 'جای کاربر'] : []
+      if (recipe.user.total !== undefined && recipe.user.total === path) labels.push('تعداد کل در جواب')
       const inUser = userPath(recipe, path)
       return inUser === null ? labels : [...labels, ...userFieldsAt(recipe, inUser)]
     }
@@ -183,15 +261,33 @@ export function mappedAt(recipe: Recipe, kind: AnswerKind, path: string | null):
     }
     case 'configs':
       return recipe.configs_answer?.path === path ? ['کانفیگ‌ها'] : []
+    case 'packages': {
+      const map = recipe.packages
+      if (map === undefined) return []
+      const labels = (map.items ?? '') === path ? ['جای پکیج‌ها'] : []
+      const inItem = underItem(path, map.items ?? '')
+      return inItem === null ? labels : [...labels, ...packageFieldsAt(map, inItem)]
+    }
+    case 'balance': {
+      const balance = recipe.balance
+      if (path === '' || balance === undefined) return []
+      return [...(balance.available === path ? ['اعتبار مانده'] : []), ...(balance.blocked?.path === path ? ['مسدود بودن'] : [])]
+    }
     case 'login':
       return recipe.auth.login?.token_path === path && path !== '' ? ['توکن ورود'] : []
   }
 }
 
+/** A flag pointed at a node: its values as they were, or the node's value as the one meaning yes while none is said. */
+function flagAt(flag: RecipeFlag | undefined, path: string, value: unknown): RecipeFlag {
+  const values = flag?.values ?? []
+  return { path, values: values.length > 0 || !isScalarValue(value) ? values : [value] }
+}
+
 /**
  * The recipe with a choice made: its path written in its place — a value field keeping the unit it had, the user's
- * place switching `many` as the node is a user or a list of them, an enabled value taking the node's value as the
- * one meaning "on" while none is said yet.
+ * place switching `many` as the node is a user or a list of them, a switch's or a flag's value taking the node's value
+ * as the one meaning yes while none is said yet.
  */
 export function applyChoice(recipe: Recipe, choice: Choice, value: unknown): Recipe {
   const { target, path } = choice
@@ -203,6 +299,8 @@ export function applyChoice(recipe: Recipe, choice: Choice, value: unknown): Rec
       return { ...recipe, user: { ...user, name: path } }
     case 'id':
       return { ...recipe, user: { ...user, id: path } }
+    case 'second_id':
+      return { ...recipe, user: { ...user, second_id: path } }
     case 'value': {
       const kept = user[target.field]
       return { ...recipe, user: { ...user, [target.field]: kept ? { ...kept, path } : newValue(target.field, path) } }
@@ -211,21 +309,34 @@ export function applyChoice(recipe: Recipe, choice: Choice, value: unknown): Rec
       const on: Scalar[] = user.enabled.on.length > 0 || !isScalarValue(value) ? user.enabled.on : [value]
       return { ...recipe, user: { ...user, enabled: { path, on } } }
     }
+    case 'ended':
+      return { ...recipe, user: { ...user, ended: flagAt(user.ended, path, value) } }
     case 'link':
       return { ...recipe, user: { ...user, link: { ...user.link, path } } }
     case 'configs':
       return { ...recipe, user: { ...user, configs: { path } } }
+    case 'credentials':
+      return { ...recipe, user: { ...user, credentials: { username: user.credentials?.username ?? '', password: user.credentials?.password ?? '', [target.part]: path } } }
+    case 'user_total':
+      return { ...recipe, user: { ...user, total: path } }
     case 'list_items':
       return { ...recipe, list: { ...recipe.list, items: path } }
     case 'list_total':
-      return { ...recipe, list: { items: recipe.list?.items ?? '', total: path } }
+      return { ...recipe, list: { ...recipe.list, items: recipe.list?.items ?? '', total: path } }
     case 'configs_answer':
       return { ...recipe, configs_answer: { path, format: recipe.configs_answer?.format ?? 'json' } }
+    case 'packages_items':
+      return recipe.packages ? { ...recipe, packages: { ...recipe.packages, items: path } } : recipe
+    case 'package': {
+      const map = recipe.packages
+      if (!map) return recipe
+      return { ...recipe, packages: target.field === 'traffic' ? { ...map, traffic: { ...map.traffic, path } } : { ...map, [target.field]: path } }
+    }
+    case 'balance_available':
+      return { ...recipe, balance: { ...recipe.balance, available: path } }
+    case 'balance_blocked':
+      return { ...recipe, balance: { ...recipe.balance, blocked: flagAt(recipe.balance?.blocked, path, value) } }
     case 'token':
       return recipe.auth.login ? { ...recipe, auth: { ...recipe.auth, login: { ...recipe.auth.login, token_path: path } } } : recipe
   }
-}
-
-function isScalarValue(value: unknown): value is Scalar {
-  return value === null || ['string', 'number', 'boolean'].includes(typeof value)
 }

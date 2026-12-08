@@ -5,16 +5,18 @@ declare(strict_types=1);
 namespace App\Modules\Providers\Drivers\Custom\Recipe;
 
 /**
- * How the shop signs in to the recipe's panel (`auth`): not at all, with the form's API token sent as `token` says, or
- * with the form's username and password traded by the `login` request for a token at `token_path` in its answer (sent
- * as `send` says) — or, `token_path` "", for the session cookies its answer sets. A sign-in is kept `minutes` long; a
- * 401 or 403 forgets it and signs in once more.
+ * How the shop signs in to the recipe's panel (`auth`): not at all, with the form's API token sent as `token` says,
+ * with the form's username and password sent with every request as HTTP Basic (`basic`, no sign-in request), or with
+ * them traded by the `login` request for a token at `token_path` in its answer (sent as `send` says) — or, `token_path`
+ * "", for the session cookies its answer sets. A sign-in is kept `minutes` long; a 401 or 403 forgets it and signs in
+ * once more.
  */
 final readonly class Auth
 {
     public const NONE = 'none';
     public const TOKEN = 'token';
     public const LOGIN = 'login';
+    public const BASIC = 'basic';
 
     private const WHERE = 'ورود به پنل';
 
@@ -36,7 +38,7 @@ final readonly class Auth
     public static function read(mixed $raw, Problems $problems): self
     {
         $raw = $problems->object($raw, self::WHERE, ['mode', 'token', 'login']);
-        $mode = $raw === null ? null : $problems->choice($raw['mode'] ?? null, self::WHERE . ' › راه ورود', [self::NONE, self::TOKEN, self::LOGIN]);
+        $mode = $raw === null ? null : $problems->choice($raw['mode'] ?? null, self::WHERE . ' › راه ورود', [self::NONE, self::TOKEN, self::LOGIN, self::BASIC]);
         if ($raw === null || $mode === null) {
             return new self();
         }
@@ -50,6 +52,9 @@ final readonly class Auth
         }
         if ($mode === self::NONE) {
             return new self();
+        }
+        if ($mode === self::BASIC) {
+            return new self(self::BASIC);
         }
 
         $where = self::WHERE . ' › نام کاربری و رمز';
@@ -90,6 +95,7 @@ final readonly class Auth
                 'request' => $this->login?->toArray(),
                 'token_path' => $this->tokenPath,
             ] + ($this->send !== null ? ['send' => $this->send->toArray()] : []) + ['minutes' => $this->minutes]],
+            self::BASIC => ['mode' => self::BASIC],
             default => ['mode' => self::NONE],
         };
     }

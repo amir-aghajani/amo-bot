@@ -72,7 +72,8 @@ colleagues) — and the servers it can be bought on. «افزودن پلن» ope
 
 A server whose panel has no inbounds (Hiddify Manager) offers no choice: its entry is the whole server, and each service
 gets every protocol the panel has switched on. So does a «پنل سفارشی» server: each service is the one user its recipe
-makes ([Custom panel](Custom-Panel.md)).
+makes ([Custom panel](Custom-Panel.md)) — but one that sells packages, whose entry is exactly one of its packages
+([below](#on-a-server-that-sells-packages)).
 
 An entry is changed by removing it (✕) and adding it again. The order of the entries is the order the customer's
 server buttons come in.
@@ -170,6 +171,33 @@ by its link) —, and the customer buys extra devices again for the new period. 
 Extra days — bought, or given by support — lengthen the period in use, its devices with it. A refund of the renewal
 puts the limit back as it was ([Orders and payments](Orders-And-Payments.md#refunds)).
 
+### On a server that sells packages
+
+A server whose panel sells fixed packages ([Servers](Servers.md#a-server-that-sells-packages)) is added to a plan by
+**exactly one of its packages** — no «کل سرور», no several: the form lists them, each with its traffic, days, devices
+and the panel's price, and greys one gone from the panel or not marked for sale on the server's page, saying which.
+
+- **The package's terms are the plan's**: its traffic, its days × 24 hours and its devices must equal the plan's
+  «حجم», «مدت اعتبار» and «تعداد کاربر», or the save is refused under «سرورها»: «پکیج «…» روی سرور «…» با حجم، زمان یا
+  تعداد کاربر این پلن یکی نیست.». Traffic is compared as a plan keeps it, in hundredths of a gigabyte — a package of 500
+  MB is a plan of 0.49 GB —; an unlimited package is a plan of `0`; an hourly plan, or any term that is no whole number
+  of days, pairs with none. A plan on two such servers needs packages of the same terms.
+- **The form fills them**: the first package added sets the plan's traffic, days and devices to its own and says so
+  («حجم، مدت و تعداد کاربر پلن مثل پکیج «…» شد.»). You may change them; the save judges them.
+- **Many plans of one server** may each sell another of its packages, all at once.
+- **Not sold while its package is not the plan's**: gone from the panel («پکیج «…» دیگر روی پنل سرور «…» نیست؛ …»), not
+  marked for sale («… برای فروش علامت نخورده است؛ …»), or with terms the panel changed since (read at the next
+  «به‌روزرسانی از پنل» or check) — the entry's reason on the form and the plan's badge; its other servers still sell.
+- **Renewals buy the package again** on the panel, whatever the shop's renewal methods — only while the plan's entry on
+  the service's server still names a package the panel sells with the plan's terms; whether it is marked for sale does
+  not matter. Another plan with a package on that server renews it too; a plan with none there does not: «پلن «…» روی
+  سرور «…» پکیجی ندارد؛ با پلنی که روی همین سرور است تمدید کنید.»
+  ([Services](Services.md#a-service-on-a-server-that-sells-packages)).
+- **Its extras**: no extra traffic or devices; extra time only where the panel adds days («افزودن روز»).
+- **The panel keeps the term**: when a package's days start is the panel's to say, and a service shows the end the panel
+  answers.
+- **An agent's shop** sells no unlimited package: its plans need traffic.
+
 ## How a customer buys one
 
 1. The bot lists the plans the shop can deliver now — by category, when there are categories. A list longer than 90
@@ -180,9 +208,10 @@ puts the limit back as it was ([Orders and payments](Orders-And-Payments.md#refu
 3. The checkout: the plan's price — a newcomer's [first-purchase price](#first-purchase-price), an agent's or a
    colleague's [agent price](#agent-price), the lower when both —, the plan's checkout note, and the ways to pay
    ([Payment methods](Payment-Methods.md)). Nothing is ordered until one is picked.
-4. Paid, the service is made on that server: **one client on the panel**, on every inbound of the plan's entry for it,
-   and the customer gets what the server delivers: **its subscription link** — as a QR card, or as text —, **its
-   configs**, each on its own, or the link and then the configs ([what customers get](Servers.md#what-customers-get)).
+4. Paid, the service is made on that server: **one client on the panel**, on every inbound of the plan's entry for it
+   (its package, on a server that sells packages), and the customer gets what the server delivers: **its subscription
+   link** — as a QR card, or as text —, **its configs**, each on its own, **its username and password**, or the link and
+   then the configs or them ([what customers get](Servers.md#what-customers-get)).
 
 The client on the panel is named by the shop's pattern ([Bot settings](Bot-Settings.md#service-usernames)) — by
 default after the customer: their Telegram username and a number of their own (`amir_1`, `amir_2` …, counted across
@@ -199,8 +228,9 @@ list; press it to read why:
 
 - it is on no server (a server it was on was deleted);
 - none of its servers can sell now — each server's own reason is on the plan's form and on its badge: switched off,
-  never checked yet, not serving the subscription links it hands over, giving no configs it hands over, full, or with no
-  inbound for sale;
+  never checked yet, not serving the subscription links it hands over, giving no configs or username and password it
+  hands over, the shop's account blocked on its panel, full, with no inbound for sale, or — on a server that sells
+  packages — the plan's package gone, not for sale or no longer of the plan's terms;
 - in an agent's shop:
   - the main shop keeps the plan from sale — marked «پنهان‌شده توسط پشتیبانی» instead, and only the owner shows it
     again ([Agency](Agency.md#servers-and-plans-kept-from-an-agents-shop));
@@ -250,6 +280,9 @@ A change takes effect for what is bought next — and for **renewals**: a servic
 the moment of renewal, its price, term, traffic and devices then, whether the customer renews it or it renews itself. A
 plan switched off still renews the services it sold. Its prices of the extras are read the same way, when a customer
 looks: a service bought on it buys extra traffic, time and devices at the plan's prices of the day.
+
+On a server that sells packages a change of the plan's traffic, term or devices is refused while its package there has
+other terms: pick the package of the new terms with it.
 
 The traffic, days and inbounds of a purchase are read when the order is delivered: a card payment is delivered when
 support approves the receipt. If the plan's server stopped selling meanwhile, the delivery fails and the order waits

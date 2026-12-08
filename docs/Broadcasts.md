@@ -70,7 +70,10 @@ From the panel, «ادامه» leaves the next batch to the scheduler. An agent'
 deciding at each one's turn, exactly as a server's «افزودن زمان و حجم» (a service the days would end after
 [the last day](Services.md#watch-out-for) is passed by): a panel out of reach holds its own server's part only, and the
 rest go on. It reaches the services of every shop that existed as you gave it — never a free test —, and
-each customer is told by their own shop's bot. The card works it while open, the scheduler every minute (by default)
+each customer is told by their own shop's bot. A server that sells packages takes no traffic, and days only where its
+panel adds them ([Servers](Servers.md#a-server-that-sells-packages)): a gift its services can take nothing of leaves
+that server out (the dialog counts none of the services of one that takes no gift at all), and «سرویس‌های یک سرور» on
+one is refused what it takes none of. The card works it while open, the scheduler every minute (by default)
 otherwise; «لغو» stops every part still going («لغوشده») — what was given stays given.
 
 «هدیه جدید» waits while a gift on the list is running, and a server already running one refuses a new gift that would

@@ -26,6 +26,8 @@ final class ClientInfo
         public readonly ?\DateTimeImmutable $lastOnlineAt = null,
         /** Its concurrent IPs, 0 = unlimited; null = the panel keeps no such limit, or its listing does not say it (Rebecca's). */
         public readonly ?int $ipLimit = null,
+        /** The username and password its customer signs in with, on a panel that gives them (Capabilities::$credentials). */
+        public readonly ?Credentials $credentials = null,
     ) {
         $this->expiry = $expiry ?? Expiry::never();
     }

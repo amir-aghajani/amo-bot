@@ -30,8 +30,9 @@ final class CustomPanelsController extends ApiController
     ) {}
 
     /**
-     * POST /servers/custom/trial — the draft run step by step; every step passed: its `pass`. It keeps going when the
-     * caller hangs up, so the test user is always deleted.
+     * POST /servers/custom/trial — the draft run step by step (a package panel's buying the package picked once and
+     * renewing it once, its cost confirmed); every step passed: its `pass`. It keeps going when the caller hangs up, so
+     * the test user is always deleted.
      */
     public function trial(Request $request, Response $response): Response
     {
@@ -41,7 +42,7 @@ final class CustomPanelsController extends ApiController
         return $this->json($response, $this->trial->run($this->input($request), Principal::of($request)->name));
     }
 
-    /** POST /servers/custom/try — one read-only request of the draft, answered as a step. */
+    /** POST /servers/custom/try — one read-only request of the draft (a package panel's catalogue and credit too), answered as a step. */
     public function try(Request $request, Response $response): Response
     {
         $this->session->release();

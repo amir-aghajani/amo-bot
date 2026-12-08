@@ -350,6 +350,10 @@ server switched off is no one's to see to.
 
 - The payments dialog (`ReviewModal`) words each operation by what the payment paid for, and «بعدی» (`useNextRow`) walks
   the list so a queue of receipts is reviewed in a row.
+- The subscription dialog (`components/subscriptions/subscription-modal`, which the customer page opens too) shows «نام
+  کاربری و رمز» (`CredentialsBox`), each part copyable, where the row has `credentials` or its server hands them over:
+  while none was read it says so — and to press «به‌روزرسانی از پنل» where the service can be read again —, and a dead
+  service's are greyed, nothing to copy.
 - The subscriptions screen ticks rows across pages and moves them in a batch (`useMoveBatch`): one request per service,
   so each one's outcome shows; an old panel that does not answer pauses the batch on `SkipServerPrompt`.
 - A ticket has a page of its own (`pages/ticket.tsx`): `Conversation`, which names support's writer by their name
@@ -372,6 +376,10 @@ grid cell, the hidden ones `inert` and invisible, so the dialog never changes he
 save jumps to the first tab with an error. Its `reads` compares prices by their digits and the term in hours, so `dirty`
 is only true when the server would store something else. Its details tab sets the plan's badge, the label its card
 wears in the mini app and on a website (`components/plans/plan-badge`: the words each shows, as `PlanBadge::label()`).
+On a server that sells packages (`sells_packages`) a plan's entry (`components/plans/server-entries`) is one package
+picked from a list with its terms, never the whole server — one gone or off sale greyed with why; the first package
+picked fills the plan's traffic, days and devices (`planQuotaOf()`, still editable, said in a toast), and a plan that
+does not match is the server's refusal under «سرورها».
 The bulk price change (`BulkPricesModal`) must be previewed,
 and applies exactly the request it previewed. A payment method is added through a `PickerModal` of the drivers'
 descriptions; its form (`MethodForm`) is drawn with `DriverFields`.
@@ -430,8 +438,26 @@ meanwhile (another tab, a live refresh) is said over the draft by `ChangedElsewh
 newer copy. A server row's `last_error` is the diagnosis and `last_error_detail` the technical detail
 (`ProviderErrorPresenter::split()` takes apart the one line the server keeps); `LastError`
 (`components/servers/server-status`) draws the detail on a line of its own, left to right — in the list's ⓘ and on the
-status card, as `ProbeResult` draws a probe's. `ProbeResult` reads whether the tested server gives configs from the
-probe's `capabilities`.
+status card, as `ProbeResult` draws a probe's. `ProbeResult` reads whether the tested server gives configs, a username
+and password, and whether it sells packages from the probe's `capabilities` — the server's own: a custom server's are
+its recipe's, never its connector's card —, lists a package panel's packages with their terms in place of inbounds, and
+says a server delivering what its panel does not give is unsellable so. `ServerForm` offers «تحویل سرویس»'s choices with
+a username and password only where the panel gives them, the one saved staying shown (`deliveryChoices()` in
+`lib/config-links`, beside `handsLink()`, `handsConfigs()`, `handsCredentials()` and the five deliveries' words; on «پنل
+سفارشی» judged from the draft recipe, `readsCredentials()` in `lib/custom-panel/recipe`).
+
+On a package panel's server the inbounds card is «پکیج‌ها» (`PackagesCard` in `components/servers/inbounds-card`): each
+package's traffic, days, devices and price — the panel's own money, never read as the shop's — beside its sale switch,
+in words from `lib/packages` (`packageTerms()`; `planQuotaOf()`, the plan quota that pairs with one). The status card
+shows «اعتبار پنل» from the row's `panel_balance` (`PanelBalance` in `components/servers/status-card`: what is left as
+the panel writes it, «مسدود» unless the server's `unsellable_reason` says so already, and when it was read). What such a
+server cannot do its cards say in place of their buttons — the test account, the grants (days alone, and only where its
+panel adds days) and the moves —, the move dialog greys it as a target and the builder's server picker leaves it out
+(one ticked before stays shown, marked). The full test run of a package panel's recipe
+(`components/servers/custom-recipe/trial-section`, `PackagePick`) first fetches the catalogue by a try of «خواندن
+پکیج‌ها», picks a package — `packageToTry()` in `lib/custom-panel/trial`, the first of limited traffic where the recipe
+adds days — and waits for the cost agreed; `RecipeHost.trial.run(choice)` has the form send it as `package` and
+`confirm_cost`, and the agreement clears with every run and every pick.
 
 A grant (a server's «افزودن زمان و حجم») and the mass gift share `components/grants`, and a server's «انتقال سرویس‌ها» is `components/servers/migrations-card`: while a grant or a move is under way and its card is on screen,
 `useJobRunner` (`lib/use-job-runner`, through `useGrants` and `useMigrations`) works it a request at a time so it

@@ -61,10 +61,11 @@ web server may not write `config.php` (or the folder it is in), the panel says w
 
 - **`APP_KEY`** encrypts what the shop keeps secret in its database: its servers' panel credentials and their SOCKS5
   proxies' passwords, the agents' bots' tokens and webhook secrets, the payment methods' tokens and keys, the websites'
-  Telegram client secrets and captcha keys, the customers' two-factor secrets, the report groups' connect codes and the
-  sign-ins under way. **Never change it**: what it encrypted could not be read again. Every server's credentials and
-  every payment method's keys would have to be typed again, and every agent's webhook would be refused until «ثبت
-  Webhook» is pressed again. Keep a copy of `config.php` with your backups ([Backups](Backups.md)).
+  Telegram client secrets and captcha keys, the customers' two-factor secrets and their services' usernames and
+  passwords, the report groups' connect codes and the sign-ins under way. **Never change it**: what it encrypted could
+  not be read again. Every server's credentials and every payment method's keys would have to be typed again, and every
+  agent's webhook would be refused until «ثبت Webhook» is pressed again. Keep a copy of `config.php` with your backups
+  ([Backups](Backups.md)).
 - The panel never shows a secret back — a bot token or a key shows as its last characters, a password as dots —, and a
   secret's field left blank keeps the one kept.
 - A secret is kept with the address it was given for: the database's password with its host, port and socket, the

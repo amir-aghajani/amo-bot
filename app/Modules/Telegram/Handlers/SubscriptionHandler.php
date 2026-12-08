@@ -36,7 +36,7 @@ use Psr\Log\LoggerInterface;
 /**
  * One of the customer's services, opened from «سرویس‌های من»:
  *   sub:{id}            → the service as its panel sees it now (the row's last numbers, flagged, when the panel is out
- *                         of reach)
+ *                         of reach), with the username and password to copy while its server hands them over
  *   sub:{id}:refresh    → the same from the panel only: out of reach, a popup says so and the screen stays
  *   sub:{id}:link       → «لینک اشتراک»: the kept link (QR card or text) in place of the screen, no panel asked
  *   sub:{id}:configs    → «📄 کانفیگ‌ها», for a server delivering configs: the kept configs in place of the screen —
@@ -285,10 +285,11 @@ final class SubscriptionHandler implements Handler
     }
 
     /**
-     * The confirmed change: new credentials on the panel, then the new link — or configs, or both, as its server delivers
-     * (ServiceCard::deliver()) — sent like a delivery in place of the confirmation. The confirmation is claimed first, so
-     * a second tap (or one after the chat moved on) changes nothing. If the panel changed the link but Telegram refused
-     * the delivery, the customer gets a word and the buttons to get it again.
+     * The confirmed change: new credentials on the panel, then the new link — or configs, the username and password, or
+     * the link and them, as its server delivers (ServiceCard::deliver()) — sent like a delivery in place of the
+     * confirmation. The confirmation is claimed first, so a second tap (or one after the chat moved on) changes nothing.
+     * If the panel changed the link but Telegram refused the delivery, the customer gets a word and the buttons to get it
+     * again (the service's screen, for the username and password).
      */
     private function rotate(Context $ctx, Subscription $subscription): void
     {
@@ -324,7 +325,12 @@ final class SubscriptionHandler implements Handler
             $this->card->deliver($ctx->chatId(), $subscription, BotText::LinkRotated);
         } catch (TelegramApiException $e) {
             $this->logger->warning('Rotated the link of subscription {id} but could not send it: {message}', ['id' => $subscription->id, 'message' => $e->getMessage()]);
-            $ctx->reply($this->texts->get(BotText::ServiceRotatedUnsent), ['reply_markup' => InlineKeyboard::make()->row(...$this->deliveryButtons($subscription))->build()]);
+            // The username and password are on the service's screen: «مشاهده سرویس» opens it.
+            $buttons = $this->deliveryButtons($subscription);
+            if ($subscription->deliverable()->delivery->credentials()) {
+                $buttons[] = InlineKeyboard::callback($this->texts->get(BotText::ReminderOpenService), self::serviceCallback($subscription->id), 'primary');
+            }
+            $ctx->reply($this->texts->get(BotText::ServiceRotatedUnsent), ['reply_markup' => InlineKeyboard::make()->row(...$buttons)->build()]);
         }
     }
 
@@ -354,10 +360,15 @@ final class SubscriptionHandler implements Handler
             }),
         ]);
 
-        // The traffic that expires with the current period, when the shop removes the service, the link-change hint,
-        // and the stale flag.
+        // The username and password the customer signs in with, while its server hands them over; the traffic that
+        // expires with the current period, when the shop removes the service, the link-change hint, and the stale flag.
+        $deliverable = $subscription->deliverable();
+
         return BotTexts::paragraphs(
             $text,
+            $deliverable->delivery->credentials() && $subscription->status !== SubscriptionStatus::Deleted
+                ? $this->texts->part(BotText::ServiceCredentials, ['credentials' => $this->card->credentials($deliverable->credentials)])
+                : '',
             $this->card->periodNote($subscription),
             $this->card->removal($subscription),
             $rotates ? $this->texts->part(BotText::ServiceRotateHint) : '',

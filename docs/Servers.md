@@ -4,16 +4,18 @@
 
 «سرورها», the owner's alone: the VPN panels the shop sells on — 3X-UI v3, PasarGuard 3.1+, HMPanel 2.5+, Marzban 0.8+,
 Rebecca 1.0+, Remnawave 2.1+, NX-Panel 0.1+, Hiddify Manager 10.50+, S-UI 1.6.8+ or Guard (the new Guard, not
-GuardCore) — or another panel with an HTTP API, as a «پنل سفارشی» you describe ([Custom panel](Custom-Panel.md)).
-Every shop sells on the same servers: an agent's plans are built on them too, and a server's services are
-every shop's.
+GuardCore) — or another panel with an HTTP API, as a «پنل سفارشی» you describe ([Custom panel](Custom-Panel.md)):
+one that sets each user's terms, one whose customers sign in with a username and password, or a reseller's that sells
+fixed packages ([below](#a-server-that-sells-packages)). Every shop sells on the same servers: an agent's plans are
+built on them too, and a server's services are every shop's.
 An agent's panel has no servers page.
 
 ## The list
 
 Every server, in the order it was added: its name — a link to [its page](#a-servers-page) —, its connector and panel
-address, and in amber why it cannot sell, when it cannot; then «وضعیت», «اینباندها» («۳ از ۵ برای فروش»), «اشتراک‌های
-فعال» — every shop's, with « / 200» when it has a capacity — and «آخرین بررسی».
+address, and in amber why it cannot sell, when it cannot; then «وضعیت», «اینباندها» («۳ از ۵ برای فروش»; «۳ از ۵ پکیج
+برای فروش» on a server that sells packages), «اشتراک‌های فعال» — every shop's, with « / 200» when it has a capacity —
+and «آخرین بررسی».
 
 | «وضعیت» | Means |
 |---|---|
@@ -51,7 +53,7 @@ Under «تنظیمات پیشرفته»:
 | «آدرس پراکسی» | The proxy's host name or IP address, without `socks5://` and without a port: `proxy.example.com`, `203.0.113.10` (an IP typed in Persian digits is read as the same IP) |
 | «پورت پراکسی» | 1 to 65535, 1080 by default |
 | «نام کاربری پراکسی» / «رمز پراکسی» | Blank for a proxy without a login. A password only with a username |
-| «تحویل سرویس» | What a customer gets for a service on it: «لینک اشتراک» — the default, which every server added before the choice keeps —, «کانفیگ» or «لینک اشتراک و کانفیگ» ([what customers get](#what-customers-get)) |
+| «تحویل سرویس» | What a customer gets for a service on it: «لینک اشتراک» — the default, which every server added before the choice keeps —, «کانفیگ», «لینک اشتراک و کانفیگ», «نام کاربری و رمز» or «لینک اشتراک و نام کاربری و رمز» — the last two offered only where the server's panel gives them ([what customers get](#what-customers-get)) |
 | «ظرفیت» | How many **active** services it may hold — every shop's together, free tests too. Blank is unlimited; **`0` is full** |
 | «یادداشت» | Your own note, 1000 characters at most; shown nowhere but this form |
 | «فعال» | Off, nothing new is sold on it or moved to it |
@@ -59,14 +61,18 @@ Under «تنظیمات پیشرفته»:
 | «جای دکمه در ربات» | A row of its own, or two or three to a row: locations of the same width that follow each other in a plan's order share rows |
 
 **«تست اتصال»** tries the form as it is and stores nothing: whether the panel answers and accepts the credentials, its
-status (the core, CPU, RAM, disk), its inbounds, whether it serves subscription links — for a server whose customers get
-configs alone, that none are needed —, and whether the server as the form holds it gives configs (a Hiddify panel that
-tells no user path, with no «آدرس اشتراک» set, or a custom recipe reading none, gives none). One delivering configs that
-gives none is said to be unsellable («پنل این سرور کانفیگ نمی‌دهد و با «تحویل سرویس» «…» قابل فروش نیست.»); «کانفیگ» is
-suggested only where it gives them. That is what its connector can do: it asks the panel for no client's configs, and
-the first sale is the first time ([what customers get](#what-customers-get)). It needs the whole form filled in right,
-the name too. A failure says what to fix in plain words — the domain, the port or firewall, a timeout, the certificate,
-the token or password refused, a redirect to follow, a wrong address — and the panel's own answer under it.
+status (the core, CPU, RAM, disk), its inbounds — a package panel's packages, each with its traffic, days and devices
+—, whether it serves subscription links — for a server whose customers get configs or a username and password alone,
+that none are needed —, and whether the server as the form holds it gives configs (a Hiddify panel that tells no user
+path, with no «آدرس اشتراک» set, or a custom recipe reading none, gives none) and a username and password (only a custom
+recipe that reads or makes them does). One delivering configs that gives none is said to be unsellable («پنل این سرور
+کانفیگ نمی‌دهد و با «تحویل سرویس» «…» قابل فروش نیست.»), one delivering a username and password that gives none
+likewise («پنل این سرور نام کاربری و رمز مشتری را نمی‌دهد و …»); where links are not served, «کانفیگ» and «نام کاربری
+و رمز» are suggested only where it gives them. That is what its connector can do: it asks the panel for no client's
+configs, and the first sale is the first time ([what customers get](#what-customers-get)). It needs the whole form
+filled in right, the name too. A failure says what to fix in plain words — the domain, the port or firewall, a timeout,
+the certificate, the token or password refused, a redirect to follow, a wrong address — and the panel's own answer under
+it.
 
 **«افزودن سرور»** saves it, then checks it at once — tested or not — and opens its page with what the check found. **It
 is saved even when that check fails**: fix the connection on its page. The check lists its inbounds, **all of them not
@@ -114,6 +120,8 @@ mini app and on the website alike:
 | «لینک اشتراک» (the default) | The service's subscription link — one link that carries every config and follows the panel's changes —, as before. Every server keeps it until you change it |
 | «کانفیگ» | The client's configs, each on its own — `vless://`, `vmess://`, `trojan://`, `ss://`, `hysteria2://` and the rest, one for each inbound or host the client has —, and no subscription link |
 | «لینک اشتراک و کانفیگ» | The link, and the configs after it |
+| «نام کاربری و رمز» | The username and password they sign in with — an SSH or OpenVPN account, an app's login —, and no subscription link |
+| «لینک اشتراک و نام کاربری و رمز» | The link, and the username and password after it |
 
 - **A config is the panel's own.** The shop asks the panel for the client's config links and hands them over as the
   panel gives them; it builds none itself. What is no config is left out — a web address (a subscription's), a link that
@@ -149,6 +157,28 @@ mini app and on the website alike:
   ([Custom panel](Custom-Panel.md#what-a-custom-server-offers)). «تست اتصال» does not ask the panel for configs, so try a
   purchase or a free test on the server after switching it.
 
+The username and password:
+
+- **Only a «پنل سفارشی» gives them**, where its recipe reads them from the panel's answer or has the shop make the
+  password («رمز کاربرها», sent as the client is made) ([Custom panel](Custom-Panel.md)). The two choices are offered
+  only on such a server, and saving one elsewhere is refused («این اتصال نام کاربری و رمز مشتری را نمی‌دهد؛ «تحویل
+  سرویس» را «لینک اشتراک» یا «کانفیگ» انتخاب کنید.»); a server that keeps one after its recipe stopped giving them
+  shows it still, and stops selling with that reason ([whether it can sell](#whether-it-can-sell)).
+- **Read as the client is made**: a panel that answers a sale without them has the client taken back, and the sale fails
+  — «پنل «…» برای کلاینت نام کاربری و رمز نداد؛ دستورهای پنل را بررسی کنید.» in the failed order's diagnosis. A move
+  onto such a server likewise needs them from the target, or the service stays where it was; the previous panel's are
+  never kept.
+- **Kept as last read**, encrypted, on every read of the client — a sale, a renewal, the service's screen, support's
+  «به‌روزرسانی از پنل», the 15-minute sync: a read that shows no password keeps the one kept (the one the shop made),
+  and a service gone from its panel keeps what it had.
+- **Shown** to the customer — each on its line, copied with a tap: in the bot in a message of their own, never in a
+  picture's caption (after the link's message for «لینک اشتراک و نام کاربری و رمز»), on the service's screen in the bot,
+  its page in the mini app and on the website — while the server hands them over and the service is on its panel; to
+  you on the service's dialog, a gone service's too. **Never** in the report group, the logs, or the copy of a delivery
+  the website keeps and an email sends: that copy says to look on the service's page.
+- **«تغییر لینک»** on such a server, where the recipe has its request, hands the customer the username and password the
+  panel gives after it — a new password when the request sends one the shop made.
+
 ## Whether it can sell
 
 A server is offered to customers — in the bot, on the website, as a move's target — only when nothing of these stands
@@ -160,9 +190,9 @@ against it; the list and its page say the first that does:
    («دستورهای پنل سفارشی کامل نیست؛ …»), or without a full test run passed for the recipe, address and «تحویل سرویس» it
    holds («آزمایش کامل این پنل با دستورهای فعلی هنوز موفق نشده؛ …») ([Custom panel](Custom-Panel.md#when-it-can-sell)).
 3. «سرور غیرفعال است.»
-4. «سرور هنوز بررسی نشده است؛ …» — for a server that hands over the subscription link («لینک اشتراک», or «لینک اشتراک
-   و کانفیگ»): no check has learned yet whether it serves subscription links (a new server whose first check could not
-   connect says this too).
+4. «سرور هنوز بررسی نشده است؛ …» — for a server that hands over the subscription link («لینک اشتراک», «لینک اشتراک
+   و کانفیگ» or «لینک اشتراک و نام کاربری و رمز»): no check has learned yet whether it serves subscription links (a new
+   server whose first check could not connect says this too).
 5. «سرور لینک اشتراک نمی‌دهد؛ …» — likewise: its services get the subscription link, so a panel that serves none cannot
    sell them. Only three connectors can find a panel so, and the reason goes on with what to do in that connector's
    words — the same sentence a check, a refused sale and the bot say: a 3X-UI panel whose subscription service is off
@@ -174,12 +204,53 @@ against it; the list and its page say the first that does:
    سرویس» سرور را «کانفیگ» کنید.» ([what customers get](#what-customers-get)).
 6. «این اتصال کانفیگ نمی‌دهد؛ «تحویل سرویس» سرور را «لینک اشتراک» کنید.» — it hands over configs, and its connector
    gives none.
-7. «ظرفیت سرور پر است.»
+7. «این اتصال نام کاربری و رمز مشتری را نمی‌دهد؛ …» — it hands over the username and password, and its panel gives
+   none (the form refuses to save so: this is for a server saved before its recipe stopped giving them).
+8. «حساب فروشگاه در پنل مسدود است (صورتحساب پرداخت‌نشده).» — the panel last said an unpaid invoice blocks the shop's
+   account there («اعتبار پنل», [below](#a-server-that-sells-packages)); the next 15-minute sync after you pay it sells
+   again.
+9. «ظرفیت سرور پر است.»
 
-A server delivering configs alone is held to neither 4 nor 5: whether its panel serves links does not matter.
+A server delivering configs, or a username and password, alone is held to neither 4 nor 5: whether its panel serves
+links does not matter.
 
 A plan sold on a server that cannot sell is simply not offered there; one with nowhere left to sell leaves the bot
 ([Plans](Plans.md)).
+
+## A server that sells packages
+
+A reseller's panel — Connectix, say — sells fixed packages: each with the traffic, days and devices the panel sets, and
+each user made or renewed there spends the shop's credit on it. A «پنل سفارشی» whose recipe says so («پنل پکیج
+می‌فروشد», [Custom panel](Custom-Panel.md)) sells on such a panel, and the shop never sets a client's traffic or end
+there itself:
+
+- **Its packages are its inbounds**: «پکیج‌ها» on its page, in place of «اینباندها» ([below](#inbounds)) — each with its
+  title, traffic, days and devices, the panel's price in the panel's own words («قیمت در پنل»: for you alone, never
+  compared with a plan's) and the «فروش» switch. Many may be for sale at once.
+- **A plan sells exactly one of them**, whose traffic, days and devices are the plan's own; picking it fills the plan's
+  ([Plans](Plans.md#on-a-server-that-sells-packages)). A sale makes the client on that package — the panel then sets its
+  traffic and end —, and every renewal buys the plan's package again, which the panel adds at once or queues behind the
+  one in use ([Services](Services.md#a-service-on-a-server-that-sells-packages)). The service shows what the panel
+  answers.
+- **A purchase whose answer was lost is never sent again** — it may have been made, and paid for with the shop's credit.
+  A sale has the panel asked whether it made the client; one it cannot be asked about, a renewal and days added go to
+  «سفارش‌ها» › «نیازمند رسیدگی» with «ممکن است پکیج روی پنل خریده شده باشد؛ پیش از تلاش دوباره، پنل را بررسی کنید.»:
+  look on the panel before you retry.
+- **Its credit**, where the recipe reads it («اعتبار پنل»): the 15-minute sync reads what is left, in the panel's own
+  words and currency, and whether an unpaid invoice blocks the shop's account; its page shows both with when they were
+  read («نامشخص» for a panel that tells no amount). A blocked account sells nothing new until a sync reads it paid
+  ([whether it can sell](#whether-it-can-sell)). A sale or renewal the panel refuses for want of credit (the recipe's
+  «اعتبار کافی نیست») fails «اعتبار حساب فروشگاه در پنل برای این کار کافی نیست.», the panel's words after it.
+- **What it takes no part in**, each refused or not offered with a sentence starting «این سرور پکیجی است؛ …»: free tests
+  ([test accounts](#test-accounts)), moving services to or from it, alone or all at once ([moving its
+  services](#moving-its-services)), extra traffic and devices, traffic given ([adding days and
+  traffic](#adding-days-and-traffic)), a service the customer builds ([Custom services](Custom-Services.md)), a manual
+  order of support's own numbers ([Orders and payments](Orders-And-Payments.md)), the services of an imported bot
+  ([Importing](Importing.md)), and taking back what a refunded renewal or extra gave ([Orders and
+  payments](Orders-And-Payments.md#refunds)). Days — extra time bought, days given, prizes of days — only where the
+  recipe has «افزودن روز».
+- Deleting a service, switching it off and on, «تغییر لینک», handing it to another customer and the sync work as on any
+  server.
 
 ## A server's page
 
@@ -193,11 +264,12 @@ whose connector this installation no longer has is not checked: «کانکتور
   and uptime are shown only for a check made on this page now (or just after adding it): nothing of them is kept. Then
   how the shop signs in, what its customers get («تحویل سرویس»), where the links come from («از تنظیمات پنل», or your
   prefix — «ساخته نمی‌شود» for a panel that serves none, with what to do unless the reason it cannot sell says it
-  already; not shown for a server delivering configs alone, which needs none), the SOCKS5 proxy when the panel
-  is reached through one, the TLS check, the timeout, and
+  already; not shown for a server delivering configs or a username and password alone, which needs none), the shop's
+  credit on a panel that tells it («اعتبار پنل», [above](#a-server-that-sells-packages)), the SOCKS5 proxy when the
+  panel is reached through one, the TLS check, the timeout, and
   its active services: every shop's — what its capacity counts —, and, when agents' customers have services here too,
   how many of them are the open shop's (a link to them on «اشتراک‌ها», which lists the open shop's alone).
-- **«اینباندها»** — [below](#inbounds).
+- **«اینباندها»** — «پکیج‌ها» on a server that sells packages; [below](#inbounds).
 - **«اکانت تست»** — the free tests customers may take on it ([below](#test-accounts)).
 - **«تنظیمات اتصال»** — the form again, with «تست اتصال», «بازگردانی تغییرات» and «ذخیره تغییرات» (both held until a
   field differs from what is saved). Every field but the
@@ -215,9 +287,11 @@ The panel's inbounds as the shop last read them — PasarGuard's groups play the
 the 3X-UI panels beneath it, each named after its panel («Germany · DE»); Marzban's are those of its Xray config, each
 by its tag; Rebecca's are its services, a plan picking one; Remnawave's are its internal squads, a client in several at
 once; NX-Panel's are its templates, a client on several at once; S-UI's are its inbounds that take clients, each by its
-tag; Guard's are its services, a client on several at once; Hiddify Manager and a «پنل سفارشی» have none, and a plan
-on either sells the whole server —, each with its protocol, port, clients and the «فروش» switch. A plan sold on the whole server uses every inbound marked «فروش» and enabled on the
-panel, at the moment of each purchase; a plan that pins its inbounds uses those whatever the switch says
+tag; Guard's are its services, a client on several at once; a «پنل سفارشی» that sells packages has its packages, a plan
+picking one ([above](#a-server-that-sells-packages)); Hiddify Manager and any other «پنل سفارشی» have none, and a plan
+on either sells the whole server —, each with its protocol, port, clients and the «فروش» switch (a package with its
+traffic, days, devices and the panel's price). A plan sold on the whole server uses every inbound marked «فروش» and
+enabled on the panel, at the moment of each purchase; a plan that pins its inbounds uses those whatever the switch says
 ([Plans](Plans.md)); a service moved here, on a plan without this server, gets the inbounds marked. Every service is
 one client on the panel, attached to its inbounds.
 
@@ -238,6 +312,9 @@ It takes room in the server's «ظرفیت» as any active service. A change hol
 see these terms on their tests page and cannot change them. The shop's own rules — the switch, the quota, the
 clean-up — are on «فروشگاه › اکانت تست» ([Test accounts](Test-Accounts.md#the-shops-rules)).
 
+A server that sells packages gives no tests — a test's terms are the shop's, which its panel never takes: the card says
+«این سرور پکیجی است؛ اکانت تست روی آن ساخته نمی‌شود.», and tests switched on there before give none.
+
 ### Adding days and traffic
 
 «افزودن زمان و حجم» › «افزودن به سرویس‌ها» gives the services on this server days and traffic — an outage made good, a
@@ -257,6 +334,10 @@ only to one with a quota. A service the days would end after [the last day](Serv
 is passed by whole, its traffic too. The dialog counts whom it reaches from the shop's copy now; the card's progress says how many
 were checked, given, passed by and failed.
 
+**On a server that sells packages** only days are given, and only where its recipe has «افزودن روز» — the panel adds
+them itself: the dialog's traffic is held off («این سرور پکیجی است؛ حجم به سرویس‌هایش اضافه نمی‌شود.»). Without
+that request the card offers no gift at all («این سرور پکیجی است؛ زمان و حجم به سرویس‌هایش اضافه نمی‌شود.»).
+
 **How it runs**: one service at a time, by the card while the page is open, else by the scheduler every minute by default. One
 gift runs on a server at a time — a [mass gift](Broadcasts.md#the-mass-gift)'s part on it too.
 
@@ -265,7 +346,8 @@ gift runs on a server at a time — a [mass gift](Broadcasts.md#the-mass-gift)'s
 - **An update that got no clear answer** — it timed out, the connection broke, or a proxy in front of the panel sent an
   error page — has the panel asked what it now holds. When the panel has the gift, the service counts as given (and its
   customer is told). Otherwise, or when the panel cannot be asked, it is counted failed and not tried again: the panel
-  may still have taken it, and a service is never given twice.
+  may still have taken it, and a service is never given twice. On a server that sells packages the panel is not asked:
+  the service counts failed with «ممکن است پکیج روی پنل خریده شده باشد؛ …» — days it may have sold the shop.
 - **A service the panel refused** is counted failed.
 - **«لغو»** stops it there («لغوشده») — what was given stays given.
 
@@ -276,9 +358,12 @@ The card lists the latest ten.
 «انتقال سرویس‌ها» › «انتقال سرویس‌ها» moves the services on this server — every shop's, the agents' customers' too — to
 another server in one go: to empty a server you are retiring, or to rescue your customers when its panel is gone. One
 service at a time, so it is the batch of [moving services](Services.md#moving-services) without the tab kept open.
+Nothing moves from or to a server that sells packages — a package is its panel's to make, never carried over: on such a
+server the card says «این سرور پکیجی است؛ سرویسی از آن منتقل نمی‌شود.» in place of the button.
 
 - «سرور مقصد» — any other server that can sell now; one that cannot shows why (switched off, full, no subscription links,
-  never checked, no configs from its connector). What it delivers («تحویل سرویس») is what the moved services get.
+  never checked, no configs or username and password from its connector, one that sells packages). What it delivers
+  («تحویل سرویس») is what the moved services get.
 - «روش»:
   - **«مهاجرت»** (migrate) — this server's panel answers. Each client is read there, made on the target with what it has
     left, then deleted here.
@@ -288,7 +373,8 @@ service at a time, so it is the batch of [moving services](Services.md#moving-se
     dialog starts on it when the server's last contact failed.
 - «سرویس‌های غیرفعال‌شده هم منتقل شوند» — off: the services support switched off stay here. On, they move too: each is
   made switched off on the target, and stays so until support switches it on.
-- «پیام به مشتری‌ها» — on: each customer is sent the new link or configs, whichever the target delivers.
+- «پیام به مشتری‌ها» — on: each customer is sent the new link, configs or username and password, whichever the target
+  delivers.
 - «فقط سرویس‌های این پلن‌ها» — shown when the services here are of more than one plan; none ticked moves them all. A
   service with no plan (a free test, one added by its link) moves only when none is ticked.
 
@@ -303,18 +389,19 @@ switch «فعال» off first, so nothing new is sold on it. An agent's customer
 that server from the agent's shop: that list keeps the shop's sales, free tests and single moves off it, not this.
 
 **What each service keeps, and what changes**: it keeps its customer, plan, end date (or its term still waiting for the
-first connection), device limit, a renewal queued behind its period, its orders and «تمدید خودکار». **Its link and
-configs change** — it is a new client on another panel, handed over as the target delivers ([what customers
-get](#what-customers-get)) —, and its traffic starts again from zero on a quota of what was left: 30 GB with 12
-used becomes 18 GB with none used. A service moved switched off has its configs read once it runs again. In a rescue,
-what was left is what the shop last read, so traffic used since the last
-sync is not counted.
+first connection), device limit, a renewal queued behind its period, its orders and «تمدید خودکار». **Its link,
+configs and username and password change** — it is a new client on another panel, handed over as the target delivers
+([what customers get](#what-customers-get)) —, and its traffic starts again from zero on a quota of what was left: 30
+GB with 12 used becomes 18 GB with none used. A service moved switched off has its configs read once it runs again. In
+a rescue, what was left is what the shop last read, so traffic used since the last sync is not counted.
 
 **What customers see**: «🔄 سرویس شما به سرور دیگری منتقل شد» with what the target delivers — the new link (and its QR
-card, when the bot sends one), its configs, or the link and then the configs —, in their own shop's bot — an agent's
+card, when the bot sends one), its configs, its username and password, or the link and then the configs or them —, in
+their own shop's bot — an agent's
 customer from the agent's bot —, as a single move tells it ([Bot texts
-reference](Bot-Texts-Reference.md)). Without «پیام به مشتری‌ها» nobody is told; the service's screen shows the new link
-and configs either way. The main bot's report group hears in «خطاها» when a move starts and when it ends, with its numbers.
+reference](Bot-Texts-Reference.md)). Without «پیام به مشتری‌ها» nobody is told; the service's screen shows the new link,
+configs and username and password either way. The main bot's report group hears in «خطاها» when a move starts and when
+it ends, with its numbers.
 
 **How it runs**: as [adding days and traffic](#adding-days-and-traffic) does — by the card while the page is open, else by
 the scheduler every minute by default. The card shows how far it got: services checked, moved, passed by and failed, and the
@@ -334,9 +421,11 @@ clients it left on a panel that are still there («کلاینت روی پنل م
   alone gave none for, or refused them for («… برای کلاینت کانفیگی نداد؛ …», then the panel's reason): that client is
   taken back, and the service stays here. A target that does not answer when the configs are read holds the move as a
   panel out of reach does. A target delivering «لینک اشتراک و کانفیگ» takes the service without them, and they are read
-  when the customer opens it.
-- **A target that can take no more** — full, switched off, without the subscription links or configs it must hand
-  over — ends the move as «ناتمام», saying why; the rest stay here. Raise its capacity or pick another target, and start a new move for them.
+  when the customer opens it. A target delivering a username and password that gives none for the new client has it
+  taken back likewise («… برای کلاینت نام کاربری و رمز نداد؛ …»).
+- **A target that can take no more** — full, switched off, without the subscription links, configs or username and
+  password it must hand over, or one that took to selling packages since — ends the move as «ناتمام», saying why; the
+  rest stay here. Raise its capacity or pick another target, and start a new move for them.
 - **A service another change is working on** (a renewal, a support action) is come back to a moment later.
 - «توقف موقت» and «ادامه» pause and resume it; «لغو» ends it — what moved stays moved, the rest stay here. A service
   under way when you pause it, or switch to «ادامه با حالت نجات», finishes or is come back to: none is passed by.
@@ -883,7 +972,8 @@ templates):
   values are in the panel's answers, written in «دستورهای پنل» — in the web panel alone, never in the bot.
 - **It sells only once «آزمایش کامل» passed** on the real panel for the recipe, address and «تحویل سرویس» it is saved
   with; a change to any of the three needs a new run.
-- Sold whole; «تغییر لینک», a device limit, configs and the subscription link only as far as its recipe goes. No status
+- Sold whole — or by its packages, for a recipe that sells them ([above](#a-server-that-sells-packages)); «تغییر لینک»,
+  a device limit, configs, the subscription link and a username and password only as far as its recipe goes. No status
   card, and no service added by its link.
 - A panel one of the connectors above speaks belongs on that connector.
 
@@ -904,4 +994,6 @@ from a console as «تست اتصال» does — any but a «پنل سفارشی
   configs, so a panel that gives none — a Remnawave token without `subscriptions:read`, an NX-Panel or Guard too old
   for the route — fails its first sale. Look at a config's address too: a 3X-UI or S-UI inbound without an address of
   its own carries the host the shop reaches the panel by.
+- **On a server that sells packages, keep the shop's credit up**: every sale and renewal spends it, and a panel that
+  blocks the account for an unpaid invoice stops the server selling until a sync reads it paid.
 - **Secrets are trimmed**: a panel password that starts or ends with a space will not sign in.

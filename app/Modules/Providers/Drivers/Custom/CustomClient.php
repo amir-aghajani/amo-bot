@@ -18,7 +18,9 @@ use App\Modules\Providers\Support\PanelHttp;
 /**
  * HTTP transport of a «پنل سفارشی» panel: a recipe's request written with its values (Templates) and sent through
  * PanelHttp — the server's TLS rule, timeout and SOCKS5 proxy, no redirect followed, an answer read to 64 MiB — to the
- * server's address alone, carrying the sign-in as the recipe's `auth` says.
+ * server's address alone, carrying the sign-in as the recipe's `auth` says: the form's token, its username and
+ * password as HTTP Basic on every request (a blank one is a failure before any write), or a sign-in. A body of rows
+ * goes URL-encoded or as multipart/form-data, whose boundary the shop sets.
  *
  * A sign-in by username and password (`auth.login`) gives a token or a session's cookies, kept for the client's life
  * and, for a saved server, across requests in the panels' token store (MarzbanTokens, encrypted under `panel.tokens`,
@@ -29,9 +31,10 @@ use App\Modules\Providers\Support\PanelHttp;
  * failure is one before any write (beforeWrite()): the call it was for was not sent; so is a request a value would
  * break (a path left empty, a header with a line break): never sent.
  *
- * A test run watches it (record()): each request and answer, as the owner may see them (Exchange: secrets masked), and
- * holds it to its time (until()): a request's timeout is what time it has left, and none is sent once that is gone. The
- * panel's words a failure quotes are masked the same way (masked()).
+ * A test run watches it (record()): each request and answer, as the owner may see them (Exchange: secrets masked — a
+ * user's password a request sent, `{{secret}}`, among them from then on), and holds it to its time (until()): a
+ * request's timeout is what time it has left, and none is sent once that is gone. The panel's words a failure quotes
+ * are masked the same way (masked()).
  */
 final class CustomClient
 {
@@ -60,6 +63,9 @@ final class CustomClient
 
     /** By when every request must have ended (a Unix time, with its fraction); null: the connection's timeout alone. */
     private ?float $deadline = null;
+
+    /** @var list<string> The secrets requests sent (`{{secret}}`: users' passwords), masked as the form's are from then on */
+    private array $sent = [];
 
     public function __construct(
         private readonly PanelHttp $http,
@@ -99,6 +105,9 @@ final class CustomClient
      */
     public function send(Request $request, Vars $vars): Answer
     {
+        if ($this->auth->mode === Auth::BASIC && (($this->username ?? '') === '' || ($this->password ?? '') === '')) {
+            throw AuthenticationException::missingCredentials()->beforeWrite();
+        }
         if ($this->auth->mode !== Auth::LOGIN) {
             return $this->exchange($request, $vars, null);
         }
@@ -205,8 +214,13 @@ final class CustomClient
      */
     private function exchange(Request $request, Vars $vars, ?array $session, ?\Closure $given = null): Answer
     {
-        $sent = $this->written($request, $vars, $session, masked: false);
-        $shown = $this->recorder !== null ? $this->written($request, $vars->masked(), $session, masked: true) : null;
+        $secret = $vars->typed('secret');
+        if (is_string($secret) && $secret !== '' && !in_array($secret, $this->sent, true)) {
+            $this->sent[] = $secret;
+        }
+        $boundary = 'amo' . bin2hex(random_bytes(12));
+        $sent = $this->written($request, $vars, $session, $boundary, masked: false);
+        $shown = $this->recorder !== null ? $this->written($request, $vars->masked(), $session, $boundary, masked: true) : null;
         // What a test run shows: the mask readable where the query or a form encoded it.
         $exchange = $shown === null ? null : new Exchange(
             $request->method,
@@ -241,14 +255,14 @@ final class CustomClient
     }
 
     /**
-     * The request as it goes: its path, query, headers and body written with `$vars`, the sign-in on it — `$masked`,
-     * the sign-in as MASK (what a test run shows).
+     * The request as it goes: its path, query, headers and body written with `$vars` (a multipart one's parts between
+     * `$boundary`), the sign-in on it — `$masked`, the sign-in as MASK (what a test run shows).
      *
      * @param array{kind: string, value: string, until: int}|null $session
      * @return array{path: string, query: string, headers: array<string, string>, body: string|null}
      * @throws ProviderException a part a value would break (writing()): nothing sent
      */
-    private function written(Request $request, Vars $vars, ?array $session, bool $masked): array
+    private function written(Request $request, Vars $vars, ?array $session, string $boundary, bool $masked): array
     {
         $path = self::writing($request, 'مسیر', static fn(): string => Templates::path($request->path, $vars));
         $query = [];
@@ -271,16 +285,22 @@ final class CustomClient
         });
         $body = self::writing($request, 'بدنه درخواست', static fn(): ?string => match ($request->body) {
             'json' => Templates::json($request->json, $vars),
-            'form' => self::encoded(array_values(array_filter(array_map(static fn(array $row): ?array => ($value = Templates::text($row[1], $vars)) === null ? null : [$row[0], $value], $request->form)))),
+            'form' => self::encoded(self::fields($request, $vars)),
+            'multipart' => self::multipart(self::fields($request, $vars), $boundary),
             default => null,
         });
-        if ($body !== null && !self::has($headers, 'Content-Type')) {
+        if ($request->body === 'multipart') {
+            // Its boundary is the shop's: a type of the recipe's would lose it.
+            $headers = self::without($headers, 'Content-Type') + ['Content-Type' => "multipart/form-data; boundary={$boundary}"];
+        } elseif ($body !== null && !self::has($headers, 'Content-Type')) {
             $headers['Content-Type'] = $request->body === 'json' ? 'application/json' : 'application/x-www-form-urlencoded';
         }
 
         $secret = $masked ? Exchange::MASK : null;
         self::writing($request, 'هدرها', function () use ($session, $secret, $masked, &$headers, &$query): void {
-            if ($this->auth->mode === Auth::TOKEN && $this->auth->token !== null) {
+            if ($this->auth->mode === Auth::BASIC) {
+                $headers = self::without($headers, 'Authorization') + ['Authorization' => 'Basic ' . ($secret ?? $this->basic())];
+            } elseif ($this->auth->mode === Auth::TOKEN && $this->auth->token !== null) {
                 self::attach($this->auth->token, $secret ?? (string) $this->token, $headers, $query);
             } elseif ($session !== null && $session['kind'] === Attach::COOKIE) {
                 $cookie = $masked ? (string) preg_replace('/=[^;]*/', '=' . Exchange::MASK, $session['value']) : $session['value'];
@@ -387,13 +407,13 @@ final class CustomClient
     }
 
     /**
-     * What a test run must never show: the token, the password, and what the sign-in gave.
+     * What a test run must never show: the token, the password, what the sign-in gave, and the users' passwords sent.
      *
      * @return list<string>
      */
     private function secrets(): array
     {
-        $secrets = [(string) $this->token, (string) $this->password];
+        $secrets = [(string) $this->token, (string) $this->password, ...($this->auth->mode === Auth::BASIC && ($this->password ?? '') !== '' ? [$this->basic()] : []), ...$this->sent];
         if ($this->session !== null) {
             $secrets[] = $this->session['value'];
             if ($this->session['kind'] === Attach::COOKIE) {
@@ -428,6 +448,12 @@ final class CustomClient
         return $found;
     }
 
+    /** The form's username and password as HTTP Basic carries them: base64 of "username:password". */
+    private function basic(): string
+    {
+        return base64_encode($this->username . ':' . $this->password);
+    }
+
     /**
      * Rows as a query string or a form body, in order, each name once or more.
      *
@@ -440,6 +466,41 @@ final class CustomClient
         return implode('&', array_map(static fn(array $row): string => $encode($row[0]) . '=' . $encode($row[1]), $rows));
     }
 
+    /**
+     * A body of rows' fields written with `$vars`, in order — a field that is one placeholder alone, come out "no limit"
+     * sent by omission, left out.
+     *
+     * @return list<array{string, string}>
+     */
+    private static function fields(Request $request, Vars $vars): array
+    {
+        $fields = [];
+        foreach ($request->form as [$name, $template]) {
+            $value = Templates::text($template, $vars);
+            if ($value !== null) {
+                $fields[] = [$name, $value];
+            }
+        }
+
+        return $fields;
+    }
+
+    /**
+     * Rows as a multipart/form-data body, each a part between `$boundary` (a name's quotes and line breaks
+     * percent-encoded, as browsers send them).
+     *
+     * @param list<array{string, string}> $rows
+     */
+    private static function multipart(array $rows, string $boundary): string
+    {
+        $body = '';
+        foreach ($rows as [$name, $value]) {
+            $body .= "--{$boundary}\r\nContent-Disposition: form-data; name=\"" . str_replace(['"', "\r", "\n"], ['%22', '%0D', '%0A'], $name) . "\"\r\n\r\n{$value}\r\n";
+        }
+
+        return "{$body}--{$boundary}--\r\n";
+    }
+
     /** @param array<string, string> $headers */
     private static function has(array $headers, string $name): bool
     {
@@ -450,6 +511,17 @@ final class CustomClient
         }
 
         return false;
+    }
+
+    /**
+     * `$headers` without `$name`, in any case.
+     *
+     * @param array<string, string> $headers
+     * @return array<string, string>
+     */
+    private static function without(array $headers, string $name): array
+    {
+        return array_filter($headers, static fn(string|int $header): bool => strcasecmp((string) $header, $name) !== 0, ARRAY_FILTER_USE_KEY);
     }
 
     /**

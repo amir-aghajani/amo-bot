@@ -159,7 +159,7 @@ final class AdminServersApiTest extends HttpTestCase
         self::assertSame('running', $probe['status']['core_state']);
         self::assertSame('Xray', $probe['status']['core_name']);
         self::assertCount(2, $probe['inbounds']);
-        self::assertSame(['remote_key' => '1', 'tag' => 'in-443', 'protocol' => 'vless', 'port' => 443, 'remark' => 'VLESS', 'enabled' => true, 'network' => 'tcp', 'security' => 'reality', 'client_count' => 1], $probe['inbounds'][0]);
+        self::assertSame(['remote_key' => '1', 'tag' => 'in-443', 'protocol' => 'vless', 'port' => 443, 'remark' => 'VLESS', 'enabled' => true, 'network' => 'tcp', 'security' => 'reality', 'client_count' => 1, 'package' => null], $probe['inbounds'][0]);
         self::assertStringNotContainsString('secret-uuid', (string) $response->getBody(), 'the panel\'s client settings never reach the browser');
         self::assertTrue($probe['serves_subscriptions']);
         self::assertTrue($probe['subscription_probed']);

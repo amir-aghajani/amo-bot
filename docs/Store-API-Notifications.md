@@ -3,15 +3,17 @@
 # Store API: notifications
 
 Everything the shop tells a customer on its own — a payment approved or refused, a service ending soon, a gift of days,
-a renewal, support's answer to a ticket — is kept for the website for 180 days by default (the owner's
-[«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)), whether it reached them in Telegram, by
-email or not at all. It goes to their Telegram chat when they have a Telegram account; a customer without one — or who
-blocked the bot — gets it **by email**, from the shop's name, when they have an email and the shop's email goes out. A
-change of how the account is signed in to goes to both ([a recent sign-in](Store-API-Account.md#a-recent-sign-in)).
-Every notice is in one wording: the shop's own bot text, as the bot sent it (or would have). What is not a notice is not
-in the feed: a broadcast to many customers, and the answers of a conversation the customer is having — the bot's
-screens, a wallet purchase's or renewal's own confirmation (the website's checkout answers it). Paths are under the
-[base address](Store-API.md#the-base-address); every one here takes the customer's bearer token.
+a renewal, support's answer to a ticket — is kept for the website for 180 days by default (the owner's [«زمان‌بندی
+کارها»](Running-In-Production.md#the-task-schedule)), whether it reached them in Telegram, by email or not at all. It
+goes to their Telegram chat when they have a Telegram account; a customer without one — or who blocked the bot — gets it
+**by email**, from the shop's name, when they have an email and the shop's email goes out. A change of how the account
+is signed in to goes to both ([a recent sign-in](Store-API-Account.md#a-recent-sign-in)). Every notice is in one
+wording: the shop's own bot text, as the bot sent it (or would have) — but a service's username and password, which the
+kept words replace with a pointer to the service's page («نام کاربری و رمز ورود را در صفحه همین سرویس ببینید.»): read
+them there (`credentials`, [services](Store-API-After-Buying.md#services)). What is not a notice is not in the feed: a
+broadcast to many customers, and the answers of a conversation the customer is having — the bot's screens, a wallet
+purchase's or renewal's own confirmation (the website's checkout answers it). Paths are under the [base
+address](Store-API.md#the-base-address); every one here takes the customer's bearer token.
 
 ## The feed
 

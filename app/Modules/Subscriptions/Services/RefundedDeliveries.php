@@ -12,6 +12,7 @@ use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Contracts\RefundedOrders;
 use App\Modules\Payments\Exceptions\RefundRefusedException;
 use App\Modules\Providers\Exceptions\PanelFailedException;
+use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Subscriptions\Models\Subscription;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 
@@ -24,26 +25,38 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
  * - a renewal or an extra takes back its term, traffic and devices (ProvisioningService::undo(), once), its client left
  *   switched on or off as it is — named in the refund's message only when something was taken: nothing is once it is no
  *   longer on the service (devices gone with their period, a part a later renewal started afresh).
- * Refused while the panel fails, and for a service handed to another customer since (a transfer: nothing of theirs
+ * Refused while the panel fails, for a service handed to another customer since (a transfer: nothing of theirs
  * goes for the buyer's refund; an account merged into another moves its orders with its services, so stays the
- * buyer's). A refusal leaves everything as it was, the money unrefunded; a service already gone has nothing to take
- * back.
+ * buyer's), and for a renewal or an extra on a server that sells fixed packages, whose panel takes nothing back. A
+ * refusal leaves everything as it was, the money unrefunded; a service already gone has nothing to take back.
  */
 final class RefundedDeliveries implements RefundedOrders
 {
     /** Another order of the service that holds it: paid and not given back, or still open. */
     private const HOLDING = [OrderStatus::Pending->value, ...Order::KEPT];
 
-    public function __construct(private readonly SubscriptionActions $actions) {}
+    /**
+     * A renewal or an extra on a server that sells fixed packages (Capabilities::$packages): what the panel sold stays
+     * sold. Deleted, the service has nothing left to take back, so the refund goes through in full.
+     */
+    public const PACKAGE = 'این سرور پکیجی است؛ تمدید یا افزودنی روی آن پس گرفته نمی‌شود و چیزی بازپرداخت نشد. سرویس را در صفحه اشتراک‌ها حذف کنید و دوباره بازپرداخت کنید، یا مبلغ را دستی به کیف پول مشتری اضافه کنید.';
+
+    public function __construct(
+        private readonly SubscriptionActions $actions,
+        private readonly ProviderRegistry $providers,
+    ) {}
 
     public function takeBack(Order $order, Actor $actor): ?string
     {
-        $service = $order->subscription_id !== null && $order->type->forThemselves() ? Subscription::query()->find($order->subscription_id) : null;
+        $service = self::serviceOf($order);
         if ($service === null) {
             return null;
         }
         if ((int) $service->user_id !== (int) $order->user_id) {
             throw RefundRefusedException::serviceChangedHands();
+        }
+        if ($this->packaged($order, $service)) {
+            throw new RefundRefusedException(self::PACKAGE);
         }
 
         $purchase = $order->type === OrderType::Purchase;
@@ -61,6 +74,26 @@ final class RefundedDeliveries implements RefundedOrders
         } catch (ModelNotFoundException) {
             return null; // Deleted meanwhile.
         }
+    }
+
+    /** PACKAGE for a renewal or an extra of a service on a server that sells fixed packages; null for any other order. */
+    public function refusal(Order $order): ?string
+    {
+        $service = $order->type === OrderType::Purchase ? null : self::serviceOf($order);
+
+        return $service !== null && $this->packaged($order, $service) ? self::PACKAGE : null;
+    }
+
+    /** The service a customer's order of their own gave something; null for another order, or one whose service is gone. */
+    private static function serviceOf(Order $order): ?Subscription
+    {
+        return $order->subscription_id !== null && $order->type->forThemselves() ? Subscription::query()->find($order->subscription_id) : null;
+    }
+
+    /** Whether the order is a renewal or an extra of a service on a server that sells fixed packages (PACKAGE). */
+    private function packaged(Order $order, Subscription $service): bool
+    {
+        return $order->type !== OrderType::Purchase && $this->providers->sellsPackages($service->server);
     }
 
     /** The purchase's service removed; its panel name. */

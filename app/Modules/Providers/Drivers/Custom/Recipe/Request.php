@@ -8,22 +8,26 @@ use App\Modules\Providers\Drivers\Custom\Templates;
 
 /**
  * One HTTP request of the recipe: its method, its path under the panel's address, its query and header rows, its body
- * (none, JSON text with placeholders inside its strings, or form rows) and an optional extra test of a 2xx answer (`ok`:
- * the value at a path equals a value). Every part is a template (Templates), checked against the placeholders its
- * request may use. A path is a path of the panel's address alone: from `/`, never a scheme, a host, `..` or `//`. A
- * request that only reads (READS) is a GET or a POST: it is what a try sends as it is written, and what «تست اتصال» sends.
+ * (none, JSON text with placeholders inside its strings, or form rows sent URL-encoded or as multipart/form-data) and
+ * an optional extra test of a 2xx answer (`ok`: the value at a path equals a value). Every part is a template
+ * (Templates), checked against the placeholders its request may use. A path is a path of the panel's address alone: from
+ * `/`, never a scheme, a host, `..` or `//`. A request that only reads (READS) is a GET or a POST: it is what a try sends
+ * as it is written, and what «تست اتصال» sends.
  */
 final readonly class Request
 {
     public const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 
     /** The requests that only read: never a PUT, a PATCH or a DELETE. */
-    public const READS = ['get', 'list', 'configs', 'test'];
+    public const READS = ['get', 'list', 'configs', 'test', 'packages', 'balance'];
 
     /** The methods a request that only reads may have. */
     public const READ_METHODS = ['GET', 'POST'];
 
-    public const BODIES = ['none', 'json', 'form'];
+    public const BODIES = ['none', 'json', 'form', 'multipart'];
+
+    /** The bodies of rows (`form`): URL-encoded, or multipart/form-data. */
+    public const ROW_BODIES = ['form', 'multipart'];
 
     /** Each request in the owner's words, by its key (and the sign-in's). */
     public const LABELS = [
@@ -41,7 +45,17 @@ final readonly class Request
         'test' => 'تست اتصال',
         'create_on_hold' => 'ساخت کاربر با شروع از اولین اتصال',
         'update_on_hold' => 'ویرایش کاربر با شروع از اولین اتصال',
+        'packages' => 'خواندن پکیج‌ها',
+        'renew' => 'تمدید با پکیج',
+        'add_days' => 'افزودن روز',
+        'balance' => 'اعتبار پنل',
     ];
+
+    /** What a package panel's update is: its details alone (Recipe::sellsPackages()). */
+    public const DETAILS = 'ویرایش مشخصات';
+
+    /** The placeholders that page a list or a catalogue. */
+    public const PAGING = ['page', 'offset'];
 
     /** The most rows of a query, the headers or a form. */
     private const ROWS = 30;
@@ -74,12 +88,20 @@ final readonly class Request
         public string $json = '',
         public array $form = [],
         public ?Expect $ok = null,
+        /** Its name where the recipe's kind names it otherwise (DETAILS); null for its key's. */
+        public ?string $called = null,
     ) {}
 
     /** The request's name in the owner's words. */
     public function label(): string
     {
-        return self::LABELS[$this->key] ?? $this->key;
+        return $this->called ?? self::LABELS[$this->key] ?? $this->key;
+    }
+
+    /** Whether it pages (holds `{{page}}` or `{{offset}}`): asked page after page, as its answer map's page size says. */
+    public function paged(): bool
+    {
+        return array_intersect(self::PAGING, $this->placeholders()) !== [];
     }
 
     /** Whether any of its parts uses the placeholder `$name`. */
@@ -99,22 +121,26 @@ final readonly class Request
         $texts = [$this->path, ...array_column($this->query, 1), ...array_column($this->headers, 1)];
         $texts = [...$texts, ...match ($this->body) {
             'json' => self::strings($this->json),
-            'form' => array_column($this->form, 1),
+            'form', 'multipart' => array_column($this->form, 1),
             default => [],
         }];
 
         return array_values(array_unique(array_merge(...array_map(Templates::names(...), $texts))));
     }
 
-    /** Read the request `$key` of the recipe; null (noted) for one that is no request. */
-    public static function read(mixed $raw, string $key, Problems $problems): ?self
+    /**
+     * Read the request `$key` of the recipe — of a package panel's (`$packages`), whose create and update say nothing of
+     * terms; null (noted) for one that is no request.
+     */
+    public static function read(mixed $raw, string $key, Problems $problems, bool $packages = false): ?self
     {
-        $where = 'درخواست ' . (self::LABELS[$key] ?? $key);
+        $called = $packages && $key === 'update' ? self::DETAILS : null;
+        $where = 'درخواست ' . ($called ?? self::LABELS[$key] ?? $key);
         $raw = $problems->object($raw, $where, ['method', 'path', 'query', 'headers', 'body', 'ok']);
         if ($raw === null) {
             return null;
         }
-        $allowed = Templates::allowed($key);
+        $allowed = Templates::allowed($key, $packages);
         $before = count($problems->all());
 
         $method = $problems->choice($raw['method'] ?? null, "{$where} › متد", self::METHODS);
@@ -124,25 +150,25 @@ final readonly class Request
         }
         $path = $problems->text($raw['path'] ?? null, "{$where} › مسیر", max: self::PATH_MAX);
         if ($path !== null) {
-            self::checkPath($path, $allowed, "{$where} › مسیر", $problems);
+            self::checkPath($path, $allowed, "{$where} › مسیر", $problems, $packages);
         }
         $query = $problems->pairs($raw['query'] ?? null, "{$where} › پارامترهای query", self::ROWS);
         $headers = $problems->pairs($raw['headers'] ?? null, "{$where} › هدرها", self::ROWS, self::HEADER_NAME, 'نام هدر فقط حروف انگلیسی، رقم و - است.');
-        self::checkRows($query, $allowed, "{$where} › پارامترهای query", $problems);
-        self::checkRows($headers, $allowed, "{$where} › هدرها", $problems);
+        self::checkRows($query, $allowed, "{$where} › پارامترهای query", $problems, $packages);
+        self::checkRows($headers, $allowed, "{$where} › هدرها", $problems, $packages);
         foreach ($headers as [$name]) {
             if (in_array(strtolower($name), self::OWN_HEADERS, true)) {
                 $problems->add("{$where} › هدرها", sprintf('هدر %s را فروشگاه خودش می‌فرستد.', Problems::latin($name)));
             }
         }
-        [$body, $json, $form] = self::readBody($raw['body'] ?? null, "{$where} › بدنه درخواست", $allowed, $problems);
+        [$body, $json, $form] = self::readBody($raw['body'] ?? null, "{$where} › بدنه درخواست", $allowed, $problems, $packages);
         $ok = isset($raw['ok']) ? Expect::read($raw['ok'], "{$where} › آزمون موفقیت", $problems) : null;
 
         if ($method === null || $path === null || count($problems->all()) > $before) {
             return null;
         }
 
-        return new self($key, $method, $path, $query, $headers, $body, $json, $form, $ok);
+        return new self($key, $method, $path, $query, $headers, $body, $json, $form, $ok, $called);
     }
 
     /**
@@ -179,17 +205,18 @@ final readonly class Request
             'path' => $this->path,
             'query' => $this->query,
             'headers' => $this->headers,
-            'body' => ['type' => $this->body, 'json' => $this->body === 'json' ? $this->json : '', 'form' => $this->body === 'form' ? $this->form : []],
+            'body' => ['type' => $this->body, 'json' => $this->body === 'json' ? $this->json : '', 'form' => in_array($this->body, self::ROW_BODIES, true) ? $this->form : []],
         ] + ($this->ok !== null ? ['ok' => $this->ok->toArray()] : []);
     }
 
     /**
      * A path of the panel's address alone: from `/`, no `//`, no `.` or `..` segment (written `%2e` or not), no query or
-     * fragment (the query has rows of its own), no space, and placeholders its request may use.
+     * fragment (the query has rows of its own), no space, and placeholders its request may use (`$packages`: in a package
+     * panel's recipe).
      *
      * @param list<string> $allowed
      */
-    private static function checkPath(string $path, array $allowed, string $where, Problems $problems): void
+    private static function checkPath(string $path, array $allowed, string $where, Problems $problems, bool $packages): void
     {
         $segments = array_map(rawurldecode(...), explode('/', substr($path, 1)));
         $problem = match (true) {
@@ -205,7 +232,7 @@ final readonly class Request
 
             return;
         }
-        Templates::check($path, $allowed, $where, $problems);
+        Templates::check($path, $allowed, $where, $problems, $packages);
     }
 
     /**
@@ -215,24 +242,24 @@ final readonly class Request
      * @param list<array{string, string}> $rows
      * @param list<string> $allowed
      */
-    private static function checkRows(array $rows, array $allowed, string $where, Problems $problems): void
+    private static function checkRows(array $rows, array $allowed, string $where, Problems $problems, bool $packages): void
     {
         foreach ($rows as [$name, $value]) {
             $field = "{$where} › " . Problems::latin($name);
             if (str_contains($name, '{{')) {
                 $problems->add($field, 'نام جای‌نما ندارد؛ جای‌نما فقط در مقدار به کار می‌رود.');
             }
-            Templates::check($value, $allowed, $field, $problems);
+            Templates::check($value, $allowed, $field, $problems, $packages);
         }
     }
 
     /**
-     * The body: its kind, and its JSON text or form rows.
+     * The body: its kind, and its JSON text or rows (a form's, a multipart form's).
      *
      * @param list<string> $allowed
      * @return array{string, string, list<array{string, string}>}
      */
-    private static function readBody(mixed $raw, string $where, array $allowed, Problems $problems): array
+    private static function readBody(mixed $raw, string $where, array $allowed, Problems $problems, bool $packages): array
     {
         if ($raw === null) {
             return ['none', '', []];
@@ -249,18 +276,18 @@ final readonly class Request
 
                 return ['json', '', []];
             }
-            Templates::checkJson($json, $allowed, "{$where} › JSON", $problems);
+            Templates::checkJson($json, $allowed, "{$where} › JSON", $problems, $packages);
 
             return ['json', $json, []];
         }
-        if ($type === 'form') {
+        if (in_array($type, self::ROW_BODIES, true)) {
             $form = $problems->pairs($raw['form'] ?? null, "{$where} › فیلدهای فرم", self::ROWS);
-            self::checkRows($form, $allowed, "{$where} › فیلدهای فرم", $problems);
+            self::checkRows($form, $allowed, "{$where} › فیلدهای فرم", $problems, $packages);
             if ($form === []) {
                 $problems->add("{$where} › فیلدهای فرم", 'بدنه فرم ردیفی ندارد.');
             }
 
-            return ['form', '', $form];
+            return [$type, '', $form];
         }
 
         return ['none', '', []];

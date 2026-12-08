@@ -53,10 +53,12 @@ final class SubscriptionPresenter
             'claimed_at' => $subscription->claimed_at?->toIso8601String(),
             'plan' => $plan === null ? null : ['id' => $plan->id, 'name' => $plan->name],
             'server' => ['id' => $server->id, 'name' => $server->name],
-            // What the customer is handed, as its server delivers: the link and the configs while the delivery has them —
-            // neither once the panel no longer has the client, as what it handed out works no more.
+            // What the customer is handed, as its server delivers: the link, the configs and the username and password
+            // while the delivery has them — none once the panel no longer has the client, as what it handed out works no
+            // more.
             'link' => $deliverable->link,
             'configs' => $deliverable->configs,
+            'credentials' => SubscriptionDirectory::credentials($deliverable->credentials),
             'delivery' => $deliverable->delivery->value,
             'traffic' => self::traffic($subscription),
             'term' => self::term($subscription),

@@ -129,13 +129,14 @@ logged with who asked it.
 ### Secrets
 
 - Secrets at rest — the servers' panel credentials and their SOCKS5 proxies' passwords, the agents' bots' tokens and
-  webhook secrets, the payment methods' tokens and keys, the websites' secrets, customers' two-factor secrets — are
-  encrypted with `APP_KEY`. A bot's webhook address is kept in its shop's settings without its secret
-  (`…/webhooks/telegram/***`), so a backup holds no webhook secret in the clear; a backup made before 0.11.0 still does,
-  and a new secret is the way out ([Releases](Releases.md)). A restore masks the addresses it brings back, and a whole
-  installation's keeps each bot's secret as it is now, so it never brings an old one back.
-  Short codes are kept as keyed hashes, passwords as bcrypt hashes, customers' session tokens and the mini app's
-  fingerprint secrets as their sha256.
+  webhook secrets, the payment methods' tokens and keys, the websites' secrets, customers' two-factor secrets and the
+  usernames and passwords their services sign in with — are encrypted with `APP_KEY`. A service's username and password
+  are shown to its customer and to staff, never in a log, a notice the website keeps, an email or the report group. A
+  bot's webhook address is kept in its shop's settings without its secret (`…/webhooks/telegram/***`), so a backup holds
+  no webhook secret in the clear; a backup made before 0.11.0 still does, and a new secret is the way out
+  ([Releases](Releases.md)). A restore masks the addresses it brings back, and a whole installation's keeps each bot's
+  secret as it is now, so it never brings an old one back. Short codes are kept as keyed hashes, passwords as bcrypt
+  hashes, customers' session tokens and the mini app's fingerprint secrets as their sha256.
 - A kept panel secret goes only to the panel's own origin, through the same proxy and with the same TLS check; a kept
   proxy password only to the same proxy host and port: changed, either must be typed again
   ([Servers](Servers.md#adding-a-server)).

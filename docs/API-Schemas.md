@@ -554,6 +554,18 @@ What a gift code gives: Toman in the wallet, or a free service of a plan.
 
 String: `wallet`, `plan`.
 
+### InboundPackage
+
+A package a panel sells as it is (a reseller's plan, «پکیج»): its terms are the panel's, and a plan paired with it must have the same traffic, duration (`days` × 24 hours; an hourly plan never matches) and device limit, or the plan is refused as it is saved.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `title` | string | yes | What the panel calls it. |
+| `total_bytes` | integer | yes | Its traffic in bytes; 0 for unlimited. |
+| `days` | integer | yes | Its term in whole days; 0 for one that never ends. |
+| `ip_limit` | integer | yes | Its devices; 0 for none kept. |
+| `price` | string or null | yes | Its price as the panel writes it, in the panel's own currency: shown to the owner, never compared with the shop's prices. Null when the recipe does not map it. |
+
 ### InviteeRow
 
 A customer who joined through someone's link.
@@ -864,7 +876,7 @@ A payment, as a row of the payments screen.
 | `actions.cancel` | boolean | yes |  |
 | `actions.remind` | boolean | yes |  |
 | `actions.retry` | boolean | yes |  |
-| `actions.refund` | boolean | yes |  |
+| `actions.refund` | boolean | yes | Refund it (`POST …/refund`): a paid payment whose order's delivery is not under way and not counted by a prorated refund — one delivered while what it gave can be taken back. False for a delivered renewal or extra of a service on a server that sells fixed packages (a package panel's), whose take-back is refused: a refund there is a 422 «این سرور پکیجی است؛ تمدید یا افزودنی روی آن پس گرفته نمی‌شود و چیزی بازپرداخت نشد. …» — delete the service and refund its purchase, or credit the wallet by hand. |
 | `actions.check` | boolean | yes | Ask its online gateway what came of it (`POST …/check`): an online payment opened on its gateway and not paid — pending, its page closed, or cancelled. |
 | `actions.transaction` | boolean | yes | Give its gateway the transaction id its panel shows (`POST …/transaction`): one `check` is offered for, of a gateway that takes such an id (BitPay.ir). |
 | `actions.rikhtam` | boolean | yes | Attach a deposit Rikhtam holds to it (`GET`/`POST …/rikhtam`): a payment that may be approved, in a shop whose Rikhtam is connected. Refused as an approval is (on the website, a receipt in review first). |
@@ -948,6 +960,7 @@ A plan category.
 | `port` | integer or null | yes | Null when it has no port of its own (a PasarGuard group). |
 | `enabled` | boolean | yes |  |
 | `is_selectable` | boolean | yes |  |
+| `package` | [InboundPackage](#inboundpackage) or null | yes | On a server that sells fixed packages (`sells_packages`) the inbound is one of its packages, with its terms; null on every other server. |
 
 ### PlanOptionServer
 
@@ -959,6 +972,7 @@ A plan category.
 | `serves_subscriptions` | boolean or null | yes | As on the servers screen: null if never checked, false if it serves no subscription links. Either way customers are not offered the entry while the server hands them the link (a server delivering configs alone needs none: `unsellable_reason` says what holds it back). |
 | `driver_label` | string | yes |  |
 | `sold_whole` | boolean | yes | The server's panel has no inbounds (its connector's `inbounds` trait false): a sale gets everything it serves, and an entry on it takes `all_inbounds: true`. False for a connector this install lacks. |
+| `sells_packages` | boolean | yes | The server's panel sells fixed packages (`packages` among its capabilities): its inbounds are those packages (each with its `package`), and an entry on it picks exactly one — on sale, its traffic, duration (days × 24 hours) and devices the plan's —, never `all_inbounds`. False for a connector this install lacks. |
 | `inbounds` | list of [PlanInboundRef](#planinboundref) | yes |  |
 | `unsellable_reason` | string or null | yes | Why nothing can be sold on the server now (switched off, no subscription links for a server delivering them, configs on a connector that gives none, full…); null when it can. |
 
@@ -1041,12 +1055,13 @@ A server a plan is sold on. `inbounds` is what a purchase gets today (resolved f
 | `server` | [PlanServerRef](#planserverref) | yes |  |
 | `all_inbounds` | boolean | yes |  |
 | `sold_whole` | boolean | yes | The server's panel has no inbounds (its connector's `inbounds` trait false): a purchase gets everything it serves, `inbounds` is empty and the entry is the whole server. False for a connector this install lacks. |
+| `sells_packages` | boolean | yes | The server's panel sells fixed packages (`packages` among its capabilities): the entry is the one package a purchase is made on and a renewal buys again (`inbounds`, its `package`), whose traffic, duration and devices are the plan's. False for a connector this install lacks. |
 | `inbounds` | list of [PlanInboundRef](#planinboundref) | yes |  |
 | `unsellable_reason` | string or null | yes | Why customers are not offered this entry now (the server is switched off, serves no subscription links while it hands customers the link, delivers configs on a connector that gives none, is full, has no sellable inbound…); null when they are. |
 
 ### PlanServerEntryInput
 
-A server the plan is sold on: the whole server (every inbound marked sellable at purchase time) or the picked inbounds. On a server whose `sold_whole` is true (its connector has no inbounds) an entry takes `all_inbounds: true`.
+A server the plan is sold on: the whole server (every inbound marked sellable at purchase time) or the picked inbounds. On a server whose `sold_whole` is true (its connector has no inbounds) an entry takes `all_inbounds: true`; on one whose `sells_packages` is true, exactly one package in `inbound_ids` (never `all_inbounds`), whose traffic, duration and devices must be the plan's — else a 422 «پکیج «…» روی سرور «…» با حجم، زمان یا تعداد کاربر این پلن یکی نیست.»
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -1347,6 +1362,15 @@ String: `expired`, `minimum`, `manual`.
 | `orders` | integer | yes |  |
 | `users` | integer | yes |  |
 
+### ServiceCredentials
+
+The username and password a customer signs in with on a panel that hands them over (an SSH or OpenVPN account, an app login): as the panel gave them, or as the shop made them (a «پنل سفارشی» recipe's `secret`, the one sent kept). A part the panel never gave is null; a read that leaves one out keeps the one kept.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `username` | string or null | yes |  |
+| `password` | string or null | yes |  |
+
 ### SortDirection
 
 The sort direction. `asc` puts the oldest, smallest or soonest first; `desc` the reverse.
@@ -1411,7 +1435,8 @@ A service, as a row of the subscriptions screen: a client on a panel, as last re
 | `name` | string | yes | The client's name on the panel ("amir_2", "USER_7"). |
 | `link` | string or null | yes | The client's subscription link, as the shop keeps it — a deleted service's too, which works no more. Null when its panel gave none (a server that delivers configs alone may serve no links). |
 | `configs` | list of string or null | yes | The client's config links (vless://, vmess:// …, as its panel gives them), as last read: on creation, support's «به‌روزرسانی از پنل» (`POST …/sync`; never the 15-minute sync), a move, a new link, or the customer's own read. Null until read — a server delivering the link alone never reads them, and one delivering the link and configs may hand a service over with none read yet —; empty when its panel gave none. |
-| `delivery` | string: `subscription`, `configs`, `both` | yes | What its server hands its customer now («تحویل سرویس», the server's `delivery`): the link, the configs, or both. |
+| `credentials` | [ServiceCredentials](#servicecredentials) or null | yes | The username and password its customer signs in with (a server delivering `credentials` or `subscription_credentials`), as last read from its panel — on creation and whenever a change or support's «به‌روزرسانی از پنل» reads it — and kept encrypted: a gone service's too, and those kept on a server whose delivery no longer hands them over. Null while none were read (a connector that gives none, `credentials` not among its traits). |
+| `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | yes | What its server hands its customer now («تحویل سرویس», the server's `delivery`): the link, the configs, both, the username and password, or the link and the username and password. |
 | `is_test` | boolean | yes | A free test account («اکانت تست»): no plan, never renewed, never counted as ending soon (`expiring_soon`); removed by the tests' own rule (`removes_at`). |
 | `claimed_at` | string (date-time) or null | yes | When the customer added it by sending its link («افزودن سرویس با لینک», `claim_enabled`): a client made by hand on its panel. Null for any other service. Such a service has no plan until a renewal on one the customer picks, sold on its server (a renewal with a package built leaves it without). |
 | `user` | [UserRef](#userref) | yes |  |

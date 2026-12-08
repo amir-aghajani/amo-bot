@@ -475,6 +475,21 @@ Subscriptions، Support…)، هرگز در خود هندلر: ربات فقط �
   (<code dir="ltr">ConfigLinks::name()</code>) بالای آن و یک سطر خالی بینشان: آنچه در یک پیام جا نشود (حد `TextKind`) در
   پیام‌هایی فقط از بلوک‌های `<code>` ادامه پیدا می‌کند و هیچ کانفیگی نصفه نمی‌ماند. کانفیگ‌ها هرگز در caption نمی‌آیند.
 - **هر دو**: کارت، بعد `ConfigsFollowUp` با کانفیگ‌ها.
+- **نام کاربری و رمز** (`credentials`): نسخه خود متن به جای آن (`PaySuccessCredentials`، `CredentialsRotated`،
+  `ServiceMovedCredentials`، `TestDeliveredCredentials`)، بدون کارت — متد <code dir="ltr">credentialsDelivery()</code>.
+  متغیر `%credentials%` (متد <code dir="ltr">ServiceCard::credentials()</code>) برای هر کدام یک خط است،
+  `CredentialsUsername` و `CredentialsPassword` با `%username%` و `%password%` در `<code>`، و نیمه‌ای که معلوم نیست یا از
+  `CREDENTIAL_MOST` (۵۱۲ واحد UTF-16) بلندتر است کنار می‌رود — هرگز بریده نشان داده نمی‌شود —، و `CredentialsUnavailable`
+  وقتی هیچ‌کدام نیست؛ متنی که از یک پیام بگذرد جایش را به خود خط‌ها می‌دهد. آن‌ها هرگز در کپشن نمی‌آیند، و متنی که
+  وب‌سایت نگه می‌دارد (و ایمیل می‌فرستد) به جای آن‌ها `CredentialsKeptElsewhere` دارد: رمز رمزنگاری‌شده نگه داشته می‌شود،
+  هرگز در اطلاعیه.
+- **لینک و آن‌ها** (`subscription_credentials`): کارت، بعد `CredentialsFollowUp`، در پیامی جدا.
+
+صفحه سرویس (`SubscriptionHandler`) آن‌ها را زیر مشخصاتش نشان می‌دهد (`ServiceCredentials`، از راه همان
+متد <code dir="ltr">credentials()</code>)، هرگز برای سرویس حذف‌شده؛ تغییر لینکی که تلگرام تحویلش را نپذیرفت روی چنین سروری
+«📊 مشاهده سرویس» را به دکمه‌های `ServiceRotatedUnsent` اضافه می‌کند، چون آن‌ها در صفحه سرویس هستند. تمدید روی پنلی که
+پکیج ثابت می‌فروشد چیزی درباره حجم منتقل‌شده نمی‌گوید (متد <code dir="ltr">renewalText()</code>): پنل تصمیمش را می‌گیرد.
+پیام‌های گروه گزارش‌ها و کارت کاربر هرگز آن‌ها را ندارند.
 
 آخرین پیام کانفیگ‌ها، تا وقتی کارت QR روشن است، «کد QR کانفیگ‌ها» (`sub:{id}:qr`) را دارد:
 متد <code dir="ltr">sendConfigQrs()</code> برای هر کانفیگ یک کارت QR می‌فرستد، حداکثر `QR_MOST` (۱۰) تا، با نامش
@@ -826,6 +841,22 @@ GET) با جایگاه، مسیر و وضعیت پاسخ لاگ می‌شود.
 و <code dir="ltr">code()</code> برای متن لاتین در یک خط فارسی، مبلغ، حجم، تاریخ شمسی، <code dir="ltr">onOff()</code> و
 <code dir="ltr">active()</code> برای برچسب‌های وضعیت، <code dir="ltr">badge()</code> برای یک
 شمارش).
+
+**سرورهایی که پکیج می‌فروشند، و نام کاربری و رمز** — `Owner\Servers\ServerWords` می‌گوید قابلیت‌های خود یک سرور
+(<code dir="ltr">GET /servers/{id}</code>، که مال پنل سفارشی همان دستورهایش است) چه اجازه‌ای می‌دهند:
+متدهای <code dir="ltr">sellsPackages()</code>، <code dir="ltr">addsDays()</code> و <code dir="ltr">givesCredentials()</code>،
+متد <code dir="ltr">balance()</code> (اعتبار، به زبان پنل، با زمان خواندنش) و متد <code dir="ltr">linksUnneeded()</code>.
+صفحه `ServerScreen` پکیج‌ها را به جای اینباندها می‌شمارد، می‌خواند و فهرست می‌کند (`ServerInboundsScreen`: هر کدام با شرایطش و
+«قیمت در پنل»، و کلیدش)، اعتبار را می‌گوید، و اکانت تست و انتقال را کنار می‌گذارد، و هدیه را مگر جایی که پنل روز اضافه کند
+(`ServerGrantFormScreen` آنجا فقط روز می‌پرسد، `ServerGrantsScreen` در غیر این صورت می‌گوید چرا نه). صفحه
+`ServerFormScreen` دو تحویل نام کاربری و رمز را فقط جایی پیشنهاد می‌کند که قابلیت‌ها بگویند، و تحویل ذخیره‌شده را در فهرست
+نگه می‌دارد تا API ردش کند. عمل `pk` در `Catalog\PlanServersScreen` تنها پکیج سرور پکیجی را برمی‌دارد، حجم پیش‌نویس (با
+دو رقم اعشار گیگابایت)، مدت (روز × ۲۴) و تعداد کاربرش را همان مقدارهای خودش می‌کند، و پکیج نامحدود را در فروشگاه نماینده
+رد می‌کند؛ متد <code dir="ltr">sameTerms()</code> برای هشدار زودهنگام همان <code dir="ltr">ServerSelector::matches()</code>
+را تکرار می‌کند، و رد API سر جایش است. صفحه `Sales\SubscriptionScreen` نام کاربری و رمز را با دکمه‌های کپی نشان می‌دهد (برای
+سرویسی که رفته: گفته می‌شود دیگر کار نمی‌کنند، بدون دکمه)؛ `ExtendScreen`، متد <code dir="ltr">Sales::servers()</code>
+(`packages`)، `ServerMigrationFormScreen`، `CustomSettingsScreen` و پیش‌تنظیم‌های `CustomerServices` در گروه گزارش‌ها حجم،
+انتقال و سازنده را از سرورهای پکیجی دور نگه می‌دارند، با جمله‌های خود سرویس‌ها.
 
 **دسترسی‌ها آینه ورودی‌اند**: هر صفحه به همه جایگاه‌ها اجازه می‌دهد (<code dir="ltr">BaseScreen::allows()</code>)، چون
 مسیرهایی که می‌خواند مال هر دو پنل است؛ روی سرورها، نمایندگی، هدیه همگانی و تعویض فروشگاه،

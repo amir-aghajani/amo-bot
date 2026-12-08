@@ -279,6 +279,12 @@ to the order:
   [first-purchase price](Plans.md#first-purchase-price) or with a first-purchase-only code — paid after another
   purchase of the customer's: the note asks you to give its money back («این سفارش با قیمت خرید اول ثبت شده بود، ولی
   خرید دیگری از همین مشتری زودتر پرداخت شد؛ …»);
+- on a server that sells packages: a renewal or extra days whose answer was lost, or a sale whose panel then could not
+  say whether it made the client — «ممکن است پکیج روی پنل خریده شده باشد؛ پیش از تلاش دوباره، پنل را بررسی کنید.»: look
+  on the panel, and retry only when it did not take it, since a retry buys again —; a renewal by a plan whose package
+  there is gone or no longer the plan's, or with none there
+  ([Services](Services.md#a-service-on-a-server-that-sells-packages)); or a sale or renewal the panel refused for want
+  of the shop's credit («اعتبار حساب فروشگاه در پنل برای این کار کافی نیست.»): top it up on the panel, then retry;
 - «تحویل با خطای داخلی برنامه متوقف شد؛ …»: a fault of the shop's own, whose details are in the log.
 
 The report group's «خطاها» says it the same way: the diagnosis in the main bot's group, the short word in an agent's.
@@ -298,8 +304,10 @@ service by hand — one they paid you for in cash, a gift, a replacement — and
 
 - **what**: «پلن» — one of the shop's plans, switched on or off — or «سرویس دلخواه»: your own «حجم (گیگابایت)», «مدت
   (روز)» and «تعداد کاربر», each 0 for no limit (an unlimited, never-ending service is 0, 0, 0);
-- **«سرور»**: for a plan, one of its servers that can deliver it now (picked for you when there is one); for your own
-  numbers, any server that can take a service now. One that cannot says why beside it;
+- **«سرور»**: for a plan, one of its servers that can deliver it now (picked for you when there is one) — on a server
+  that sells packages, the plan's package there; for your own numbers, any server that can take a service now, never
+  one that sells packages («این سرور پکیجی است؛ فقط پلنی که به یکی از پکیج‌هایش وصل است روی آن فروخته می‌شود.»). One
+  that cannot says why beside it;
 - **«نام کاربری سرویس»** (optional): the name its client gets on the panel, held to the rules a buyer's own name is — 3 to
   32 Latin letters, digits, `_` and `-`, one the server's panel takes and no service there has. Blank, the shop's
   pattern names it;
@@ -313,8 +321,8 @@ service by hand — one they paid you for in cash, a gift, a replacement — and
 - **«یادداشت»** (optional): kept on the order and said in the report group; the customer does not see it.
 
 A box under the form says what it will deliver before you press **«ثبت و تحویل سفارش»**. The service is made there and
-then. The customer gets it as from any purchase («✅ سرویس با موفقیت ایجاد شد» with its link or configs, as its server
-delivers: [what customers get](Servers.md#what-customers-get)), and it shows on their page.
+then. The customer gets it as from any purchase («✅ سرویس با موفقیت ایجاد شد» with its link, configs or username and
+password, as its server delivers: [what customers get](Servers.md#what-customers-get)), and it shows on their page.
 The report group's «خریدها» reports the purchase with «🎧 ثبت دستی توسط پشتیبانی» — an admin or an agent by name, you
 without your login — and how it was paid. A delivery that fails (the panel refused) leaves the order paid and «ناموفق»
 under «نیازمند رسیدگی»; its «تلاش دوباره برای تحویل» tells the customer once it works. Pressing again after the browser
@@ -379,6 +387,19 @@ first, on its panel: a renewal's term and traffic as it gave them (even if its p
 traffic or devices. Then the amount goes into the customer's wallet, less the cashback the order earned; in an agent's
 shop the traffic it drew goes back to the agent's pool. It is refused, with nothing refunded, while its panel does not
 answer (refund again once it does).
+
+**A renewal or an extra on a server that sells packages** ([Servers](Servers.md#a-server-that-sells-packages)) is not
+refunded this way: the panel takes back nothing it sold, so its payment offers no «بازپرداخت», and one asked anyway is
+refused — «این سرور پکیجی است؛ تمدید یا افزودنی روی آن پس گرفته نمی‌شود و چیزی بازپرداخت نشد. سرویس را در صفحه
+اشتراک‌ها حذف کنید و دوباره بازپرداخت کنید، یا مبلغ را دستی به کیف پول مشتری اضافه کنید.» Instead:
+
+- **delete the service** on «اشتراک‌ها» — giving back its share with the delete ([money back with a
+  delete](Services.md#money-back-with-a-delete)), or nothing with it and then refunding the order again: a service gone
+  has nothing to take back, so the refund goes through in full;
+- **or give the money back yourself** through the customer's wallet («افزایش موجودی» on their page), the service left as
+  it is.
+
+A purchase on such a server is refunded as any: its service is deleted first.
 
 What "taken back" means, in detail:
 

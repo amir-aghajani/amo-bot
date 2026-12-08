@@ -42,16 +42,30 @@ final class Capabilities
          * («تحویل سرویس» «کانفیگ»).
          */
         public readonly bool $configs = false,
+        /**
+         * The panel sells fixed packages (a reseller's plans, Contracts\PackagePanel): its inbounds are those packages
+         * (InboundInfo::$package), a plan pairs with one whose terms it equals, a sale makes the client on it and a renewal
+         * buys it again — the shop never sets a client's traffic or end there.
+         */
+        public readonly bool $packages = false,
+        /** The panel adds days to a client's term (PackagePanel::addDays()): extra days and grants of days on it. */
+        public readonly bool $addDays = false,
+        /** The panel gives a client's username and password (ClientInfo::$credentials), so a server may hand them over. */
+        public readonly bool $credentials = false,
     ) {}
 
     /**
      * What the connector's description says of them (Core\Drivers\Descriptor::$traits): `no_links` only for a panel that
-     * can serve none.
+     * can serve none, `packages`, `add_days` and `credentials` only for one that can.
      *
-     * @return array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string}
+     * @return array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string, packages?: true, add_days?: true, credentials?: true}
      */
     public function traits(): array
     {
-        return ['inbounds' => $this->inbounds, 'link_rotation' => $this->linkRotation, 'configs' => $this->configs] + ($this->noLinks !== null ? ['no_links' => $this->noLinks] : []);
+        return ['inbounds' => $this->inbounds, 'link_rotation' => $this->linkRotation, 'configs' => $this->configs]
+            + ($this->noLinks !== null ? ['no_links' => $this->noLinks] : [])
+            + ($this->packages ? ['packages' => true] : [])
+            + ($this->addDays ? ['add_days' => true] : [])
+            + ($this->credentials ? ['credentials' => true] : []);
     }
 }

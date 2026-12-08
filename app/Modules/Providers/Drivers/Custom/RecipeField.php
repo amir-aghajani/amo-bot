@@ -18,7 +18,7 @@ use App\Modules\Providers\Drivers\Custom\Recipe\RecipeRefused;
  * kept as the model writes it, under `meta.recipe`; presented as the object kept. Left out of a save it keeps the one
  * kept, so a form that does not draw it (the bot's) changes nothing of it; a server with none must be sent one. The
  * credentials its sign-in needs must be kept beside it (conflict()): the token for `auth.mode` token, a username and
- * password for login.
+ * password for login and basic.
  *
  * @extends Field<array<string, mixed>|null>
  */
@@ -87,7 +87,7 @@ final class RecipeField extends Field
 
         return match ($auth?->mode) {
             Auth::TOKEN => $none($token) ? self::NO_TOKEN : null,
-            Auth::LOGIN => $none($username) || $none($password) ? self::NO_LOGIN : null,
+            Auth::LOGIN, Auth::BASIC => $none($username) || $none($password) ? self::NO_LOGIN : null,
             default => null,
         };
     }

@@ -17,6 +17,7 @@ use App\Modules\Catalog\Models\Plan;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
 use App\Modules\Providers\Services\ServerReadiness;
 use App\Modules\Subscriptions\Enums\MigrationMode;
@@ -54,7 +55,8 @@ use Psr\Log\LoggerInterface;
  *
  * Who moves: the services on the source when the job was started (`upto_subscription_id`) — the active ones, those
  * support switched off when the owner ticks it (moved switched off), only some plans' when asked — still there and with
- * something left when their turn comes. Ended services stay: they have nothing to carry.
+ * something left when their turn comes. Ended services stay: they have nothing to carry. Nothing moves from or onto a
+ * server that sells fixed packages (packages()).
  *
  * How it runs: as a grant's part (Grants) — one service at a time past a cursor, by whoever holds the job's lease: the
  * open page a few seconds a request (run()), or Tasks\MigrationsTask every minute (runAll()). Each service is claimed
@@ -84,6 +86,7 @@ final class ServerMigrations
     public function __construct(
         private readonly ProvisioningService $provisioning,
         private readonly ServerReadiness $readiness,
+        private readonly ProviderRegistry $providers,
         private readonly CustomerNotifier $notifier,
         private readonly ShopReports $reports,
         private readonly SessionPresenter $shops,
@@ -96,8 +99,8 @@ final class ServerMigrations
     /**
      * What a job from the server would move — {target_server_id?, include_disabled?, plan_ids?} —, by the shop's last
      * copy: how many services, of which shops; the plans the services there are of (the filter's choices, counted without
-     * it) and how many have none; and, with a target, why it cannot take them now (null when it can) and its room (null:
-     * no capacity set).
+     * it) and how many have none; and, with a target, why it cannot take them now — or why none moves from this server
+     * at all: it sells fixed packages (packages()) — (null when it can) and its room (null: no capacity set).
      *
      * @param array<string, mixed> $input
      * @return array{services: int, shops: list<array{shop: array<string, mixed>, services: int}>, plans: list<array{id: int, name: string, shop: string, services: int}>, unplanned: int, target: array{problem: string|null, room: int|null}|null}
@@ -127,7 +130,7 @@ final class ServerMigrations
             ])->values()->all(),
             'unplanned' => (int) $byPlan->filter(static fn(mixed $services, mixed $plan): bool => $plan === '' || $plan === null)->sum(),
             'target' => $target === null ? null : [
-                'problem' => $target->id === $source->id ? 'همین سرور است.' : $this->readiness->problem($target),
+                'problem' => $target->id === $source->id ? 'همین سرور است.' : $this->packages($source, $target) ?? $this->readiness->problem($target),
                 'room' => $target->capacity === null ? null : max(0, $target->capacity - $target->activeServices()),
             ],
         ];
@@ -138,13 +141,16 @@ final class ServerMigrations
      * plan_ids?} —, queued for its first turn; the report group hears it.
      *
      * @param array<string, mixed> $input
-     * @throws ValidationException on `target_server_id` (none, this server, one that cannot take services now, one being
-     *                             emptied itself), `mode`, `plan_ids`, `include_disabled`, `notify`, or on `migration`:
-     *                             another job from this server is open, services are being moved onto it, or there is
-     *                             nothing to move
+     * @throws ValidationException on `target_server_id` (none, this server, one that cannot take services now, one selling
+     *                             fixed packages, one being emptied itself), `mode`, `plan_ids`, `include_disabled`,
+     *                             `notify`, or on `migration`: this server sells fixed packages, another job from it is
+     *                             open, services are being moved onto it, or there is nothing to move
      */
     public function start(Server $source, array $input, Actor $actor): ServerMigration
     {
+        if ($this->providers->sellsPackages($source)) {
+            throw ValidationException::on('migration', SubscriptionActions::PACKAGE_MOVE_FROM);
+        }
         $mode = MigrationMode::tryFrom(Input::text($input, 'mode')) ?? throw ValidationException::on('mode', 'حالت انتقال را انتخاب کنید.');
         $target = $this->target($source, $input);
         $plans = self::plansOf($input);
@@ -418,9 +424,13 @@ final class ServerMigrations
         $target = $job->target?->refresh() ?? throw new \LogicException("Migration #{$job->id} has lost its target.");
         $rescue = $job->mode === MigrationMode::Rescue;
 
-        // The target as it stands now — one that can take no more ends the job —, and the panels out of reach: the
-        // target's, and the source's for a migration (a rescue never asks it).
-        $problem = $this->readiness->problem($target);
+        // Either server turned to selling fixed packages since the job started ends it; so does a target, as it stands now,
+        // that can take no more. Then the panels out of reach: the target's, and the source's for a migration (a rescue
+        // never asks it).
+        if ($this->providers->sellsPackages($source)) {
+            return $this->fail($job, $lease, self::onServer('مبدا', $source, SubscriptionActions::PACKAGE_MOVE_FROM));
+        }
+        $problem = $this->providers->sellsPackages($target) ? SubscriptionActions::PACKAGE_MOVE_TO : $this->readiness->problem($target);
         if ($problem !== null) {
             return $this->fail($job, $lease, self::onServer('مقصد', $target, $problem));
         }
@@ -599,7 +609,7 @@ final class ServerMigrations
         if ($target->id === $source->id) {
             throw ValidationException::on('target_server_id', 'سرور مقصد باید سروری غیر از همین سرور باشد.');
         }
-        $problem = $this->readiness->problem($target);
+        $problem = $this->providers->sellsPackages($target) ? SubscriptionActions::PACKAGE_MOVE_TO : $this->readiness->problem($target);
         if ($problem !== null) {
             throw ValidationException::on('target_server_id', sprintf('«%s»: %s', $target->name, $problem));
         }
@@ -713,6 +723,19 @@ final class ServerMigrations
         }
 
         return null;
+    }
+
+    /**
+     * Why no service moves from `$source` to `$target` for want of terms the shop sets: one of them sells fixed packages
+     * (a package is its panel's to make, never carried over); null when neither does.
+     */
+    private function packages(Server $source, Server $target): ?string
+    {
+        return match (true) {
+            $this->providers->sellsPackages($source) => SubscriptionActions::PACKAGE_MOVE_FROM,
+            $this->providers->sellsPackages($target) => SubscriptionActions::PACKAGE_MOVE_TO,
+            default => null,
+        };
     }
 
     /** «سرور مقصد «هلند»: …», «سرور مبدا «آلمان»: …» — what is wrong, and with which of the two. */

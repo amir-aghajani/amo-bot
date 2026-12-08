@@ -36,8 +36,9 @@ A text's title opens its editor:
 - **«متغیرها»**: a tap puts `%name%`, `%plan%`, `%subscription%`… at the caret; the bot fills them as it sends. One
   marked «لازم» cannot be left out — a delivery without its link would be no delivery. The configs of a server that
   delivers them ([what customers get](Servers.md#what-customers-get)) go in texts of their own, by `%configs%`: each
-  config a tap copies, its name above it, a long list going on in further messages — never in a picture's caption. On a
-  server delivering configs alone, `%subscription%` is empty.
+  config a tap copies, its name above it, a long list going on in further messages — never in a picture's caption. So
+  do a username and password, by `%credentials%`: a line each, a tap copies it («نام کاربری و رمز در دسترس نیست» when
+  none were read). On a server delivering configs, or a username and password, alone, `%subscription%` is empty.
 - **The counter** counts as Telegram does — what the customer sees: tags cost nothing, `&lt;` is one character, and an
   emoji may count two. It counts the wording as it will be saved, without spaces at its ends (a part keeps its leading
   empty lines), and turns red past the limit. A wording the customer would see nothing of counts 0.

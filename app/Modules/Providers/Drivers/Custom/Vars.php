@@ -12,7 +12,7 @@ use App\Modules\Providers\DTO\ClientSpec;
  * The values one request's placeholders are written with (Templates): typed (a number, true/false, null, text) for a
  * JSON body's placeholder alone, as text everywhere else. A quota of none and a term without end are "no limit" (absent())
  * — written as the recipe's `values` say. Made afresh for every request: `uuid`, `random` and `now_unix` are that
- * request's.
+ * request's, and so is `secret` (the caller makes it by the recipe's SecretRule and keeps the one sent).
  */
 final class Vars
 {
@@ -100,6 +100,12 @@ final class Vars
         return new self(self::common(now()->getTimestamp()));
     }
 
+    /** A page of a list or a catalogue: page `$page` from 1, its offset from 0, `$size` items a page. */
+    public static function page(int $page, int $size): self
+    {
+        return new self(self::common(now()->getTimestamp()) + ['page' => $page, 'offset' => ($page - 1) * $size, 'page_size' => $size]);
+    }
+
     /** The sign-in request: the admin's username and password. */
     public static function login(string $username, #[\SensitiveParameter] string $password): self
     {
@@ -122,11 +128,38 @@ final class Vars
         return new self($this->typed, $this->texts, array_fill_keys($names, Absent::Omit) + $this->absent);
     }
 
-    /** The same values with the secrets (the password, the token) as Exchange::MASK: what a test run shows was sent. */
+    /** The same values with the package panel's key of the package (`{{package}}`), as the catalogue reads it. */
+    public function withPackage(mixed $key): self
+    {
+        return $this->with('package', $key);
+    }
+
+    /** The same values with the client's second id as read (`{{second_id}}`). */
+    public function withSecondId(mixed $secondId): self
+    {
+        return $this->with('second_id', $secondId);
+    }
+
+    /** The same values with the whole days to add (`{{add_days}}`). */
+    public function withAddDays(int $days): self
+    {
+        return $this->with('add_days', $days);
+    }
+
+    /** The same values with the new secret this request sends (`{{secret}}`, SecretRule::generate()). */
+    public function withSecret(#[\SensitiveParameter] string $secret): self
+    {
+        return $this->with('secret', $secret);
+    }
+
+    /**
+     * The same values with the secrets (the password, the token, a user's new secret) as Exchange::MASK: what a test run
+     * shows was sent.
+     */
     public function masked(): self
     {
         $typed = $this->typed;
-        foreach (['password', 'token'] as $secret) {
+        foreach (['password', 'token', 'secret'] as $secret) {
             if (array_key_exists($secret, $typed)) {
                 $typed[$secret] = Exchange::MASK;
             }
@@ -171,6 +204,12 @@ final class Vars
             is_scalar($value) => (string) $value,
             default => '',
         };
+    }
+
+    /** The same values with `$name` as `$value`. */
+    private function with(string $name, mixed $value): self
+    {
+        return new self([$name => $value] + $this->typed, $this->texts, $this->absent);
     }
 
     /** @return array{uuid: string, random: string, now_unix: int} */

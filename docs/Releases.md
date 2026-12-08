@@ -11,6 +11,138 @@ While a version is being made its changes collect under **Unreleased**; releasin
 
 ## Unreleased
 
+## Version 0.12.1
+
+### Added
+
+- **«پنل سفارشی» for panels that sell packages** — a reseller's panel such as Connectix sells fixed packages, each with
+  its own traffic, days and devices, and charges the shop's credit there for every one; the shop never sets a user's
+  traffic or end on it. «پنل پکیج می‌فروشد», at the top of the recipe's «درخواست‌ها», makes a recipe a package panel's
+  ([package panels](Custom-Panel.md#package-panels)): it reads the catalogue with «خواندن پکیج‌ها» — each package's key,
+  name, traffic (words such as `Unlimited` for no limit), days, devices and price, the price shown to you alone —, makes
+  a user on a package, buys it again with «تمدید با پکیج», adds days with «افزودن روز» where the panel has it, and
+  switches a user off and on; «ویرایش مشخصات» changes only a user's details, where there is one. The packages are the
+  server's inbounds, listed as «پکیج‌ها» on its page with their terms, several on sale at once ([a server that sells
+  packages](Servers.md#a-server-that-sells-packages)). A plan picks one package on each such server, under «سرورها» in
+  its form — the first picked fills the plan's traffic, duration and devices —, and a plan whose traffic, duration (the
+  package's days × 24 hours: an hourly plan never pairs) or devices differ from its package's is refused as it is saved
+  («پکیج «…» روی سرور «…» با حجم، زمان یا تعداد کاربر این پلن یکی نیست.»), traffic compared to the hundredth of a GB (a
+  500 MB package pairs with 0.49 GB). A package the panel no longer lists, or one not ticked for sale, stops the plan
+  selling there, saying which ([Plans](Plans.md#on-a-server-that-sells-packages)). The bot's «⚙️ مدیریت» lists a
+  server's packages and pairs a plan with one the same way.
+- **Selling, renewing and adding days on a package server** — a sale makes the user on its plan's package; a renewal, by
+  that plan or another of the server's, buys the plan's package again, which the panel adds at once or queues behind the
+  one in use, and the service then shows what the panel answers. There is no renewal method to pick there, and the
+  checkout shows what the package gives. A service whose plan no longer pairs with a package on its server — the package
+  gone from the panel, or its terms changed; unticking it for sale does not count — is offered no renewal, by its
+  customer or automatically. Days — bought as «زمان اضافه», given in a grant or a prize, added by support — go through
+  «افزودن روز», and are not offered on a panel without it. A package server sells no extra traffic or devices and gives
+  no traffic in a grant or a prize, makes no free test, takes no manual order of support's own numbers, is left out of
+  «سرویس دلخواه», and takes no service moved onto it or from it, by hand or in a server's move, nor one an import brings
+  — each refused with its reason («این سرور پکیجی است؛ …»)
+  ([Services](Services.md#a-service-on-a-server-that-sells-packages)).
+- **A purchase on a package panel is made once** — a sale whose answer was lost is looked up by its name before anything
+  else, never made twice; a renewal or days added whose answer was lost are never sent again: the order goes to support,
+  its diagnosis saying the package may have been bought and to check the panel before trying again («ممکن است پکیج روی
+  پنل خریده شده باشد؛ …»). The refund of a renewal or an extra on a package server takes nothing back — what the panel
+  sold stays sold —, so it is refused and its button not offered: delete the service, then refund, or put the money in
+  the wallet by hand ([Refunds](Orders-And-Payments.md#refunds)). A purchase's refund still deletes its service.
+- **«اعتبار پنل»: the shop's credit on its panel** — an optional read-only request of any custom recipe, read with the
+  15-minute sync and shown on the server's page with the time it was read. A panel that says the shop's account is
+  blocked for an unpaid invoice stops the server selling («حساب فروشگاه در پنل مسدود است (صورتحساب پرداخت‌نشده).») until
+  a later read says otherwise. A create or a renewal the panel refuses for credit — as the recipe's «اعتبار کافی نیست»
+  reads its answer — fails with nothing bought, saying so: «اعتبار حساب فروشگاه در پنل برای این کار کافی نیست.», then
+  the panel's own words; days added are never read so, a panel refusing them for reasons of its own.
+- **A package panel's «آزمایش کامل» buys a real package** — pick it under «پکیج آزمایش» from those «گرفتن پکیج‌ها از
+  پنل» reads (nothing is bought by that), agree to the cost, and the run reads the catalogue, makes the test user on
+  that package and reads it (the package's traffic, an end the package's days away), changes its details and adds a day
+  where the recipe has those, renews it once, switches it off and on, gives it a new link and lists it where the recipe
+  can, and deletes it: one package and one renewal, both paid from the shop's credit on the panel ([the full test
+  run](Custom-Panel.md#the-full-test-run)). Pick a limited package when the recipe adds days: Connectix adds none to an
+  unlimited one. A run without the package or the cost agreed is refused («آزمایش کامل یک پکیج واقعی می‌خرد و یک بار
+  تمدیدش می‌کند؛ …»).
+- **«تحویل سرویس»: a username and password** — «نام کاربری و رمز», or «لینک اشتراک و نام کاربری و رمز», for an account
+  panel (SSH, OpenVPN, a Cisco-style VPN, an app's login), whose customer signs in rather than adds a link ([what
+  customers get](Servers.md#what-customers-get)). They are offered only where the server's panel gives them — today a
+  custom server whose recipe reads them, under «خواندن جواب» › «نام کاربری و رمز», each a path in the user's answer (the
+  username left blank is the shop's own name for the user), or has the shop make the password: «رمز کاربرها» makes
+  `{{secret}}`, 4 to 64 random digits or English letters, a new one for each create and each new link, the one sent kept
+  as the password unless the panel's answer has its own; a server saved to deliver them on a panel that gives none is
+  refused («این اتصال نام کاربری و رمز مشتری را نمی‌دهد؛ …») ([usernames and
+  passwords](Custom-Panel.md#usernames-and-passwords)). They are kept encrypted, as last read — a read without a
+  password keeps the one kept —, and shown to the customer in the bot (with the delivery, a free test, a move and a new
+  link, in a message of their own — after the link's card where there is one —, and on the service's screen, each a tap
+  to copy), on the mini app's and the website's service page, and to support in the panels' subscription dialog and the
+  bot's service card — never in the report group, and never in the website's copy of a message or its email, which say
+  to see the service's page. Ten new bot texts carry them, each yours to reword, with `%credentials%` (its lines with
+  `%username%` and `%password%`) ([a service delivered](Bot-Guide.md#a-service-delivered)). «تغییر لینک» gives a new
+  password where the recipe's rotate sends `{{secret}}`; the mini app calls it «تغییر رمز» on a server delivering the
+  username and password alone.
+- **More panels a recipe can describe** — a sign-in by «نام کاربری و رمز (Basic)», sent with every request — masked in a
+  run's steps —, an answer of 401 alone being the username and password refused; a request's body as «فرم چندبخشی»
+  (`multipart/form-data`); a list or a catalogue asked page by page, with `{{page}}`, `{{offset}}` and `{{page_size}}`
+  and its «کاربرهای هر صفحه» or «پکیج‌های هر صفحه» (1 to 500), until a short page, the total, or 100 pages
+  ([paging](Custom-Panel.md#paging)); «شناسه دوم», `{{second_id}}`, a second id read from the user (a package panel's
+  current plan, say) for the requests that need it; «تمام شده», values saying a user has ended now; and «تعداد کل در
+  جواب», for a read answered as a list, so a list the panel cut short is known as cut. A run's steps mask every
+  `{{secret}}` the shop sent, as tokens and passwords are. Every new part is optional, and left out of a recipe that
+  does not use it.
+- **Package and account panels have not yet been tried on a live account** — the connector's new paths are built from
+  Connectix's published API (Seller External API 1.2.0) — its recipe is [Custom panel's worked example of a package
+  panel](Custom-Panel.md#a-worked-example-a-package-panel) — and checked against a fake Connectix panel in the tests and
+  in a browser on a local copy, not on a live account. Three things only a real account will tell: whether its
+  `subscription_link` works in ordinary VPN apps — if not, a server delivering the link hands customers one they cannot
+  use: try it in the app your customers use before choosing its «تحویل سرویس»; what a user reads as after a renewal the
+  panel queued — the service shows what the panel answers, which may differ from what the checkout showed; and what a
+  delete gives back to the shop's credit on the panel, for a package in use or one queued. Run «آزمایش کامل», then a
+  sale, a renewal and a delete of your own, and watch the panel's credit, before customers buy on it
+  ([Limits](Custom-Panel.md#limits)).
+
+### Changed
+
+- **«تغییر لینک»'s texts speak of «لینک، کانفیگ‌ها یا رمز»** — its hint under a service, its confirmation and the
+  notices after it, by default: a server may now hand over a password. A text you reworded stays yours.
+
+### Upgrading
+
+- **Update from «تنظیمات پنل › به‌روزرسانی»**: nothing else to do. The update gives a server's inbounds four columns for
+  a package's terms, empty on every panel but a package one, and services one for the username and password, kept
+  encrypted; no row changes. Every custom server keeps its «آزمایش کامل» pass and goes on selling: its recipe is read,
+  kept and fingerprinted as 0.12.0 did, so it needs no new run until you change it.
+- Tools of your own on the panels' API: a server's `delivery`, and a `SubscriptionRow`'s, may be `credentials` or
+  `subscription_credentials`; a `ServerRow` says its `panel_balance` (`available`, `blocked`, `read_at`, or `null`), and
+  its `capabilities` — like a connector's `traits` — may carry `packages`, `add_days` and `credentials`, each sent only
+  as `true`; an inbound (`ServerInboundRow`, `ProbeInbound`, `PlanInboundRef`) carries its `package` (`InboundPackage`:
+  `title`, `total_bytes`, `days`, `ip_limit`, `price`), `null` on every panel but a package one; a plan's server
+  (`PlanServerEntry`, `PlanOptionServer`) says `sells_packages`, and an entry on such a server takes exactly one package
+  in `inbound_ids`, never `all_inbounds`; a `SubscriptionRow` carries `credentials` (`ServiceCredentials`: `username`,
+  `password`, or `null`) — those kept, a gone service's too; and a payment's `actions.refund` is false for a renewal or
+  an extra on a package server, whose refund is a 422 saying why.
+- Tools of your own on the panels' API: a `CustomPanelRecipe` may have `secret`, `packages` and `balance`, the sign-in
+  `basic`, the body `multipart`, the requests `packages`, `renew`, `add_days` and `balance`, `user.second_id`,
+  `user.ended`, `user.credentials` and `user.total`, `list.page_size` and `errors.no_credit`; its `requests.update` is
+  required only of a terms panel's recipe. `POST /servers/custom/trial` takes the package and the cost agreed
+  (`CustomPanelTrialRequest`: `package`, `confirm_cost`), a run of a package panel's recipe without them a 422 under the
+  one missing; its steps (`CustomPanelStep`) gain `packages`, `add_days`, `get_extended`, `renew` and `get_renewed`, and
+  a step's `read` may carry `second_id`, `ended` and `credentials` (the password masked). `POST /servers/custom/try`
+  tries `packages` and `balance` too, and a paged request at its first page.
+
+### For website developers
+
+- **A service may come with a username and password** — `StoreSubscription`'s `credentials` holds its `username` and
+  `password` while its server hands them over, `null` otherwise, once the panel no longer has the service, and while
+  none were read (`POST /subscriptions/{id}/refresh` reads its panel again); show each with a copy button. `delivery` is
+  no longer one of three: it may be `credentials` — `link` and `configs` are then `null` — or
+  `subscription_credentials`, the link beside them. A new link's answer carries the new password where the new link
+  changed it. A delivered service's notice and email never carry them, saying to see the service's page ([Store API:
+  after buying](Store-API-After-Buying.md#services)).
+- **A service on a server that sells packages** — its renewal preview's `methods` holds one, nothing to pick, and its
+  `after` is what the package gives: an ended service the package's traffic from nothing and its days from now, a
+  running one the package in use kept and an end the package's days later (the panel decides whether the new package
+  starts at once or after); a service whose plan no longer pairs with a package there is not `renewable`, and one that
+  picks its plan is offered only plans that pair; `GET …/extras` offers no traffic or devices on it, and time only where
+  its panel adds days ([Store API: buying](Store-API-Buying.md#a-renewal)).
+
 ## Version 0.12.0
 
 ### Security

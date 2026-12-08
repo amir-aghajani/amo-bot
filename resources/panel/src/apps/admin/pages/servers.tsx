@@ -7,7 +7,7 @@ import { Dash, ListView, PhoneFacts, RowTitleLink } from '@/components/list-view
 import { Page } from '@/components/page'
 import { PageHeader } from '@/components/page-header'
 import { AddServerModal } from '@/components/servers/add-server-modal'
-import { serverDriversQuery, serversQuery } from '@/components/servers/queries'
+import { serversQuery } from '@/components/servers/queries'
 import { ServerStatus, UnsellableNote } from '@/components/servers/server-status'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -20,9 +20,6 @@ export function ServersPage() {
   const navigate = useNavigate()
   const read = useQuery(serversQuery)
   const servers = read.data?.servers ?? []
-  // The connectors whose panels have no inbounds: a server on one is sold whole — said once their descriptions are read.
-  const drivers = useQuery(serverDriversQuery)
-  const soldWhole = new Set(drivers.data?.filter((driver) => driver.traits.inbounds === false).map((driver) => driver.key))
   const list = { rows: servers, isPending: read.isPending, isFetching: read.isFetching, error: read.error, refetch: () => void read.refetch() }
 
   const add = (variant: 'default' | 'secondary') => (
@@ -81,11 +78,14 @@ export function ServersPage() {
                   <ServerStatus server={server} details />
                 </TableCell>
                 <TableCell className="hidden text-muted-foreground tabular md:table-cell">
-                  {soldWhole.has(server.driver) ? (
+                  {/* Sold whole by what its panel can do as its settings shape it (a custom panel's by its recipe); a
+                      connector this installation lacks (no form) says nothing of it. */}
+                  {server.form !== null && !server.capabilities.inbounds ? (
                     'کل سرور فروخته می‌شود'
                   ) : (
                     <>
-                      <span className="text-foreground">{formatNumber(server.counts.selectable_inbounds)}</span> از {formatNumber(server.counts.inbounds)} برای فروش
+                      <span className="text-foreground">{formatNumber(server.counts.selectable_inbounds)}</span> از {formatNumber(server.counts.inbounds)}
+                      {server.capabilities.packages === true ? ' پکیج' : ''} برای فروش
                     </>
                   )}
                 </TableCell>

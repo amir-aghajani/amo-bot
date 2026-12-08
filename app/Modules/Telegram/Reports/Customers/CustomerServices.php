@@ -8,6 +8,7 @@ use App\Core\Exceptions\DomainRuleException;
 use App\Core\Exceptions\ValidationException;
 use App\Modules\Auth\Actor;
 use App\Modules\Auth\StaffGrant;
+use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Subscriptions\DTO\RefundQuote;
 use App\Modules\Subscriptions\Enums\RefundReason;
 use App\Modules\Subscriptions\Enums\SubscriptionAction;
@@ -129,6 +130,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
         private readonly CustomerCards $cards,
         private readonly SubscriptionActions $actions,
         private readonly RefundQuotes $quotes,
+        private readonly ProviderRegistry $providers,
     ) {}
 
     public function handle(Update $update): void
@@ -436,8 +438,8 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
     }
 
     /**
-     * «➕ زمان و حجم»: the presets the service can take — days for one that ends, traffic for one with a quota —,
-     * «✍️ مقدار دلخواه» and «⬅️ بازگشت» to its view.
+     * «➕ زمان و حجم»: the presets the service can take — days for one that ends, traffic for one with a quota but on a
+     * server that sells fixed packages (whose panel adds days alone) —, «✍️ مقدار دلخواه» and «⬅️ بازگشت» to its view.
      *
      * @throws DomainRuleException
      */
@@ -451,9 +453,10 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
         }
 
         $user = $press->user;
+        $traffic = $service->traffic_limit_bytes > 0 && !$this->providers->sellsPackages($service->server);
         $presets = [];
         foreach (self::PRESETS as [$label, $days, $gigabytes]) {
-            if (($days === 0 || $service->hasTerm()) && ($gigabytes === 0 || $service->traffic_limit_bytes > 0)) {
+            if (($days === 0 || $service->hasTerm()) && ($gigabytes === 0 || $traffic)) {
                 $presets[] = CustomerCards::button($label, CustomerCards::data(self::PREFIX, self::EXTEND_ASK, $user->id, $service->id, $days, $gigabytes));
             }
         }

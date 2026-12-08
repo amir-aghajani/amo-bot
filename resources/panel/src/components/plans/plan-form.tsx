@@ -19,9 +19,11 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
-import type { ButtonStyle, PlanBadge, PlanRequest, PlanRow } from '@/lib/api-types'
+import type { ButtonStyle, InboundPackage, PlanBadge, PlanRequest, PlanRow } from '@/lib/api-types'
 import { useMainShop } from '@/lib/auth'
+import { isolate } from '@/lib/direction'
 import { amountDraft, MONEY_UNIT, wholeOf } from '@/lib/format'
+import { planQuotaOf } from '@/lib/packages'
 import { planOptionsQuery } from '@/lib/queries'
 import { asAmount, trimmed, useForm } from '@/lib/use-form'
 
@@ -211,7 +213,8 @@ interface PlanFormProps {
 /**
  * Create/edit form for one plan, in four tabs: details (with its checkout note, bot button and badge), prices and quota
  * (with the first-purchase and agent prices, the term in days or hours), servers, and extras. A refused save jumps to the
- * first tab with an error.
+ * first tab with an error. The first package picked on a package server sets the quota to the package's (still
+ * editable): a plan there must equal its package, and another server's package that does not is the save's refusal.
  */
 export function PlanForm({ plan, addServers, onSaved, onCancel }: PlanFormProps) {
   // An agent's shop sells the traffic it bought: a plan there must have some (the server refuses one without).
@@ -242,6 +245,15 @@ export function PlanForm({ plan, addServers, onSaved, onCancel }: PlanFormProps)
       onSaved(data.plan)
     }
   })
+
+  // The quota a package pairs with, said when it changed what was typed.
+  const followPackage = (terms: InboundPackage) => {
+    const quota = planQuotaOf(terms)
+    const days: TermDraft = { amount: quota.days, unit: 'days' }
+    if (termHours(days) === termHours(values.duration_hours) && quota.traffic_gb === values.traffic_gb.trim() && quota.ip_limit === values.ip_limit.trim()) return
+    patch({ traffic_gb: quota.traffic_gb, duration_hours: days, ip_limit: quota.ip_limit })
+    toast.info(`حجم، مدت و تعداد کاربر پلن مثل پکیج «${isolate(terms.title)}» شد.`)
+  }
 
   const tab = (value: Section, label: string, icon: PageTab<Section>['icon']): PageTab<Section> => ({
     value,
@@ -424,7 +436,10 @@ export function PlanForm({ plan, addServers, onSaved, onCancel }: PlanFormProps)
           </>,
         )}
 
-        {panel('servers', <ServerEntries entries={values.servers} onChange={(servers) => set('servers', servers)} options={options} errors={errors.servers} addServers={addServers} />)}
+        {panel(
+          'servers',
+          <ServerEntries entries={values.servers} onChange={(servers) => set('servers', servers)} options={options} errors={errors.servers} addServers={addServers} onFirstPackage={followPackage} />,
+        )}
 
         {panel('extras', <PlanExtras form={{ values, patch, error }} shown={section === 'extras'} />)}
       </div>

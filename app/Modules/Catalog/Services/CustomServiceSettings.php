@@ -12,7 +12,10 @@ use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\DTO\Package;
 use App\Modules\Catalog\DTO\PriceTiers;
 use App\Modules\Catalog\Enums\CustomQuantity;
+use App\Modules\Catalog\Forms\BuilderServers;
 use App\Modules\Catalog\Forms\TierPrices;
+use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Settings\DeclaresSettings;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Subscriptions\Forms\ExtraOptions;
@@ -20,8 +23,9 @@ use App\Modules\Subscriptions\Forms\ExtraOptions;
 /**
  * «سرویس دلخواه» (the `custom_services` group, off by default, the main shop's alone): a customer builds a service of
  * the traffic and days they choose — each quantity (Enums\CustomQuantity) priced by its tiers (DTO\PriceTiers), the two
- * prices added —, within the bounds set here, offered as buttons too, on the servers set here, with the devices set
- * here. The most a quantity may be is a sale's by the unit (DTO\Package::MAX_GB, MAX_DAYS), its tiers' prices too.
+ * prices added —, within the bounds set here, offered as buttons too, on the servers set here (none that sells fixed
+ * packages: Forms\BuilderServers), with the devices set here. The most a quantity may be is a sale's by the unit
+ * (DTO\Package::MAX_GB, MAX_DAYS), its tiers' prices too.
  */
 final class CustomServiceSettings implements DeclaresSettings
 {
@@ -46,9 +50,9 @@ final class CustomServiceSettings implements DeclaresSettings
     private readonly array $options;
 
     private readonly Number $devices;
-    private readonly Numbers $servers;
+    private readonly BuilderServers $servers;
 
-    public function __construct(private readonly Settings $settings)
+    public function __construct(private readonly Settings $settings, ProviderRegistry $providers)
     {
         $this->enabled = new Toggle('custom_enabled', 'custom.enabled', default: false);
         $tiers = $least = $most = $options = [];
@@ -71,7 +75,9 @@ final class CustomServiceSettings implements DeclaresSettings
         $this->most = $most;
         $this->options = $options;
         $this->devices = new Number('custom_devices', 'custom.devices', default: 2, label: 'تعداد کاربر هم‌زمان', min: 0, max: self::MAX_DEVICES);
-        $this->servers = new Numbers('custom_servers', 'custom.servers', [], label: 'سرورها', min: 1, max: PHP_INT_MAX, most: self::SERVERS_MOST);
+        $this->servers = new BuilderServers('custom_servers', 'custom.servers', 'سرورها', self::SERVERS_MOST, static fn(array $ids): ?string => Server::query()
+            ->whereKey($ids)->orderBy('sort')->orderBy('id')->get()
+            ->first(static fn(Server $server): bool => $providers->sellsPackages($server))?->name);
     }
 
     public function groups(): array

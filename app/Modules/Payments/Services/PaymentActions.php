@@ -82,7 +82,8 @@ final class PaymentActions
      *   (OnlinePayments::awaitsDecision()): support's word that they settled it (PaymentService::cancel());
      * - remind: a card payment the customer never finished, of an open order;
      * - retry: the payment that paid an order whose delivery stalled (OrderActions::stalled());
-     * - refund: a paid payment whose order's delivery is not under way;
+     * - refund: a paid payment whose order's delivery is not under way — delivered, while what it gave can be taken back
+     *   (RefundedOrders::refusal());
      * - check: an online payment opened on its gateway and not paid — waiting, its page closed, or cancelled —, whose
      *   gateway may have taken the money all the same (check()); never one held for support (OnlinePayments::isHeld());
      * - transaction: one check() is allowed for, of a gateway support may give a return's word by hand (Contracts\
@@ -111,7 +112,8 @@ final class PaymentActions
             'cancel' => $unpaid || ($payment->status === PaymentStatus::Cancelled && OnlinePayments::awaitsDecision($payment)),
             'remind' => $card && in_array($payment->status, [PaymentStatus::Pending, PaymentStatus::Failed], true) && $orderOpen,
             'retry' => $paid && OrderActions::stalled($order),
-            'refund' => $paid && in_array($order->status, [OrderStatus::Paid, OrderStatus::Failed, OrderStatus::Fulfilled], true) && $order->refunded_amount === null,
+            'refund' => $paid && in_array($order->status, [OrderStatus::Paid, OrderStatus::Failed, OrderStatus::Fulfilled], true) && $order->refunded_amount === null
+                && ($order->status !== OrderStatus::Fulfilled || $this->refunded->refusal($order) === null),
             'check' => $check,
             'transaction' => $check && $this->gateways->namedByHand($payment->method->driver),
             'rikhtam' => $approve && $this->deposits->rikhtamConnected(),
@@ -364,12 +366,15 @@ final class PaymentActions
             return $online ? 'این پرداخت در درگاه باز نشد؛ چیزی برای استعلام ندارد.' : 'استعلام از درگاه فقط برای پرداخت آنلاین است.';
         }
         if ($status === PaymentStatus::Paid) {
+            $untakable = $action === 'refund' && $order->status === OrderStatus::Fulfilled ? $this->refunded->refusal($order) : null;
+
             return match (true) {
                 // Its money the customer's already: no refund to point a cancel to either.
                 in_array($action, ['cancel', 'retry', 'refund'], true) && $payment->wentToWallet() => 'این پرداخت بعد از بسته شدن سفارشش رسید و مبلغش به کیف پول مشتری رفت؛ نه تحویلی دارد نه بازپرداختی.',
                 $action === 'cancel' => 'این پرداخت انجام شده است و لغو نمی‌شود؛ برای برگرداندن مبلغ، بازپرداختش کنید.',
                 in_array($action, ['remind', 'check', 'transaction'], true) => 'این پرداخت انجام شده است.',
                 $action === 'refund' && $order->refunded_amount !== null => self::settled($order->refunded_amount),
+                $untakable !== null => $untakable,
                 $action === 'retry' => $order->status === OrderStatus::Fulfilled
                     ? 'سفارش این پرداخت تحویل شده است.'
                     : 'تحویل سفارش این پرداخت در جریان است؛ اگر تا چند دقیقه دیگر تمام نشد، دوباره امتحان کنید.',

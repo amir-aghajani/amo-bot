@@ -28,6 +28,7 @@ every 15 minutes by default — the owner's [«زمان‌بندی کارها»]
     "server": { "id": 2, "name": "هلند" },
     "link": "https://sub.example.net/sub/3d9e6b1f0a72",
     "configs": null,
+    "credentials": null,
     "delivery": "subscription",
     "traffic": { "limit_bytes": 107374182400, "used_bytes": 42949672960, "remaining_bytes": 64424509440 },
     "term": { "duration_days": 60, "duration_hours": 1440, "starts_at": "2026-09-20T10:00:00+00:00", "expires_at": "2026-11-19T10:00:00+00:00", "awaits_first_use": false },
@@ -58,19 +59,20 @@ every 15 minutes by default — the owner's [«زمان‌بندی کارها»]
 | `claimed_at` | when the customer added it to their account by its link ([adding a service by its link](#adding-a-service-by-its-link)): a service support made on its server by hand. `null` for every other service |
 | `plan` | the plan it was sold or last renewed on; `null` for a free test, for one added by its link or built by the customer until it is renewed on a plan |
 | `server` | where it is («لوکیشن») |
-| `link` | the subscription link the customer adds to their app — show it with a copy button and a QR code, the site's own or the shop's card ([the QR card](#the-qr-card)); `null` when its server hands over no link (`delivery` `configs`), none is known, or once `deleted` — show no link section then |
+| `link` | the subscription link the customer adds to their app — show it with a copy button and a QR code, the site's own or the shop's card ([the QR card](#the-qr-card)); `null` when its server hands over no link (`delivery` `configs` or `credentials`), none is known, or once `deleted` — show no link section then |
 | `configs` | the client's configs, each a link of its own (`vless://…`, `vmess://…`, `trojan://…` …) as its server's panel gave them when last read — show each with a copy button, its name (the decoded `#…` after it, or a vmess config's `ps`) over it, and its QR card ([the QR card](#the-qr-card)); `null` when its server delivers none (`delivery` `subscription`), when they were never read, or once `deleted` — say they are not available now, and read the service again ([reading a service now](#reading-a-service-now)); `[]` when the panel gave none |
-| `delivery` | what its server hands its customers ([what customers get](Servers.md#what-customers-get)): `subscription` the link, `configs` the configs alone, `both` the link and the configs |
+| `credentials` | the `username` and `password` the customer signs in with — an SSH or OpenVPN account, an app's login — as last read from its server: show each with a copy button on the service's page alone, never in a notice or a log; `null` when its server hands over none (`delivery` neither `credentials` nor `subscription_credentials`), none was read yet — say they are not available now, and read the service again ([reading a service now](#reading-a-service-now)) —, or once `deleted`. A half the panel does not give is `null` |
+| `delivery` | what its server hands its customers ([what customers get](Servers.md#what-customers-get)): `subscription` the link, `configs` the configs alone, `both` the link and the configs, `credentials` the username and password alone, `subscription_credentials` the link and the username and password |
 | `traffic` | `limit_bytes` (`0` unlimited), `used_bytes`, `remaining_bytes` (`null` when unlimited) |
 | `term` | `duration_hours` the term exactly, in hours (`0` never ends — a one-hour test says `1`, a month `720`), `duration_days` the same in whole days, rounded up (kept for the sites made before `duration_hours`), `starts_at` (the first connection), `expires_at`, `awaits_first_use` |
 | `ended_at` | when it ended — the deadline it passed, else when its server said its traffic was used up or it was gone; `null` while it runs (a renewal or an extra that brings it back clears it) |
 | `removes_at` | when the shop removes it by itself, from its server and the shop: an ended service while the shop's automatic removal is on, a free test by the shop's rules for tests; `null` when it does not. Show it on an ended service — "renew before … to keep it" — and drop the service from your screens once it is gone (`404`). A moment already passed means it goes at the shop's next check (every 15 minutes by default); an order about it still open makes it wait |
 | `auto_renew` | `on` the customer's switch, `offered` whether it may be set, `days_before` how many days before its end the wallet renews it — the shop's rule, one for every service ([automatic renewal](#automatic-renewal)) |
-| `renewable` | it may be renewed now on its own plan ([a renewal](Store-API-Buying.md#a-renewal)): active or ended, its plan still there and renewing something — in an agent's shop covered by their traffic. False for a service without a plan |
+| `renewable` | it may be renewed now on its own plan ([a renewal](Store-API-Buying.md#a-renewal)): active or ended, its plan still there and renewing something — in an agent's shop covered by their traffic; on a server that sells packages, while its plan's package there is still the plan's ([Services](Services.md#a-service-on-a-server-that-sells-packages)). False for a service without a plan |
 | `picks_plan` | it may be renewed now on what the customer picks: it has no plan (added by its link, or built; never a free test), it is active or ended, and a plan on sale is sold on its server or the shop's builder is offered — list the choices with `GET …/renewal-plans`, send the plan picked as `plan_id` ([a renewal](Store-API-Buying.md#a-renewal)), or a package built as `gb` and `days` ([renewing with a package built](Store-API-Buying.md#renewing-with-a-package-built)). Renewed on a plan it has that plan, and `renewable` holds instead; renewed with a package it still picks |
 | `renewal_window` | whether the shop lets it be renewed yet («آستانه مجاز تمدید»): `open`, and while it is not, what opens it — `opens_at`, `days_before` (a service whose clock waits for its first connection), `traffic_percent` — whichever comes first; none of them, its end. Keep the renewal button and say from when ([a renewal](Store-API-Buying.md#a-renewal)) |
 | `devices` | how many devices may use it at once (its IP limit); `0` no limit. Extra devices raise it until the period in use ends; a renewal brings its plan's limit — once that period ends, for a running service renewed by `extend` or `reset_traffic`, else at once ([the renewal's `devices`](Store-API-Buying.md#a-renewal)) |
-| `extras` | `traffic`, `time` and `devices`: whether extra traffic, extra time, and extra devices may be bought for it now ([extra traffic, time and devices](Store-API-Buying.md#extra-traffic-time-and-devices)) — the shop sells it, and the service can take it: traffic while it has a quota and its time has not run out, time while it has a term and its traffic has not run out, devices while it has a device limit, neither its time nor its traffic has run out and its server enforces the limit (not on Marzban, PasarGuard, Hiddify Manager, S-UI or Guard) |
+| `extras` | `traffic`, `time` and `devices`: whether extra traffic, extra time, and extra devices may be bought for it now ([extra traffic, time and devices](Store-API-Buying.md#extra-traffic-time-and-devices)) — the shop sells it, and the service can take it: traffic while it has a quota and its time has not run out, time while it has a term and its traffic has not run out, devices while it has a device limit, neither its time nor its traffic has run out and its server enforces the limit (not on Marzban, PasarGuard, Hiddify Manager, S-UI or Guard). On a server that sells packages never traffic or devices, and time only where its panel adds days |
 | `link_rotation` | its link may be changed now ([a new link](#a-new-link)): it runs, and its server can give it a new one |
 | `next_period` | a renewal's traffic queued behind the period in use: when that period ends, and the most that is left then ([a renewal](Store-API-Buying.md#a-renewal)); `null` for none — a renewal whose traffic counted at once (the shop carries unused traffic over, `reset_traffic`) queues none |
 | `next_devices` | a renewal's device limit queued behind the period in use: `from` when (that period's end) and how many `devices` then (`0` no limit) — say "from … N devices" beside `devices`; `null` while the limit stays as it is |
@@ -85,8 +87,8 @@ every 15 minutes by default — the owner's [«زمان‌بندی کارها»]
 `POST /subscriptions/{id}/refresh` reads the service from its server now (no body) and answers it with `presence`, e.g.
 `"presence": { "online": true, "last_online_at": "2026-10-08T09:41:02+00:00" }` (`online` is `null` when the server
 cannot tell). Where its server delivers configs, they are read again too — a panel that fails them leaves the ones
-kept, the answer still `200`. A service the server no longer has comes back `deleted`, its `link` and `configs`
-`null`. `502` `اطلاعات این سرویس الان
+kept, the answer still `200` —, and so are a username and password where its panel gives them. A service the server no
+longer has comes back `deleted`, its `link`, `configs` and `credentials` `null`. `502` `اطلاعات این سرویس الان
 از سرور خوانده نشد؛ کمی بعد دوباره تلاش کنید.` means the server cannot be read right now — out of reach, or left alone
 for a few minutes after it failed: keep showing the copy you have with its `synced_at`. Call it when the service's page
 opens or on a button — not in a loop: a customer makes 10 such requests a minute at most, a refused or failed one
@@ -136,7 +138,8 @@ hour, the refused and the failed ones counted too (`لینک سرویس را ز�
 new link. Where its server delivers configs, the old ones stop working too, and the answer carries the new ones —
 `configs` `null` when they could not be read at once (the new link stands all the same): say so, and read the service
 again a little later ([reading a service now](#reading-a-service-now)). A service whose server hands over configs alone
-may have `link` `null` before and after.
+may have `link` `null` before and after. Where its server hands over a username and password, the answer carries what
+its panel gives after the change — a new password where the shop makes one with it.
 
 ## The QR card
 
@@ -168,19 +171,18 @@ any shop. The recipient must have started the bot once.
    `{ "recipient": { "name": "Sara", "username": "sara" } }` (either may be `null`): show it and ask the customer to
    confirm. Nothing changes.
 2. **Hand it over** — `POST /subscriptions/{id}/transfer` `{ "telegram_id": "7070" }` (a number, or its digits as typed;
-   Persian digits are read too), with a recent sign-in
-   ([a recent sign-in](Store-API-Account.md#a-recent-sign-in): a token that leaked gives no service away; a `403` asks
-   for `POST /me/reauthenticate` first) → `200` with the same `recipient`. The service is theirs from now on: the customer's
-   `GET /subscriptions/{id}` is a `404` after it, so drop it from the page. It keeps its link or configs, end and traffic, and its
-   `name` on the server — by the shop's default pattern the giver's Telegram username and a number (`ali_1`), with
-   `{tg_id}` the giver's id ([service usernames](Bot-Settings.md#service-usernames)): a client is not renamed on its
-   server. Its «تمدید خودکار» goes off, and the giver's own name for it (`label`) goes. The recipient is told in the bot
-   and among their notices (`service_received`); the customer is not — the answer is theirs. The report group hears of
-   every one.
+   Persian digits are read too), with a recent sign-in ([a recent sign-in](Store-API-Account.md#a-recent-sign-in): a
+   token that leaked gives no service away; a `403` asks for `POST /me/reauthenticate` first) → `200` with the same
+   `recipient`. The service is theirs from now on: the customer's `GET /subscriptions/{id}` is a `404` after it, so drop
+   it from the page. It keeps its link, configs or username and password, end and traffic, and its `name` on the server
+   — by the shop's default pattern the giver's Telegram username and a number (`ali_1`), with `{tg_id}` the giver's id
+   ([service usernames](Bot-Settings.md#service-usernames)): a client is not renamed on its server. Its «تمدید خودکار»
+   goes off, and the giver's own name for it (`label`) goes. The recipient is told in the bot and among their notices
+   (`service_received`); the customer is not — the answer is theirs. The report group hears of every one.
 
-The link and configs go with the service, so the giver's devices stay connected until the recipient changes them
-([a new link](#a-new-link)): tell the giver so before they confirm. Where its server can change a link
-(`link_rotation`), the recipient's notice says it.
+The link, configs and username and password go with the service, so the giver's devices stay connected until the
+recipient changes them ([a new link](#a-new-link)): tell the giver so before they confirm. Where its server can change a
+link (`link_rotation`), the recipient's notice says it.
 
 Every refusal is a `422`, in words to show as they are:
 

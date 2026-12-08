@@ -1,10 +1,11 @@
 import { readPath } from '@/lib/custom-panel/paths'
-import type { Recipe, RecipeValue } from '@/lib/custom-panel/recipe'
+import { sends, type PackagesMap, type Recipe, type RecipeFlag, type RecipeValue } from '@/lib/custom-panel/recipe'
 import { hasControl, isNumericText, sameScalar } from '@/lib/custom-panel/scalars'
 
 /*
- * What the shop would read of a user from a sample answer, as the recipe says to read it (Custom\Reader on the server)
- * — the editor's live preview beside the mapping, so a wrong path or unit shows before any test run.
+ * What the shop would read of a user — or of a package panel's packages and credit — from a sample answer, as the
+ * recipe says to read it (Custom\Reader on the server): the editor's live preview beside the mapping, so a wrong path or
+ * unit shows before any test run.
  */
 
 /** A value read: nothing mapped, mapped but not in the answer, or what it came to. */
@@ -31,6 +32,25 @@ export interface UserPreview {
   online: Read<boolean>
   /** Devices at once; 0 = no limit. */
   ipLimit: Read<number>
+  secondId: Read<string>
+  /** Whether the panel says the user has ended now. */
+  ended: Read<boolean>
+  /** The username and password the customer gets; null while the recipe reads none. */
+  credentials: CredentialsPreview | null
+}
+
+/**
+ * The username and password the customer gets: read at their paths — or, a path left blank, the shop's own name for the
+ * user and the secret the shop sends (`{{secret}}`), when it sends one.
+ */
+interface CredentialsPreview {
+  username: Read<string>
+  /** The username is the shop's own name for the user (no path given). */
+  ownName: boolean
+  /** The password as read; never shown, only whether there is one. */
+  password: Read<string>
+  /** Where a password without a path comes from: the secret the shop sends, or nowhere. */
+  passwordFrom: 'answer' | 'secret' | 'none'
 }
 
 /** Where the user is found in an answer — or why it is not. */
@@ -266,7 +286,11 @@ export function previewUser(recipe: Recipe, user: unknown, { origin = '', subscr
       return bytes === null ? null : traffic(bytes)
     })
   const used: Read<number> = fields.used?.path ? usedOf(fields.used) : sumOf(usedOf(fields.upload), usedOf(fields.download))
-  const expire = expireOf(user, fields.expire, now)
+  const ended = flagOf(user, fields.ended)
+  const read = expireOf(user, fields.expire, now)
+  // Ended now: its deadline gone by kept, any other read as now (Reader::user()).
+  const expire: Read<Date | null> =
+    ended.state === 'ok' && ended.value && read.state !== 'unmapped' && !(read.state === 'ok' && read.value !== null && read.value <= now) ? { state: 'ok', value: now } : read
   const onHold = converted(user, fields.on_hold, (raw) => {
     const number = numberOf(raw)
     if (number === null) return null
@@ -274,9 +298,10 @@ export function previewUser(recipe: Recipe, user: unknown, { origin = '', subscr
     return seconds > 0 && seconds <= LATEST ? Math.round(seconds) : 0
   })
   const ownLinks = subscriptionUrl.trim().replace(/\/+$/, '')
+  const name = converted(user, { path: fields.name }, textOf)
 
   return {
-    name: converted(user, { path: fields.name }, textOf),
+    name,
     id: converted(user, fields.id === undefined ? undefined : { path: fields.id }, textOf),
     used,
     limit: limitOf(user, fields.limit),
@@ -306,6 +331,52 @@ export function previewUser(recipe: Recipe, user: unknown, { origin = '', subscr
       const devices = numberOf(raw)
       return devices === null ? null : devices > 0 && devices <= MOST_DEVICES ? Math.trunc(devices) : 0
     }),
+    secondId: converted(user, fields.second_id ? { path: fields.second_id } : undefined, textOf),
+    ended,
+    credentials: credentialsOf(recipe, user, name),
+  }
+}
+
+/** Whether a flag holds for `item` — one of its values at its path; nothing there is no (Flag::holds()). */
+function flagOf(item: unknown, flag: RecipeFlag | undefined): Read<boolean> {
+  if (!flag?.path) return UNMAPPED
+  const reading = readPath(item, flag.path)
+  if (!reading.found) return MISSING
+  return { state: 'ok', value: flag.values.some((value) => sameScalar(reading.value, value)) }
+}
+
+/** A value as text the server's way (Vars::spelled(), trimmed): true/false spelled, a fraction to six places; null for a blank or no scalar. */
+function spelledText(value: unknown): string | null {
+  let text: string
+  if (typeof value === 'boolean') text = value ? 'true' : 'false'
+  else if (typeof value === 'number') text = Number.isInteger(value) ? String(value) : value.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')
+  else if (typeof value === 'string') text = value
+  else return null
+  const trimmed = phpTrim(text)
+  return trimmed === '' ? null : trimmed
+}
+
+/** The username and password as the shop reads them for the customer (Reader::user()); null while the recipe reads none. */
+function credentialsOf(recipe: Recipe, user: unknown, name: Read<string>): CredentialsPreview | null {
+  const map = recipe.user.credentials
+  if (!map) return null
+  const atPath = (path: string): Read<string> => {
+    const reading = readPath(user, path)
+    if (!reading.found) return MISSING
+    const text = spelledText(reading.value)
+    return text === null ? { state: 'bad', raw: reading.value } : { state: 'ok', value: text }
+  }
+  const secret =
+    recipe.secret !== undefined &&
+    (['create', 'rotate'] as const).some((key) => {
+      const request = recipe.requests[key]
+      return request !== undefined && sends(request, 'secret')
+    })
+  return {
+    username: map.username ? atPath(map.username) : name,
+    ownName: !map.username,
+    password: map.password ? atPath(map.password) : UNMAPPED,
+    passwordFrom: map.password ? 'answer' : secret ? 'secret' : 'none',
   }
 }
 
@@ -344,4 +415,75 @@ function expireOf(user: unknown, value: RecipeValue, now: Date): Read<Date | nul
   // A moment no date can hold (a number too large either way) is never too.
   const time = moment.getTime()
   return { state: 'ok', value: !(time > 0) || (value.unit !== 'iso' && time > LATEST * 1000) ? null : moment }
+}
+
+/** A package as the shop reads it from the «خواندن پکیج‌ها» answer: an inbound of the server, its terms the package's. */
+export interface PackagePreview {
+  key: string
+  title: string
+  /** Bytes; null = unlimited. */
+  totalBytes: number | null
+  /** Whole days; 0 = a term without end. */
+  days: number
+  /** Devices at once; 0 = none kept. */
+  ipLimit: number
+  /** In the panel's own currency, as it writes it; null when it says none. */
+  price: string | null
+}
+
+/** The longest price kept (its column's). */
+const PRICE_MOST = 64
+
+/** A value as text, trimmed — what a key or a title is (`(string)` of a scalar: true "1", false ""). */
+function scalarText(value: unknown): string {
+  if (typeof value === 'boolean') return value ? '1' : ''
+  return typeof value === 'string' || typeof value === 'number' ? phpTrim(String(value)) : ''
+}
+
+/**
+ * The packages an answer of «خواندن پکیج‌ها» holds, as the shop reads them (CustomProvider::packages(), Reader::package()):
+ * each object of the list with a key, once by its key — its traffic none at 0, past 2^62 or written as one of the
+ * words meaning unlimited; its days and devices whole, 0 for none; its price as the panel writes it.
+ */
+export function previewPackages(map: PackagesMap, answer: unknown): { found: true; packages: PackagePreview[] } | { found: false; problem: string } {
+  const list = readPath(answer, map.items ?? '')
+  if (!list.found || !Array.isArray(list.value)) return { found: false, problem: 'در جای پکیج‌ها لیستی نیست.' }
+  const packages = new Map<string, PackagePreview>()
+  for (const item of list.value) {
+    if (typeof item !== 'object' || item === null) continue
+    const key = scalarText(readPath(item, map.key).value)
+    if (key === '' || packages.has(key)) continue
+    const amount = readPath(item, map.traffic.path).value
+    const unlimited = typeof amount === 'string' && (map.unlimited ?? []).some((word) => phpTrim(amount).toLowerCase() === word.toLowerCase())
+    const bytes = unlimited ? 0 : traffic(toBytes(amount, map.traffic.unit) ?? 0)
+    const days = numberOf(readPath(item, map.days).value) ?? 0
+    const devices = map.devices ? (numberOf(readPath(item, map.devices).value) ?? 0) : 0
+    const price = map.price ? spelledText(readPath(item, map.price).value) : null
+    packages.set(key, {
+      key,
+      title: scalarText(readPath(item, map.title).value),
+      totalBytes: bytes || null,
+      days: days >= 1 && days * 86_400 <= LATEST ? Math.round(days) : 0,
+      ipLimit: devices >= 1 && devices <= MOST_DEVICES ? Math.round(devices) : 0,
+      price: price === null ? null : [...price].slice(0, PRICE_MOST).join(''),
+    })
+  }
+  return { found: true, packages: [...packages.values()] }
+}
+
+/** The shop's credit as read from the «اعتبار پنل» answer (CustomProvider::balance()). */
+export interface BalancePreview {
+  /** What is left, as the panel writes it. */
+  available: Read<string>
+  blocked: Read<boolean>
+}
+
+/** What the shop reads of its credit from an answer of «اعتبار پنل»: what is left, cut to 64 characters, and whether it is blocked. */
+export function previewBalance(recipe: Recipe, answer: unknown): BalancePreview {
+  const balance = recipe.balance
+  const available = converted(answer, balance?.available ? { path: balance.available } : undefined, (raw) => {
+    const text = spelledText(raw)
+    return text === null ? null : [...text].slice(0, PRICE_MOST).join('')
+  })
+  return { available, blocked: flagOf(answer, balance?.blocked) }
 }

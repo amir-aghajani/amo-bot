@@ -29,6 +29,8 @@ interface GrantTermsFieldsProps {
   /** Where those services are, in the count's sentence («این سرور»); absent for wherever the form chose. */
   where?: string
   reasonPlaceholder: string
+  /** What the services take none of, and why (a package server's traffic): its field held with the reason as its hint. */
+  traffic?: GrantAmountHint
 }
 
 /** Whom the form reaches before its audience is chosen: nobody, which says nothing yet. */
@@ -38,7 +40,16 @@ const NOBODY: GrantReach = { running: 0, unstarted: 0 }
  * The fields both grant forms share: how many services it would reach (a form that reaches none does not start), the
  * amounts, the reason and the options.
  */
-export function GrantTermsFields({ values, change, error, reach, choose = 'اول سروری انتخاب کنید که به سرویس‌هایش اضافه شود.', where, reasonPlaceholder }: GrantTermsFieldsProps) {
+export function GrantTermsFields({
+  values,
+  change,
+  error,
+  reach,
+  choose = 'اول سروری انتخاب کنید که به سرویس‌هایش اضافه شود.',
+  where,
+  reasonPlaceholder,
+  traffic = { hint: 'روی حجم هر سرویس اضافه می‌شود.' },
+}: GrantTermsFieldsProps) {
   const id = useId()
   const known = reach ?? NOBODY
   const total = reachOf(known, values)
@@ -55,7 +66,7 @@ export function GrantTermsFields({ values, change, error, reach, choose = 'او�
             ? `${active > total ? `از ${formatNumber(active)} سرویس فعال${place}، به ${formatNumber(total)} سرویس` : `به ${formatNumber(total)} سرویس${place}`} اضافه می‌شود؛ ${untouched}`
             : `فعلا سرویسی${place} نیست که این به آن اضافه شود؛ ${untouched}${known.unstarted > 0 ? ' سرویس‌های در انتظار اولین اتصال را پایین‌تر می‌شود شامل کرد.' : ''}`}
       </p>
-      <GrantAmountFields values={values} change={change} error={error} days={{ hint: 'به تاریخ پایان هر سرویس اضافه می‌شود.' }} traffic={{ hint: 'روی حجم هر سرویس اضافه می‌شود.' }} />
+      <GrantAmountFields values={values} change={change} error={error} days={{ hint: 'به تاریخ پایان هر سرویس اضافه می‌شود.' }} traffic={traffic} />
       <Field id={`${id}-reason`} label="دلیل" optional error={error('reason')} hint="در پیامی که مشتری در تلگرام یا با ایمیل می‌گیرد نشان داده می‌شود.">
         <NoteInput rows={2} value={values.reason} onChange={(e) => change({ reason: e.target.value })} placeholder={reasonPlaceholder} />
       </Field>

@@ -25,11 +25,18 @@ import { digitsOnly, initials } from '@/lib/format'
  * id typed (Persian digits too), the customer they are shown to confirm (`GET …/transfer`, nothing changes), then the
  * service handed over (`POST …/transfer`) once the customer proved it is them again (lib/recent: a leaked token gives no
  * service away). The service is theirs from then on: the customer goes back to their services. What goes with it — its
- * link or configs, so the giver's devices stay connected until the recipient changes it — is said before they confirm.
+ * link, configs or username and password, so the giver's devices stay connected until the recipient changes it — is
+ * said before they confirm.
  */
 
 /** What goes with the service, by what its server hands over: «با همان …», «با این … وصل‌اند». */
-const HANDED: Record<Delivery, string> = { subscription: 'لینک', configs: 'کانفیگ‌ها', both: 'لینک و کانفیگ‌ها' }
+const HANDED: Record<Delivery, string> = {
+  subscription: 'لینک',
+  configs: 'کانفیگ‌ها',
+  both: 'لینک و کانفیگ‌ها',
+  credentials: 'نام کاربری و رمز',
+  subscription_credentials: 'لینک و نام کاربری و رمز',
+}
 
 export default function TransferScreen() {
   const navigate = useNavigate()

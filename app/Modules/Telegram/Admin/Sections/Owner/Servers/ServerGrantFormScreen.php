@@ -17,7 +17,8 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * A new «افزودن زمان و حجم» to a server's services (the panel's grant dialog): the days, the traffic and the reason
  * customers read, walked one by one with the panel's presets, then whether the services still waiting for their first
  * connection take it too and whether customers are told — and how many services it reaches as it stands (one that
- * reaches none does not start). One POST /servers/{id}/grants.
+ * reaches none does not start). On a server that sells fixed packages only days are asked: its panel adds no traffic.
+ * One POST /servers/{id}/grants.
  *
  * Actions besides the form's: `new` (server id).
  */
@@ -41,7 +42,7 @@ final class ServerGrantFormScreen extends FormScreen
 
         return new DescribedForm(array_values(array_filter([
             DescribedForm::field('days', 'number', 'تعداد روز', 'به تاریخ پایان هر سرویس اضافه می‌شود.', presets: ['1' => '۱ روز', '3' => '۳ روز', '7' => '۷ روز']),
-            DescribedForm::field('traffic_gb', 'decimal', 'حجم', 'روی حجم هر سرویس اضافه می‌شود.', presets: ['5' => '۵ گیگ', '10' => '۱۰ گیگ', '20' => '۲۰ گیگ'], unit: 'گیگابایت'),
+            ($state['packages'] ?? false) === true ? null : DescribedForm::field('traffic_gb', 'decimal', 'حجم', 'روی حجم هر سرویس اضافه می‌شود.', presets: ['5' => '۵ گیگ', '10' => '۱۰ گیگ', '20' => '۲۰ گیگ'], unit: 'گیگابایت'),
             DescribedForm::field('reason', 'textarea', 'دلیل', 'در پیامی که مشتری در تلگرام یا با ایمیل می‌گیرد نشان داده می‌شود.', placeholder: 'جبران قطعی سرور'),
             $unstarted > 0 ? DescribedForm::field('include_unstarted', 'toggle', 'سرویس‌های در انتظار اولین اتصال هم شامل شوند', 'سرویس‌هایی که مشتری هنوز به آن‌ها وصل نشده و زمانشان شروع نشده است (' . Fmt::number($unstarted) . ' سرویس روی این سرور).', default: false, walk: false) : null,
             DescribedForm::field('notify', 'toggle', 'پیام به مشتری‌ها', 'هر مشتری در تلگرام یا با ایمیل می‌بیند چه چیزی به سرویسش اضافه شد.', default: true, walk: false),
@@ -86,6 +87,9 @@ final class ServerGrantFormScreen extends FormScreen
         if ($unstarted === 0) {
             $view->line('سرویسی روی این سرور در انتظار اولین اتصال نیست.');
         }
+        if (($state['packages'] ?? false) === true) {
+            $view->line('این سرور پکیجی است؛ فقط روز به سرویس‌هایش اضافه می‌شود.');
+        }
         $view->line();
     }
 
@@ -95,7 +99,7 @@ final class ServerGrantFormScreen extends FormScreen
             $id = self::id($args);
             $server = (array) ($admin->api->get("/servers/{$id}")['server'] ?? []);
             $reach = (array) ($admin->api->get("/servers/{$id}/grants")['audience'] ?? []);
-            $state = ['key' => 0, 'server' => $id, 'name' => (string) ($server['name'] ?? ''), 'reach' => $reach, 'stored' => null];
+            $state = ['key' => 0, 'server' => $id, 'name' => (string) ($server['name'] ?? ''), 'reach' => $reach, 'packages' => ServerWords::sellsPackages($server), 'stored' => null];
 
             return $this->begin($admin, $state, $this->form($admin, $state), walk: true);
         }

@@ -19,6 +19,7 @@ export function subscriptionRow(overrides: Partial<SubscriptionRow> = {}): Subsc
     name: 'amir_1',
     link: 'https://sub.example.com/s/Zx81',
     configs: null,
+    credentials: null,
     delivery: 'subscription',
     is_test: false,
     claimed_at: null,

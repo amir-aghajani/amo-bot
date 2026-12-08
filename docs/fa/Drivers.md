@@ -123,16 +123,33 @@
      Hiddify؛ ویژگی `no_links` توضیح کانکتور). `configs` می‌گوید کلاینت آن به <code dir="ltr">configsOf()</code> (پایین‌تر)
      پاسخ می‌دهد: فقط آن‌وقت سروری روی آن می‌تواند کانفیگ تحویل دهد ([آنچه مشتری می‌گیرد](Servers.md#آنچه-مشتری-می‌گیرد))؛
      سروری که روی کانکتوری بدون آن کانفیگ تحویل دهد رد می‌شود (`ServerReadiness::NO_CONFIGS`)، و ویژگی `configs` توضیح
-     کانکتور این را به پنل‌ها می‌گوید. آنچه یک کانکتور ادعا نکند، فروشگاه ارائه نمی‌دهد. کانکتوری که توانایی‌هایش به
-     تنظیمات خود سرور بستگی دارد، کنار `PanelDriver`، `Contracts\ShapedPerServer` را هم پیاده‌سازی می‌کند:
-     <code dir="ltr">capabilitiesOf(Server)</code> — آنچه پنل همان سرور می‌تواند، در حالی که <code dir="ltr">capabilities()</code>
-     بیشترین توانایی ممکن می‌ماند، برای انتخاب‌گر افزودن سرور — و <code dir="ltr">problemOf(Server)</code>، دلیلی به زبان مالک
-     که سرور هنوز نمی‌تواند بفروشد (که `ServerReadiness` اول از همه می‌پرسد)، یا null. سه کانکتور این‌طورند: Hiddify
-     Manager، که کانفیگ‌هایش از زیر جایی می‌آیند که لینک‌های کاربرانش شروع می‌شوند، پس سرور فقط وقتی فروشگاه آن جا را
-     بداند کانفیگ می‌دهد؛ Guard، که سرورهایش که کانفیگ تحویل می‌دهند تغییر لینک ندارند — باطل کردن آن لینک را تازه
-     می‌کند، نه کلیدی را که کانفیگ‌هایش دارند؛ و «پنل سفارشی»، که هر سرورش همان کاری را می‌تواند که دستورهایش می‌گویند. هر
-     جا سرور را دارید <code dir="ltr">ProviderRegistry::capabilities($server)</code> را بپرسید — یک کلید تنها
-     (<code dir="ltr">capabilities('3x-ui')</code>) بیشترین توانایی کانکتور را جواب می‌دهد؛
+     کانکتور این را به پنل‌ها می‌گوید. `credentials` می‌گوید کلاینت آن نام کاربری و رمز کلاینت را می‌خواند
+     (<code dir="ltr">ClientInfo::$credentials</code>، یک `DTO\Credentials`، که هر بخشش وقتی معلوم نیست null است): فقط آن‌وقت سروری روی آن
+     می‌تواند آن‌ها را تحویل دهد — `credentials` («نام کاربری و رمز») یا `subscription_credentials`، کنار لینک، در
+     `Enums\Delivery` (<code dir="ltr">Delivery::credentials()</code>) —، وگرنه ذخیره رد می‌شود (`ServerService::NO_CREDENTIALS`، که
+     `ServerReadiness` هم برای سروری که قبلا ذخیره شده می‌گوید)؛ فروشگاه آخرین چیزی را که خوانده، رمزگذاری‌شده، روی سرویس
+     نگه می‌دارد (`subscriptions.credentials`، <code dir="ltr">Subscriptions\Services\ServiceCredentials::keep()</code>: خواندنی بدون رمز رمز
+     نگه‌داشته را نگه می‌دارد). `packages` می‌گوید پنلش پکیج‌های ثابت خودش را می‌فروشد (پلن‌های یک فروشنده)، و کلاینت آن کنار
+     `ProviderInterface`، `Contracts\PackagePanel` را هم پیاده‌سازی می‌کند: اینباندهایش همان پکیج‌ها هستند، هر
+     `InboundInfo` با `package` خودش (یک `DTO\PackageTerms`: نام، `totalBytes` که ۰ یعنی نامحدود، `days` روزهای کامل که
+     ۰ یعنی بدون پایان، `ipLimit` که ۰ یعنی بدون محدودیت، و `price` به واحد خود پنل — به مالک نشان داده می‌شود، هرگز
+     مقایسه نمی‌شود)، که روی اینباندهای سرور نگه داشته می‌شود (<code dir="ltr">server_inbounds.package_*</code>)؛ <code dir="ltr">createClient()</code> دقیقا یکی از
+     کلیدهای آن‌ها را می‌گیرد و شرایط را به پکیج می‌سپارد؛ <code dir="ltr">renewClient($name, $packageKey)</code> آن را دوباره می‌خرد (پنل همان وقت
+     اضافه‌اش می‌کند یا پشت پکیج فعلی نگه می‌دارد) و <code dir="ltr">addDays($name, $days)</code> جایی که `addDays` ادعا شده روز کامل اضافه می‌کند
+     (وگرنه `UnsupportedOperationException`)، و هر کدام کلاینت را همان‌طور که بعد از آن خوانده شده جواب می‌دهد. هزینه هر
+     کدام از این سه از اعتبار مالک در آنجا کم می‌شود: پاسخ گم‌شده <code dir="ltr">mayHaveBeenDone()</code> است، و فروشگاه هرگز آن را دوباره
+     نمی‌فرستد. <code dir="ltr">ProviderRegistry::sellsPackages($server)</code> تنها پرسشی است که فروشگاه می‌پرسد: آن وقت هر پلن را با یک پکیج با
+     همان حجم، روز و دستگاه جفت می‌کند، با خرید دوباره تمدید می‌کند، و آنجا هیچ چیزی که حجم یا پایان سرویس را تعیین کند
+     ارائه نمی‌دهد. <code dir="ltr">traits()</code> فقط وقتی `packages`، `add_days` و `credentials` را نام می‌برد که درست باشند. آنچه یک کانکتور
+     ادعا نکند، فروشگاه ارائه نمی‌دهد. کانکتوری که توانایی‌هایش به تنظیمات خود سرور بستگی دارد، کنار `PanelDriver`،
+     `Contracts\ShapedPerServer` را هم پیاده‌سازی می‌کند: <code dir="ltr">capabilitiesOf(Server)</code> — آنچه پنل همان سرور می‌تواند، در حالی که
+     <code dir="ltr">capabilities()</code> بیشترین توانایی ممکن می‌ماند، برای انتخاب‌گر افزودن سرور — و <code dir="ltr">problemOf(Server)</code>، دلیلی به زبان مالک که
+     سرور هنوز نمی‌تواند بفروشد (که `ServerReadiness` اول از همه می‌پرسد)، یا null. سه کانکتور این‌طورند: Hiddify Manager،
+     که کانفیگ‌هایش از زیر جایی می‌آیند که لینک‌های کاربرانش شروع می‌شوند، پس سرور فقط وقتی فروشگاه آن جا را بداند کانفیگ
+     می‌دهد؛ Guard، که سرورهایش که کانفیگ تحویل می‌دهند تغییر لینک ندارند — باطل کردن آن لینک را تازه می‌کند، نه کلیدی را
+     که کانفیگ‌هایش دارند؛ و «پنل سفارشی»، که هر سرورش همان کاری را می‌تواند که دستورهایش می‌گویند. هر جا سرور را دارید
+     <code dir="ltr">ProviderRegistry::capabilities($server)</code> را بپرسید — یک کلید تنها (<code dir="ltr">capabilities('3x-ui')</code>) بیشترین توانایی کانکتور را
+     جواب می‌دهد؛
    - متد <code dir="ltr">connect(Server, PanelHttp)</code> — کلاینت پنل یک سرور، که روی
      <code dir="ltr">PanelConnection::of($server)</code> و <code dir="ltr">PanelCredentials::of($server)</code> ساخته
      می‌شود. <code dir="ltr">ProviderRegistry::forServer()</code> آن را تا وقتی اتصال سرور همان بماند پنج دقیقه نگه
@@ -149,7 +166,8 @@
    می‌گوید روشن یا خاموش می‌گذارند — سرویسی که در حالت خاموش منتقل شده روی سرور تازه‌اش خاموش ساخته می‌شود؛ پنلی که
    کاربر را فقط روشن می‌سازد، همان‌طور که PasarGuard می‌سازد، کاربر تازه را فورا خاموش می‌کند، و اگر این کار رد شود
    کاربر را پس می‌گیرد) و به‌صورت یک `ClientInfo` بیرون می‌آیند (نام، روشن بودن، شمارنده‌ها، سقف حجم، انقضا، لینک
-   اشتراک، حضور، محدودیت IP که پنل نگه می‌دارد یا هیچ — همگام‌سازی آن را روی سرویس کپی می‌کند)؛
+   اشتراک، حضور، محدودیت IP که پنل نگه می‌دارد یا هیچ — همگام‌سازی آن را روی سرویس کپی می‌کند —، و نام کاربری و رمز
+   جایی که کانکتور `credentials` را ادعا می‌کند، که هر خواندنش روی سرویس نگه داشته می‌شود)؛
    <code dir="ltr">findClientByLink()</code> می‌گوید یک `DTO\ClientLink` — توکن‌های یک لینک اشتراک، یا اطلاعات ورود یک
    کانفیگ — مال کیست، برای کاربری که کلاینتی را که دستی ساخته شده مال خودش اعلام می‌کند
    ([افزودن سرویس با لینک](Service-Claims.md)): هر چه لینک‌های پنل شما با خود دارند را تطبیق دهید، و هرگز به توکنی که
@@ -581,60 +599,87 @@
   قوت هیچ چیزی را ادعا نمی‌کنند.
 - کانکتور **«پنل سفارشی»** (`Drivers/Custom`، کلید `custom`، آخر از همه ثبت شده): پنلی از آن خودش ندارد — API از نوع
   HTTP پنل است همان‌طور که مالک در دستورها تعریفش می‌کند ([پنل سفارشی](Custom-Panel.md)). `CustomDriver` هم
-  `ShapedPerServer` است و هم `Contracts\KeepsBesideItsForm`. فرمش <code dir="ltr">PanelConnection::address()</code> است
-  بی‌آنکه صفحه‌ای را رد کند، `api_token`، `username` و `password` اختیاری (وابسته به اتصال؛ اینکه دستورها کدام را لازم
-  دارند کار <code dir="ltr">RecipeField::conflict()</code> است)، دستورها — `RecipeField`، از نوع `FieldType::Recipe`
-  (`panel_recipe`)، که زیر `meta.recipe` نگه داشته می‌شود، و ذخیره‌ای که آن را نفرستد (مال ربات) همانی را نگه می‌دارد که
-  بود —، بعد <code dir="ltr">PanelConnection::options()</code>؛ درخواست‌هایش `ServerCustomRequest` و
-  `ServerCustomTestRequest` هستند، با `recipe` و `recipe_pass`. <code dir="ltr">Recipe\Recipe::parse()</code> دستورها را
-  (`version: 1`، همان `CustomPanelRecipe` در API) سخت‌گیرانه به بخش‌های نوع‌دار می‌خواند — `Auth` و `Attach`، یک
-  `ClientNameRule`، `Values`، هر `Request` (که الگوهایش با <code dir="ltr">Templates::allowed()</code> سنجیده می‌شوند)،
-  `UserMap` و `Value`، `ListMap`، `ConfigsAnswer`، `Errors` و `AnswerMatch`، `Expect` —، و همه ایرادها را با هم به زبان
-  مالک رد می‌کند (`RecipeRefused`)؛ <code dir="ltr">canonical()</code> تنها شکلی است که دستورها با آن نگه داشته، مقایسه
-  و اثرانگشت‌گیری می‌شوند. <code dir="ltr">capabilitiesOf()</code> از دستورها می‌آید (تغییر لینک با درخواست `rotate`،
+  `ShapedPerServer` است و هم `Contracts\KeepsBesideItsForm`. فرمش <code dir="ltr">PanelConnection::address()</code> است بی‌آنکه صفحه‌ای را رد
+  کند، `api_token`، `username` و `password` اختیاری (وابسته به اتصال؛ اینکه دستورها کدام را لازم دارند
+  کار <code dir="ltr">RecipeField::conflict()</code> است: توکن برای `auth.mode` از نوع token، نام کاربری و رمز برای login و basic)، دستورها —
+  `RecipeField`، از نوع `FieldType::Recipe` (`panel_recipe`)، که زیر `meta.recipe` نگه داشته می‌شود، و ذخیره‌ای که آن را
+  نفرستد (مال ربات) همانی را نگه می‌دارد که بود —، بعد <code dir="ltr">PanelConnection::options()</code>؛ درخواست‌هایش `ServerCustomRequest` و
+  `ServerCustomTestRequest` هستند، با `recipe` و `recipe_pass`. <code dir="ltr">Recipe\Recipe::parse()</code> دستورها را (`version: 1`، همان
+  `CustomPanelRecipe` در API) سخت‌گیرانه به بخش‌های نوع‌دار می‌خواند — `Auth` و `Attach`، یک `ClientNameRule`، `Values` و
+  `SecretRule` مال `{{secret}}`، هر `Request` (که الگوهایش با <code dir="ltr">Templates::allowed()</code> سنجیده می‌شوند، با بدنه بدون بدنه،
+  JSON، فرم یا ردیف‌های multipart)، `UserMap` و `Value` (با شناسه دوم، `ended` و `user.total`، یک `Flag` و یک
+  `CredentialsMap`)، `ListMap`، `ConfigsAnswer`، `PackagesMap`، `BalanceMap`، `Errors` و `AnswerMatch` (`no_credit` هم
+  میانشان)، `Expect` —، و همه ایرادها را با هم به زبان مالک رد می‌کند (`RecipeRefused`). دستورهایی که بخش `packages`
+  دارند مال پنل پکیجی‌اند (<code dir="ltr">sellsPackages()</code>): درخواست‌هایشان با همین نوع سنجیده می‌شوند (`PACKAGE_REQUIRED`،
+  `PACKAGES_ONLY`، `TERMS_ONLY`)، ساخت و ویرایششان بدون هیچ جای‌نمای شرایط، و ساخت و تمدیدشان با
+  `{{package}}`. <code dir="ltr">canonical()</code> تنها شکلی است که دستورها با آن نگه داشته، مقایسه و اثرانگشت‌گیری می‌شوند — هر بخشی که از
+  0.12.0 به بعد اضافه شده تا به کار نرفته کنار می‌ماند، پس دستورهایی که قبلا ذخیره شده‌اند شکل و مجوزشان را نگه می‌دارند
+  (<code dir="ltr">tests/Unit/Providers/Custom/RecipeCompatTest</code>). <code dir="ltr">capabilitiesOf()</code> از دستورها می‌آید (تغییر لینک با درخواست `rotate`،
   محدودیت IP وقتی `user.ip_limit` خوانده شود و ساخت و ویرایش و شکل‌های on hold آن‌ها `{{ip_limit}}` را بفرستند
-  (<code dir="ltr">CustomDriver::limitsDevices()</code>)، کانفیگ با `user.configs` یا درخواست `configs`، قاعده نامش،
-  `noLinks` بدون `user.link`، و `wholeDays` و `wholeDayTerms` برای دستورهایی که با روز کامل کار
-  می‌کنند)؛ <code dir="ltr">problemOf()</code> دستورهایی را که نمی‌پذیرد، یا سروری بدون مجوز را نام می‌برد.
-  `CustomClient` هر درخواست را با مقدارهای همان درخواست می‌نویسد (`Templates`، `Vars`: جای‌نمای تنهای بدنه JSON با نوعش،
-  مقدارهای مسیر URL-encode‌شده، «نامحدود» همان‌طور که `values` می‌گوید) و از راه `PanelHttp` فقط به همان آدرس می‌فرستد،
-  با ورودی که `auth` می‌گوید — توکن یا کوکی‌های ورود برای سرور ذخیره‌شده در `MarzbanTokens` نگه داشته می‌شود، و ۴۰۱ یا
-  ۴۰۳ به ورودی که نگه داشته شده — یا ریدایرکت، به نشست کوکی‌ای که نگه داشته شده — یک بار دیگر وارد می‌شود؛ درخواستی که
-  مقداری آن را خراب کند (`{{id}}`ی که get آن را نخوانده، مقداری که مسیر را خالی کند) هرگز فرستاده نمی‌شود، و رد شدنش
-  درخواست و بخش آن را نام می‌برد. صفحه وبی که به جای جواب بیاید (<code dir="ltr">AnswerMatch::isPage()</code>: بدنه‌ای
-  که با `<` شروع شود) با هیچ تطبیق `errors` جور نمی‌شود: اگر غیر 2xx باشد جواب غیرمنتظره است، هرگز کاربری که رفته.
-  `CustomProvider` قرارداد را روی آن پیاده می‌کند: کاربر پیش از هر تغییر با get خوانده می‌شود
-  (<code dir="ltr">readBefore()</code>)، و بعد از ساخت، ویرایش و تغییر لینک دوباره
-  (<code dir="ltr">afterWrite()</code>)، که جواب خودشان خوانده نمی‌شود؛ روشن و خاموش کردن بدون درخواست‌های enable و
-  disable همان ویرایش است، و ساخت یا ویرایشی که کاربر را جز آن‌طور که خواسته شده روشن یا خاموش بگذارد با همان روشن یا
-  خاموش کردن دنبال می‌شود؛ <code dir="ltr">listClients()</code> درخواست لیست لازم دارد (`list.total` بیشتر از خانه‌ها
-  یعنی همگام‌سازی کلاینت به کلاینت)؛ <code dir="ltr">status()</code> و آنچه دستورها ندارند
-  `UnsupportedOperationException` هستند، و <code dir="ltr">findClientByLink()</code> null جواب می‌دهد: لینک روی آن هیچ
-  کلاینتی پیدا نمی‌کند. `Reader` کاربر را با مسیرها و واحدهای `UserMap` می‌خواند، و عددی که برای ستونش بیش از حد بزرگ
-  است بی‌محدودیت یا هرگز خوانده می‌شود؛ `UnreadyProvider` جای سروری می‌نشیند که دستورهایش را نمی‌پذیرد. **آزمایش کامل**
-  — `Trial\CustomTrial`، <code dir="ltr">POST /servers/custom/trial</code> (`Admin\Api\CustomPanelsController`، مال
-  مالک، هر ادمین هر ۱۰ ثانیه یکی، با `LongRunning` تا کاربر آزمایشی حتی وقتی درخواست‌دهنده قطع می‌کند حذف شود) — یک
-  پیش‌نویس را مرحله به مرحله از متدهای عمومی تک‌درخواستی Provider می‌گذراند،
-  و <code dir="ltr">CustomClient::record()</code> هر درخواست و جواب را به‌صورت یک `Exchange` به `Trial\Steps` می‌دهد
-  (اطلاعات محرمانه پوشیده، جواب کوتاه‌شده تا ۱۶ کیلوبایت، جواب JSON همچنان JSON؛ همان `CustomPanelStep` در API). اگر همه
-  مرحله‌ها موفق شوند، <code dir="ltr">CustomPass::token()</code> اثرانگشت شکل canonical دستورها، آدرس و تحویل سرویس را
-  با `APP_KEY` امضا می‌کند (<code dir="ltr">Encrypter::mac()</code>)؛ ذخیره آن را به‌صورت `recipe_pass` می‌فرستد،
-  و <code dir="ltr">besideForm()</code> — که `ServerService` هنگام ذخیره از درایور `KeepsBesideItsForm` می‌پرسد —
-  اثرانگشت را زیر `meta.recipe_pass` نگه می‌دارد. `Trial\CustomTry`، <code dir="ltr">POST /servers/custom/try</code> (۳۰
-  تا در دقیقه)، یک درخواست فقط‌خواندنی از یک پیش‌نویس را — درخواست login، get، list، configs یا test — می‌فرستد تا
-  ویرایشگر از جوابش جای فیلدها را بگیرد.
-  **ویرایشگر** <code dir="ltr">resources/panel/src/components/servers/custom-recipe/</code> است (`CustomRecipeEditor`،
-  برای هر زبانه یک بخش)، که `DriverFields` آن را برای فیلد `panel_recipe` با بارگذاری تنبل رسم می‌کند؛ `ServerForm`
-  آزمایش و درخواست‌های آزمایشی را به آن می‌دهد (`RecipeHost`) و تا وقتی دستورها، آدرس و تحویل سرویس همان‌اند که آزمایش
-  داشت، مجوز را همراه ذخیره می‌فرستد. منطقش در <code dir="ltr">resources/panel/src/lib/custom-panel/</code> است، با
-  تست‌های vitest: شکل و پیش‌فرض‌های دستورها (`recipe.ts`)، راهنماهای زنده‌ای که بررسی سرور را تکرار می‌کنند
-  (`check.ts`)، جای‌نماهایی که هر درخواست می‌تواند داشته باشد (`placeholders.ts`،
-  مثل <code dir="ltr">Templates::allowed()</code>)، مسیرها، گزینه‌های درخت و پیش‌نمایش (`paths.ts`، `fields.ts`،
-  `preview.ts`)، فایل (`file.ts`) و اینکه مجوز برای چه چیزی است (`trial.ts`). ربات هیچ فیلد `panel_recipe` را رسم
-  نمی‌کند (`Telegram\Admin\Sections\Owner\Forms\DescribedForm`): سرور سفارشی در پنل وب اضافه می‌شود، و بقیه فیلدهایش در
-  ربات ویرایش می‌شوند. تست‌هایش <code dir="ltr">tests/Unit/Providers/Custom/</code> و
-  `tests/Feature/CustomPanelConnectorTest` هستند؛ <code dir="ltr">tests/Fixtures/custom-panel-marzban.json</code>
-  دستورهایی است که آزمایش را می‌گذرانند.
+  (<code dir="ltr">CustomDriver::limitsDevices()</code>)، کانفیگ با `user.configs` یا درخواست `configs`، قاعده نامش، `noLinks` بدون
+  `user.link`، `wholeDays` و `wholeDayTerms` برای دستورهایی که با روز کامل کار می‌کنند، `inbounds` و `packages` برای
+  دستورهای پنل پکیجی، `addDays` با درخواست `add_days` آن، `credentials` با `user.credentials` یا قاعده `secret`)، در
+  حالی که <code dir="ltr">capabilities()</code> — کارت — حداکثر `packages`، `add_days` و `credentials` را ادعا می‌کند و هیچ اینباندی را: توانایی
+  خود سرور سفارشی را بپرسید. <code dir="ltr">problemOf()</code> دستورهایی را که نمی‌پذیرد، یا سروری بدون مجوز را نام می‌برد. `CustomClient` هر
+  درخواست را با مقدارهای همان درخواست می‌نویسد (`Templates`، `Vars`: جای‌نمای تنهای بدنه JSON با نوعش، مقدارهای مسیر
+  URL-encode‌شده، «نامحدود» همان‌طور که `values` می‌گوید، و <code dir="ltr">{{page}}</code>/<code dir="ltr">{{offset}}</code>/<code dir="ltr">{{page_size}}</code> مال یک صفحه) و از راه
+  `PanelHttp` فقط به همان آدرس می‌فرستد، با ورودی که `auth` می‌گوید — نام کاربری و رمز فرم به شکل HTTP Basic با هر درخواست
+  (اگر یکی خالی باشد خطایی پیش از هر نوشتن؛ آزمایش کامل <code dir="ltr">Basic ••••</code> نشان می‌دهد)، یا توکن یا کوکی‌های ورود که برای سرور
+  ذخیره‌شده در `MarzbanTokens` نگه داشته می‌شود، و ۴۰۱ یا ۴۰۳ به ورودی که نگه داشته شده — یا ریدایرکت، به نشست کوکی‌ای که
+  نگه داشته شده — یک بار دیگر وارد می‌شود؛ ردیف‌های بدنه multipart بین boundary خودش می‌روند، به جای هر `Content-Type` که
+  دستورها بدهند؛ و هر `{{secret}}` که درخواستی فرستاده، تا عمر کلاینت مثل اطلاعات محرمانه فرم پوشیده می‌شود. درخواستی که
+  مقداری آن را خراب کند (`{{id}}` یا `{{second_id}}`ی که get آن را نخوانده، مقداری که مسیر را خالی کند) هرگز فرستاده
+  نمی‌شود، و رد شدنش درخواست و بخش آن را نام می‌برد. صفحه وبی که به جای جواب بیاید (<code dir="ltr">AnswerMatch::isPage()</code>: بدنه‌ای که با
+  `<` شروع شود) با هیچ تطبیق `errors` جور نمی‌شود: اگر غیر 2xx باشد جواب غیرمنتظره است، هرگز کاربری که رفته.
+  `CustomProvider` قرارداد — و `PackagePanel` — را روی آن پیاده می‌کند: کاربر پیش از هر تغییر با get خوانده می‌شود
+  (<code dir="ltr">readBefore()</code>)، و بعد از ساخت، ویرایش، تغییر لینک، تمدید و افزودن روز دوباره (<code dir="ltr">afterWrite()</code>)، که جواب خودشان خوانده
+  نمی‌شود؛ روشن و خاموش کردن بدون درخواست‌های enable و disable همان ویرایش است، و ساخت یا ویرایشی که کاربر را جز آن‌طور که
+  خواسته شده روشن یا خاموش بگذارد با همان روشن یا خاموش کردن دنبال می‌شود؛ لیست یا فهرست پکیجی که جای‌نمای صفحه‌بندی دارد
+  صفحه به صفحه پرسیده می‌شود (<code dir="ltr">pages()</code>، تا `PAGES_MOST` یعنی ۱۰۰: بیش از آن لیست کلاینت به کلاینت خوانده می‌شود و فهرست
+  پکیج‌ها کلا ناموفق)؛ <code dir="ltr">listClients()</code> درخواست لیست لازم دارد (`list.total` بیشتر از خانه‌ها یعنی همگام‌سازی کلاینت به
+  کلاینت)، و get که کاربرها را لیست می‌کند با `user.total` می‌گوید لیستی که کوتاه شده حرفی از کاربر ندارد (یک
+  `ProviderException` ساده، بدون قطع حساب کردن سرور). <code dir="ltr">listInbounds()</code> پنل پکیجی فهرست پکیج‌هایش است (<code dir="ltr">packages()</code>،
+  که <code dir="ltr">Reader::package()</code> می‌خواند)، <code dir="ltr">createClient()</code> یک کلید را به‌عنوان `{{package}}` می‌گیرد، <code dir="ltr">updateClient()</code> وقتی دستورها
+  «ویرایش مشخصات» دارند آن را می‌فرستد و وگرنه می‌خواند (و روشن یا خاموش می‌کند)، و <code dir="ltr">renewClient()</code> و <code dir="ltr">addDays()</code> درخواستشان را
+  یک بار می‌فرستند؛ ساخت و تمدید از <code dir="ltr">bought()</code> می‌گذرند، جایی که ردی که `errors.no_credit` با آن جور
+  شود <code dir="ltr">CustomApiException::noCreditFor()</code> است (`NO_CREDIT`، چیزی خریده نشده، هرگز <code dir="ltr">mayHaveBeenDone()</code>)، افزودن روز هرگز
+  این‌طور خوانده نمی‌شود، و ۵xx به هر نوشتنی (<code dir="ltr">CustomApiException::WRITES</code>، تمدید و افزودن روز هم میانشان) ممکن است انجام
+  شده باشد. رمزی که دستورها می‌سازند برای هر ساخت یا تغییر لینکی که آن را می‌فرستد تازه است، و در `credentials` همان
+  کلاینت جواب داده می‌شود (<code dir="ltr">withSecret()</code>)، و رمز خود پنل بر آن مقدم است. <code dir="ltr">balance()</code> درخواست «اعتبار پنل» را می‌خواند
+  (<code dir="ltr">Reader::balance()</code>): `Services\PanelBalances` آن را از `Subscriptions\Tasks\SyncSubscriptionsTask`، برای هر سرور
+  سفارشی بعد از همگام‌سازی‌اش، زیر `meta.panel_balance` نگه می‌دارد (<code dir="ltr">{available, blocked, read_at}</code>؛ خواندن ناموفق آخرین را
+  نگه می‌دارد؛ اثرانگشت `ProviderRegistry` آن را کنار می‌گذارد، پس هر خواندن ورود تازه‌ای نمی‌سازد)، همان `panel_balance`
+  سرور در API ادمین، و سرور مسدود نمی‌فروشد (`ServerReadiness::BLOCKED`). <code dir="ltr">status()</code> و آنچه دستورها ندارند
+  `UnsupportedOperationException` هستند، و <code dir="ltr">findClientByLink()</code> null جواب می‌دهد: لینک روی آن هیچ کلاینتی پیدا نمی‌کند.
+  `Reader` کاربر را با مسیرها و واحدهای `UserMap` می‌خواند — عددی که برای ستونش بیش از حد بزرگ است بی‌محدودیت یا هرگز،
+  کاربری که `ended` با آن جور شود همین حالا تمام‌شده، و نام کاربری و رمز جایی که `user.credentials` می‌گوید (نام کاربری
+  بدون مسیر همان نام فروشگاه) —؛ `UnreadyProvider` جای سروری می‌نشیند که دستورهایش را نمی‌پذیرد. **آزمایش کامل** —
+  `Trial\CustomTrial`، <code dir="ltr">POST /servers/custom/trial</code> (`Admin\Api\CustomPanelsController`، مال مالک، هر ادمین هر ۱۰ ثانیه
+  یکی، با `LongRunning` تا کاربر آزمایشی حتی وقتی درخواست‌دهنده قطع می‌کند حذف شود) — یک پیش‌نویس را مرحله به مرحله از
+  متدهای عمومی تک‌درخواستی Provider می‌گذراند، و <code dir="ltr">CustomClient::record()</code> هر درخواست و جواب را به‌صورت یک `Exchange` به
+  `Trial\Steps` می‌دهد (اطلاعات محرمانه پوشیده، جواب کوتاه‌شده تا ۱۶ کیلوبایت، جواب JSON همچنان JSON، رمز کاربر در آنچه یک
+  مرحله خوانده پوشیده؛ همان `CustomPanelStep` در API). پیش‌نویس پنل پکیجی `package` و `confirm_cost: true` لازم دارد
+  (<code dir="ltr">CustomTrial::COST</code>، که پیش از آنکه محدودکننده آزمایشی بشمارد رد می‌شود)، اول فهرست پکیج‌ها را می‌خواند، کاربر آزمایشی را
+  روی همان پکیج می‌سازد، جایی که می‌تواند یک روز اضافه می‌کند و یک بار تمدیدش می‌کند — یک ساخت و یک تمدید خریده می‌شود، نه
+  بیشتر — و `reset` را انجام نمی‌دهد. اگر همه مرحله‌ها موفق شوند، <code dir="ltr">CustomPass::token()</code> اثرانگشت شکل canonical دستورها، آدرس
+  و تحویل سرویس را با `APP_KEY` امضا می‌کند (<code dir="ltr">Encrypter::mac()</code>)؛ ذخیره آن را به‌صورت `recipe_pass` می‌فرستد، و <code dir="ltr">besideForm()</code>
+  — که `ServerService` هنگام ذخیره از درایور `KeepsBesideItsForm` می‌پرسد — اثرانگشت را زیر `meta.recipe_pass` نگه
+  می‌دارد. `Trial\CustomTry`، <code dir="ltr">POST /servers/custom/try</code> (۳۰ تا در دقیقه)، یک درخواست فقط‌خواندنی از یک پیش‌نویس را — درخواست
+  login، get، list، configs، test، packages یا balance؛ لیست یا فهرست پکیجی که صفحه‌بندی دارد با صفحه اولش — می‌فرستد تا
+  ویرایشگر از جوابش جای فیلدها را بگیرد. **ویرایشگر** <code dir="ltr">resources/panel/src/components/servers/custom-recipe/</code> است
+  (`CustomRecipeEditor`، برای هر زبانه یک بخش)، که `DriverFields` آن را برای فیلد `panel_recipe` با بارگذاری تنبل رسم
+  می‌کند؛ `ServerForm` آزمایش و درخواست‌های آزمایشی را به آن می‌دهد (`RecipeHost`) و تا وقتی دستورها، آدرس و تحویل سرویس
+  همان‌اند که آزمایش داشت، مجوز را همراه ذخیره می‌فرستد — آزمایش پنل پکیجی با پکیج انتخاب‌شده و هزینه تاییدشده. منطقش
+  در <code dir="ltr">resources/panel/src/lib/custom-panel/</code> است، با تست‌های vitest: شکل و پیش‌فرض‌های دستورها، و جابه‌جایی بین دستورهای پنل
+  حجم و زمان و پنل پکیجی (`recipe.ts`، <code dir="ltr">withPackages()</code>، <code dir="ltr">withoutPackages()</code>)، راهنماهای زنده‌ای که بررسی سرور را تکرار
+  می‌کنند (`check.ts`)، جای‌نماهایی که هر درخواست می‌تواند داشته باشد (`placeholders.ts`، مثل <code dir="ltr">Templates::allowed()</code>)،
+  مسیرها، گزینه‌های درخت و پیش‌نمایش (`paths.ts`، `fields.ts`، `preview.ts`)، فایل (`file.ts`) و اینکه مجوز برای چه چیزی
+  است (`trial.ts`). ربات هیچ فیلد `panel_recipe` را رسم نمی‌کند (`Telegram\Admin\Sections\Owner\Forms\DescribedForm`):
+  سرور سفارشی در پنل وب اضافه می‌شود، و بقیه فیلدهایش در ربات ویرایش می‌شوند. تست‌هایش <code dir="ltr">tests/Unit/Providers/Custom/</code> و
+  `tests/Feature/CustomPanelConnectorTest` هستند؛ <code dir="ltr">tests/Fixtures/custom-panel-marzban.json</code> دستورهایی است که آزمایش را
+  می‌گذرانند، و <code dir="ltr">tests/Fixtures/custom-panel-connectix.json</code> دستورهای یک پنل پکیجی که آزمایش را
+  روی <code dir="ltr">tests/Support/FakeConnectix</code> می‌گذرانند — Seller External API 1.2.0 مال Connectix همان‌طور که توضیحش می‌گوید، به‌عنوان
+  انتقال‌دهنده کلاینت خروجی کانتینر —، با یک فروش، یک تمدید در صف، افزودن روز، روشن و خاموش کردن، همگام‌سازی و یک حذف.
 
 ## درگاه پرداخت
 

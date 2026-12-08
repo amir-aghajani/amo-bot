@@ -40,8 +40,17 @@ final class Templates
     /** What the way a token is sent may say. */
     public const TOKEN = ['token'];
 
+    /** A client's terms: what a package panel's create and update never say, its package setting them. */
+    public const TERMS = [
+        'traffic_bytes', 'traffic_kb', 'traffic_mb', 'traffic_gb', 'expire_unix', 'expire_unix_ms', 'expire_iso',
+        'expire_date', 'expire_days', 'on_hold_seconds', 'on_hold_days', 'ip_limit',
+    ];
+
+    /** What pages a list or a catalogue: the page from 1, the offset from 0, the page's size. */
+    public const PAGING = ['page', 'offset', 'page_size'];
+
     /** Every placeholder there is. */
-    public const ALL = [...self::USER, 'password', 'token'];
+    public const ALL = [...self::USER, 'password', 'token', 'package', 'second_id', 'add_days', 'secret', ...self::PAGING];
 
     /** What a header's value never holds once written. */
     private const LINE_BREAK = '/[\r\n]/';
@@ -50,18 +59,26 @@ final class Templates
     private const ONLY = '/^\{\{([a-z_]+)\}\}\z/';
 
     /**
-     * The placeholders the request `$request` (a key of `requests`, or `login`) may use: a create none of its client's
-     * id (it is not made yet), a get none of it (the get is what reads it).
+     * The placeholders the request `$request` (a key of `requests`, or `login`) may use — in a package panel's recipe
+     * (`$packages`), a create and an update none of the terms (TERMS), a create the package: a create none of its
+     * client's id (it is not made yet), a get none of it (the get is what reads it), nor of its second id; a new secret
+     * only where the user's password is set (create, rotate); the paging only in a list or a catalogue.
      *
      * @return list<string>
      */
-    public static function allowed(string $request): array
+    public static function allowed(string $request, bool $packages = false): array
     {
+        $terms = $packages ? self::TERMS : [];
+
         return match ($request) {
-            'create', 'create_on_hold' => array_values(array_diff(self::USER, ['id'])),
-            'update', 'update_on_hold' => self::USER,
-            'get' => array_values(array_diff(self::CLIENT, ['id'])),
-            'delete', 'enable', 'disable', 'reset', 'rotate', 'configs' => self::CLIENT,
+            'create', 'create_on_hold' => self::without([...self::USER, 'secret', ...($packages ? ['package'] : [])], ['id', ...$terms]),
+            'update', 'update_on_hold' => self::without([...self::USER, 'second_id'], $terms),
+            'get' => self::without(self::CLIENT, ['id']),
+            'delete', 'enable', 'disable', 'reset', 'configs' => [...self::CLIENT, 'second_id'],
+            'rotate' => [...self::CLIENT, 'second_id', 'secret'],
+            'renew' => [...self::CLIENT, 'second_id', 'package'],
+            'add_days' => [...self::CLIENT, 'second_id', 'add_days'],
+            'list', 'packages' => [...self::PANEL, ...self::PAGING],
             'login' => self::LOGIN,
             default => self::PANEL,
         };
@@ -81,11 +98,12 @@ final class Templates
 
     /**
      * Note what is wrong with `$template` (part `$where` of the recipe): a `{{` that is no placeholder, a placeholder
-     * there is not, or one `$allowed` does not list.
+     * there is not, or one `$allowed` does not list — a term in a package panel's recipe (`$packages`) said to be the
+     * package's.
      *
      * @param list<string> $allowed
      */
-    public static function check(string $template, array $allowed, string $where, Problems $problems): void
+    public static function check(string $template, array $allowed, string $where, Problems $problems, bool $packages = false): void
     {
         $rest = (string) preg_replace(self::PLACEHOLDER, '', $template);
         if (str_contains($rest, '{{') || str_contains($rest, '}}')) {
@@ -95,7 +113,9 @@ final class Templates
             if (!in_array($name, self::ALL, true)) {
                 $problems->add($where, sprintf('جای‌نمای %s وجود ندارد.', Problems::latin("{{{$name}}}")));
             } elseif (!in_array($name, $allowed, true)) {
-                $problems->add($where, sprintf('جای‌نمای %s اینجا به کار نمی‌رود.', Problems::latin("{{{$name}}}")));
+                $problems->add($where, sprintf($packages && in_array($name, self::TERMS, true)
+                    ? 'جای‌نمای %s در دستورهای پنل پکیجی به کار نمی‌رود: حجم، زمان و تعداد کاربر را پکیج تعیین می‌کند.'
+                    : 'جای‌نمای %s اینجا به کار نمی‌رود.', Problems::latin("{{{$name}}}")));
             }
         }
     }
@@ -106,7 +126,7 @@ final class Templates
      *
      * @param list<string> $allowed
      */
-    public static function checkJson(string $json, array $allowed, string $where, Problems $problems): void
+    public static function checkJson(string $json, array $allowed, string $where, Problems $problems, bool $packages = false): void
     {
         if (trim($json) === '') {
             $problems->add($where, 'بدنه JSON خالی است.');
@@ -119,9 +139,9 @@ final class Templates
 
             return;
         }
-        array_walk_recursive($tree, static function (mixed $value) use ($allowed, $where, $problems): void {
+        array_walk_recursive($tree, static function (mixed $value) use ($allowed, $where, $problems, $packages): void {
             if (is_string($value)) {
-                self::check($value, $allowed, $where, $problems);
+                self::check($value, $allowed, $where, $problems, $packages);
             }
         });
         self::checkKeys($tree, $where, $problems);
@@ -230,6 +250,18 @@ final class Templates
         }
 
         return self::text($value, $vars);
+    }
+
+    /**
+     * `$names` without `$left`, in order.
+     *
+     * @param list<string> $names
+     * @param list<string> $left
+     * @return list<string>
+     */
+    private static function without(array $names, array $left): array
+    {
+        return array_values(array_diff($names, $left));
     }
 
     /**

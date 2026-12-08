@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useId, useRef, useState, type KeyboardEvent } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { Plus, Server as ServerIcon, X } from 'lucide-react'
 import { ErrorState } from '@/components/error-state'
@@ -12,9 +12,10 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
-import type { PlanInboundRef, PlanOptions, PlanServerEntryInput } from '@/lib/api-types'
-import { idLabel, isolate } from '@/lib/direction'
+import type { InboundPackage, PlanInboundRef, PlanOptions, PlanServerEntryInput } from '@/lib/api-types'
+import { idLabel, isolate, isRtl } from '@/lib/direction'
 import { formatNumber } from '@/lib/format'
+import { packageTerms } from '@/lib/packages'
 import { cn } from '@/lib/utils'
 
 /** What the form sends: one row per server, either the whole server or a set of its inbounds — every field said. */
@@ -39,6 +40,8 @@ interface ServerEntriesProps {
    * and has no server's page either (an agent's): what is done on a server's page is then support's.
    */
   addServers?: string
+  /** A package server's entry added while no other entry is on one: the package picked, for the plan's quota to follow. */
+  onFirstPackage?: (terms: InboundPackage) => void
 }
 
 /** An inbound sold whole-server: enabled on the panel and marked for sale on the server's page. */
@@ -50,6 +53,9 @@ const inboundName = (inbound: PlanInboundRef) => inbound.remark || inbound.proto
 /** A server whose panel has no inbounds (Hiddify's): always whole, each service getting every protocol the panel has on. */
 const SOLD_WHOLE = 'این پنل اینباند ندارد و هر سرویس همه پروتکل‌های روشن پنل را می‌گیرد.'
 
+/** A package server's entry sells one of its packages, its terms the plan's (ServerSelector::PACKAGE_ONE, worded for the form). */
+const SELLS_PACKAGES = 'این سرور پکیجی است: پلن یکی از پکیج‌های آن را می‌فروشد و حجم، مدت و تعداد کاربر پلن باید با همان پکیج یکی باشد.'
+
 /** Its protocol and port, when it has them — a PasarGuard group has neither. */
 function inboundAddress(inbound: PlanInboundRef): string {
   return [inbound.protocol, inbound.port].filter((part) => part !== null).join(':')
@@ -57,10 +63,12 @@ function inboundAddress(inbound: PlanInboundRef): string {
 
 /**
  * The servers a plan is sold on — one field of the plan form: pick a server, then the whole server (every inbound marked
- * sellable, judged at purchase time) or chosen inbounds — a server whose panel has none (`sold_whole`) only whole. A
- * server that cannot sell now stays listed with its `unsellable_reason`; customers simply do not see it until it can.
+ * sellable, judged at purchase time) or chosen inbounds — a server whose panel has none (`sold_whole`) only whole, one
+ * that sells fixed packages (`sells_packages`) exactly one of its packages on sale, the first such told to the form
+ * (`onFirstPackage`). A server that cannot sell now stays listed with its `unsellable_reason`; customers simply do not
+ * see it until it can.
  */
-export function ServerEntries({ entries, onChange, options, errors = [], addServers }: ServerEntriesProps) {
+export function ServerEntries({ entries, onChange, options, errors = [], addServers, onFirstPackage }: ServerEntriesProps) {
   const servers = options.data?.servers ?? []
   const failure = useReadFailure(options)
   const [serverId, setServerId] = useState('')
@@ -72,10 +80,12 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
   const remaining = servers.filter((s) => !entries.some((e) => e.server_id === s.id))
   const chosen = servers.find((s) => String(s.id) === serverId)
   const sellableCount = chosen ? chosen.inbounds.filter(sellable).length : 0
-  // A server sold whole has no inbounds to pick: whole, whatever was chosen before it.
+  // A server sold whole has no inbounds to pick: whole, whatever was chosen before it. One selling packages is never
+  // whole: one package of it, picked.
   const soldWhole = chosen?.sold_whole === true
-  const how: Mode = soldWhole ? 'all' : mode
-  const canAdd = !!chosen && (how === 'all' || picked.length > 0)
+  const packages = chosen?.sells_packages === true
+  const how: Mode = soldWhole ? 'all' : packages ? 'pick' : mode
+  const canAdd = !!chosen && (packages ? picked.length === 1 : how === 'all' || picked.length > 0)
 
   // The add that took the last server leaves no adder: its word «همه سرورها…» takes the focus the button had.
   const tookLast = useRef(false)
@@ -87,7 +97,10 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
   const add = () => {
     if (!chosen || !canAdd) return
     tookLast.current = remaining.length === 1
+    const sold = packages ? chosen.inbounds.find((inbound) => inbound.id === picked[0])?.package : null
+    const another = entries.some((entry) => servers.find((s) => s.id === entry.server_id)?.sells_packages === true)
     onChange([...entries, { server_id: chosen.id, all_inbounds: how === 'all', inbound_ids: how === 'all' ? [] : picked }])
+    if (sold && !another) onFirstPackage?.(sold)
     setServerId('')
     setMode('all')
     setPicked([])
@@ -109,6 +122,7 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
             const inbounds = server ? server.inbounds.filter((i) => (entry.all_inbounds ? sellable(i) : entry.inbound_ids.includes(i.id))) : []
             const name = server?.name ?? `سرور ${idLabel(entry.server_id)}`
             const whole = server?.sold_whole === true
+            const sellsPackages = server?.sells_packages === true
             return (
               <li key={entry.server_id} className="flex items-start gap-3 rounded-lg border border-border bg-fill px-3 py-2.5">
                 <ServerIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -118,7 +132,13 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
                       <bdi>{name}</bdi>
                     </span>
                     <span className="text-footnote text-muted-foreground">
-                      {whole ? 'کل سرور' : entry.all_inbounds ? `کل سرور · ${formatNumber(inbounds.length)} اینباند قابل فروش` : `${formatNumber(inbounds.length)} اینباند انتخاب‌شده`}
+                      {whole
+                        ? 'کل سرور'
+                        : sellsPackages
+                          ? 'پکیج'
+                          : entry.all_inbounds
+                            ? `کل سرور · ${formatNumber(inbounds.length)} اینباند قابل فروش`
+                            : `${formatNumber(inbounds.length)} اینباند انتخاب‌شده`}
                     </span>
                   </div>
                   {server?.unsellable_reason && <p className="text-footnote text-warning">{server.unsellable_reason} تا درست نشود، مشتری این سرور را نمی‌بیند.</p>}
@@ -127,6 +147,13 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
                     <p className="text-footnote text-warning">پشتیبانی فروشگاه اصلی این سرور را برای این فروشگاه پنهان کرده است؛ پلن روی آن فروخته نمی‌شود.</p>
                   ) : whole ? (
                     <p className="text-footnote text-muted-foreground">{SOLD_WHOLE}</p>
+                  ) : sellsPackages && inbounds.length > 0 ? (
+                    inbounds.map((inbound) => (
+                      <p key={inbound.id} className="grid text-footnote">
+                        <bdi className="font-medium">{inboundName(inbound)}</bdi>
+                        {inbound.package && <span className="text-muted-foreground">{packageTerms(inbound.package)}</span>}
+                      </p>
+                    ))
                   ) : inbounds.length > 0 ? (
                     <div className="flex flex-wrap gap-1">
                       {inbounds.map((inbound) => (
@@ -195,7 +222,7 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
                         ? `${s.unsellable_reason} تا درست نشود، مشتری این پلن را روی آن نمی‌بیند.`
                         : s.sold_whole
                           ? `کل سرور؛ ${SOLD_WHOLE}`
-                          : `${formatNumber(s.inbounds.filter(sellable).length)} اینباند قابل فروش`
+                          : `${formatNumber(s.inbounds.filter(sellable).length)} ${s.sells_packages ? 'پکیج' : 'اینباند'} قابل فروش`
                     }
                   >
                     <bdi>{s.name}</bdi>
@@ -203,18 +230,25 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
                 ))}
               </SelectContent>
             </Select>
-            {!soldWhole && <PageTabs as="choice" value={mode} onChange={setMode} tabs={MODES} aria-label="نحوه افزودن" size="sm" className="w-fit" />}
+            {!soldWhole && !packages && <PageTabs as="choice" value={mode} onChange={setMode} tabs={MODES} aria-label="نحوه افزودن" size="sm" className="w-fit" />}
           </div>
 
           {soldWhole && <p className="text-footnote leading-relaxed text-muted-foreground">{`کل سرور؛ ${SOLD_WHOLE}`}</p>}
 
-          {chosen && !soldWhole && mode === 'all' && (
+          {chosen && packages && (
+            <>
+              <p className="text-footnote leading-relaxed text-muted-foreground">{SELLS_PACKAGES}</p>
+              <PackagePicker inbounds={chosen.inbounds} value={picked[0] ?? null} onChange={(id) => setPicked([id])} serverPages={serverPages} />
+            </>
+          )}
+
+          {chosen && !soldWhole && !packages && mode === 'all' && (
             <p className="text-footnote leading-relaxed text-muted-foreground">
               {`هر اینباندی که ${serverPages ? 'در صفحه سرور «قابل فروش» باشد' : 'پشتیبانی روی این سرور برای فروش گذاشته باشد'}، حالا و در آینده، جزو این پلن است (الان ${formatNumber(sellableCount)} مورد).`}
             </p>
           )}
 
-          {chosen && how === 'pick' && (
+          {chosen && !packages && how === 'pick' && (
             <ul className="grid gap-1 sm:grid-cols-2">
               {chosen.inbounds.map((inbound) => {
                 const checked = picked.includes(inbound.id)
@@ -263,5 +297,95 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
         </p>
       )}
     </FieldGroup>
+  )
+}
+
+/** Why a package cannot be picked now; null when it can: gone from its panel, or not on sale (the server page's switch). */
+function packageHeld(inbound: PlanInboundRef, serverPages: boolean): string | null {
+  if (!inbound.enabled) return 'دیگر روی پنل نیست.'
+  if (!inbound.is_selectable) return serverPages ? 'در صفحه سرور برای فروش علامت نخورده است.' : 'پشتیبانی آن را برای فروش نگذاشته است.'
+  return null
+}
+
+interface PackagePickerProps {
+  inbounds: PlanInboundRef[]
+  value: number | null
+  onChange: (id: number) => void
+  serverPages: boolean
+}
+
+/**
+ * A package server's packages as one choice (a radio group: arrows move the pick, Tab leaves), each with its terms —
+ * what the plan's must be — and its price on the panel. One that cannot be sold now stays in its place, said so and held
+ * (`aria-disabled`): the arrows pass it by.
+ */
+function PackagePicker({ inbounds, value, onChange, serverPages }: PackagePickerProps) {
+  const label = useId()
+  const radios = useRef(new Map<number, HTMLButtonElement>())
+  const pickable = inbounds.filter((inbound) => packageHeld(inbound, serverPages) === null)
+  // Nothing picked yet: the first that can be sold takes the Tab stop.
+  const current = pickable.some((inbound) => inbound.id === value) ? value : (pickable[0]?.id ?? null)
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const [forward, backward] = isRtl() ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft']
+    const step = event.key === 'ArrowDown' || event.key === forward ? 1 : event.key === 'ArrowUp' || event.key === backward ? -1 : 0
+    if (step === 0) return
+    event.preventDefault()
+    const index = pickable.findIndex((inbound) => inbound.id === current)
+    const next = pickable[(index + step + pickable.length) % pickable.length]
+    if (!next) return
+    onChange(next.id)
+    radios.current.get(next.id)?.focus()
+  }
+
+  if (inbounds.length === 0) {
+    return <p className="text-footnote text-muted-foreground">این سرور هنوز پکیجی ندارد؛ {serverPages ? 'از صفحه سرور به‌روزرسانی کنید.' : 'از پشتیبانی بخواهید آن را به‌روزرسانی کند.'}</p>
+  }
+
+  return (
+    <div className="grid gap-1.5">
+      <span id={label} className="text-footnote font-medium">
+        پکیج
+      </span>
+      <div role="radiogroup" aria-labelledby={label} onKeyDown={onKeyDown} className="grid gap-2">
+        {inbounds.map((inbound) => {
+          const held = packageHeld(inbound, serverPages)
+          const selected = held === null && inbound.id === value
+          return (
+            <button
+              key={inbound.id}
+              ref={(element) => {
+                if (element) radios.current.set(inbound.id, element)
+                else radios.current.delete(inbound.id)
+              }}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              aria-disabled={held !== null || undefined}
+              tabIndex={inbound.id === current ? 0 : -1}
+              onClick={() => {
+                if (held === null) onChange(inbound.id)
+              }}
+              className={cn(
+                'grid gap-0.5 rounded-lg border px-3 py-2 text-start transition-colors duration-150 outline-none focus-visible:focus-ring',
+                selected ? 'border-selected bg-info-soft/40' : held === null ? 'border-border bg-card hover:bg-fill' : 'cursor-not-allowed border-border bg-card text-muted-foreground',
+              )}
+            >
+              <bdi className="text-body font-medium">{inboundName(inbound)}</bdi>
+              {inbound.package && <span className="text-footnote text-muted-foreground">{packageTerms(inbound.package)}</span>}
+              {inbound.package?.price != null && (
+                <span className="text-caption text-muted-foreground">
+                  قیمت در پنل:{' '}
+                  <bdi dir="ltr" className="break-all tabular">
+                    {inbound.package.price}
+                  </bdi>
+                </span>
+              )}
+              {held && <span className="text-caption text-warning">{held}</span>}
+            </button>
+          )
+        })}
+      </div>
+    </div>
   )
 }

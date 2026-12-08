@@ -8,7 +8,7 @@ import { AnswerTree } from '@/components/servers/custom-recipe/answer-tree'
 import type { RecipeHost, TryAction } from '@/components/servers/custom-recipe/host'
 import { CODE_FACE, CodeInput, FaultCount, refusalWords, SectionIntro } from '@/components/servers/custom-recipe/parts'
 import { StepView } from '@/components/servers/custom-recipe/step-view'
-import { ConfigsMapping, ListMapping, UserMapping } from '@/components/servers/custom-recipe/user-mapping'
+import { BalanceMapping, ConfigsMapping, ListMapping, PackagesMapping, UserMapping } from '@/components/servers/custom-recipe/user-mapping'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -16,9 +16,9 @@ import type { CustomPanelStep } from '@/lib/api-types'
 import { faultsOf, hintsAt, type Hint } from '@/lib/custom-panel/check'
 import type { AnswerKind } from '@/lib/custom-panel/fields'
 import { readPath } from '@/lib/custom-panel/paths'
-import { findUser, previewUser, type Read, type UserPreview } from '@/lib/custom-panel/preview'
+import { findUser, previewBalance, previewPackages, previewUser, type Read, type UserPreview } from '@/lib/custom-panel/preview'
 import type { Recipe } from '@/lib/custom-panel/recipe'
-import { answerShown } from '@/lib/custom-panel/trial'
+import { answerShown, MASK } from '@/lib/custom-panel/trial'
 import { isolate } from '@/lib/direction'
 import { formatBytes, formatDate, formatNumber, formatSpan, UNLIMITED } from '@/lib/format'
 import { useProbe } from '@/lib/use-probe'
@@ -29,6 +29,8 @@ const KINDS: Record<AnswerKind, { label: string; action: TryAction; about: strin
   get: { label: 'خواندن کاربر', action: 'get', about: 'جواب درخواست خواندن یک کاربر: جای کاربر و هر مقدارش.' },
   list: { label: 'لیست کاربرها', action: 'list', about: 'جواب درخواست لیست: جای کاربرها و تعداد کل؛ مقدارهای کاربر در هر مورد همان جاهای خواندن کاربر است.' },
   configs: { label: 'کانفیگ‌ها', action: 'configs', about: 'جواب درخواست کانفیگ‌ها: جای لینک کانفیگ‌ها.' },
+  packages: { label: 'پکیج‌ها', action: 'packages', about: 'جواب درخواست خواندن پکیج‌ها: جای پکیج‌ها و مقدارهای هر پکیج. هر پکیج یکی از گزینه‌های پلن روی این سرور می‌شود.' },
+  balance: { label: 'اعتبار پنل', action: 'balance', about: 'جواب درخواست اعتبار پنل: اعتبار مانده و مسدود بودن حساب فروشگاه در پنل؛ یکی از این دو لازم است.' },
   login: { label: 'ورود', action: 'login', about: 'جواب درخواست ورود: جای توکن.' },
 }
 
@@ -58,12 +60,18 @@ interface AnswerSectionProps {
  * places are also typed in, each with its unit; and what the shop would read from the sample is shown as it changes.
  */
 export function AnswerSection({ recipe, onChange, hints, id, host }: AnswerSectionProps) {
-  const kinds = (Object.keys(KINDS) as AnswerKind[]).filter(
-    (kind) => kind === 'get' || (kind === 'list' && recipe.requests.list) || (kind === 'configs' && recipe.requests.configs) || (kind === 'login' && recipe.auth.mode === 'login'),
-  )
+  const offered: Record<AnswerKind, boolean> = {
+    get: true,
+    list: recipe.requests.list !== undefined,
+    configs: recipe.requests.configs !== undefined,
+    packages: recipe.requests.packages !== undefined && recipe.packages !== undefined,
+    balance: recipe.requests.balance !== undefined,
+    login: recipe.auth.mode === 'login',
+  }
+  const kinds = (Object.keys(KINDS) as AnswerKind[]).filter((kind) => offered[kind])
   const [chosen, setChosen] = useState<AnswerKind>('get')
   const kind = kinds.includes(chosen) ? chosen : 'get'
-  const [samples, setSamples] = useState<Record<AnswerKind, string>>({ get: '', list: '', configs: '', login: '' })
+  const [samples, setSamples] = useState<Record<AnswerKind, string>>({ get: '', list: '', configs: '', packages: '', balance: '', login: '' })
   const [tried, setTried] = useState<Partial<Record<AnswerKind, CustomPanelStep>>>({})
   const [username, setUsername] = useState('')
   const sample = useMemo(() => sampleOf(samples[kind]), [samples, kind])
@@ -91,6 +99,8 @@ export function AnswerSection({ recipe, onChange, hints, id, host }: AnswerSecti
     get: faultsOf(hintsAt(hints, 'user')).length,
     list: faultsOf(hintsAt(hints, 'list')).length,
     configs: faultsOf(hintsAt(hints, 'configs_answer')).length,
+    packages: faultsOf(hintsAt(hints, 'packages')).length,
+    balance: faultsOf(hintsAt(hints, 'balance')).length,
     login: 0,
   }
 
@@ -106,7 +116,7 @@ export function AnswerSection({ recipe, onChange, hints, id, host }: AnswerSecti
           <PageTabs
             as="choice"
             size="sm"
-            className="w-fit"
+            className="w-fit max-w-full"
             aria-label="جواب کدام درخواست"
             value={kind}
             tabs={kinds.map((value) => ({
@@ -163,11 +173,19 @@ export function AnswerSection({ recipe, onChange, hints, id, host }: AnswerSecti
       {sample.state === 'json' && (kind === 'get' || kind === 'list') && (
         <PreviewLine recipe={recipe} kind={kind} answer={sample.value} username={username.trim()} address={host?.address ?? ''} subscriptionUrl={host?.subscriptionUrl ?? ''} />
       )}
+      {sample.state === 'json' && kind === 'packages' && <PackagesPreview recipe={recipe} answer={sample.value} />}
+      {sample.state === 'json' && kind === 'balance' && <BalancePreviewLine recipe={recipe} answer={sample.value} />}
 
       {kind === 'list' ? (
         <ListMapping recipe={recipe} onChange={onChange} hints={hints} id={`${id}-list`} />
       ) : kind === 'configs' ? (
         <ConfigsMapping recipe={recipe} onChange={onChange} hints={hints} id={`${id}-configs`} />
+      ) : kind === 'packages' ? (
+        <FieldGroup label="جای مقدارهای پکیج" description="هر مقدار در هر مورد لیست پکیج‌ها.">
+          <PackagesMapping recipe={recipe} onChange={onChange} hints={hints} id={`${id}-packages`} />
+        </FieldGroup>
+      ) : kind === 'balance' ? (
+        <BalanceMapping recipe={recipe} onChange={onChange} hints={hints} id={`${id}-balance`} />
       ) : kind === 'login' ? (
         <p className="text-footnote text-muted-foreground">جای توکن در بخش «ورود به پنل» نوشته می‌شود؛ روی توکن در جواب بزنید تا آنجا نوشته شود.</p>
       ) : null}
@@ -230,8 +248,28 @@ function previewLines(preview: UserPreview): { label: string; text: string; warn
     { label: 'کانفیگ‌ها', said: said(preview.configs, (links) => `${formatNumber(links.length)} کانفیگ`) },
     { label: 'آنلاین', said: said(preview.online, (online) => (online ? 'آنلاین' : 'آفلاین')) },
     { label: 'کاربر هم‌زمان', said: said(preview.ipLimit, (count) => (count === 0 ? UNLIMITED : formatNumber(count))) },
+    { label: 'شناسه دوم', said: said(preview.secondId, (value) => value), ltr: true as const },
+    { label: 'تمام شده', said: said(preview.ended, (ended) => (ended ? 'بله' : 'خیر'), 'در جواب نیست؛ تمام‌نشده خوانده می‌شود') },
+    ...credentialLines(preview),
   ]
   return lines.flatMap(({ label, said: line, ltr }) => (line === null ? [] : [{ label, ...line, ...(ltr && !line.warn ? { ltr } : {}) }]))
+}
+
+/** The username and password lines of the preview: the username read (or the shop's own name), the password never shown. */
+function credentialLines(preview: UserPreview): { label: string; said: { text: string; warn: boolean } | null; ltr?: true }[] {
+  const credentials = preview.credentials
+  if (!credentials) return []
+  const username = said(credentials.username, (name) => name)
+  const password =
+    credentials.passwordFrom === 'answer'
+      ? said(credentials.password, () => MASK)
+      : credentials.passwordFrom === 'secret'
+        ? { text: 'رمزی که فروشگاه می‌سازد', warn: false }
+        : { text: 'ندارد', warn: true }
+  return [
+    { label: credentials.ownName ? 'نام کاربری (نام فروشگاه)' : 'نام کاربری', said: username, ltr: true as const },
+    { label: 'رمز', said: password },
+  ]
 }
 
 interface PreviewLineProps {
@@ -271,6 +309,75 @@ function PreviewLine({ recipe, kind, answer, username, address, subscriptionUrl 
         </dl>
       ) : (
         <p className="text-footnote text-warning">{found.problem}</p>
+      )}
+    </div>
+  )
+}
+
+/** The most packages the preview lists: the rest are counted. */
+const PACKAGES_SHOWN = 10
+
+/** What the shop would read of the packages in the sample: each one's name, traffic, days, devices and price. */
+function PackagesPreview({ recipe, answer }: { recipe: Recipe; answer: unknown }) {
+  if (!recipe.packages) return null
+  const read = previewPackages(recipe.packages, answer)
+
+  return (
+    <div className="grid grid-cols-1 gap-2 rounded-xl border border-border bg-fill/40 p-3">
+      <span className="text-footnote font-medium">آنچه فروشگاه از این جواب می‌خواند{read.found && ` (${formatNumber(read.packages.length)} پکیج)`}</span>
+      {!read.found ? (
+        <p className="text-footnote text-warning">{read.problem}</p>
+      ) : read.packages.length === 0 ? (
+        <p className="text-footnote text-warning">پکیجی با شناسه در این لیست نیست.</p>
+      ) : (
+        <ul className="grid gap-1.5 text-footnote">
+          {read.packages.slice(0, PACKAGES_SHOWN).map((item) => (
+            <li key={item.key} className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+              <span className="min-w-0 font-medium wrap-anywhere">{item.title || <span className="text-warning">بدون نام</span>}</span>
+              <bdi dir="ltr" className="text-caption text-muted-foreground">
+                {item.key}
+              </bdi>
+              <span>{item.totalBytes === null ? UNLIMITED : formatBytes(item.totalBytes)}</span>
+              <span>{item.days === 0 ? 'بدون پایان' : `${formatNumber(item.days)} روز`}</span>
+              <span>{item.ipLimit === 0 ? 'بدون محدودیت کاربر' : `${formatNumber(item.ipLimit)} کاربر`}</span>
+              {item.price !== null && (
+                <span className="min-w-0 wrap-anywhere text-muted-foreground">
+                  قیمت <bdi dir="ltr">{item.price}</bdi>
+                </span>
+              )}
+            </li>
+          ))}
+          {read.packages.length > PACKAGES_SHOWN && <li className="text-muted-foreground">و {formatNumber(read.packages.length - PACKAGES_SHOWN)} پکیج دیگر…</li>}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+/** What the shop would read of its credit in the sample: what is left, and whether the account is blocked. */
+function BalancePreviewLine({ recipe, answer }: { recipe: Recipe; answer: unknown }) {
+  const read = previewBalance(recipe, answer)
+  const lines = [
+    { label: 'اعتبار مانده', said: said(read.available, (value) => value), ltr: true },
+    { label: 'مسدود', said: said(read.blocked, (blocked) => (blocked ? 'بله؛ این سرور نمی‌فروشد' : 'خیر'), 'در جواب نیست؛ مسدود نیست خوانده می‌شود') },
+  ].flatMap(({ label, said: line, ltr }) => (line === null ? [] : [{ label, ...line, ltr: ltr === true && !line.warn }]))
+
+  return (
+    <div className="grid grid-cols-1 gap-2 rounded-xl border border-border bg-fill/40 p-3">
+      <span className="text-footnote font-medium">آنچه فروشگاه از این جواب می‌خواند</span>
+      {lines.length === 0 ? (
+        <p className="text-footnote text-muted-foreground">جای اعتبار مانده یا مسدود بودن هنوز گفته نشده.</p>
+      ) : (
+        <dl className="flex min-w-0 flex-wrap gap-x-4 gap-y-1.5 text-footnote">
+          {lines.map((line) => (
+            <div key={line.label} className="flex min-w-0 items-baseline gap-1">
+              <dt className="shrink-0 text-muted-foreground">{line.label}:</dt>
+              <dd className={line.warn ? 'text-warning' : 'min-w-0 truncate'} dir={line.ltr ? 'ltr' : undefined}>
+                {line.text}
+              </dd>
+            </div>
+          ))}
+        </dl>
       )}
     </div>
   )

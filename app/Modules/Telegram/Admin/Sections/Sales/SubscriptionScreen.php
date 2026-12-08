@@ -25,7 +25,8 @@ use App\Modules\Telegram\Notifications\ServiceCard;
 /**
  * One service (the panel's service dialog, GET /subscriptions/{id}): its summary card as of the panel's last answer
  * (who, plan, server, devices, renewal, moments), its traffic and its time each with a bar of what is used, its link —
- * tapped or «📋 کپی لینک», copied — and its configs as its server delivers them («تحویل سرویس»), and every operation its state allows (`actions`): «📥 به‌روزرسانی از پنل»,
+ * tapped or «📋 کپی لینک», copied — and its configs and its username and password (each copied by its button) as its
+ * server delivers them («تحویل سرویس»), and every operation its state allows (`actions`): «📥 به‌روزرسانی از پنل»,
  * «🎁 افزایش زمان و حجم» (ExtendScreen), switch it off (asked first, a note for the customer or none) or on, move it to
  * another server (a server picked, asked first; a previous server that does not answer asks whether to move without
  * it), hand it to another customer (their Telegram id, whom it names shown before anything is sent) and delete it —
@@ -44,7 +45,7 @@ final class SubscriptionScreen extends BaseScreen
     public const MOVE = Sales::MOVE . ' انتقال به سرور دیگر';
 
     /** What moving a service does (the panel's move dialog). */
-    private const MOVING = 'سرویس با زمان و حجم باقی‌مانده‌اش روی سرور مقصد ساخته و از سرور قبلی حذف می‌شود؛ لینک و کانفیگ‌هایش عوض می‌شود و آنچه سرور مقصد تحویل می‌دهد (لینک اشتراک، کانفیگ‌ها یا هر دو) در تلگرام یا با ایمیل برای مشتری می‌رود. اگر سرور قبلی جواب ندهد، می‌پرسیم بدون حذف از آن ادامه دهیم یا انتقال لغو شود.';
+    private const MOVING = 'سرویس با زمان و حجم باقی‌مانده‌اش روی سرور مقصد ساخته و از سرور قبلی حذف می‌شود؛ لینک، کانفیگ‌ها و نام کاربری و رمزش عوض می‌شود و آنچه سرور مقصد تحویل می‌دهد (لینک اشتراک، کانفیگ‌ها یا نام کاربری و رمز) در تلگرام یا با ایمیل برای مشتری می‌رود. اگر سرور قبلی جواب ندهد، می‌پرسیم بدون حذف از آن ادامه دهیم یا انتقال لغو شود.';
 
     /** A server's own screen, in the owner's management (the Owner section's): the service's server opens it. */
     private const SERVER = 'svv';
@@ -57,6 +58,12 @@ final class SubscriptionScreen extends BaseScreen
      * length (View), the configs past it counted.
      */
     private const CONFIGS_MOST = 2000;
+
+    /** The username and password's section, in a word. */
+    private const CREDENTIALS = '🔐';
+
+    /** The longest username or password the screen shows (characters): beyond it, the panel shows it whole. */
+    private const CREDENTIAL_MOST = 512;
 
     public function show(Admin $admin, array $args): View
     {
@@ -366,6 +373,51 @@ final class SubscriptionScreen extends BaseScreen
         return $lines;
     }
 
+    /**
+     * The username and password kept for the service (the row's `credentials`), each half only when known.
+     *
+     * @param array<string, mixed> $service
+     * @return array{username?: string, password?: string}
+     */
+    private static function credentials(array $service): array
+    {
+        $kept = Json::part($service, 'credentials');
+        $known = [];
+        foreach (['username', 'password'] as $half) {
+            if (is_string($kept[$half] ?? null) && $kept[$half] !== '') {
+                $known[$half] = $kept[$half];
+            }
+        }
+
+        return $known;
+    }
+
+    /**
+     * The username and password as last read from its panel (HTML lines), each copyable — a half past CREDENTIAL_MOST
+     * said too long for this screen, never shown cut —; or that none were read yet (a gone service's, never will be).
+     * A gone service's work no more.
+     *
+     * @param array{username?: string, password?: string} $credentials
+     * @return list<string>
+     */
+    private static function credentialLines(array $credentials, bool $dead): array
+    {
+        if ($credentials === []) {
+            return [$dead ? '<i>پیش از حذف سرویس از پنل خوانده نشده بود.</i>' : '<i>هنوز از پنل خوانده نشده است؛ با «به‌روزرسانی از پنل» خوانده می‌شود.</i>'];
+        }
+        $lines = [];
+        foreach (['username' => 'نام کاربری', 'password' => 'رمز'] as $half => $label) {
+            if (isset($credentials[$half])) {
+                $lines[] = $label . ': ' . (mb_strlen($credentials[$half]) > self::CREDENTIAL_MOST ? '<i>برای نشان دادن در این صفحه بیش از حد بلند است؛ در پنل مدیریت دیده می‌شود.</i>' : Fmt::code($credentials[$half]));
+            }
+        }
+        if ($dead) {
+            $lines[] = '<i>این‌ها دیگر کار نمی‌کنند.</i>';
+        }
+
+        return $lines;
+    }
+
     /** @param array<string, mixed> $service */
     private function view(Admin $admin, array $service): View
     {
@@ -404,6 +456,10 @@ final class SubscriptionScreen extends BaseScreen
         if ($delivery->configs() || ($configs ?? []) !== []) {
             $view->section(self::CONFIGS . ' کانفیگ‌ها')->lines(...self::configs($configs, $dead));
         }
+        $credentials = self::credentials($service);
+        if ($delivery->credentials() || $credentials !== []) {
+            $view->section(self::CREDENTIALS . ' نام کاربری و رمز')->lines(...self::credentialLines($credentials, $dead));
+        }
         if ($claimed && $plan === null && !$test) {
             $view->note('بدون پلن: مشتری هنگام تمدید یکی از پلن‌هایی را که روی سرور این سرویس فروخته می‌شوند انتخاب می‌کند.');
         }
@@ -425,8 +481,10 @@ final class SubscriptionScreen extends BaseScreen
             Json::on($actions, 'sync') ? Button::to(Sales::SYNC . ' به‌روزرسانی از پنل', self::ID, 'sy', $id) : null,
             Json::on($changes, 'move') ? Button::to(self::MOVE, self::ID, 'mv', $id) : null,
             Json::on($changes, 'transfer') ? Button::to(Sales::HAND_OVER . ' انتقال به مشتری دیگر', self::ID, 'tr', $id) : null,
-            // A link of nothing, or too long to copy whole, is left out (Button::fits()).
+            // A link of nothing, or too long to copy whole, is left out (Button::fits()); so are the username and password.
             $dead ? null : Button::copy(Words::copy('لینک'), $link),
+            $dead ? null : Button::copy(Words::copy('نام کاربری'), $credentials['username'] ?? ''),
+            $dead ? null : Button::copy(Words::copy('رمز'), $credentials['password'] ?? ''),
         );
         $view->row(...Sales::customerButtons(Json::part($service, 'user')));
         if ($admin->opens(self::SERVER)) {

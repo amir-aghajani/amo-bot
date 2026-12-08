@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Catalog;
 
+use App\Modules\Catalog\Services\ServerSelector;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
@@ -13,18 +14,25 @@ use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Modules\Telegram\Messages;
 use App\Support\Persian;
+use App\Support\Traffic;
 
 /**
  * The servers a plan in the form is sold on (the panel's «سرورها» tab, the draft PlanEditScreen keeps): each entry the
  * whole server — every inbound marked sellable, now and later — or chosen inbounds; a server that cannot sell now stays
  * listed with why. Add one (pick the server, then the whole of it or its inbounds), or take one off; nothing is saved
- * before the form is. A server whose panel has no inbounds (`sold_whole`) is only ever the whole server.
+ * before the form is. A server whose panel has no inbounds (`sold_whole`) is only ever the whole server. On one whose
+ * panel sells fixed packages (`sells_packages`) the entry is exactly one package, for sale: picking it sets the plan's
+ * traffic, term (its days in hours) and devices to the package's, as the API's check requires, and says so — the API
+ * still refuses a plan whose other package servers' packages differ, in its own words on the summary.
  *
  * Every list of choices — the plan's servers, the servers to add, a server's inbounds — goes by pages (View::paged).
  *
  * Actions: `show` (page of the plan's servers), `add` (page), `pick` (server id), `all` (server id), `in` (server id:
- * its inbounds), `ip` (page of them), `t` (inbound id: ticked or not), `ok` (the ticked ones added), `del` (server id).
+ * its inbounds), `ip` (page of them), `t` (inbound id: ticked or not), `ok` (the ticked ones added), `del` (server id),
+ * `pk` (package id: the one package, on a package server). An older whole-server or ticked button on a package server
+ * shows its packages instead.
  */
 final class PlanServersScreen extends BaseScreen
 {
@@ -37,6 +45,9 @@ final class PlanServersScreen extends BaseScreen
 
     /** Who sets a server up for an agent's seat, which has no servers' pages: the main shop's support. */
     private const SETS_UP = 'پشتیبانی';
+
+    /** A package's days in a plan's term: hours. */
+    private const HOURS_A_DAY = 24;
 
     /** What a server sold whole (its panel without inbounds, Hiddify's) gives a sale. */
     private const SOLD_WHOLE = 'این پنل اینباند ندارد و هر سرویس همه پروتکل‌های روشن پنل را می‌گیرد.';
@@ -72,7 +83,7 @@ final class PlanServersScreen extends BaseScreen
         }
         $view->paged(1, array_map(static fn(array $entry): Button => Button::to('➖ برداشتن ' . self::name((int) $entry['server_id'], $servers, 36), self::ID, 'del', (int) $entry['server_id'])->danger(), $entries), self::page($args), static fn(int $page): array => [self::ID, Nav::SHOW, [$page]]);
 
-        return $view->help('مشتری هنگام خرید یکی از این سرورها را انتخاب می‌کند و یک اشتراک روی همه اینباندهای آن ردیف می‌گیرد. «کل سرور» یعنی هر اینباندی که روی سرور قابل فروش باشد، حالا و در آینده. تا پلن ذخیره نشود، چیزی ذخیره نمی‌شود.')
+        return $view->help('مشتری هنگام خرید یکی از این سرورها را انتخاب می‌کند و یک اشتراک روی همه اینباندهای آن ردیف می‌گیرد. «کل سرور» یعنی هر اینباندی که روی سرور قابل فروش باشد، حالا و در آینده. روی سروری که پکیج می‌فروشد، پلن یکی از پکیج‌های آن را می‌فروشد و حجم، مدت و تعداد کاربرش همان پکیج است. تا پلن ذخیره نشود، چیزی ذخیره نمی‌شود.')
             ->back(PlanEditScreen::ID, 'sum', 'servers');
     }
 
@@ -90,8 +101,14 @@ final class PlanServersScreen extends BaseScreen
             case 'add':
                 return $this->choices($entries, $servers, self::page($args));
             case 'pick':
-                return $server === null ? $this->show($admin, []) : $this->mode($admin, $server);
+                return $server === null ? $this->show($admin, []) : $this->mode($admin, $server, self::page($args, 1));
+            case 'pk':
+                return $this->package($admin, $servers, $entries, $id);
             case 'all':
+                if ($server !== null && self::sellsPackages($server)) {
+                    // An older button: a package server is one package, never the whole of it.
+                    return $this->mode($admin, $server);
+                }
                 if ($server !== null && !in_array($id, array_column($entries, 'server_id'), true)) {
                     PlanEditScreen::put($admin, ['servers' => [...$entries, ['server_id' => $id, 'all_inbounds' => true, 'inbound_ids' => []]]], 'servers');
                     $admin->notice('✅ «' . CatalogFmt::name((string) $server['name']) . '» به پلن اضافه شد');
@@ -101,7 +118,7 @@ final class PlanServersScreen extends BaseScreen
                 if ($server === null) {
                     break;
                 }
-                if (self::soldWhole($server)) {
+                if (self::soldWhole($server) || self::sellsPackages($server)) {
                     return $this->mode($admin, $server);
                 }
                 $admin->remember(self::ID, ['server' => $id, 'ids' => [], 'page' => 1]);
@@ -121,6 +138,9 @@ final class PlanServersScreen extends BaseScreen
                 if ($server === null) {
                     break;
                 }
+                if (self::sellsPackages($server)) {
+                    return $this->mode($admin, $server);
+                }
                 foreach ((array) ($server['inbounds'] ?? []) as $inbound) {
                     if (is_array($inbound) && (int) ($inbound['id'] ?? 0) === $id) {
                         if (!(bool) ($inbound['enabled'] ?? false)) {
@@ -139,6 +159,9 @@ final class PlanServersScreen extends BaseScreen
                 $ids = array_map(intval(...), (array) ($pick['ids'] ?? []));
                 if ($server === null) {
                     break;
+                }
+                if (self::sellsPackages($server)) {
+                    return $this->mode($admin, $server);
                 }
                 if ($ids === []) {
                     $admin->alert('یا کل سرور را انتخاب کنید یا دست‌کم یک اینباند.');
@@ -185,6 +208,10 @@ final class PlanServersScreen extends BaseScreen
                     : '⚠️ پشتیبانی فروشگاه اصلی این سرور را برای این فروشگاه پنهان کرده است؛ پلن روی آن فروخته نمی‌شود.';
                 continue;
             }
+            if (self::sellsPackages($server)) {
+                $lines = [...$lines, ...self::packageLines($draft, $server, $entry['inbound_ids'])];
+                continue;
+            }
             if (self::soldWhole($server)) {
                 $lines[] = '• ' . Fmt::e(CatalogFmt::name((string) $server['name'])) . ' · کل سرور';
                 if (is_string($server['unsellable_reason'] ?? null)) {
@@ -224,7 +251,11 @@ final class PlanServersScreen extends BaseScreen
             }
         }
         $view->paged(1, array_map(static fn(array $server): Button => Button::to(
-            (is_string($server['unsellable_reason'] ?? null) ? '⚠️ ' : CatalogFmt::emoji(Words::ACTIVE) . ' ') . CatalogFmt::name((string) $server['name'], 24) . ' · ' . (self::soldWhole($server) ? 'کل سرور' : Persian::number(self::sellableCount($server)) . ' اینباند'),
+            (is_string($server['unsellable_reason'] ?? null) ? '⚠️ ' : CatalogFmt::emoji(Words::ACTIVE) . ' ') . CatalogFmt::name((string) $server['name'], 24) . ' · ' . match (true) {
+                self::soldWhole($server) => 'کل سرور',
+                self::sellsPackages($server) => Persian::number(self::sellableCount($server)) . ' پکیج',
+                default => Persian::number(self::sellableCount($server)) . ' اینباند',
+            },
             self::ID,
             'pick',
             (int) $server['id'],
@@ -234,15 +265,19 @@ final class PlanServersScreen extends BaseScreen
     }
 
     /**
-     * How the server is added: whole, or chosen inbounds — one sold whole (soldWhole()) only whole.
+     * How the server is added: whole, or chosen inbounds — one sold whole (soldWhole()) only whole, one that sells fixed
+     * packages (sellsPackages()) by its one package (packages()).
      *
      * @param array<string, mixed> $server
      */
-    private function mode(Admin $admin, array $server): View
+    private function mode(Admin $admin, array $server, int $page = 1): View
     {
         $view = View::make(Icons::SERVERS . ' ' . CatalogFmt::name((string) $server['name']), ...PlanEditScreen::under(Fmt::bare(self::TITLE)));
         if (is_string($server['unsellable_reason'] ?? null)) {
             $view->line('⚠️ ' . Fmt::e($server['unsellable_reason'] . ' تا درست نشود، مشتری این پلن را روی آن نمی‌بیند.'));
+        }
+        if (self::sellsPackages($server)) {
+            return $this->packages($admin, $server, $view, $page);
         }
         if (self::soldWhole($server)) {
             return $view->line('کل سرور؛ ' . self::SOLD_WHOLE)
@@ -286,6 +321,164 @@ final class PlanServersScreen extends BaseScreen
         }
 
         return $view->back(self::ID, 'pick', (int) $server['id']);
+    }
+
+    /**
+     * A package server's packages to pick the plan's one from (`pk`): each for sale a button with its terms — picking it
+     * sets the plan's traffic, term and devices to its own —; one not for sale, or no longer sold by its panel, said
+     * without one.
+     *
+     * @param array<string, mixed> $server
+     */
+    private function packages(Admin $admin, array $server, View $view, int $page): View
+    {
+        $view->line('یکی از پکیج‌های این سرور را انتخاب کنید؛ حجم، مدت و تعداد کاربر پلن همان پکیج می‌شود و تمدید سرویس همان پکیج را دوباره از پنل می‌خرد.');
+        $buttons = [];
+        foreach ((array) ($server['inbounds'] ?? []) as $inbound) {
+            if (!is_array($inbound) || !is_array($inbound['package'] ?? null)) {
+                continue;
+            }
+            $name = self::inboundName($inbound);
+            if (!self::sellable($inbound)) {
+                $view->line('⏸ ' . Fmt::e($name) . ' · ' . Fmt::e(self::packageWords($inbound)) . ' — ' . match (true) {
+                    !(bool) ($inbound['enabled'] ?? false) => 'دیگر روی پنل فروخته نمی‌شود.',
+                    $admin->seat->isOwner() => 'در صفحه سرور برای فروش علامت نخورده است.',
+                    default => self::SETS_UP . ' آن را برای فروش نگذاشته است.',
+                });
+
+                continue;
+            }
+            $buttons[] = Button::to('📦 ' . $name . ' · ' . self::packageWords($inbound), self::ID, 'pk', (int) ($inbound['id'] ?? 0));
+        }
+        if ($buttons === []) {
+            $view->line('⚠️ فعلا پکیجی از این سرور برای فروش نیست؛ ' . ($admin->seat->isOwner() ? 'در صفحه سرور پکیج‌ها را برای فروش علامت بزنید.' : 'از ' . self::SETS_UP . ' بخواهید پکیج‌هایش را برای فروش علامت بزند.'));
+        }
+        $id = (int) $server['id'];
+
+        return $view->paged(1, $buttons, $page, static fn(int $at): array => [self::ID, 'pick', [$id, $at]])->back(self::ID, 'add');
+    }
+
+    /**
+     * `pk`: package `$id` the plan is sold by on its server — on sale —, its terms the plan's from now: its traffic in GB
+     * to two decimals, as a plan keeps it (500 MB: 0.49 GB; unlimited refused in an agent's shop, which sells none), its
+     * days in hours, its devices; said, and the refusals of those fields gone with them. The server's entry is that
+     * package alone.
+     *
+     * @param list<array<string, mixed>> $servers
+     * @param list<array{server_id: int, all_inbounds: bool, inbound_ids: list<int>}> $entries
+     */
+    private function package(Admin $admin, array $servers, array $entries, int $id): View
+    {
+        foreach ($servers as $server) {
+            foreach (self::sellsPackages($server) ? (array) ($server['inbounds'] ?? []) : [] as $inbound) {
+                if (!is_array($inbound) || (int) ($inbound['id'] ?? 0) !== $id || !is_array($inbound['package'] ?? null)) {
+                    continue;
+                }
+                $name = self::inboundName($inbound);
+                $bytes = (int) ($inbound['package']['total_bytes'] ?? 0);
+                $gb = round($bytes / Traffic::GIGABYTE, 2);
+                $refusal = match (true) {
+                    !self::sellable($inbound) => 'پکیج «' . $name . '» الان برای فروش نیست.',
+                    $bytes === 0 && !$admin->seat->shop()->isMain() => 'پکیج «' . $name . '» حجم نامحدود دارد و فروشگاه نمایندگی پلن حجم نامحدود نمی‌فروشد.',
+                    default => null,
+                };
+                if ($refusal !== null) {
+                    $admin->alert($refusal);
+
+                    return $this->mode($admin, $server);
+                }
+                $serverId = (int) $server['id'];
+                PlanEditScreen::put($admin, [
+                    'servers' => [...array_values(array_filter($entries, static fn(array $entry): bool => $entry['server_id'] !== $serverId)), ['server_id' => $serverId, 'all_inbounds' => false, 'inbound_ids' => [$id]]],
+                    'traffic_gb' => rtrim(rtrim(number_format($gb, 2, '.', ''), '0'), '.'),
+                    'duration_hours' => (int) ($inbound['package']['days'] ?? 0) * self::HOURS_A_DAY,
+                    'ip_limit' => (int) ($inbound['package']['ip_limit'] ?? 0),
+                ], 'servers');
+                foreach (['traffic_gb', 'duration_hours', 'duration_days', 'ip_limit'] as $field) {
+                    PlanEditScreen::put($admin, [], $field);
+                }
+                $admin->notice('✅ پکیج «' . $name . '» انتخاب شد؛ حجم، مدت و تعداد کاربر پلن همان پکیج شد: ' . self::packageWords($inbound));
+
+                return $this->show($admin, []);
+            }
+        }
+
+        return $this->show($admin, []);
+    }
+
+    /**
+     * A package server's entry as lines: the server and its one package with its terms, and what keeps it from selling
+     * — the server's reason, a package gone from its panel or not on sale, terms other than the plan's (the API's own
+     * words, as the save refuses them) —; or that no one package is picked.
+     *
+     * @param array<string, mixed> $draft
+     * @param array<string, mixed> $server
+     * @param list<int> $ids
+     * @return list<string>
+     */
+    private static function packageLines(array $draft, array $server, array $ids): array
+    {
+        $name = (string) $server['name'];
+        $package = null;
+        foreach ((array) ($server['inbounds'] ?? []) as $inbound) {
+            if (is_array($inbound) && is_array($inbound['package'] ?? null) && $ids === [(int) ($inbound['id'] ?? 0)]) {
+                $package = $inbound;
+            }
+        }
+        if ($package === null) {
+            return ['• ' . Fmt::e(CatalogFmt::name($name)), '⚠️ ' . Fmt::e(ServerSelector::PACKAGE_ONE)];
+        }
+        $title = self::inboundName($package);
+        $problem = match (true) {
+            is_string($server['unsellable_reason'] ?? null) => $server['unsellable_reason'] . ' تا درست نشود، مشتری این سرور را نمی‌بیند.',
+            !(bool) ($package['enabled'] ?? false) => sprintf(ServerSelector::PACKAGE_GONE, $title, $name),
+            !(bool) ($package['is_selectable'] ?? false) => sprintf(ServerSelector::PACKAGE_UNSELECTED, $title, $name),
+            !self::sameTerms($draft, $package) => sprintf(ServerSelector::PACKAGE_MISMATCH, $title, $name),
+            default => null,
+        };
+
+        return ['• ' . Fmt::e(CatalogFmt::name($name)) . ' · پکیج «' . Fmt::e($title) . '» · ' . Fmt::e(self::packageWords($package)), ...$problem === null ? [] : ['⚠️ ' . Fmt::e($problem)]];
+    }
+
+    /**
+     * Whether the draft's traffic, term and devices are the package's, as the API compares them (ServerSelector::
+     * matches()): the traffic in hundredths of a GB, as a plan keeps it.
+     *
+     * @param array<string, mixed> $draft
+     * @param array<string, mixed> $package
+     */
+    private static function sameTerms(array $draft, array $package): bool
+    {
+        $terms = Json::part($package, 'package');
+        $gb = is_numeric($draft['traffic_gb'] ?? null) ? round((float) $draft['traffic_gb'], 2) : null;
+
+        return $gb !== null
+            && $gb === round((int) ($terms['total_bytes'] ?? -1) / Traffic::GIGABYTE, 2)
+            && (int) ($draft['duration_hours'] ?? 0) === (int) ($terms['days'] ?? 0) * self::HOURS_A_DAY
+            && (int) ($draft['ip_limit'] ?? -1) === (int) ($terms['ip_limit'] ?? 0);
+    }
+
+    /**
+     * A package's terms in words: «۳۰ گیگابایت · ۳۰ روز · ۲ کاربر».
+     *
+     * @param array<string, mixed> $inbound
+     */
+    private static function packageWords(array $inbound): string
+    {
+        $terms = Json::part($inbound, 'package');
+        $devices = (int) ($terms['ip_limit'] ?? 0);
+
+        return implode(' · ', [Messages::traffic((int) ($terms['total_bytes'] ?? 0)), Persian::number((int) ($terms['days'] ?? 0)) . ' روز', $devices > 0 ? Messages::devices($devices) : 'کاربر نامحدود']);
+    }
+
+    /**
+     * A server whose panel sells fixed packages (`sells_packages`): an entry on it is exactly one of them.
+     *
+     * @param array<string, mixed> $server
+     */
+    private static function sellsPackages(array $server): bool
+    {
+        return ($server['sells_packages'] ?? false) === true;
     }
 
     /**

@@ -8,6 +8,7 @@ use App\Core\Drivers\UnknownDriverException;
 use App\Modules\Providers\Drivers\ThreeXui\ThreeXuiDriver;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\ProviderRegistry;
+use App\Modules\Providers\Services\PanelBalances;
 use App\Modules\Providers\Support\PanelHttp;
 use Illuminate\Support\Carbon;
 use Psr\Log\NullLogger;
@@ -28,6 +29,15 @@ final class ProviderRegistryTest extends TestCase
         $first = $registry->forServer($server);
         self::assertSame($first, $registry->forServer($server));
         self::assertSame($first, $registry->forServer(self::stored(['api_token' => 'tok'])), 'the same row read again');
+    }
+
+    public function testThePanelBalanceASyncKeepsIsNoOtherConnection(): void
+    {
+        $registry = $this->registry();
+        $first = $registry->forServer(self::stored(['api_token' => 'tok', 'meta' => ['verify_tls' => false]]));
+        $balance = ['available' => '240000', 'blocked' => false, 'read_at' => '2026-12-08T10:00:00+00:00'];
+
+        self::assertSame($first, $registry->forServer(self::stored(['api_token' => 'tok', 'meta' => ['verify_tls' => false, PanelBalances::META => $balance]])), 'what the panel said, not how to reach it');
     }
 
     public function testAnythingTheDriverIsBuiltFromChangedIsAnotherConnection(): void

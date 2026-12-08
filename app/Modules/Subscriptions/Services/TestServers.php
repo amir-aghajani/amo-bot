@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Subscriptions\Services;
 
+use App\Core\Exceptions\ValidationException;
 use App\Core\Forms\Fields\Field;
 use App\Core\Forms\Fields\Number;
 use App\Core\Forms\Fields\Toggle;
@@ -12,6 +13,7 @@ use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Services\ServerSelector;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Models\ServerInbound;
+use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Subscriptions\DTO\TestTerms;
 use App\Support\Traffic;
 use Illuminate\Database\Eloquent\Builder;
@@ -22,7 +24,8 @@ use Illuminate\Database\Eloquent\Collection;
  * hours and "on hold" — counted from the first connection or from the moment it is made), and which servers give a
  * test now: switched on for tests, able to take a client (ServerSelector::wholeServer()), and — in an agent's shop —
  * not kept from it by the owner (Bot::hiddenServerIds()), with a test's traffic left in the agent's pool; none whose test
- * would end past the last day the shop keeps (LocalTime::LAST_DAY).
+ * would end past the last day the shop keeps (LocalTime::LAST_DAY), and none that sells fixed packages (a test's terms
+ * are the shop's, which such a panel never takes).
  */
 final class TestServers
 {
@@ -32,7 +35,13 @@ final class TestServers
     /** The longest a test's term may be, hours (30 days). */
     public const HOURS_MAX = 720;
 
-    public function __construct(private readonly ServerSelector $selector) {}
+    /** Tests switched on for a server that sells fixed packages (Capabilities::$packages). */
+    public const PACKAGE = 'این سرور پکیجی است؛ اکانت تست روی آن ساخته نمی‌شود.';
+
+    public function __construct(
+        private readonly ServerSelector $selector,
+        private readonly ProviderRegistry $providers,
+    ) {}
 
     /**
      * The servers a customer may take a test on now, in the servers' order, each with its terms and the inbounds the
@@ -56,13 +65,18 @@ final class TestServers
     }
 
     /**
-     * Save the server's test terms (the owner's form: every refusal at once, under its field).
+     * Save the server's test terms (the owner's form: every refusal at once, under its field); tests are not switched on
+     * for a server that sells fixed packages.
      *
      * @param array<string, mixed> $input
+     * @throws ValidationException
      */
     public function update(Server $server, array $input): Server
     {
         $values = self::form()->check($input, self::kept($server));
+        if ($values['test_enabled'] === true && $this->providers->sellsPackages($server)) {
+            throw ValidationException::on('test_enabled', self::PACKAGE);
+        }
         $server->forceFill([
             'test_enabled' => $values['test_enabled'],
             'test_traffic_bytes' => $values['test_traffic_mb'] * Traffic::MEGABYTE,
@@ -99,7 +113,7 @@ final class TestServers
         foreach ($servers->where('test_enabled', true)->withCount(Server::activeServicesCount())->with('inbounds')->orderBy('sort')->orderBy('id')->get() as $server) {
             $terms = TestTerms::of($server);
             // A test that would end past the last day the shop keeps (ServiceTerms::startsInTime()) is given nowhere.
-            $gives = ServiceTerms::startsInTime($terms->hours) && ($pool === null || $pool >= $terms->bytes);
+            $gives = ServiceTerms::startsInTime($terms->hours) && ($pool === null || $pool >= $terms->bytes) && !$this->providers->sellsPackages($server);
             $inbounds = $gives ? $this->selector->wholeServer($server) : null;
             if ($inbounds !== null) {
                 $choices[] = ['server' => $server, 'terms' => $terms, 'inbounds' => $inbounds];

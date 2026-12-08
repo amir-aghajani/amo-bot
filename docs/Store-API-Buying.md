@@ -318,7 +318,9 @@ purchase](#a-purchase)'s, on the server it is built on. The checks, each a `422`
 
 1. `status` — `ساخت سرویس دلخواه الان در دسترس نیست.`: switched off, no tier, or none of its servers can take a client
    now. Read `GET /custom-services` again.
-2. `server_id` — `سرور را انتخاب کنید.` left out among several, or `این سرور برای سرویس دلخواه در دسترس نیست.`.
+2. `server_id` — `سرور را انتخاب کنید.` left out among several, or `این سرور برای سرویس دلخواه در دسترس نیست.` —
+   `این سرور پکیجی است؛ سرویس دلخواه روی آن ساخته نمی‌شود.` for a server that sells packages, which `servers` never
+   lists.
 3. `gb`, `days` — no whole number (`تعداد گیگابایت را با عدد و بدون اعشار بنویسید.`), or outside the bounds
    (`حجم را عددی بین ۱ تا ۵۰۰ گیگابایت بنویسید.`, `مدت را عددی بین ۱ تا ۹۰ روز بنویسید.`).
 4. `name_mode` and `client_name`, `method_id`, `discount_code`, `expected_amount` (the quote's `amount`:
@@ -386,6 +388,13 @@ With more than one, let the customer pick — the price is the same by each — 
 the `after` it leaves; send the one picked as `method` with the renewal (and with `POST /discount-codes/check`, for a
 renewal). One the shop does not offer is `422` on `method` (`این روش تمدید در این فروشگاه نیست.`). With one, there is
 nothing to pick and `method` may be left out. A request made again with its `Idempotency-Key` sends the same `method`.
+
+**On a server that sells packages** ([Servers](Servers.md#a-server-that-sells-packages)) the renewal buys the plan's
+package again on the panel, whatever the method: `methods` holds `method` alone, nothing to pick. `after` shows what the
+package gives, not the shop's working out — a service that ended starts it now, its traffic from nothing and its days
+from now; a running one keeps the package in use and ends the package's days later —, `next_period` and
+`next_devices` `null`. While its plan's package there is gone from the panel or no longer of the plan's terms, the
+service is not `renewable`, and both refuse with the first `422` below.
 
 Then `POST /subscriptions/{id}/renewal` `{ method_id, plan_id? | gb? + days?, method?, discount_code?,
 expected_amount? }`, with an `Idempotency-Key` (the ways to pay: `GET /payment-methods?for=renewal`), answers a checkout

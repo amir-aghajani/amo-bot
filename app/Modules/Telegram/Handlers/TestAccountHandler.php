@@ -114,7 +114,7 @@ final class TestAccountHandler implements Handler
 
     /**
      * `test:{server}`: the test made there and sent as its server delivers it (ServiceCard::deliver(): its card, its
-     * configs, or both) in place of the screen, with a button to its own screen.
+     * configs or its username and password, or the card and them) in place of the screen, with a button to its own screen.
      * A refusal — the quota, or a server that gives no test now (an old screen's, a forged one) — redraws the screen
      * as home() judges it now. A panel's failure is logged, and nothing of the quota is spent; a test made that
      * Telegram would not take still counts, and the customer gets a word with the same button. A customer the shop asks

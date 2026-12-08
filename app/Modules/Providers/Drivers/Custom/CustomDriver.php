@@ -28,8 +28,9 @@ use App\Support\Input;
  * to sign in, the request for each action, where things are in its answers (Recipe\Recipe, kept under `meta.recipe`).
  * Its form is the panel's address, the credentials the recipe's sign-in may use (each optional: the recipe is refused
  * when its mode needs one the form does not keep), the recipe, then the shared options. What one of its servers can do
- * is what its recipe says (capabilitiesOf()); it sells only once a full test run passed for the recipe, address and
- * delivery it is saved with (problemOf(), CustomPass) — the pass a save keeps beside the form (besideForm()).
+ * is what its recipe says (capabilitiesOf()) — a package panel's sells its packages (PackagePanel) —; it sells only
+ * once a full test run passed for the recipe, address and delivery it is saved with (problemOf(), CustomPass) — the
+ * pass a save keeps beside the form (besideForm()).
  */
 final class CustomDriver implements ShapedPerServer, KeepsBesideItsForm
 {
@@ -107,23 +108,29 @@ final class CustomDriver implements ShapedPerServer, KeepsBesideItsForm
             notes: [
                 'درخواست‌ها و جای مقدارها در پنل وب، در بخش «دستورهای پنل» تعریف می‌شوند؛ در ربات، بقیه تنظیمات سرور ویرایش می‌شود.',
                 'قبل از فروش، «آزمایش کامل» باید روی همان پنل موفق شود: یک کاربر آزمایشی ساخته، خوانده، ویرایش، خاموش و روشن و حذف می‌شود. بعد از هر تغییر دستورها، آدرس پنل یا تحویل سرویس، آزمایش دوباره لازم است.',
-                'سرور کامل فروخته می‌شود (انتخاب اینباند ندارد).',
-                'تغییر لینک، محدودیت دستگاه، کانفیگ‌ها و لینک اشتراک همان‌قدر کار می‌کنند که دستورها تعریف کرده‌اند.',
+                'سرور کامل فروخته می‌شود (انتخاب اینباند ندارد)؛ مگر پنلی که پکیج می‌فروشد: هر پلن با یکی از پکیج‌های آن جفت می‌شود و هر فروش و تمدید، پکیجی از اعتبار شما در پنل می‌خرد.',
+                'تغییر لینک، محدودیت دستگاه، کانفیگ‌ها، لینک اشتراک و نام کاربری و رمز همان‌قدر کار می‌کنند که دستورها تعریف کرده‌اند.',
             ],
             traits: [self::MARK => 'CP', self::VENDOR => 'تعریف‌شده توسط شما'] + $this->capabilities()->traits(),
         );
     }
 
-    /** What a custom server can do at most: a recipe may give rotation, an IP limit and configs; inbounds never. */
+    /**
+     * What a custom server can do at most: a recipe may give rotation, an IP limit, configs, a user's username and
+     * password, and a package panel's packages and days added. Inbounds are a package panel's packages alone, so the card
+     * says none: a server of a terms panel is sold whole (capabilitiesOf() says it per server).
+     */
     public function capabilities(): Capabilities
     {
-        return new Capabilities(inbounds: false, linkRotation: true, ipLimit: true, configs: true);
+        return new Capabilities(inbounds: false, linkRotation: true, ipLimit: true, configs: true, packages: true, addDays: true, credentials: true);
     }
 
     /**
      * What this server's recipe gives: rotation with a rotate request; an IP limit when the recipe reads it and sends it
      * (limitsDevices()); configs when it says where they are; its name rule; no link without `user.link`. A recipe that
-     * sends or reads only whole days keeps its terms so (`wholeDays`, `wholeDayTerms`).
+     * sends or reads only whole days keeps its terms so (`wholeDays`, `wholeDayTerms`). A package panel's recipe sells
+     * its packages — its inbounds, any number of them on sale — and adds days with an add-days request; credentials are
+     * given where the recipe reads them or makes the secret.
      */
     public function capabilitiesOf(Server $server): Capabilities
     {
@@ -137,7 +144,7 @@ final class CustomDriver implements ShapedPerServer, KeepsBesideItsForm
         $onHold = $recipe->request('create_on_hold') !== null || $recipe->request('update_on_hold') !== null;
 
         return new Capabilities(
-            inbounds: false,
+            inbounds: $recipe->sellsPackages(),
             linkRotation: $recipe->request('rotate') !== null,
             ipLimit: self::limitsDevices($recipe),
             names: $recipe->names,
@@ -145,6 +152,9 @@ final class CustomDriver implements ShapedPerServer, KeepsBesideItsForm
             wholeDayTerms: $onHold && ((in_array('on_hold_days', $writes, true) && !in_array('on_hold_seconds', $writes, true)) || $recipe->user->onHold?->unit === 'days'),
             noLinks: $recipe->user->linkPath === null ? self::NO_LINKS : null,
             configs: $recipe->user->configsPath !== null || $recipe->request('configs') !== null,
+            packages: $recipe->sellsPackages(),
+            addDays: $recipe->sellsPackages() && $recipe->request('add_days') !== null,
+            credentials: $recipe->user->credentials !== null || $recipe->secret !== null,
         );
     }
 

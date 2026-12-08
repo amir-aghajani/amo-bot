@@ -16,24 +16,32 @@ use App\Modules\Providers\Drivers\Custom\Recipe\Recipe;
 use App\Modules\Providers\Drivers\Custom\UserReading;
 use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\DTO\ClientSpec;
+use App\Modules\Providers\DTO\Credentials;
 use App\Modules\Providers\DTO\Expiry;
+use App\Modules\Providers\DTO\InboundInfo;
+use App\Modules\Providers\DTO\PackageTerms;
 use App\Modules\Providers\Enums\Delivery;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Services\ServerService;
 use App\Modules\Providers\Support\PanelHttp;
+use App\Support\Input;
 use App\Support\Persian;
 use Psr\Log\LoggerInterface;
 
 /**
  * «آزمایش کامل»: a «پنل سفارشی» draft run on its panel step by step, one request each — sign in, make a test user, read
  * it, change it and read it, switch it off and on and read it each time, reset, rotate (and read) and list when the
- * recipe can, delete it and read it gone —, each step's request and answer kept to show (secrets masked). A failed step
- * stops the run; the test user, once made (or maybe made: a create whose answer never came, or came but not as the
- * recipe says), is deleted whatever happened — one not surely made read first, and deleted only when there —, and a
- * delete that failed says so. Something no step expects (a bug) deletes it too before the failure goes on. Every step
- * passed: the pass (CustomPass) the save takes as `recipe_pass`. Nothing is saved. One run every TRIAL_SECONDS per admin.
+ * recipe can, delete it and read it gone —, each step's request and answer kept to show (secrets masked, a user's
+ * password among them in what was read). A package panel's draft (Recipe::sellsPackages()) reads its packages first and
+ * makes the test user on the one the owner picked — a real purchase, the cost confirmed —, changes its details and adds
+ * a day when the recipe can, and buys the package once more (the renewal) before it is switched off and on: one create
+ * and one renewal bought, never more. A failed step stops the run; the test user, once made (or maybe made: a create
+ * whose answer never came, or came but not as the recipe says), is deleted whatever happened — one not surely made read
+ * first, and deleted only when there —, and a delete that failed says so. Something no step expects (a bug) deletes it
+ * too before the failure goes on. Every step passed: the pass (CustomPass) the save takes as `recipe_pass`. Nothing is
+ * saved. One run every TRIAL_SECONDS per admin.
  *
  * A run ends within STEPS_SECONDS and CLEANUP_SECONDS together — under the cut of about 100 seconds a proxy in front of
  * the shop may make, so its answer and its pass reach the owner: its steps share STEPS_SECONDS — a request is given what
@@ -54,6 +62,15 @@ final class CustomTrial
     /** The time limit a run's request is given (LongRunning): past both its budgets. */
     public const TIME_LIMIT = self::STEPS_SECONDS + self::CLEANUP_SECONDS + 60;
 
+    /** A package panel's run refused without the package to buy or the cost confirmed. */
+    public const COST = 'آزمایش کامل یک پکیج واقعی می‌خرد و یک بار تمدیدش می‌کند؛ پکیج را انتخاب و هزینه را تایید کنید.';
+
+    /** The steps only a package panel's run has. */
+    private const PACKAGE_STEPS = ['packages', 'add_days', 'get_extended', 'renew', 'get_renewed'];
+
+    /** The steps only a terms panel's run has: a package sets a user's traffic. */
+    private const TERMS_STEPS = ['reset'];
+
     private const GIB = 1024 ** 3;
     private const DAY = 86400;
 
@@ -73,11 +90,12 @@ final class CustomTrial
     ) {}
 
     /**
-     * Run the draft `$input` (the server form, as `POST /servers/test` takes it) as `$admin`.
+     * Run the draft `$input` (the server form, as `POST /servers/test` takes it; for a package panel's recipe, the
+     * package to buy, `package`, and `confirm_cost`) as `$admin`.
      *
      * @param array<string, mixed> $input
      * @return array{ok: bool, test_user: string|null, steps: list<array<string, mixed>>, pass: string|null}
-     * @throws ValidationException for a form refused, or one of another connector
+     * @throws ValidationException for a form refused, one of another connector, or a package panel's without its package or the cost confirmed
      * @throws TooManyAttemptsException within TRIAL_SECONDS of the admin's last run
      */
     public function run(array $input, string $admin): array
@@ -87,6 +105,7 @@ final class CustomTrial
         }
         $server = $this->servers->draft($input);
         $recipe = Recipe::parse($server->meta['recipe'] ?? null);
+        $package = $recipe->sellsPackages() ? self::package($input) : null;
         // A form refused costs no run: the wait counts from a run that reaches the panel.
         $wait = $this->limiter->attempt([['custom-panel-trial|' . $admin, 1, self::TRIAL_SECONDS]]);
         if ($wait > 0) {
@@ -96,7 +115,7 @@ final class CustomTrial
         $steps = new Steps();
         $steps->watch($provider->client());
 
-        $name = $this->walk($provider, $recipe, $server->delivery(), $steps);
+        $name = $this->walk($provider, $recipe, $server->delivery(), $steps, $package);
         $pass = null;
         if (!$steps->failed()) {
             $pass = $this->passes->token(CustomPass::fingerprint($recipe, $server->base_url, $server->delivery()));
@@ -107,20 +126,51 @@ final class CustomTrial
     }
 
     /**
-     * Every step, in order, until one fails; then the test user's delete, if it was made. The test user's name, or null
-     * when none was made.
+     * The package a package panel's run buys (`package`), its cost confirmed (`confirm_cost` true).
+     *
+     * @param array<string, mixed> $input
+     * @throws ValidationException
      */
-    private function walk(CustomProvider $provider, Recipe $recipe, Delivery $delivery, Steps $steps): ?string
+    private static function package(array $input): string
+    {
+        $package = Input::text($input, 'package');
+        if ($package === '') {
+            throw ValidationException::on('package', self::COST);
+        }
+        if (($input['confirm_cost'] ?? null) !== true) {
+            throw ValidationException::on('confirm_cost', self::COST);
+        }
+
+        return $package;
+    }
+
+    /**
+     * Every step, in order, until one fails; then the test user's delete, if it was made. The test user's name, or null
+     * when none was made. `$package` is the package a package panel's run buys; null for a terms panel's.
+     */
+    private function walk(CustomProvider $provider, Recipe $recipe, Delivery $delivery, Steps $steps, ?string $package): ?string
     {
         $name = $provider->fresh('amotest', 3);
         $ipLimit = CustomDriver::limitsDevices($recipe);
-        $first = new ClientSpec(name: $name, totalBytes: self::GIB, expiry: Expiry::at(self::from(self::DAY)), ipLimit: $ipLimit ? 1 : 0, comment: 'AmoBot test');
-        $second = new ClientSpec(name: $name, totalBytes: 2 * self::GIB, expiry: Expiry::at(self::from(2 * self::DAY)), ipLimit: $ipLimit ? 2 : 0, comment: 'AmoBot test');
+        // A package panel's user is made on its package, its terms the package's: only its details are sent.
+        $first = $package !== null
+            ? new ClientSpec(name: $name, comment: 'AmoBot test')
+            : new ClientSpec(name: $name, totalBytes: self::GIB, expiry: Expiry::at(self::from(self::DAY)), ipLimit: $ipLimit ? 1 : 0, comment: 'AmoBot test');
+        $second = $package !== null
+            ? new ClientSpec(name: $name, comment: 'AmoBot test 2')
+            : new ClientSpec(name: $name, totalBytes: 2 * self::GIB, expiry: Expiry::at(self::from(2 * self::DAY)), ipLimit: $ipLimit ? 2 : 0, comment: 'AmoBot test');
         $configsStep = $delivery->configs() && $recipe->user->configsPath === null && $recipe->request('configs') !== null;
+        // A package panel's recipe may have no update («ویرایش مشخصات»); a terms panel's always has one.
+        $updates = $recipe->request('update') !== null;
+        $addsDays = $recipe->request('add_days') !== null;
         /** @var UserReading|null $user */
         $user = null;
         /** @var list<string>|null $configs The configs request's links, once its step read them */
         $configs = null;
+        /** @var PackageTerms|null $terms The package's, once the catalogue was read */
+        $terms = null;
+        /** @var string|null $secret The secret the last create or rotation sent: the test user's password where the panel shows none */
+        $secret = null;
         // Whether the test user is (or may be) on the panel, whether it ever was, and whether its create surely made it.
         $made = false;
         $created = false;
@@ -132,9 +182,16 @@ final class CustomTrial
 
                 return ['session' => $session['kind']];
             } : null,
-            'create' => static function () use ($provider, $first, &$made, &$created, &$sure): ?array {
+            'packages' => static function () use ($provider, $package, &$terms): array {
+                $packages = $provider->packages();
+                $read = ['count' => count($packages), 'packages' => array_map(Steps::package(...), $packages)];
+                $terms = self::chosen($packages, (string) $package, $read);
+
+                return $read;
+            },
+            'create' => static function () use ($provider, $first, $package, &$made, &$created, &$sure, &$secret): ?array {
                 try {
-                    $provider->create($first);
+                    $secret = $provider->create($first, $package);
                 } catch (ProviderException $e) {
                     $made = $created = $e->mayHaveBeenDone() || self::answeredOtherwise($e);
 
@@ -144,102 +201,136 @@ final class CustomTrial
 
                 return null;
             },
-            'get' => function () use ($provider, $first, $delivery, $ipLimit, &$user): array {
-                $user = $this->found($provider, $first->name);
+            'get' => function () use ($provider, $first, $delivery, $ipLimit, $package, &$terms, &$user, &$secret): array {
+                $user = $this->found($provider, $first->name, $secret);
                 $recipe = $provider->recipe();
                 if ($recipe->user->id !== null && trim((string) $user->id) === '') {
                     throw new StepFailed('شناسه کاربر آزمایشی خوانده نشد، اما دستورها جای آن را گفته‌اند؛ «خواندن جواب › شناسه کاربر» را بررسی کنید.');
                 }
-                self::terms($user, self::GIB, (int) $first->expiry->deadline()?->getTimestamp());
+                if ($recipe->user->secondId !== null && trim((string) $user->secondId) === '') {
+                    throw new StepFailed('شناسه دوم کاربر آزمایشی خوانده نشد، اما دستورها جای آن را گفته‌اند؛ «خواندن جواب › شناسه دوم» را بررسی کنید.');
+                }
+                if (($user->read['ended'] ?? null) === true) {
+                    throw new StepFailed('کاربر آزمایشی تازه ساخته شده تمام شده خوانده شد؛ «خواندن جواب › تمام شده» را بررسی کنید.');
+                }
+                if ($package !== null) {
+                    self::packaged($user, $terms ?? throw new StepFailed('پکیج آزمایش خوانده نشده است.'));
+                } else {
+                    self::terms($user, self::GIB, (int) $first->expiry->deadline()?->getTimestamp());
+                }
                 self::switch($user, true);
-                if ($delivery->link() && $user->client->subscriptionUrl === null) {
-                    throw new StepFailed('لینک اشتراک کاربر آزمایشی خوانده نشد، اما «تحویل سرویس» این سرور لینک اشتراک دارد؛ «خواندن جواب › لینک اشتراک» را بررسی کنید.');
-                }
-                if ($delivery->configs() && $recipe->user->configsPath !== null && ($user->configs ?? []) === []) {
-                    throw new StepFailed('کانفیگی برای کاربر آزمایشی خوانده نشد، اما «تحویل سرویس» این سرور کانفیگ دارد؛ «خواندن جواب › کانفیگ‌ها» را بررسی کنید.');
-                }
-                if ($delivery->configs() && $recipe->user->configsPath === null && $recipe->request('configs') === null) {
-                    throw new StepFailed('«تحویل سرویس» این سرور کانفیگ دارد، اما دستورها جای کانفیگ‌ها را نگفته‌اند (خواندن جواب › کانفیگ‌ها، یا درخواست خواندن کانفیگ‌ها).');
-                }
+                self::delivered($user, $recipe->user->configsPath, $recipe->request('configs') !== null, $delivery);
                 if ($ipLimit && $user->client->ipLimit !== 1) {
                     throw new StepFailed('تعداد کاربر هم‌زمان کاربر آزمایشی 1 فرستاده شد اما چیز دیگری خوانده شد؛ «خواندن جواب › تعداد کاربر هم‌زمان» را بررسی کنید.');
                 }
 
-                return $user->read;
+                return Steps::user($user);
             },
             'configs' => $configsStep ? static function () use ($provider, $first, &$user, &$configs): array {
-                $configs = $provider->configs($first->name, $user?->id);
+                $configs = $provider->configs($first->name, $user?->id, $user?->secondId);
                 if ($configs === []) {
                     throw new StepFailed('جواب درخواست خواندن کانفیگ‌ها کانفیگی نداشت؛ «خواندن جواب › جای کانفیگ‌ها در جواب» را بررسی کنید.');
                 }
 
                 return ['configs' => $configs];
             } : null,
-            'update' => static function () use ($provider, $second, &$user): ?array {
-                $provider->update($second, $user?->id);
+            'update' => $updates ? static function () use ($provider, $second, &$user): ?array {
+                $provider->update($second, $user?->id, $user?->secondId);
 
                 return null;
-            },
-            'get_updated' => function () use ($provider, $second, $ipLimit, &$user): array {
-                $user = $this->found($provider, $second->name);
-                self::terms($user, 2 * self::GIB, (int) $second->expiry->deadline()?->getTimestamp());
+            } : null,
+            'get_updated' => $updates ? function () use ($provider, $second, $ipLimit, $package, &$user, &$secret): array {
+                $user = $this->found($provider, $second->name, $secret);
+                // A package panel's update changes details alone: the user there, switched on, is all there is to hold.
+                if ($package === null) {
+                    self::terms($user, 2 * self::GIB, (int) $second->expiry->deadline()?->getTimestamp());
+                }
                 self::switch($user, true);
                 if ($ipLimit && $user->client->ipLimit !== 2) {
                     throw new StepFailed('تعداد کاربر هم‌زمان کاربر آزمایشی با ویرایش 2 فرستاده شد اما چیز دیگری خوانده شد؛ درخواست «ویرایش کاربر» و «خواندن جواب › تعداد کاربر هم‌زمان» را بررسی کنید.');
                 }
 
-                return $user->read;
+                return Steps::user($user);
+            } : null,
+            'add_days' => $addsDays ? static function () use ($provider, $name, &$user): ?array {
+                $provider->extend($name, $user?->id, $user?->secondId, 1);
+
+                return null;
+            } : null,
+            'get_extended' => $addsDays ? function () use ($provider, $name, &$user, &$secret): array {
+                $before = $user?->client->expiry->deadline()?->getTimestamp();
+                $user = $this->found($provider, $name, $secret);
+                self::extended($user, $before);
+
+                return Steps::user($user);
+            } : null,
+            'renew' => static function () use ($provider, $name, $package, &$user): ?array {
+                $provider->renew($name, $user?->id, $user?->secondId, (string) $package);
+
+                return null;
+            },
+            'get_renewed' => function () use ($provider, $name, &$user, &$secret): array {
+                // The panel may queue the package behind the one in use: what it shows of the terms is not held.
+                $user = $this->found($provider, $name, $secret);
+                self::switch($user, true);
+
+                return Steps::user($user);
             },
             'disable' => static function () use ($provider, &$user): ?array {
                 $provider->switched($user ?? throw new StepFailed('کاربر آزمایشی خوانده نشده است.'), false);
 
                 return null;
             },
-            'get_disabled' => function () use ($provider, $name, &$user): array {
-                $user = $this->found($provider, $name);
+            'get_disabled' => function () use ($provider, $name, &$user, &$secret): array {
+                $user = $this->found($provider, $name, $secret);
                 self::switch($user, false);
 
-                return $user->read;
+                return Steps::user($user);
             },
             'enable' => static function () use ($provider, &$user): ?array {
                 $provider->switched($user ?? throw new StepFailed('کاربر آزمایشی خوانده نشده است.'), true);
 
                 return null;
             },
-            'get_enabled' => function () use ($provider, $name, &$user): array {
-                $user = $this->found($provider, $name);
+            'get_enabled' => function () use ($provider, $name, &$user, &$secret): array {
+                $user = $this->found($provider, $name, $secret);
                 self::switch($user, true);
 
-                return $user->read;
+                return Steps::user($user);
             },
             'reset' => $recipe->request('reset') !== null ? static function () use ($provider, $name, &$user): ?array {
-                $provider->reset($name, $user?->id);
+                $provider->reset($name, $user?->id, $user?->secondId);
 
                 return null;
             } : null,
-            'rotate' => $recipe->request('rotate') !== null ? static function () use ($provider, $name, &$user): ?array {
-                $provider->rotate($name, $user?->id);
+            'rotate' => $recipe->request('rotate') !== null ? static function () use ($provider, $name, &$user, &$secret): ?array {
+                // A rotation that sends no secret leaves the password the shop keeps as it was.
+                $secret = $provider->rotate($name, $user?->id, $user?->secondId) ?? $secret;
 
                 return null;
             } : null,
-            'get_rotated' => $recipe->request('rotate') !== null ? function () use ($provider, $name, &$user, &$configs): array {
+            'get_rotated' => $recipe->request('rotate') !== null ? function () use ($provider, $name, $delivery, &$user, &$configs, &$secret): array {
                 $before = $user;
-                $user = $this->found($provider, $name);
+                $user = $this->found($provider, $name, $secret);
                 $map = $provider->recipe()->user;
                 // What the customer is handed: the link where the recipe reads one, else the configs — get's, or the
-                // configs request's, read again now against what its step read.
-                $again = $map->linkPath === null && $map->configsPath === null && $configs !== null ? $provider->configs($name, $user->id) : null;
-                $kept = match (true) {
+                // configs request's, read again now against what its step read — (null: neither read); and, for a
+                // delivery of them, the username and password: a rotation changes one of the two at least.
+                $again = $map->linkPath === null && $map->configsPath === null && $configs !== null ? $provider->configs($name, $user->id, $user->secondId) : null;
+                $handed = match (true) {
                     $map->linkPath !== null => $user->client->subscriptionUrl === $before?->client->subscriptionUrl,
                     $map->configsPath !== null => self::sameConfigs($before->configs ?? [], $user->configs ?? []),
                     $again !== null => self::sameConfigs($configs ?? [], $again),
-                    default => false,
+                    default => null,
                 };
+                $kept = $delivery->credentials()
+                    ? ($handed ?? true) && self::sameCredentials($before?->client->credentials, $user->client->credentials)
+                    : $handed ?? false;
                 if ($kept) {
-                    throw new StepFailed('بعد از تغییر لینک، لینک اشتراک یا کانفیگ‌های کاربر آزمایشی همان قبلی ماند؛ درخواست «تغییر لینک» را بررسی کنید.');
+                    throw new StepFailed('بعد از تغییر لینک، لینک اشتراک، کانفیگ‌ها یا نام کاربری و رمز کاربر آزمایشی همان قبلی ماند؛ درخواست «تغییر لینک» را بررسی کنید.');
                 }
 
-                return $again !== null ? ['configs' => $again] + $user->read : $user->read;
+                return $again !== null ? ['configs' => $again] + Steps::user($user) : Steps::user($user);
             } : null,
             'list' => $recipe->request('list') !== null ? static function () use ($provider, $name): array {
                 ['users' => $users, 'total' => $total] = $provider->listed();
@@ -253,7 +344,7 @@ final class CustomTrial
                 return ['count' => count($users), 'total' => $total, 'holds_test_user' => $holds] + ($oneByOne ? ['one_by_one' => true] : []);
             } : null,
             'delete' => static function () use ($provider, $name, &$user, &$made): ?array {
-                $provider->remove($name, $user?->id);
+                $provider->remove($name, $user?->id, $user?->secondId);
                 $made = false;
 
                 return null;
@@ -266,6 +357,7 @@ final class CustomTrial
                 return null;
             },
         ];
+        $plan = array_diff_key($plan, array_flip($package !== null ? self::TERMS_STEPS : self::PACKAGE_STEPS));
 
         $stopped = false;
         $provider->client()->until(self::STEPS_SECONDS);
@@ -308,16 +400,18 @@ final class CustomTrial
     }
 
     /**
-     * The test user's delete after a step failed. One its create did not surely make — or whose id the delete needs and
-     * no get read — is read first: not there, nothing is deleted; a get that cannot read it leaves a delete by its name
-     * to go all the same. A delete that failed says to remove it by hand.
+     * The test user's delete after a step failed. One its create did not surely make — or whose id or second id the
+     * delete needs and no get read — is read first: not there, nothing is deleted; a get that cannot read it leaves a
+     * delete by its name to go all the same. A delete that failed says to remove it by hand.
      */
     private function cleanUp(CustomProvider $provider, string $name, ?UserReading $user, bool $sure, Steps $steps): void
     {
         $steps->run('delete', static function () use ($provider, $name, $user, $sure): ?array {
             $id = $user?->id;
-            $byId = $provider->recipe()->requests['delete']->uses('id');
-            if (!$sure || ($byId && $id === null)) {
+            $secondId = $user?->secondId;
+            $delete = $provider->recipe()->requests['delete'];
+            $unread = ($delete->uses('id') && $id === null) || ($delete->uses('second_id') && $secondId === null);
+            if (!$sure || $unread) {
                 try {
                     $found = $provider->read($name);
                     if ($found === null) {
@@ -325,14 +419,15 @@ final class CustomTrial
                         return null;
                     }
                     $id = $found->id;
+                    $secondId = $found->secondId;
                 } catch (ProviderException $e) {
-                    if ($byId && $id === null) {
+                    if ($unread) {
                         throw $e;
                     }
                 }
             }
             try {
-                $provider->remove($name, $id);
+                $provider->remove($name, $id, $secondId);
             } catch (NotFoundException) {
                 // Never made after all.
             }
@@ -374,14 +469,49 @@ final class CustomTrial
         return array_intersect($old, $new) !== [];
     }
 
+    /** Whether a username and password read after a rotation are the old ones still. */
+    private static function sameCredentials(?Credentials $before, ?Credentials $after): bool
+    {
+        return $before?->username === $after?->username && $before?->password === $after?->password;
+    }
+
     /**
-     * The test user as get reads it; none is a failure of the step.
+     * The terms of package `$key` in the catalogue `$packages` — none listed, one without a title, or none of that key a
+     * failure of the step, shown with what it read (`$read`).
+     *
+     * @param list<InboundInfo> $packages
+     * @param array<string, mixed> $read
+     * @throws StepFailed
+     */
+    private static function chosen(array $packages, string $key, array $read): PackageTerms
+    {
+        if ($packages === []) {
+            throw new StepFailed('جواب «خواندن پکیج‌ها» پکیجی نداشت؛ «خواندن جواب › پکیج‌ها › جای پکیج‌ها» و «شناسه پکیج» را بررسی کنید.', $read);
+        }
+        $chosen = null;
+        foreach ($packages as $inbound) {
+            if (($inbound->package->title ?? '') === '') {
+                throw new StepFailed(sprintf('نام پکیج %s خوانده نشد؛ «خواندن جواب › پکیج‌ها › نام پکیج» را بررسی کنید.', $inbound->key), $read);
+            }
+            if ($inbound->key === $key) {
+                $chosen = $inbound->package;
+            }
+        }
+
+        return $chosen ?? throw new StepFailed(sprintf('پکیج %s در جواب «خواندن پکیج‌ها» نبود؛ پکیج آزمایش را از همین فهرست انتخاب کنید.', $key), $read);
+    }
+
+    /**
+     * The test user as get reads it — with the password `$secret` the run last sent where the panel shows none —; none
+     * is a failure of the step.
      *
      * @throws ProviderException|StepFailed
      */
-    private function found(CustomProvider $provider, string $name): UserReading
+    private function found(CustomProvider $provider, string $name, ?string $secret): UserReading
     {
-        return $provider->read($name) ?? throw new StepFailed(sprintf('کاربر آزمایشی %s پیدا نشد؛ جواب «خواندن کاربر» یا «خطاها › کاربر پیدا نشد» را بررسی کنید.', $name));
+        $user = $provider->read($name) ?? throw new StepFailed(sprintf('کاربر آزمایشی %s پیدا نشد؛ جواب «خواندن کاربر» یا «خطاها › کاربر پیدا نشد» را بررسی کنید.', $name));
+
+        return $provider->withSecret($user, $secret);
     }
 
     /**
@@ -400,6 +530,79 @@ final class CustomTrial
             throw new StepFailed($at === null
                 ? 'انقضای کاربر آزمایشی خوانده نشد (بدون انقضا خوانده شد)؛ واحد یا جای «انقضا» در خواندن جواب، یا مقدار انقضا در درخواست را بررسی کنید.'
                 : 'انقضایی جز آنچه فرستاده شد خوانده شد؛ واحد یا جای «انقضا» در خواندن جواب، یا مقدار انقضا در درخواست را بررسی کنید.');
+        }
+    }
+
+    /**
+     * Hold a package panel's new user to its package: the package's traffic (within QUOTA_SLACK; 0 none), and an end its
+     * days from now (within a day) — none for a package that never ends.
+     *
+     * @throws StepFailed
+     */
+    private static function packaged(UserReading $user, PackageTerms $package): void
+    {
+        $read = $user->client->totalBytes;
+        if (abs($read - $package->totalBytes) > $package->totalBytes * self::QUOTA_SLACK) {
+            throw new StepFailed(sprintf('حجم پکیج %s بایت است اما %s بایت برای کاربر آزمایشی خوانده شد؛ واحد یا جای «حجم» در خواندن جواب، یا «حجم پکیج» در جواب پکیج‌ها را بررسی کنید.', Persian::digits((string) $package->totalBytes), Persian::digits((string) $read)));
+        }
+        $at = $user->client->expiry->deadline()?->getTimestamp();
+        if ($package->days === 0) {
+            if ($at !== null) {
+                throw new StepFailed('پکیج پایانی ندارد اما برای کاربر آزمایشی انقضا خوانده شد؛ «روزهای پکیج» در جواب پکیج‌ها یا «انقضا» در خواندن جواب را بررسی کنید.');
+            }
+
+            return;
+        }
+        if ($at === null || abs($at - (now()->getTimestamp() + $package->days * self::DAY)) > self::DEADLINE_SLACK) {
+            throw new StepFailed($at === null
+                ? 'انقضای کاربر آزمایشی خوانده نشد (بدون انقضا خوانده شد)؛ واحد یا جای «انقضا» در خواندن جواب را بررسی کنید.'
+                : sprintf('پکیج %s روزه است اما انقضای دیگری برای کاربر آزمایشی خوانده شد؛ واحد یا جای «انقضا» در خواندن جواب، یا «روزهای پکیج» در جواب پکیج‌ها را بررسی کنید.', Persian::digits((string) $package->days)));
+        }
+    }
+
+    /**
+     * Hold a user given a day to an end a day past `$before` (within a day, and later than it): none to move for a user
+     * that never ended.
+     *
+     * @throws StepFailed
+     */
+    private static function extended(UserReading $user, ?int $before): void
+    {
+        if ($before === null) {
+            return;
+        }
+        $at = $user->client->expiry->deadline()?->getTimestamp();
+        if ($at === null || $at <= $before || abs($at - ($before + self::DAY)) > self::DEADLINE_SLACK) {
+            throw new StepFailed('یک روز افزوده شد، اما انقضای کاربر آزمایشی یک روز جلو نرفت؛ درخواست «افزودن روز» و «خواندن جواب › انقضا» را بررسی کنید.');
+        }
+    }
+
+    /**
+     * Hold the user to what «تحویل سرویس» hands over: the link, the configs (get's, else the configs request's —
+     * `$configsPath` and `$configsRequest` say which the recipe has), the username and password.
+     *
+     * @throws StepFailed
+     */
+    private static function delivered(UserReading $user, ?string $configsPath, bool $configsRequest, Delivery $delivery): void
+    {
+        if ($delivery->link() && $user->client->subscriptionUrl === null) {
+            throw new StepFailed('لینک اشتراک کاربر آزمایشی خوانده نشد، اما «تحویل سرویس» این سرور لینک اشتراک دارد؛ «خواندن جواب › لینک اشتراک» را بررسی کنید.');
+        }
+        if ($delivery->configs() && $configsPath !== null && ($user->configs ?? []) === []) {
+            throw new StepFailed('کانفیگی برای کاربر آزمایشی خوانده نشد، اما «تحویل سرویس» این سرور کانفیگ دارد؛ «خواندن جواب › کانفیگ‌ها» را بررسی کنید.');
+        }
+        if ($delivery->configs() && $configsPath === null && !$configsRequest) {
+            throw new StepFailed('«تحویل سرویس» این سرور کانفیگ دارد، اما دستورها جای کانفیگ‌ها را نگفته‌اند (خواندن جواب › کانفیگ‌ها، یا درخواست خواندن کانفیگ‌ها).');
+        }
+        if (!$delivery->credentials()) {
+            return;
+        }
+        $credentials = $user->client->credentials;
+        if (($credentials->username ?? '') === '') {
+            throw new StepFailed('نام کاربری کاربر آزمایشی خوانده نشد، اما «تحویل سرویس» این سرور نام کاربری و رمز دارد؛ «خواندن جواب › نام کاربری و رمز» را بررسی کنید.');
+        }
+        if (($credentials->password ?? '') === '') {
+            throw new StepFailed('رمز کاربر آزمایشی خوانده نشد و دستورها رمزی هم برایش نساختند، اما «تحویل سرویس» این سرور نام کاربری و رمز دارد؛ «خواندن جواب › نام کاربری و رمز › رمز» یا «رمز کاربرها» را بررسی کنید.');
         }
     }
 

@@ -6,13 +6,15 @@ namespace App\Modules\Providers\Drivers\Custom\Trial;
 
 use App\Modules\Providers\Drivers\Custom\CustomClient;
 use App\Modules\Providers\Drivers\Custom\Exchange;
+use App\Modules\Providers\Drivers\Custom\UserReading;
+use App\Modules\Providers\DTO\InboundInfo;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
 
 /**
  * The steps of a test run, or the one request tried (CustomPanelStep): each step's last request and answer as the client
- * watched them (secrets masked), what it read, and why it failed — a panel's failure worded for the owner, or a check
- * of the run's own (StepFailed).
+ * watched them (secrets masked), what it read (a user's password masked: user()), and why it failed — a panel's failure
+ * worded for the owner, or a check of the run's own (StepFailed, with what it read all the same).
  */
 final class Steps
 {
@@ -49,6 +51,7 @@ final class Steps
             $problem = ProviderErrorPresenter::join($message, $detail);
         } catch (StepFailed $e) {
             $problem = $e->getMessage();
+            $read = $e->read;
         }
         if ($problem !== null) {
             $this->failed = true;
@@ -70,6 +73,43 @@ final class Steps
     public function failed(): bool
     {
         return $this->failed;
+    }
+
+    /**
+     * A user's `read` as a step shows it: its username and password, where the recipe gives them, as `credentials` —
+     * the password masked.
+     *
+     * @return array<string, mixed>
+     */
+    public static function user(UserReading $user): array
+    {
+        $read = array_diff_key($user->read, ['username' => true, 'password' => true]);
+        $credentials = $user->client->credentials;
+
+        return $credentials === null ? $read : $read + ['credentials' => [
+            'username' => $credentials->username,
+            'password' => $credentials->password === null ? null : Exchange::MASK,
+        ]];
+    }
+
+    /**
+     * A package of a package panel's catalogue as a step shows it: its key and terms, as the API's inbound `package`
+     * names them.
+     *
+     * @return array{key: string, title: string, total_bytes: int, days: int, ip_limit: int, price: string|null}
+     */
+    public static function package(InboundInfo $inbound): array
+    {
+        $terms = $inbound->package;
+
+        return [
+            'key' => $inbound->key,
+            'title' => $terms->title ?? $inbound->remark,
+            'total_bytes' => $terms->totalBytes ?? 0,
+            'days' => $terms->days ?? 0,
+            'ip_limit' => $terms->ipLimit ?? 0,
+            'price' => $terms?->price,
+        ];
     }
 
     /**

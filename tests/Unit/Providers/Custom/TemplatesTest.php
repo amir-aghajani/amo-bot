@@ -144,8 +144,53 @@ final class TemplatesTest extends TestCase
         self::assertNotContains('id', Templates::allowed('create'));
         self::assertContains('id', Templates::allowed('update'));
         self::assertSame(['username', 'uuid', 'random', 'now_unix'], Templates::allowed('get'));
-        self::assertSame(['random', 'now_unix'], Templates::allowed('list'));
+        self::assertSame(['random', 'now_unix'], Templates::allowed('test'));
         self::assertContains('password', Templates::allowed('login'));
         self::assertNotContains('password', Templates::allowed('update'));
+    }
+
+    public function testTheNewPlaceholdersAreAllowedWhereTheMatrixSays(): void
+    {
+        // The requests each kind of recipe may have (Recipe::PACKAGES_ONLY, Recipe::TERMS_ONLY).
+        $packages = ['create', 'get', 'update', 'delete', 'enable', 'disable', 'rotate', 'configs', 'list', 'test', 'packages', 'renew', 'add_days', 'balance'];
+        $terms = ['create', 'create_on_hold', 'get', 'update', 'update_on_hold', 'delete', 'enable', 'disable', 'reset', 'rotate', 'configs', 'list', 'test', 'balance'];
+        $where = static fn(string $name, array $requests, bool $packaged): array => array_values(array_filter($requests, static fn(string $request): bool => in_array($name, Templates::allowed($request, $packaged), true)));
+
+        self::assertSame(['create', 'renew'], $where('package', $packages, true));
+        self::assertSame([], $where('package', $terms, false));
+        self::assertSame(['update', 'delete', 'enable', 'disable', 'rotate', 'configs', 'renew', 'add_days'], $where('second_id', $packages, true));
+        self::assertSame(['update', 'update_on_hold', 'delete', 'enable', 'disable', 'reset', 'rotate', 'configs'], $where('second_id', $terms, false));
+        self::assertSame(['add_days'], $where('add_days', $packages, true));
+        self::assertSame(['create', 'rotate'], $where('secret', $packages, true));
+        self::assertSame(['create', 'create_on_hold', 'rotate'], $where('secret', $terms, false));
+        foreach (Templates::PAGING as $name) {
+            self::assertSame(['list', 'packages'], $where($name, $packages, true), $name);
+            self::assertSame(['list'], $where($name, $terms, false), $name);
+        }
+        foreach (Templates::TERMS as $name) {
+            self::assertSame([], $where($name, $packages, true), "{$name}: the package sets it");
+            self::assertSame(['create', 'create_on_hold', 'update', 'update_on_hold'], $where($name, $terms, false), $name);
+        }
+        self::assertSame(['create', 'update'], $where('status', $packages, true), 'the switch and the details stay');
+        self::assertSame(['create', 'update'], $where('comment', $packages, true));
+        self::assertSame(['create', 'get', 'update', 'delete', 'enable', 'disable', 'rotate', 'configs', 'renew', 'add_days'], $where('username', $packages, true));
+        self::assertSame(Templates::ALL, array_values(array_unique(Templates::ALL)), 'each once');
+    }
+
+    public function testAPageAndAPackagePanelsValuesAreWritten(): void
+    {
+        $page = Vars::page(3, 100);
+        self::assertSame(['page' => 3, 'offset' => 200, 'size' => 100], json_decode(Templates::json('{"page": "{{page}}", "offset": "{{offset}}", "size": "{{page_size}}"}', $page), true));
+        self::assertSame('1', Templates::text('{{page}}', Vars::page(1, 50)));
+        self::assertSame('0', Templates::text('{{offset}}', Vars::page(1, 50)), 'the offset from 0');
+
+        $vars = Vars::named('ali', 'c-1')->withSecondId('p-9')->withAddDays(3)->withPackage('f6064afb');
+        self::assertSame(['id' => 'c-1', 'plan' => 'p-9', 'days' => 3, 'package' => 'f6064afb'], json_decode(Templates::json('{"id": "{{id}}", "plan": "{{second_id}}", "days": "{{add_days}}", "package": "{{package}}"}', $vars), true));
+        self::assertSame('/clients/p-9', Templates::path('/clients/{{second_id}}', $vars));
+
+        $made = Vars::client(new ClientSpec('ali', 0), new Values(Absent::Omit))->withSecret('ab12cd34');
+        self::assertSame('ab12cd34', $made->text('secret'));
+        self::assertSame('••••', $made->masked()->text('secret'), 'a test run never shows it');
+        self::assertSame(Absent::Omit, $made->absent('traffic_bytes'), 'the rest kept');
     }
 }

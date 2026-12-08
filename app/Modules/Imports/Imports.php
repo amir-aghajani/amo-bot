@@ -27,6 +27,8 @@ use App\Modules\Imports\Staging\Schema;
 use App\Modules\Imports\Survey\Survey;
 use App\Modules\Imports\Writers\Run;
 use App\Modules\Imports\Writers\ServerWriter;
+use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\ProviderRegistry;
 use App\Support\Text;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Psr\Http\Message\UploadedFileInterface;
@@ -73,6 +75,7 @@ final class Imports
         private readonly Reviewers $reviewers,
         /** The imports' folder (storage/imports): the Stager's per import, and the locks beside them. */
         private readonly string $folder,
+        private readonly ProviderRegistry $providers,
     ) {}
 
     /** @return list<Migrator> The bots an import reads, in the order they are registered. */
@@ -172,7 +175,7 @@ final class Imports
         if ($import->phase !== ImportPhase::Review) {
             throw ImportRefusedException::on('import', ImportRefusedException::NOT_NOW);
         }
-        $checked = Choices::check($choices, $import->survey ?? [])->toArray();
+        $checked = Choices::check($choices, $import->survey ?? [], $this->packageServers())->toArray();
         // Only while it is in review: a start a moment ago keeps the choices it started on.
         if (Import::query()->whereKey($import->id)->where('phase', ImportPhase::Review->value)->update(['choices' => json_encode($checked, JSON_THROW_ON_ERROR), 'updated_at' => now()]) !== 1) {
             throw ImportRefusedException::on('import', ImportRefusedException::NOT_NOW);
@@ -197,7 +200,8 @@ final class Imports
             throw ImportRefusedException::on('import', ImportRefusedException::READ_BEFORE);
         }
         $survey = $import->survey ?? [];
-        $choices = $import->choices === null ? Choices::propose($survey) : Choices::check($import->choices, $survey);
+        $packages = $this->packageServers();
+        $choices = $import->choices === null ? Choices::propose($survey, $packages) : Choices::check($import->choices, $survey, $packages);
         $moved = Transitions::move($import, 'phase', [ImportPhase::Review], ImportPhase::Importing, [
             'choices' => $choices->toArray(),
             'stage' => ImportStage::Servers,
@@ -267,12 +271,13 @@ final class Imports
     public function present(Import $import): array
     {
         $survey = $import->survey;
-        $servers = $survey === null ? [] : Choices::servers();
+        $packages = $survey === null ? [] : $this->packageServers();
+        $servers = $survey === null ? [] : Choices::servers($packages);
         if ($survey !== null) {
             $survey['counts'] = array_merge(array_fill_keys(Survey::KINDS, 0), is_array($survey['counts'] ?? null) ? $survey['counts'] : []);
             $survey['panels'] = array_map(static fn(array $panel): array => $panel + ['suggested_server_id' => Choices::suggestedServer($panel, $servers)], array_values(array_filter(is_array($survey['panels'] ?? null) ? $survey['panels'] : [], 'is_array')));
         }
-        $proposed = $import->phase === ImportPhase::Review && $import->choices === null && $survey !== null ? Choices::propose($survey)->toArray() : null;
+        $proposed = $import->phase === ImportPhase::Review && $import->choices === null && $survey !== null ? Choices::propose($survey, $packages)->toArray() : null;
 
         return [
             'id' => $import->id,
@@ -510,6 +515,19 @@ final class Imports
         $counts = $import->survey['counts'] ?? null;
 
         return is_array($counts) && array_diff(Survey::KINDS, array_keys($counts)) !== [];
+    }
+
+    /**
+     * The shop's servers that sell fixed packages (ProviderRegistry::sellsPackages()), by id: no panel's services map onto
+     * one (Choices).
+     *
+     * @return list<int>
+     */
+    private function packageServers(): array
+    {
+        return Server::query()->get()
+            ->filter(fn(Server $server): bool => $this->providers->sellsPackages($server))
+            ->map(static fn(Server $server): int => $server->id)->values()->all();
     }
 
     /**

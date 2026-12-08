@@ -1,3 +1,4 @@
+import type { ServerRow } from '@/lib/api-types'
 import { formatNumber } from '@/lib/format'
 
 /*
@@ -7,28 +8,43 @@ import { formatNumber } from '@/lib/format'
  * server hands its customers for a service («تحویل سرویس»), in the words of the server form.
  */
 
-/** What a server hands its customers for a service: its subscription link, the client's configs, or both. */
-export type Delivery = 'subscription' | 'configs' | 'both'
+/** What a server hands its customers for a service: its subscription link, the client's configs, both, or the username and password — alone or beside the link. */
+export type Delivery = ServerRow['delivery']
 
 /** Each delivery as the server form names it (Providers\Enums\Delivery::label()). */
 export const DELIVERY_LABELS: Record<Delivery, string> = {
   subscription: 'لینک اشتراک',
   configs: 'کانفیگ',
   both: 'لینک اشتراک و کانفیگ',
+  credentials: 'نام کاربری و رمز',
+  subscription_credentials: 'لینک اشتراک و نام کاربری و رمز',
 }
 
-/** What the customer holds of a service by its delivery, as a phrase: «لینک اشتراک», «کانفیگ‌ها», «لینک اشتراک و کانفیگ‌ها». */
+/** What the customer holds of a service by its delivery, as a phrase: «لینک اشتراک», «کانفیگ‌ها», «نام کاربری و رمز» … */
 export const HANDED_WORDS: Record<Delivery, string> = {
   subscription: 'لینک اشتراک',
   configs: 'کانفیگ‌ها',
   both: 'لینک اشتراک و کانفیگ‌ها',
+  credentials: 'نام کاربری و رمز',
+  subscription_credentials: 'لینک اشتراک و نام کاربری و رمز',
 }
 
-/** Whether the delivery hands over the subscription link. */
-export const handsLink = (delivery: Delivery): boolean => delivery !== 'configs'
+/** Whether the delivery hands over the subscription link (Delivery::link()). */
+export const handsLink = (delivery: Delivery): boolean => delivery === 'subscription' || delivery === 'both' || delivery === 'subscription_credentials'
 
-/** Whether the delivery hands over the configs. */
-export const handsConfigs = (delivery: Delivery): boolean => delivery !== 'subscription'
+/** Whether the delivery hands over the configs (Delivery::configs()). */
+export const handsConfigs = (delivery: Delivery): boolean => delivery === 'configs' || delivery === 'both'
+
+/** Whether the delivery hands over the username and password (Delivery::credentials()). */
+export const handsCredentials = (delivery: Delivery): boolean => delivery === 'credentials' || delivery === 'subscription_credentials'
+
+/**
+ * The «تحویل سرویس» choices a server form offers: the username and password only where the server's panel gives them
+ * (`credentials`), every other as it is — and the one the draft holds always, so a choice saved is never a blank one.
+ */
+export function deliveryChoices<T extends { value: string }>(options: readonly T[], credentials: boolean, current: string): T[] {
+  return options.filter((option) => credentials || option.value === current || !(option.value === 'credentials' || option.value === 'subscription_credentials'))
+}
 
 /** Each scheme's protocol in its own spelling; any other scheme is shown in capitals. */
 const PROTOCOLS: Record<string, string> = {

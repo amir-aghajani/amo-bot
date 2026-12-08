@@ -9,6 +9,7 @@ const MODES: { value: AuthMode; label: string }[] = [
   { value: 'none', label: 'بدون ورود' },
   { value: 'token', label: 'توکن API' },
   { value: 'login', label: 'نام کاربری و رمز' },
+  { value: 'basic', label: 'نام کاربری و رمز (Basic)' },
 ]
 
 const TOKEN_IN: { value: 'header' | 'query'; label: string }[] = [
@@ -37,9 +38,10 @@ interface AuthSectionProps {
 }
 
 /**
- * «ورود به پنل»: no sign-in, the form's API token sent in a header or the query, or the form's username and password
- * sent by a login request whose answer holds the token (or sets a cookie session). The secrets themselves are the form's
- * own fields, never the recipe's: it holds `{{token}}`, `{{username}}` and `{{password}}` in their places.
+ * «ورود به پنل»: no sign-in, the form's API token sent in a header or the query, the form's username and password
+ * sent by a login request whose answer holds the token (or sets a cookie session), or sent with every request as HTTP
+ * Basic. The secrets themselves are the form's own fields, never the recipe's: it holds `{{token}}`, `{{username}}` and
+ * `{{password}}` in their places.
  */
 export function AuthSection({ recipe, onChange, hints, id }: AuthSectionProps) {
   const auth = recipe.auth
@@ -60,7 +62,7 @@ export function AuthSection({ recipe, onChange, hints, id }: AuthSectionProps) {
         <PageTabs
           as="choice"
           size="sm"
-          className="w-fit"
+          className="w-fit max-w-full"
           aria-label="راه ورود"
           value={auth.mode}
           tabs={MODES}
@@ -70,6 +72,13 @@ export function AuthSection({ recipe, onChange, hints, id }: AuthSectionProps) {
       </FieldGroup>
 
       {auth.mode === 'none' && <SectionIntro>درخواست‌ها بدون توکن و ورود فرستاده می‌شوند.</SectionIntro>}
+
+      {auth.mode === 'basic' && (
+        <SectionIntro>
+          نام کاربری و رمز را در فیلدهای همین فرم بنویسید؛ با هر درخواست به شکل HTTP Basic فرستاده می‌شوند (هدر <bdi dir="ltr">Authorization: Basic …</bdi>) و درخواست ورودی در کار نیست. جواب ۴۰۱ یعنی
+          نام کاربری یا رمز درست نیست.
+        </SectionIntro>
+      )}
 
       {auth.mode === 'token' && (
         <div className="grid gap-4">

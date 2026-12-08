@@ -47,9 +47,12 @@ function wayIn(driver: DriverDescription | undefined, mode: string): string | un
   return driver?.fields.find((field) => field.name === 'auth_mode')?.options.find((option) => option.value === mode)?.label
 }
 
+/** Why a package panel's server sells nothing while it blocks the shop's account (ServerReadiness::BLOCKED). */
+const BLOCKED = 'حساب فروشگاه در پنل مسدود است (صورتحساب پرداخت‌نشده).'
+
 /**
  * A server's status card: its connection and last check, whether it can sell, and its facts in its connector's words —
- * what its customers get («تحویل سرویس») among them.
+ * what its customers get («تحویل سرویس») and, on a package panel, the shop's credit there among them.
  */
 export function StatusCard({ server, probe, driver }: { server: ServerRow; probe: Probe | null; driver?: DriverDescription }) {
   // None while this installation has not its connector: nothing of its connection to say.
@@ -104,6 +107,11 @@ export function StatusCard({ server, probe, driver }: { server: ServerRow; probe
           )}
           {/* Configs on a panel that gives none: the reason above says so, and what to do. */}
           <Fact label="تحویل سرویس">{DELIVERY_LABELS[server.delivery]}</Fact>
+          {server.panel_balance && (
+            <Fact label="اعتبار پنل">
+              <PanelBalance balance={server.panel_balance} said={server.unsellable_reason?.includes(BLOCKED) === true} />
+            </Fact>
+          )}
           {/* Whether its panel serves links matters while its customers get one: a server delivering configs alone needs none. */}
           {handsLink(server.delivery) && (
             <Fact label="لینک اشتراک">
@@ -136,6 +144,30 @@ export function StatusCard({ server, probe, driver }: { server: ServerRow; probe
         </FactList>
       </CardContent>
     </Card>
+  )
+}
+
+/**
+ * The shop's credit on a package panel as the sync last read it: what is left, in the panel's own words and currency
+ * (unknown when the recipe does not read it), whether the panel blocks the account — why, unless the reason the server
+ * cannot sell says it already (`said`) —, and when it was read.
+ */
+function PanelBalance({ balance, said }: { balance: NonNullable<ServerRow['panel_balance']>; said: boolean }) {
+  return (
+    <span className="grid gap-0.5">
+      <span>
+        {balance.available === null ? (
+          <span className="text-muted-foreground">نامشخص</span>
+        ) : (
+          <bdi dir="ltr" className="break-all tabular">
+            {balance.available}
+          </bdi>
+        )}
+        {balance.blocked && <span className="text-danger"> · مسدود</span>}
+      </span>
+      {balance.blocked && !said && <span className="text-danger">{BLOCKED}</span>}
+      <span className="text-muted-foreground">خوانده‌شده {timeAgo(balance.read_at)}</span>
+    </span>
   )
 }
 

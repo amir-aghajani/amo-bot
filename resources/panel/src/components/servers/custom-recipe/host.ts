@@ -6,6 +6,15 @@ import type { Delivery } from '@/lib/config-links'
 export type TryAction = CustomPanelTryRequest['request']
 
 /**
+ * What a package panel's test run is told (CustomPanelTrialRequest): the package it buys and renews once, and that the
+ * owner agreed to that cost on the shop's credit on the panel.
+ */
+export interface TrialChoice {
+  package: string
+  confirm_cost: true
+}
+
+/**
  * What the server form gives the recipe editor drawn among its fields: the rest of the draft the editor reads, and the
  * two requests that send the whole draft — the test run and a try — which only the form can make.
  */
@@ -27,7 +36,8 @@ export interface RecipeHost {
     failure: ApiError | null
     /** A passing run's token, sent with the save: `kept` while the draft is as it ran on, `stale` once it moved. */
     pass: 'kept' | 'stale' | null
-    run: () => void
+    /** Starts the run — a package panel's with `choice`, which the form sends with it (none for a terms panel's). */
+    run: (choice?: TrialChoice) => void
   }
   /** One read-only request on the draft (`action`, with a username for get and configs): the step it made. */
   tryRequest: (action: TryAction, username: string) => Promise<CustomPanelStep>

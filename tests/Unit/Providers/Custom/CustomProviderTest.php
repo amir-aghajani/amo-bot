@@ -11,11 +11,16 @@ use App\Modules\Providers\Drivers\Custom\CustomDriver;
 use App\Modules\Providers\Drivers\Custom\CustomPass;
 use App\Modules\Providers\Drivers\Custom\CustomProvider;
 use App\Modules\Providers\Drivers\Custom\Exchange;
+use App\Modules\Providers\Drivers\Custom\Reader;
+use App\Modules\Providers\Drivers\Custom\Recipe\BalanceMap;
+use App\Modules\Providers\Drivers\Custom\Recipe\Flag;
 use App\Modules\Providers\Drivers\Custom\Recipe\Recipe;
 use App\Modules\Providers\Drivers\Marzban\MarzbanTokens;
 use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\DTO\ClientSpec;
+use App\Modules\Providers\DTO\Credentials;
 use App\Modules\Providers\DTO\Expiry;
+use App\Modules\Providers\DTO\PackageTerms;
 use App\Modules\Providers\Enums\AuthenticationFailure;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\ConnectionException;
@@ -382,6 +387,37 @@ final class CustomProviderTest extends TestCase
         self::assertStringContainsString('دو کاربر', $failure->hint);
     }
 
+    public function testABalanceIsReadOneWayWhoeverReadsIt(): void
+    {
+        $map = new BalanceMap('credit.left', new Flag('blocked', [true]));
+
+        self::assertSame(['available' => '240000.5', 'blocked' => true], Reader::balance($map, ['credit' => ['left' => 240000.5], 'blocked' => 'true']));
+        self::assertSame(['available' => null, 'blocked' => false], Reader::balance($map, ['credit' => ['left' => ' '], 'blocked' => 0]), 'a blank is none');
+        self::assertSame(64, mb_strlen((string) Reader::balance($map, ['credit' => ['left' => str_repeat('9', 100)]])['available']), 'cut to its column');
+        self::assertSame(['available' => null, 'blocked' => false], Reader::balance(new BalanceMap(blocked: new Flag('b', [1])), []));
+
+        $recipe = self::packaged();
+        self::assertSame(['available' => '5000', 'blocked' => false], $this->provider([self::json(200, ['available_credit' => 5000, 'is_blocked_by_unpaid_invoice' => false])], $recipe)->balance());
+        unset($recipe['requests']['balance'], $recipe['balance']);
+        self::assertNull($this->provider([], $recipe)->balance(), 'without the request');
+        self::assertSame([], $this->panel->calls());
+    }
+
+    public function testAUserMissingFromAListCutShortIsNeverTakenForOneGone(): void
+    {
+        $cut = static fn(int $total): Response => self::json(200, ['clients' => ['data' => [self::cxUser(['name' => 'ali_10'])], 'total' => $total]]);
+
+        $failure = self::failure(fn() => $this->provider([$cut(250)], self::packaged())->findClient('ali_1'));
+        self::assertNotInstanceOf(NotFoundException::class, $failure);
+        self::assertStringContainsString('نمی‌شود گفت کاربر حذف شده است', $failure->getMessage());
+        self::assertFalse($failure->unavailable());
+
+        self::assertNull($this->provider([$cut(1)], self::packaged())->findClient('ali_1'), 'the total no more than it holds: not there');
+        $untold = self::packaged();
+        unset($untold['user']['total']);
+        self::assertNull($this->provider([$cut(250)], $untold)->findClient('ali_1'), 'no total mapped: as before');
+    }
+
     public function testARefusalInASuccessIsReadByItsOkTest(): void
     {
         $recipe = self::recipe();
@@ -583,6 +619,234 @@ final class CustomProviderTest extends TestCase
         self::assertStringEndsWith('b', (string) $shown['answer']);
     }
 
+    public function testAListThatPagesIsAskedPageAfterPageUntilItsEnd(): void
+    {
+        $recipe = self::recipe();
+        $recipe['requests']['list']['query'] = [['offset', '{{offset}}'], ['limit', '{{page_size}}']];
+        $recipe['list'] = ['items' => 'users', 'page_size' => 2];
+        $page = static fn(string ...$names): Response => self::json(200, ['users' => array_map(static fn(string $name): array => self::user(['username' => $name]), $names)]);
+
+        // A page shorter than the size is the last.
+        $provider = $this->provider([$page('a_1', 'b_1'), $page('c_1')], $recipe);
+        self::assertSame(['a_1', 'b_1', 'c_1'], array_map(static fn($client) => $client->name, $provider->listClients()));
+        self::assertSame(['offset=0&limit=2', 'offset=2&limit=2'], [$this->panel->request(0)->getUri()->getQuery(), $this->panel->request(1)->getUri()->getQuery()]);
+
+        // The total reached: no page more.
+        $recipe['list']['total'] = 'total';
+        $full = static fn(string ...$names): Response => self::json(200, ['users' => array_map(static fn(string $name): array => self::user(['username' => $name]), $names), 'total' => 4]);
+        $provider = $this->provider([$full('a_1', 'b_1'), $full('c_1', 'd_1')], $recipe);
+        self::assertCount(4, $provider->listClients());
+        self::assertCount(2, $this->panel->calls());
+
+        // Past 100 full pages without a total: the sync asks client by client.
+        unset($recipe['list']['total']);
+        $provider = $this->provider(array_fill(0, 100, $page('a_1', 'b_1')), $recipe);
+        self::assertSame(PHP_INT_MAX, $provider->listed()['total']);
+        self::assertCount(100, $this->panel->calls());
+    }
+
+    public function testACatalogueIsItsPackagesReadPageByPageAndNeverInPart(): void
+    {
+        $recipe = self::packaged();
+        $recipe['requests']['packages']['query'] = [['page', '{{page}}'], ['per', '{{page_size}}']];
+        $recipe['packages']['page_size'] = 2;
+        $plans = static fn(array ...$plans): Response => self::json(200, ['plans' => $plans]);
+        $plan = static fn(string $id, mixed $traffic = 10): array => ['id' => $id, 'title' => "Plan {$id}", 'traffic_amount' => $traffic, 'full_period_days' => 30, 'count_of_devices' => 2, 'sell_price' => 50000.5];
+
+        $provider = $this->provider([$plans($plan('p1'), $plan('p2')), $plans($plan('p2'), ['title' => 'no key'] + $plan('')), $plans()], $recipe);
+        $packages = $provider->listInbounds();
+
+        self::assertSame(['p1', 'p2'], array_map(static fn($inbound) => $inbound->key, $packages), 'each once; one without a key none');
+        self::assertSame(['page=1&per=2', 'page=2&per=2', 'page=3&per=2'], array_map(fn(int $i): string => $this->panel->request($i)->getUri()->getQuery(), [0, 1, 2]));
+        self::assertEquals(new PackageTerms('Plan p1', 10 * self::GIB, 30, 2, '50000.5'), $packages[0]->package);
+        self::assertSame('Plan p1', $packages[0]->remark);
+
+        $bare = self::packaged();
+        unset($bare['packages']['devices'], $bare['packages']['price']);
+        $read = $this->provider([$plans(['id' => 'u', 'title' => 'U', 'traffic_amount' => 'unlimited', 'full_period_days' => 7], ['id' => 'v', 'title' => 'V', 'full_period_days' => 1e30])], $bare)->listInbounds();
+        self::assertEquals([new PackageTerms('U', 0, 7), new PackageTerms('V', 0, 0)], array_map(static fn($inbound) => $inbound->package, $read), 'an unlimited word in any case; no traffic, devices or price; days past the year 9999');
+
+        $failure = self::failure(fn() => $this->provider(array_fill(0, 100, $plans($plan('p1'), $plan('p2'))), $recipe)->listInbounds());
+        self::assertInstanceOf(CustomApiException::class, $failure);
+        self::assertStringContainsString('100 صفحه', $failure->hint);
+        self::assertSame([], $this->provider([], self::recipe())->listInbounds(), 'a terms panel\'s server is sold whole');
+        self::assertSame([], $this->panel->calls());
+    }
+
+    public function testAMultipartBodyGoesWithTheShopsBoundary(): void
+    {
+        $recipe = self::recipe();
+        $recipe['values']['unlimited_traffic'] = 'omit';
+        $recipe['requests']['create']['headers'] = [['Content-Type', 'application/json']];
+        $recipe['requests']['create']['body'] = ['type' => 'multipart', 'json' => '', 'form' => [['username', '{{username}}'], ['limit', '{{traffic_bytes}}'], ['note', '{{comment}}']]];
+        $provider = $this->provider([self::json(200, []), self::json(200, self::user())], $recipe);
+
+        $provider->createClient([], new ClientSpec('ali_1', 0, comment: 'tg:"42"'));
+
+        $sent = $this->panel->request(0);
+        self::assertMatchesRegularExpression('/^multipart\/form-data; boundary=(amo[0-9a-f]{24})$/', $sent->getHeaderLine('Content-Type'), 'the recipe\'s type gives way');
+        $boundary = substr($sent->getHeaderLine('Content-Type'), strlen('multipart/form-data; boundary='));
+        self::assertSame("--{$boundary}\r\nContent-Disposition: form-data; name=\"username\"\r\n\r\nali_1\r\n--{$boundary}\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\ntg:\"42\"\r\n--{$boundary}--\r\n", (string) $sent->getBody(), 'no limit sent by omission: the field left out');
+    }
+
+    public function testHttpBasicCarriesTheFormsUsernameAndPasswordOnEveryRequest(): void
+    {
+        $recipe = self::recipe();
+        $recipe['auth'] = ['mode' => 'basic'];
+        $recipe['requests']['get']['headers'] = [['Authorization', 'Bearer x']];
+        $basic = function (array $responses, string $password) use ($recipe): CustomProvider {
+            $this->panel = new FakePanel();
+            $this->panel->raw(...$responses);
+            $parsed = Recipe::parse($recipe);
+            $server = new Server(['name' => 'CP', 'driver' => 'custom', 'base_url' => 'https://panel.example', 'username' => 'admin', 'password' => $password, 'meta' => ['recipe' => $parsed->toArray()]]);
+
+            return $this->service(CustomDriver::class)->connectWith($server, new PanelHttp($this->panel->client(), new NullLogger()), $parsed);
+        };
+        $provider = $basic([self::json(200, self::user())], 'Secret-Pass1');
+        $seen = [];
+        $provider->client()->record(static function (Exchange $exchange) use (&$seen): void {
+            $seen[] = $exchange;
+        });
+
+        self::assertSame('ali_1', $provider->findClient('ali_1')?->name);
+        self::assertSame(['Basic ' . base64_encode('admin:Secret-Pass1')], $this->panel->request(0)->getHeader('Authorization'), 'the recipe\'s own gives way');
+        $shown = (string) json_encode($seen[0]->toArray(), JSON_UNESCAPED_UNICODE);
+        self::assertStringContainsString('Basic ••••', $shown);
+        self::assertStringNotContainsString(base64_encode('admin:Secret-Pass1'), $shown);
+
+        $refused = self::failure(static fn() => $basic([self::json(401, ['detail' => 'bad credentials'])], 'Secret-Pass1')->findClient('ali_1'));
+        self::assertInstanceOf(AuthenticationException::class, $refused);
+        self::assertSame(AuthenticationFailure::Login, $refused->failure);
+        self::assertSame('bad credentials', $refused->panelMessage);
+
+        // A blank password: nothing sent.
+        $blank = self::failure(static fn() => $basic([], '')->createClient([], new ClientSpec('ali_1')));
+        self::assertInstanceOf(AuthenticationException::class, $blank);
+        self::assertSame(AuthenticationFailure::Missing, $blank->failure);
+        self::assertFalse($blank->mayHaveBeenDone());
+        self::assertSame([], $this->panel->calls());
+    }
+
+    public function testASecretTheShopMakesIsTheUsersPasswordUntilThePanelShowsOne(): void
+    {
+        $recipe = self::recipe();
+        $recipe['secret'] = ['length' => 10, 'chars' => '0-9'];
+        $recipe['requests']['create']['body']['json'] = '{"username": "{{username}}", "password": "{{secret}}", "expire": "{{expire_unix}}", "data_limit": "{{traffic_bytes}}", "status": "{{status}}"}';
+        $recipe['requests']['rotate']['body'] = ['type' => 'json', 'json' => '{"password": "{{secret}}"}', 'form' => []];
+        $provider = $this->provider([self::json(200, []), self::json(200, self::user()), self::json(200, self::user()), self::json(200, self::user()), self::json(200, []), self::json(200, self::user())], $recipe);
+
+        $made = $provider->createClient([], new ClientSpec('ali_1', self::GIB));
+        $sent = $this->panel->params(0)['password'];
+        self::assertIsString($sent);
+        self::assertMatchesRegularExpression('/^\d{10}$/', $sent);
+        self::assertEquals(new Credentials('ali_1', $sent), $made->credentials, 'the shop\'s name, the secret it sent');
+
+        self::assertEquals(new Credentials('ali_1', null), $provider->findClient('ali_1')?->credentials, 'read later: the shop keeps the password it has');
+
+        $rotated = $provider->rotateClientCredentials('ali_1');
+        self::assertSame($this->panel->params(4)['password'], $rotated->credentials?->password, 'a new secret, sent and handed over');
+        self::assertNotSame($sent, $rotated->credentials?->password);
+
+        // Where the panel shows the password, it is the one read.
+        $recipe['user']['credentials'] = ['username' => 'login', 'password' => 'pass'];
+        $provider = $this->provider([self::json(200, []), self::json(200, self::user(['login' => 'ali-on-panel', 'pass' => 'panel-pass']))], $recipe);
+        self::assertEquals(new Credentials('ali-on-panel', 'panel-pass'), $provider->createClient([], new ClientSpec('ali_1'))->credentials);
+        $recipe['user']['credentials'] = ['username' => '', 'password' => 'pass'];
+        $provider = $this->provider([self::json(200, self::user())], $recipe);
+        self::assertEquals(new Credentials('ali_1', null), $provider->findClient('ali_1')?->credentials, 'a username without a path the shop\'s name; a password read blank, none');
+        $plain = $this->provider([self::json(200, self::user())]);
+        self::assertNull($plain->findClient('ali_1')?->credentials, 'a recipe that gives none');
+    }
+
+    public function testARequestThatNeedsASecondIdGetDidNotReadIsNeverSent(): void
+    {
+        $recipe = self::recipe();
+        $recipe['user']['second_id'] = 'plan.id';
+        $recipe['requests']['delete']['path'] = '/api/user/{{username}}/plans/{{second_id}}';
+        $provider = $this->provider([self::json(200, self::user(['plan' => null]))], $recipe);
+
+        $failure = self::failure(static fn() => $provider->deleteClient('ali_1'));
+
+        self::assertNotInstanceOf(CustomApiException::class, $failure);
+        self::assertStringContainsString('شناسه دوم', $failure->getMessage());
+        self::assertStringContainsString('حذف کاربر', $failure->getMessage());
+        self::assertFalse($failure->mayHaveBeenDone());
+        self::assertSame(['GET /api/user/ali_1'], $this->panel->calls());
+
+        // Read, it goes; and a configs request that needs it reads the user first.
+        unset($recipe['user']['configs']);
+        $recipe['requests']['configs'] = ['method' => 'GET', 'path' => '/sub/{{second_id}}', 'query' => [], 'headers' => [], 'body' => ['type' => 'none', 'json' => '', 'form' => []]];
+        $recipe['configs_answer'] = ['path' => '', 'format' => 'text'];
+        $provider = $this->provider([self::json(200, self::user(['plan' => ['id' => 'p-5']])), new Response(200, ['Content-Type' => 'text/plain'], 'vless://u@h.example:443#a')], $recipe);
+        self::assertSame(['vless://u@h.example:443#a'], $provider->configsOf('ali_1'));
+        self::assertSame(['GET /api/user/ali_1', 'GET /sub/p-5'], $this->panel->calls());
+        self::assertSame('p-5', $this->provider([self::json(200, self::user(['plan' => ['id' => 'p-5']]))], $recipe)->read('ali_1')?->read['second_id']);
+    }
+
+    public function testAPackageIsBoughtAgainAndDaysAddedEachReadFirstAndAfter(): void
+    {
+        $provider = $this->provider([self::listing(self::cxUser()), self::json(200, ['message' => 'plan has been added']), self::listing(self::cxUser())], self::packaged());
+        self::assertSame('ali_1', $provider->renewClient('ali_1', 'plan-45')->name);
+        self::assertSame(['GET /clients', 'POST /clients/add-plan', 'GET /clients'], $this->panel->calls());
+        self::assertSame(['id' => 'c-1', 'plan_id' => 'plan-45'], $this->panel->params(1));
+
+        $provider = $this->provider([self::listing(self::cxUser()), self::json(200, []), self::listing(self::cxUser())], self::packaged());
+        $provider->addDays('ali_1', 3);
+        self::assertSame(['id' => 'c-1', 'client_plan_id' => 'cp-1', 'extend_days' => 3], $this->panel->params(1));
+
+        // A terms panel has neither.
+        $terms = $this->provider([], self::recipe());
+        self::assertInstanceOf(UnsupportedOperationException::class, self::failure(static fn() => $terms->renewClient('ali_1', 'p')));
+        self::assertInstanceOf(UnsupportedOperationException::class, self::failure(static fn() => $terms->addDays('ali_1', 1)));
+        $noDays = self::packaged();
+        unset($noDays['requests']['add_days']);
+        self::assertInstanceOf(UnsupportedOperationException::class, self::failure(fn() => $this->provider([], $noDays)->addDays('ali_1', 1)));
+        self::assertSame([], $this->panel->calls());
+    }
+
+    public function testANoCreditRefusalBoughtNothingWhileAPurchasesOwnErrorMayHave(): void
+    {
+        $recipe = self::packaged();
+        $recipe['errors']['no_credit'] = ['status' => [402, 503], 'path' => 'message', 'contains' => 'credit'];
+
+        $failure = self::failure(fn() => $this->provider([self::listing(self::cxUser()), self::json(503, ['message' => 'Not enough credit'])], $recipe)->renewClient('ali_1', 'plan-45'));
+        self::assertInstanceOf(CustomApiException::class, $failure);
+        self::assertFalse($failure->mayHaveBeenDone(), 'even a 5xx, read as no credit');
+        self::assertSame(CustomApiException::NO_CREDIT, $failure->hint);
+        $days = self::failure(fn() => $this->provider([self::listing(self::cxUser()), self::json(503, ['message' => 'Not enough credit'])], $recipe)->addDays('ali_1', 1));
+        self::assertTrue($days instanceof CustomApiException && $days->hint !== CustomApiException::NO_CREDIT, 'days added buy nothing: never read as no credit');
+
+        foreach (['renew' => static fn(CustomProvider $provider) => $provider->renewClient('ali_1', 'plan-45'), 'add days' => static fn(CustomProvider $provider) => $provider->addDays('ali_1', 1)] as $case => $call) {
+            $provider = $this->provider([self::listing(self::cxUser()), self::json(502, ['message' => 'Bad Gateway'])], $recipe);
+            $failure = self::failure(static fn() => $call($provider));
+            self::assertTrue($failure instanceof CustomApiException && $failure->hint !== CustomApiException::NO_CREDIT, $case);
+            self::assertTrue($failure->mayHaveBeenDone(), "{$case}: a 5xx to a purchase may have bought it");
+        }
+    }
+
+    public function testAPackagePanelsUpdateSendsItsDetailsOrReadsAndSwitches(): void
+    {
+        $recipe = self::packaged();
+        unset($recipe['requests']['update']);
+
+        $provider = $this->provider([self::listing(self::cxUser())], $recipe);
+        self::assertTrue($provider->updateClient(new ClientSpec('ali_1', comment: 'x'))->enabled);
+        self::assertSame(['GET /clients'], $this->panel->calls(), 'nothing to send: a read');
+
+        $provider = $this->provider([self::listing(self::cxUser()), self::json(200, []), self::listing(self::cxUser(['is_active' => false]))], $recipe);
+        self::assertFalse($provider->updateClient(new ClientSpec('ali_1', enabled: false))->enabled);
+        self::assertSame(['GET /clients', 'POST /clients/update-is-active', 'GET /clients'], $this->panel->calls());
+        self::assertSame(['id' => 'c-1', 'is_active' => false], $this->panel->params(1));
+
+        // Neither terms nor a traffic reset on a package panel; without its details request, no update to send.
+        self::assertInstanceOf(UnsupportedOperationException::class, self::failure(fn() => $this->provider([], $recipe)->update(new ClientSpec('ali_1'), 'c-1')));
+        self::assertInstanceOf(UnsupportedOperationException::class, self::failure(fn() => $this->provider([], self::packaged())->resetClientTraffic('ali_1')));
+        self::assertSame([], $this->panel->calls());
+
+        $read = $this->provider([self::listing(self::cxUser())], self::packaged())->read('ali_1')->read ?? [];
+        self::assertSame(['cp-1', false, 'amoqwert', 'pass1234'], [$read['second_id'], $read['ended'], $read['username'], $read['password']]);
+    }
+
     /**
      * A provider of the fixture's recipe — signing in with a token unless `$recipe` says otherwise — on a fake panel
      * answering `$responses` in order.
@@ -648,6 +912,47 @@ final class CustomProviderTest extends TestCase
             'links' => ['vless://u@h.example:443#a'],
             'online_at' => null,
         ];
+    }
+
+    /** @return array<string, mixed> The Connectix fixture's recipe: a package panel's */
+    private static function packaged(): array
+    {
+        $recipe = json_decode((string) file_get_contents(dirname(__DIR__, 3) . '/Fixtures/custom-panel-connectix.json'), true);
+        self::assertIsArray($recipe);
+
+        return $recipe;
+    }
+
+    /**
+     * A Connectix user (the Client schema), its plan in use.
+     *
+     * @param array<string, mixed> $with
+     * @return array<string, mixed>
+     */
+    private static function cxUser(array $with = []): array
+    {
+        return $with + [
+            'id' => 'c-1',
+            'username' => 'amoqwert',
+            'password' => 'pass1234',
+            'name' => 'ali_1',
+            'is_active' => true,
+            'is_expired' => false,
+            'count_of_devices' => 1,
+            'expire_date' => Carbon::now()->addDays(30)->format('Y-m-d\TH:i:s.u\Z'),
+            'subscription_link' => 'https://sub.example/s/abc',
+            'active_plan' => ['id' => 'cp-1', 'used_traffic' => 1.5, 'traffic_amount' => 15],
+        ];
+    }
+
+    /**
+     * Connectix's list of users answering a read by name.
+     *
+     * @param array<string, mixed> ...$users
+     */
+    private static function listing(array ...$users): Response
+    {
+        return self::json(200, ['total_clients' => count($users), 'clients' => ['data' => $users]]);
     }
 
     private static function json(int $status, mixed $body): Response

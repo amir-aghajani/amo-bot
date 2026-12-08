@@ -26,8 +26,8 @@ Rough order of work. Items marked ✅ exist in the code today; `[ ]` are open.
 - [ ] The time columns moved from `TIMESTAMP` to `DATETIME` (an upgrade that keeps them in UTC): MySQL's `TIMESTAMP` ends at 2038-01-19, so until then no moment past `LocalTime::LAST_DAY` is kept — a purchase, a renewal, extra time, a prize, days given or an agent's term that would end later is refused with a message naming that day ([Database](Database.md#time-and-the-2038-bound))
 
 ## Customer flows (bot)
-- ✅ Buy plan: plan details → choose server → choose how to pay (wallet / card receipt / an online gateway's page) → what the server delivers: the subscription link, the client's configs each on its own, or both («تحویل سرویس»); clients named by the owner's pattern (`username_n` / `USER_n` by default) or the buyer's choice, with the Telegram id in the comment
-- ✅ My services: paged list, one screen per service (status, usage, expiry, last connection, online now; the row's last numbers when the panel is down), the link on request (QR card or text) and the configs (each a tap to copy, their QR cards on request), «تغییر لینک», «تمدید خودکار», renewal by hand, a report of a problem (a support ticket about the service)
+- ✅ Buy plan: plan details → choose server → choose how to pay (wallet / card receipt / an online gateway's page) → what the server delivers: the subscription link, the client's configs each on its own, or both, or a username and password, alone or beside the link («تحویل سرویس»); clients named by the owner's pattern (`username_n` / `USER_n` by default) or the buyer's choice, with the Telegram id in the comment
+- ✅ My services: paged list, one screen per service (status, usage, expiry, last connection, online now; the row's last numbers when the panel is down), the link on request (QR card or text), the configs (each a tap to copy, their QR cards on request) and a username and password (each a tap to copy), «تغییر لینک», «تمدید خودکار», renewal by hand, a report of a problem (a support ticket about the service)
 - ✅ Wallet: balance + ledger, top-up by preset or typed amount through the checkout; support's credit/debit from the users table
 - ✅ Notifications: payment settled / rejected / refunded, an online payment that came after its order closed gone to the wallet, a service ending soon or its traffic running low («یادآوری»), a service granted, moved, switched off or deleted, an automatic renewal
 - ✅ Referrals («زیرمجموعه‌گیری») and agency («نمایندگی»): invite links and commissions; agents' requests, levels, prepaid traffic and a bot of their own
@@ -118,8 +118,10 @@ Rough order of work. Items marked ✅ exist in the code today; `[ ]` are open.
   link kept unguessable
 - ✅ Guard (ErfJab's, the new Guard — not GuardCore), by an admin's API key or login, the panel owner's or a seller's, its
   services sold as inbounds
-- ✅ «پنل سفارشی»: any other panel with an HTTP API, described by the owner in a recipe in the web panel, sold whole
-  once a full test run on the panel passed
+- ✅ «پنل سفارشی»: any other panel with an HTTP API, described by the owner in a recipe in the web panel — one that sets
+  each user's terms, sold whole; one whose customers sign in with a username and password; or a reseller's that sells
+  fixed packages (Connectix), each plan paired with one package, renewals buying it again, the shop's credit there read
+  — sold once a full test run on the panel passed
 - [ ] Panels: WireGuard-based panels
 - ✅ Zarinpal (Iran's bank cards), an online gateway
 - ✅ AtlasPay (card-to-card it confirms from the bank's text, paid in its Telegram mini app), an online gateway

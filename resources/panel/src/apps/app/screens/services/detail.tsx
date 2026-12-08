@@ -8,6 +8,7 @@ import { fieldProblem, pictureUrl, problemOf, store } from '@/apps/app/lib/store
 import { serviceTitle, statusOf, useService } from '@/apps/app/parts/service'
 import { ConfigsSection } from '@/apps/app/screens/services/parts/configs'
 import { QuickConnect } from '@/apps/app/screens/services/parts/connect'
+import { CredentialsSection } from '@/apps/app/screens/services/parts/credentials'
 import { ServiceRings } from '@/apps/app/screens/services/parts/rings'
 import { devicesWords, leftoverWords, removalWords, serviceId, windowWords } from '@/apps/app/screens/services/parts/service'
 import { backTo } from '@/apps/app/screens/support/parts/words'
@@ -29,7 +30,8 @@ import { cn } from '@/lib/utils'
 /*
  * A service's own page: its card — name, state, whether it is connected, a ring for its traffic and one for its term —,
  * the shop's word on what comes (its removal, its renewal window, a period queued), its numbers, its link with the
- * shop's QR card and the apps to add it to — and its configs, on a server that hands them over (parts/configs) —, and
+ * shop's QR card and the apps to add it to — and its configs or its username and password, on a server that hands them
+ * over (parts/configs, parts/credentials) —, and
  * what may be done with it now — read it from its server again, name it, renew it by itself, change its link, renew it
  * (the main button), buy it extras, hand it on, ask support about it. Each
  * action is offered only while the service and the shop allow it — but a renewal by itself left on may always be
@@ -40,13 +42,23 @@ import { cn } from '@/lib/utils'
 type Presence = NonNullable<StoreSubscription['presence']>
 
 /**
- * What «تغییر لینک» changes, by what the service hands over (its server's «تحویل سرویس»): the link, the configs, or both
- * — what goes, what the devices on it now hold, what comes; and what a service gone from its panel has none of.
+ * What «تغییر لینک» changes, by what the service hands over (its server's «تحویل سرویس»): the link, the configs, both,
+ * or the password beside the link or alone — its name, what goes, what the devices on it now hold, what comes and what
+ * is done with it in the apps; and what a service gone from its panel has none of.
  */
-const ROTATED: Record<Delivery, { what: string; current: string; fresh: string; none: string }> = {
-  subscription: { what: 'لینک سرویس', current: 'لینک فعلی', fresh: 'لینک تازه', none: 'لینکی' },
-  configs: { what: 'کانفیگ‌های سرویس', current: 'کانفیگ‌های فعلی', fresh: 'کانفیگ‌های تازه', none: 'کانفیگی' },
-  both: { what: 'لینک و کانفیگ‌های سرویس', current: 'لینک و کانفیگ‌های فعلی', fresh: 'لینک و کانفیگ‌های تازه', none: 'لینک و کانفیگی' },
+const ROTATED: Record<Delivery, { title: string; what: string; current: string; fresh: string; put: string; none: string }> = {
+  subscription: { title: 'تغییر لینک', what: 'لینک سرویس', current: 'لینک فعلی', fresh: 'لینک تازه', put: 'اضافه کنید', none: 'لینکی' },
+  configs: { title: 'تغییر لینک', what: 'کانفیگ‌های سرویس', current: 'کانفیگ‌های فعلی', fresh: 'کانفیگ‌های تازه', put: 'اضافه کنید', none: 'کانفیگی' },
+  both: { title: 'تغییر لینک', what: 'لینک و کانفیگ‌های سرویس', current: 'لینک و کانفیگ‌های فعلی', fresh: 'لینک و کانفیگ‌های تازه', put: 'اضافه کنید', none: 'لینک و کانفیگی' },
+  credentials: { title: 'تغییر رمز', what: 'رمز سرویس', current: 'رمز فعلی', fresh: 'رمز تازه', put: 'وارد کنید', none: 'نام کاربری و رمزی' },
+  subscription_credentials: { title: 'تغییر لینک', what: 'لینک و رمز سرویس', current: 'لینک و رمز فعلی', fresh: 'لینک و رمز تازه', put: 'وارد کنید', none: 'لینک و نام کاربری و رمزی' },
+}
+
+/** The extras a service may be bought now, named in the row that opens them: «خرید زمان اضافه», «خرید حجم، زمان یا کاربر اضافه». */
+function extrasTitle(extras: StoreSubscription['extras']): string {
+  const kinds = [extras.traffic && 'حجم', extras.time && 'زمان', extras.devices && 'کاربر'].filter((kind) => typeof kind === 'string')
+  const last = kinds.pop()
+  return `خرید ${kinds.length > 0 ? `${kinds.join('، ')} یا ${last}` : last} اضافه`
 }
 
 /** The service as an answer gave it: its page holds it now, and every list that shows it (home's, the list, a ticket's picker) is read again. */
@@ -142,7 +154,7 @@ function ServicePage({ service }: { service: StoreSubscription }) {
     onSuccess: (answer) => {
       keep(id, answer)
       const words = ROTATED[answer.subscription.delivery]
-      told(`${words.what} عوض شد؛ ${words.fresh} را در برنامه‌ها اضافه کنید.`)
+      told(`${words.what} عوض شد؛ ${words.fresh} را در برنامه‌ها ${words.put}.`)
     },
     // A server that failed the change may have made it: its link is read again before it is shown.
     onError: () => void queryClient.invalidateQueries({ queryKey: keys.subscription(id) }),
@@ -205,6 +217,7 @@ function ServicePage({ service }: { service: StoreSubscription }) {
           <QuickConnect link={service.link} title={title} />
         </>
       )}
+      <CredentialsSection service={service} />
       <ConfigsSection service={service} />
 
       <Section title="مدیریت سرویس">
@@ -237,19 +250,19 @@ function ServicePage({ service }: { service: StoreSubscription }) {
           <Row
             icon={KeyRound}
             tint="#ff9500"
-            title="تغییر لینک"
+            title={rotated.title}
             subtitle={rotate.isPending ? 'در حال تغییر…' : `${rotated.fresh}؛ دستگاه‌های قبلی قطع می‌شوند`}
             disabled={rotate.isPending}
             onClick={() => {
-              void confirmBox(`${rotated.what} عوض می‌شود و همه دستگاه‌هایی که با ${rotated.current} وصل‌اند قطع می‌شوند؛ بعد باید ${rotated.fresh} را در برنامه‌ها اضافه کنید. ادامه می‌دهید؟`).then(
-                (sure) => {
-                  if (sure) rotate.mutate()
-                },
-              )
+              void confirmBox(
+                `${rotated.what} عوض می‌شود و همه دستگاه‌هایی که با ${rotated.current} وصل‌اند قطع می‌شوند؛ بعد باید ${rotated.fresh} را در برنامه‌ها ${rotated.put}. ادامه می‌دهید؟`,
+              ).then((sure) => {
+                if (sure) rotate.mutate()
+              })
             }}
           />
         )}
-        {extras && <Row icon={BatteryCharging} tint="#ff2d55" title="خرید حجم، زمان یا کاربر اضافه" to={`/services/${id}/extras`} />}
+        {extras && <Row icon={BatteryCharging} tint="#ff2d55" title={extrasTitle(service.extras)} to={`/services/${id}/extras`} />}
         {transferable && <Row icon={ArrowLeftRight} tint="#af52de" title="انتقال سرویس" subtitle="به یک مشتری دیگر فروشگاه" to={`/services/${id}/transfer`} />}
         <Row icon={LifeBuoy} tint="#8e8e93" title="پشتیبانی این سرویس" to={`/support/new?subscription=${id}`} />
       </Section>

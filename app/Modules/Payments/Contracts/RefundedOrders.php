@@ -23,4 +23,11 @@ interface RefundedOrders
      * @throws DomainRuleException worded for the reader: nothing taken back, nothing to refund yet
      */
     public function takeBack(Order $order, Actor $actor): ?string;
+
+    /**
+     * Why a refund of the delivered order is refused whatever happens — what it gave cannot be taken back at all —, worded
+     * for whoever refunds; null when one may be tried (takeBack() may refuse it still). Every screen's refund button
+     * follows it (PaymentActions::allowed()).
+     */
+    public function refusal(Order $order): ?string;
 }

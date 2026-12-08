@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Copy, Download, QrCode } from 'lucide-react'
 import { pictureUrl, problemOf } from '@/apps/app/lib/store'
+import { credentialsUnavailable, CredentialValues } from '@/apps/app/screens/services/parts/credentials'
 import { tap } from '@/apps/app/telegram/haptics'
 import { onPhone } from '@/apps/app/telegram/webapp'
 import { Button } from '@/apps/app/ui/button'
@@ -163,21 +164,26 @@ function ConfigQr({ card, index, title }: { card: Card | null; index: number; ti
 }
 
 /**
- * What a service just delivered hands the customer, each to copy: its link, and its configs under their names — or that
- * its configs are not available now, for its page to read again. Nothing when it hands neither.
+ * What a service just delivered hands the customer, each to copy: its link, its username and password, and its configs
+ * under their names — or that its configs, or its username and password, are not available now, for its page to read
+ * again. Nothing when it hands none of them.
  */
 export function HandedOver({ service }: { service: StoreSubscription }) {
   const configs = service.configs
+  const credentials = service.credentials
   const unavailable = handsConfigs(service.delivery) && configs === null && service.status !== 'deleted'
-  if (service.link === null && (configs === null || configs.length === 0) && !unavailable) return null
+  const noCredentials = credentialsUnavailable(service)
+  if (service.link === null && (configs === null || configs.length === 0) && credentials === null && !unavailable && !noCredentials) return null
 
   return (
     <div className="card flex flex-col gap-3 p-4">
       {service.link !== null && <CopyValue label="لینک اشتراک" value={service.link} done="لینک اشتراک کپی شد" />}
+      {credentials !== null && <CredentialValues credentials={credentials} />}
       {configs?.map((config, index) => (
         <CopyValue key={`${index}:${config}`} label={<ConfigLabel title={configTitle(config, index)} protocol={configProtocol(config)} />} value={config} done="کانفیگ کپی شد" />
       ))}
       {unavailable && <p className="text-hint text-footnote">کانفیگ‌های این سرویس الان در دسترس نیست؛ کمی بعد از صفحه سرویس دوباره بگیرید.</p>}
+      {noCredentials && <p className="text-hint text-footnote">نام کاربری و رمز این سرویس الان در دسترس نیست؛ کمی بعد از صفحه سرویس دوباره بگیرید.</p>}
     </div>
   )
 }

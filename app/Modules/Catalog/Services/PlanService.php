@@ -8,6 +8,7 @@ use App\Core\Database\Sorting;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Forms\Fields\Field;
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Catalog\DTO\Package;
 use App\Modules\Catalog\Enums\PlanBadge;
 use App\Modules\Catalog\Exceptions\PlanInUseException;
 use App\Modules\Catalog\Models\Plan;
@@ -17,6 +18,7 @@ use App\Modules\Orders\Models\Order;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Models\ServerInbound;
 use App\Modules\Providers\ProviderRegistry;
+use App\Modules\Providers\Services\ServerService;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
@@ -27,6 +29,7 @@ use App\Modules\Telegram\Texts\PremiumText;
 use App\Support\Input;
 use App\Support\Money;
 use App\Support\Persian;
+use App\Support\Traffic;
 use App\Support\Validation;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -38,11 +41,12 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  * Plans as the panels keep them: validation, create/update/duplicate, ordering, deletion (refused once orders or
  * services point at it), presentation, and changing several plans' prices at once (previewPrices(), changePrices()).
  *
- * A plan is sold on one or more servers (PlanServer): the whole server or chosen inbounds. The admin may attach any
- * server; what customers are not offered now says why (`unsellable_reason`, ServerSelector). Beside its price a plan may
- * have a first-purchase and an agent price (Orders\Services\Pricing decides who pays which), its own extras prices, a
- * checkout note, its button's look in the bot, the premium emoji the bot draws for its name's leading emoji (PremiumText)
- * and the badge its card wears in the mini app and on the website.
+ * A plan is sold on one or more servers (PlanServer): the whole server or chosen inbounds — on a server that sells fixed
+ * packages, exactly one of its packages, whose traffic, term and devices are the plan's (ServerSelector::matches()). The
+ * admin may attach any server; what customers are not offered now says why (`unsellable_reason`, ServerSelector).
+ * Beside its price a plan may have a first-purchase and an agent price (Orders\Services\Pricing decides who pays which),
+ * its own extras prices, a checkout note, its button's look in the bot, the premium emoji the bot draws for its name's
+ * leading emoji (PremiumText) and the badge its card wears in the mini app and on the website.
  *
  * In an agent's shop the owner may keep a plan from sale (`hidden_by_owner`) and servers from the shop: only the owner's
  * agents screen sets them (AgentRestrictions) — nothing here does, and a copy of a plan stays kept —,
@@ -242,7 +246,7 @@ final class PlanService
             'button_style' => $plan->button_style,
             'button_row' => $plan->button_row,
             'badge' => $plan->badge?->value,
-            'servers' => $plan->servers->map($this->presentEntry(...))->values()->all(),
+            'servers' => $plan->servers->map(fn(PlanServer $entry): array => $this->presentEntry($entry, $plan))->values()->all(),
             'unsellable_reason' => $unsellable,
             'is_active' => $plan->is_active,
             'hidden_by_owner' => (bool) $plan->hidden_by_owner,
@@ -267,7 +271,8 @@ final class PlanService
 
     /**
      * What the form needs: every server with its inbounds and whether it can sell now — but the servers the owner keeps
-     * from this shop —, and the categories to file the plan under. A server whose panel has no inbounds is `sold_whole`.
+     * from this shop —, and the categories to file the plan under. A server whose panel has no inbounds is `sold_whole`;
+     * one that sells fixed packages is `sells_packages`, its inbounds those packages (each with its `package`).
      *
      * @return array<string, mixed>
      */
@@ -280,6 +285,7 @@ final class PlanService
             'servers' => $servers->map(fn(Server $server): array => self::presentServer($server) + [
                 'driver_label' => $this->providers->has($server->driver) ? $this->providers->label($server->driver) : $server->driver,
                 'sold_whole' => $this->soldWhole($server),
+                'sells_packages' => $this->sellsPackages($server),
                 'inbounds' => $server->inbounds->map(self::presentInbound(...))->values()->all(),
                 'unsellable_reason' => $this->selector->problem($server),
             ])->values()->all(),
@@ -355,7 +361,9 @@ final class PlanService
             $errors['category_id'][] = 'دسته انتخاب‌شده وجود ندارد.';
         }
 
-        $entries = $this->validateServers($input['servers'] ?? [], $existing, $errors);
+        // What a package the plan is paired with must equal: only once its own numbers are good.
+        $terms = $duration === null || isset($errors['traffic_gb']) || isset($errors['ip_limit']) ? null : new Package($duration, Traffic::bytesOfGb(round((float) $traffic, 2)), (int) $devices);
+        $entries = $this->validateServers($input['servers'] ?? [], $existing, $terms, $errors);
         // Left out, a plan keeps its own prices — a form made before them sends none —; a new one sells at the shop's.
         $extras = array_key_exists('extras', $input) ? self::validateExtras($input['extras'], $errors) : $existing?->extras;
         $firstPrice = self::otherPrice($input, 'first_purchase_price', $existing?->first_purchase_price, $price, $errors, 'قیمت خرید اول', 'برای خرید اول رایگان 0 بگذارید');
@@ -780,12 +788,14 @@ final class PlanService
     /**
      * `servers`: [{server_id, all_inbounds, inbound_ids: []}, …] — at least one, each server once, pinned inbounds of
      * their own server and enabled. A server the owner keeps from this shop is not added; one the plan was on already
-     * stays (nothing is sold on it).
+     * stays (nothing is sold on it). On a server that sells fixed packages the entry picks exactly one package, on sale,
+     * whose traffic, term and devices are the plan's `$terms` (ServerSelector::matches(); not judged while those are
+     * refused themselves).
      *
      * @param array<string, list<string>> $errors
      * @return list<array{server_id: int, all_inbounds: bool, inbound_ids: list<int>}>
      */
-    private function validateServers(mixed $input, ?Plan $existing, array &$errors): array
+    private function validateServers(mixed $input, ?Plan $existing, ?Package $terms, array &$errors): array
     {
         if (!is_array($input) || $input === []) {
             $errors['servers'][] = 'دست‌کم یک سرور برای این پلن انتخاب کنید.';
@@ -815,6 +825,11 @@ final class PlanService
             $seen[$server->id] = true;
 
             $all = Input::truthy($item['all_inbounds'] ?? false);
+            $packages = $this->providers->sellsPackages($server);
+            if ($packages && $all) {
+                $errors['servers'][] = "«{$server->name}»: " . ServerSelector::PACKAGE_ONE;
+                continue;
+            }
             $inboundIds = [];
             if (!$all) {
                 // Each an id as integerOf() reads one: «2abc» or `true` is none, never inbound 2 or 1.
@@ -828,6 +843,10 @@ final class PlanService
                     $requested[$id] = $id;
                 }
                 $requested = array_values($requested);
+                if ($packages && count($requested) !== 1) {
+                    $errors['servers'][] = "«{$server->name}»: " . ServerSelector::PACKAGE_ONE;
+                    continue;
+                }
                 if ($requested === []) {
                     $errors['servers'][] = "برای «{$server->name}» یا کل سرور را انتخاب کنید یا دست‌کم یک اینباند.";
                     continue;
@@ -839,8 +858,15 @@ final class PlanService
                         $errors['servers'][] = "یکی از اینباندهای انتخاب‌شده متعلق به «{$server->name}» نیست.";
                         continue 2;
                     }
-                    if (!$inbound->enabled) {
-                        $errors['servers'][] = "اینباند «{$inbound->remark}» روی «{$server->name}» غیرفعال است و قابل فروش نیست.";
+                    $problem = match (true) {
+                        !$packages => $inbound->enabled ? null : "اینباند «{$inbound->remark}» روی «{$server->name}» غیرفعال است و قابل فروش نیست.",
+                        !$inbound->enabled => sprintf(ServerSelector::PACKAGE_GONE, $inbound->remark, $server->name),
+                        !$inbound->is_selectable => sprintf(ServerSelector::PACKAGE_UNSELECTED, $inbound->remark, $server->name),
+                        $terms !== null && !ServerSelector::matches($terms, $inbound) => sprintf(ServerSelector::PACKAGE_MISMATCH, $inbound->remark, $server->name),
+                        default => null,
+                    };
+                    if ($problem !== null) {
+                        $errors['servers'][] = $problem;
                         continue 2;
                     }
                     $inboundIds[] = $id;
@@ -917,12 +943,13 @@ final class PlanService
     }
 
     /**
-     * One server entry as the screen shows it: the inbounds a purchase gets today (none on a panel without them, `sold_whole`),
-     * and why customers are not offered it.
+     * One server entry of `$plan` as the screen shows it: the inbounds a purchase gets today (none on a panel without
+     * them, `sold_whole`; the one package on a server that sells them, `sells_packages`), and why customers are not
+     * offered it.
      *
      * @return array<string, mixed>
      */
-    private function presentEntry(PlanServer $entry): array
+    private function presentEntry(PlanServer $entry, Plan $plan): array
     {
         $inbounds = $entry->all_inbounds ? $entry->sellableInbounds() : $entry->inbounds->sortBy('id');
 
@@ -930,18 +957,25 @@ final class PlanService
             'server' => self::presentServer($entry->server),
             'all_inbounds' => $entry->all_inbounds,
             'sold_whole' => $this->soldWhole($entry->server),
+            'sells_packages' => $this->sellsPackages($entry->server),
             'inbounds' => $inbounds->map(self::presentInbound(...))->values()->all(),
-            'unsellable_reason' => $this->selector->problem($entry->server, $entry),
+            'unsellable_reason' => $this->selector->problem($entry->server, $entry, $plan),
         ];
     }
 
     /**
-     * Whether the server is sold whole: its connector's panels have no inbounds. One whose connector this install lacks is
-     * not — what its entry picked stands as picked.
+     * Whether the server is sold whole: its connector's panels have no inbounds, nor packages. One whose connector this
+     * install lacks is not — what its entry picked stands as picked.
      */
     private function soldWhole(Server $server): bool
     {
-        return $this->providers->has($server->driver) && !$this->providers->capabilities($server)->inbounds;
+        return $this->providers->has($server->driver) && !$this->providers->capabilities($server)->inbounds && !$this->sellsPackages($server);
+    }
+
+    /** Whether the server's panel sells fixed packages: its entry picks one of them (ProviderRegistry::sellsPackages()). */
+    private function sellsPackages(Server $server): bool
+    {
+        return $this->providers->has($server->driver) && $this->providers->sellsPackages($server);
     }
 
     /**
@@ -954,7 +988,7 @@ final class PlanService
         return ['id' => $server->id, 'name' => $server->name, 'is_active' => $server->is_active, 'serves_subscriptions' => $server->serves_subscriptions];
     }
 
-    /** @return array{id: int, remark: string|null, protocol: string|null, port: int|null, enabled: bool, is_selectable: bool} */
+    /** @return array{id: int, remark: string|null, protocol: string|null, port: int|null, enabled: bool, is_selectable: bool, package: array{title: string, total_bytes: int, days: int, ip_limit: int, price: string|null}|null} */
     private static function presentInbound(ServerInbound $inbound): array
     {
         return [
@@ -964,6 +998,7 @@ final class PlanService
             'port' => $inbound->port,
             'enabled' => $inbound->enabled,
             'is_selectable' => $inbound->is_selectable,
+            'package' => ServerService::presentPackage($inbound->packageTerms()),
         ];
     }
 }

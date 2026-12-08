@@ -12,14 +12,15 @@ use App\Modules\Providers\Drivers\Custom\Recipe\Problems;
 use App\Modules\Providers\Drivers\Custom\Recipe\Recipe;
 use App\Modules\Providers\Drivers\Custom\Recipe\RecipeRefused;
 use App\Modules\Providers\Drivers\Custom\Recipe\Request;
+use App\Modules\Providers\Drivers\Custom\Recipe\SecretRule;
 use App\Modules\Providers\Drivers\Custom\RecipeField;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\TestCase;
 
 /**
  * «پنل سفارشی»'s recipe read strictly into its typed parts: a whole one (a Marzban-like API's) kept as one canonical form,
- * every kind of mistake refused at once, in the owner's words naming the request and field as the editor does, and how
- * an answer says what an error match names.
+ * and a package panel's (a Connectix-like reseller's), every kind of mistake refused at once, in the owner's words naming
+ * the request and field as the editor does, and how an answer says what an error match names.
  */
 final class RecipeTest extends TestCase
 {
@@ -246,7 +247,7 @@ final class RecipeTest extends TestCase
         $raw['requests']['get']['query'] = [['x{{username}}', '1']];
 
         self::assertSame([
-            'ورود به پنل › راه ورود: باید یکی از این‌ها باشد: none، token، login.',
+            'ورود به پنل › راه ورود: باید یکی از این‌ها باشد: none، token، login، basic.',
             'نام کاربرها › حرف‌های مجاز: باید یکی از این‌ها باشد: a-z0-9_، a-zA-Z0-9_، a-zA-Z0-9_-، a-zA-Z0-9_.-.',
             'مقدارها › حجم نامحدود فرستاده شود به شکل: باید یکی از این‌ها باشد: zero، null، omit.',
             'مقدارها › بدون تاریخ پایان فرستاده شود به شکل: باید یکی از این‌ها باشد: zero، null، omit.',
@@ -366,6 +367,335 @@ final class RecipeTest extends TestCase
         self::assertNull(Recipe::tryParse('not a recipe'));
     }
 
+    public function testAPackagePanelsRecipeIsReadIntoItsParts(): void
+    {
+        $recipe = Recipe::parse(self::connectix());
+
+        self::assertTrue($recipe->sellsPackages());
+        self::assertSame(Auth::TOKEN, $recipe->auth->mode);
+        self::assertSame(['create', 'get', 'update', 'delete', 'enable', 'disable', 'list', 'packages', 'renew', 'add_days', 'balance'], array_keys($recipe->requests), 'one order whatever the kind');
+        self::assertSame('multipart', $recipe->requests['create']->body);
+        self::assertSame([['password', '{{secret}}'], ['plan_id', '{{package}}'], ['name', '{{username}}']], $recipe->requests['create']->form);
+        self::assertTrue($recipe->requests['create']->uses('package') && $recipe->requests['create']->uses('secret'), 'a multipart form\'s placeholders are its rows\'');
+        self::assertSame('ویرایش مشخصات', $recipe->requests['update']->label(), 'a package panel\'s update is its details alone');
+        self::assertTrue($recipe->requests['list']->paged());
+        self::assertFalse($recipe->requests['packages']->paged());
+        self::assertSame(100, $recipe->list?->pageSize);
+        self::assertSame('total_clients', $recipe->list->total);
+        self::assertSame(['GET', '/clients', [['name', '{{username}}'], ['recordPerPage', '100']]], [$recipe->requests['get']->method, $recipe->requests['get']->path, $recipe->requests['get']->query]);
+        self::assertSame(['clients.data', true, 'name', 'id'], [$recipe->user->root, $recipe->user->many, $recipe->user->name, $recipe->user->id], 'the shop\'s name found in a list by its name');
+        self::assertSame(['active_plan.used_traffic', 'gb', 'active_plan.traffic_amount', 'gb', 'expire_date', 'iso'], [$recipe->user->used?->path, $recipe->user->used?->unit, $recipe->user->limit->path, $recipe->user->limit->unit, $recipe->user->expire->path, $recipe->user->expire->unit]);
+        self::assertSame(['is_active', [true], 'subscription_link'], [$recipe->user->enabledPath, $recipe->user->enabledOn, $recipe->user->linkPath]);
+        self::assertSame(['id', 'package'], $recipe->requests['renew']->placeholders());
+        self::assertSame(['id', 'second_id', 'add_days'], $recipe->requests['add_days']->placeholders());
+
+        $packages = $recipe->packages;
+        self::assertNotNull($packages);
+        self::assertSame(['plans', 'id', 'title', 'traffic_amount', 'gb', ['Unlimited'], 'full_period_days', 'count_of_devices', 'sell_price', null], [$packages->items, $packages->key, $packages->title, $packages->traffic->path, $packages->traffic->unit, $packages->unlimited, $packages->days, $packages->devices, $packages->price, $packages->pageSize]);
+        self::assertSame([8, 'a-z0-9'], [$recipe->secret?->length, $recipe->secret?->chars]);
+        self::assertSame('available_credit', $recipe->balance?->available);
+        self::assertTrue($recipe->balance->blocked?->holds(['is_blocked_by_unpaid_invoice' => true]));
+        self::assertFalse($recipe->balance->blocked->holds(['is_blocked_by_unpaid_invoice' => false]));
+        self::assertSame('active_plan.id', $recipe->user->secondId);
+        self::assertTrue($recipe->user->ended?->holds(['is_expired' => 'true']), 'true and "true" the same');
+        self::assertFalse($recipe->user->ended->holds([]), 'a value not there is no yes');
+        self::assertSame(['username', 'password'], [$recipe->user->credentials?->username, $recipe->user->credentials?->password]);
+        self::assertSame([403], $recipe->errors->noCredit?->status);
+
+        self::assertEquals($recipe, Recipe::parse($recipe->toArray()), 'read again, the same');
+        self::assertSame($recipe->canonical(), Recipe::parse(json_decode($recipe->canonical(), true))->canonical());
+    }
+
+    public function testAPackagePanelsRecipeHasItsCatalogueRenewalAndSwitchButNeedNotUpdate(): void
+    {
+        $raw = self::connectix();
+        unset($raw['requests']['packages'], $raw['requests']['renew'], $raw['requests']['enable'], $raw['requests']['disable'], $raw['requests']['update']);
+
+        self::assertSame([
+            'درخواست‌ها: درخواست «روشن کردن کاربر» داده نشده است؛ دستورهای پنل پکیجی آن را لازم دارند.',
+            'درخواست‌ها: درخواست «خاموش کردن کاربر» داده نشده است؛ دستورهای پنل پکیجی آن را لازم دارند.',
+            'درخواست‌ها: درخواست «خواندن پکیج‌ها» داده نشده است؛ دستورهای پنل پکیجی آن را لازم دارند.',
+            'درخواست‌ها: درخواست «تمدید با پکیج» داده نشده است؛ دستورهای پنل پکیجی آن را لازم دارند.',
+        ], self::refused($raw), 'its update is not among them');
+
+        $raw = self::connectix();
+        unset($raw['requests']['update'], $raw['requests']['add_days'], $raw['requests']['balance']);
+        self::assertNull(Recipe::parse($raw)->request('update'));
+    }
+
+    public function testAPackagePanelsCreateAndUpdateSayNothingOfTerms(): void
+    {
+        $raw = self::connectix();
+        $raw['requests']['create']['body']['form'][] = ['traffic', '{{traffic_gb}}'];
+        $raw['requests']['update']['body']['json'] = '{"id": "{{id}}", "expire": "{{expire_unix}}", "on": "{{enabled}}", "status": "{{status}}", "plan": "{{second_id}}"}';
+
+        self::assertSame([
+            'درخواست ساخت کاربر › بدنه درخواست › فیلدهای فرم › ' . self::latin('traffic') . ': جای‌نمای ' . self::latin('{{traffic_gb}}') . ' در دستورهای پنل پکیجی به کار نمی‌رود: حجم، زمان و تعداد کاربر را پکیج تعیین می‌کند.',
+            'درخواست ویرایش مشخصات › بدنه درخواست › JSON: جای‌نمای ' . self::latin('{{expire_unix}}') . ' در دستورهای پنل پکیجی به کار نمی‌رود: حجم، زمان و تعداد کاربر را پکیج تعیین می‌کند.',
+        ], self::refused($raw), 'the switch and the details stay');
+    }
+
+    public function testAPackagePanelsRecipeHasNoResetNorTermFromTheFirstConnection(): void
+    {
+        $raw = self::connectix();
+        $raw['requests']['reset'] = $raw['requests']['delete'];
+        $raw['requests']['create_on_hold'] = $raw['requests']['create'];
+        $raw['requests']['update_on_hold'] = $raw['requests']['update'];
+
+        self::assertSame([
+            'درخواست صفر کردن مصرف: در دستورهای پنل پکیجی به کار نمی‌رود: حجم و زمان کاربر را پکیج تعیین می‌کند.',
+            'درخواست ساخت کاربر با شروع از اولین اتصال: در دستورهای پنل پکیجی به کار نمی‌رود: حجم و زمان کاربر را پکیج تعیین می‌کند.',
+            'درخواست ویرایش کاربر با شروع از اولین اتصال: در دستورهای پنل پکیجی به کار نمی‌رود: حجم و زمان کاربر را پکیج تعیین می‌کند.',
+        ], self::refused($raw));
+    }
+
+    public function testATermsPanelsRecipeHasNoCatalogueRenewalNorDaysAdded(): void
+    {
+        $raw = self::marzban();
+        foreach (['packages', 'renew', 'add_days'] as $key) {
+            $raw['requests'][$key] = self::connectix()['requests'][$key];
+        }
+
+        self::assertSame([
+            'درخواست خواندن پکیج‌ها: فقط در دستورهای پنل پکیجی به کار می‌رود؛ جای پکیج‌ها در جواب (packages) داده نشده است.',
+            'درخواست تمدید با پکیج: فقط در دستورهای پنل پکیجی به کار می‌رود؛ جای پکیج‌ها در جواب (packages) داده نشده است.',
+            'درخواست افزودن روز: فقط در دستورهای پنل پکیجی به کار می‌رود؛ جای پکیج‌ها در جواب (packages) داده نشده است.',
+        ], self::refused($raw));
+    }
+
+    public function testAPackagePanelsCreateAndRenewalSayThePackage(): void
+    {
+        $raw = self::connectix();
+        $raw['requests']['create']['body']['form'] = [['password', '{{secret}}'], ['name', '{{username}}']];
+        $raw['requests']['renew']['body']['json'] = '{"id": "{{id}}"}';
+
+        self::assertSame([
+            'درخواست ساخت کاربر: جای‌نمای ' . self::latin('{{package}}') . ' به کار نرفته؛ پنل باید بداند کاربر روی کدام پکیج ساخته شود.',
+            'درخواست تمدید با پکیج: جای‌نمای ' . self::latin('{{package}}') . ' به کار نرفته؛ پنل باید بداند کدام پکیج دوباره خریده شود.',
+        ], self::refused($raw));
+    }
+
+    public function testTheNewPlaceholdersAreRefusedWhereTheyAreNotAllowed(): void
+    {
+        $raw = self::connectix();
+        $raw['requests']['get']['query'][] = ['plan', '{{second_id}}'];
+        $raw['requests']['update']['body']['json'] = '{"id": "{{id}}", "password": "{{secret}}"}';
+        $raw['requests']['delete']['path'] = '/clients/delete/{{page}}';
+        $raw['requests']['enable']['body']['json'] = '{"id": "{{id}}", "is_active": true, "plan": "{{package}}"}';
+        $raw['requests']['renew']['body']['json'] = '{"id": "{{id}}", "plan_id": "{{package}}", "days": "{{add_days}}"}';
+
+        self::assertSame([
+            'درخواست خواندن کاربر › پارامترهای query › ' . self::latin('plan') . ': جای‌نمای ' . self::latin('{{second_id}}') . ' اینجا به کار نمی‌رود.',
+            'درخواست ویرایش مشخصات › بدنه درخواست › JSON: جای‌نمای ' . self::latin('{{secret}}') . ' اینجا به کار نمی‌رود.',
+            'درخواست حذف کاربر › مسیر: جای‌نمای ' . self::latin('{{page}}') . ' اینجا به کار نمی‌رود.',
+            'درخواست روشن کردن کاربر › بدنه درخواست › JSON: جای‌نمای ' . self::latin('{{package}}') . ' اینجا به کار نمی‌رود.',
+            'درخواست تمدید با پکیج › بدنه درخواست › JSON: جای‌نمای ' . self::latin('{{add_days}}') . ' اینجا به کار نمی‌رود.',
+        ], self::refused($raw));
+
+        $raw = self::marzban();
+        $raw['requests']['create']['body']['json'] = '{"username": "{{username}}", "plan": "{{package}}"}';
+        self::assertSame(['درخواست ساخت کاربر › بدنه درخواست › JSON: جای‌نمای ' . self::latin('{{package}}') . ' اینجا به کار نمی‌رود.'], self::refused($raw), 'a terms panel has no package');
+    }
+
+    public function testASecondIdOrASecretUsedMustBeGiven(): void
+    {
+        $raw = self::connectix();
+        unset($raw['user']['second_id']);
+        self::assertSame(['درخواست افزودن روز: جای‌نمای ' . self::latin('{{second_id}}') . ' به کار رفته، اما جای «شناسه دوم» در جواب (user.second_id) داده نشده است.'], self::refused($raw), 'a request holding it could never be sent');
+
+        $raw = self::connectix();
+        unset($raw['secret']);
+        self::assertSame(['درخواست ساخت کاربر: جای‌نمای ' . self::latin('{{secret}}') . ' به کار رفته، اما «رمز کاربرها» (secret) داده نشده است.'], self::refused($raw));
+
+        // A terms panel may hand over the secret it sends too, and say what a second id is.
+        $raw = self::marzban();
+        $raw['secret'] = ['length' => 12, 'chars' => 'a-zA-Z0-9'];
+        $raw['requests']['create']['body']['json'] = '{"username": "{{username}}", "password": "{{secret}}"}';
+        $raw['requests']['rotate']['body'] = ['type' => 'json', 'json' => '{"password": "{{secret}}", "sub": "{{second_id}}"}', 'form' => []];
+        $raw['user']['second_id'] = 'sub_id';
+        $raw['user']['credentials'] = [];
+        $recipe = Recipe::parse($raw);
+        self::assertFalse($recipe->sellsPackages());
+        self::assertSame(['username' => '', 'password' => ''], $recipe->toArray()['user']['credentials'], 'blank: the shop\'s name and the secret it sent');
+    }
+
+    public function testASecretIsOfItsRule(): void
+    {
+        foreach ([['a-z0-9', 8, '/^[a-z0-9]{8}$/'], ['0-9', 4, '/^\d{4}$/'], ['a-zA-Z0-9', 64, '/^[a-zA-Z0-9]{64}$/']] as [$chars, $length, $pattern]) {
+            self::assertMatchesRegularExpression($pattern, (new SecretRule($length, $chars))->generate());
+        }
+        self::assertNotSame((new SecretRule(16, 'a-z0-9'))->generate(), (new SecretRule(16, 'a-z0-9'))->generate(), 'a new one every time');
+
+        $raw = self::connectix();
+        $raw['secret'] = ['length' => 3, 'chars' => 'a-z'];
+        self::assertSame([
+            'رمز کاربرها › طول رمز (حرف): باید عدد صحیح بین 4 و 64 باشد.',
+            'رمز کاربرها › حرف‌های مجاز: باید یکی از این‌ها باشد: 0-9، a-z0-9، a-zA-Z0-9.',
+        ], self::refused($raw));
+    }
+
+    public function testAPagedListOrCatalogueNeedsItsPageSize(): void
+    {
+        $raw = self::connectix();
+        unset($raw['list']['page_size']);
+        self::assertSame(['درخواست لیست کاربرها: جای‌نمای ' . self::latin('{{page}}') . '، ' . self::latin('{{page_size}}') . ' به کار رفته، اما «کاربرهای هر صفحه» (list.page_size) داده نشده است.'], self::refused($raw));
+
+        $raw = self::connectix();
+        $raw['requests']['packages']['query'] = [['offset', '{{offset}}']];
+        self::assertSame(['درخواست خواندن پکیج‌ها: جای‌نمای ' . self::latin('{{offset}}') . ' به کار رفته، اما «پکیج‌های هر صفحه» (packages.page_size) داده نشده است.'], self::refused($raw));
+        $raw['packages']['page_size'] = 50;
+        self::assertSame(50, Recipe::parse($raw)->packages?->pageSize);
+        self::assertTrue(Recipe::parse($raw)->requests['packages']->paged());
+
+        $raw = self::connectix();
+        $raw['list']['page_size'] = 501;
+        self::assertSame(['خواندن جواب › کاربرهای هر صفحه: باید عدد صحیح بین 1 و 500 باشد.'], self::refused($raw));
+
+        $raw = self::connectix();
+        $raw['requests']['list']['query'] = [['recordPerPage', '{{page_size}}']];
+        self::assertSame(['درخواست لیست کاربرها: جای‌نمای ' . self::latin('{{page_size}}') . ' فقط همراه ' . self::latin('{{page}}') . ' یا ' . self::latin('{{offset}}') . ' به کار می‌رود.'], self::refused($raw), 'a list is paged or asked once');
+    }
+
+    public function testAPageSizeWithoutAPagingPlaceholderIsNotKept(): void
+    {
+        $raw = self::connectix();
+        $raw['packages']['page_size'] = 50;
+        $raw['requests']['list']['query'] = [['recordPerPage', '100']];
+        $recipe = Recipe::parse($raw);
+
+        self::assertNull($recipe->packages?->pageSize);
+        self::assertNull($recipe->list?->pageSize);
+        self::assertSame(['items' => 'clients.data', 'total' => 'total_clients'], $recipe->toArray()['list']);
+        self::assertArrayNotHasKey('page_size', $recipe->toArray()['packages']);
+    }
+
+    public function testThePanelsCreditIsReadWhereItsRequestIs(): void
+    {
+        $raw = self::connectix();
+        unset($raw['balance']);
+        self::assertSame(['خواندن جواب › اعتبار پنل: درخواست اعتبار پنل هست، اما جای اعتبار در جواب آن (balance) داده نشده است.'], self::refused($raw));
+
+        $raw['balance'] = [];
+        self::assertSame(['خواندن جواب › اعتبار پنل: «اعتبار مانده» یا «مسدود بودن» را بدهید؛ یکی از این دو لازم است.'], self::refused($raw));
+
+        $raw['balance'] = ['blocked' => ['path' => 'blocked', 'values' => []]];
+        self::assertSame(['خواندن جواب › اعتبار پنل › مسدود بودن › مقدارهای مسدود: فهرست مقدارها را بدهید (مثل [true])، حداکثر 20 تا.'], self::refused($raw));
+
+        $raw['balance'] = ['blocked' => ['path' => 'blocked', 'values' => [1]]];
+        self::assertNull(Recipe::parse($raw)->balance?->available, 'one of the two is enough');
+
+        // A credit part without its request is not kept, as a list part.
+        unset($raw['requests']['balance']);
+        self::assertArrayNotHasKey('balance', Recipe::parse($raw)->toArray());
+
+        $raw = self::connectix();
+        $raw['requests']['balance']['method'] = 'DELETE';
+        $raw['requests']['packages']['method'] = 'PUT';
+        self::assertSame([
+            'درخواست خواندن پکیج‌ها › متد: این درخواست فقط می‌خواند: متدش GET یا POST است، نه PUT، PATCH یا DELETE.',
+            'درخواست اعتبار پنل › متد: این درخواست فقط می‌خواند: متدش GET یا POST است، نه PUT، PATCH یا DELETE.',
+        ], self::refused($raw));
+    }
+
+    public function testThePackagesPartIsHeldToItsShape(): void
+    {
+        $raw = self::connectix();
+        $raw['packages'] = ['items' => 'plans', 'unlimited' => 'Unlimited'];
+        self::assertSame([
+            'خواندن جواب › پکیج‌ها › شناسه پکیج: مسیر در جواب داده نشده است.',
+            'خواندن جواب › پکیج‌ها › نام پکیج: مسیر در جواب داده نشده است.',
+            'خواندن جواب › پکیج‌ها › حجم پکیج: جای حجم پکیج در جواب (packages.traffic) داده نشده است.',
+            'خواندن جواب › پکیج‌ها › مقدارهای حجم نامحدود: باید فهرستی از متن‌ها باشد (مثل ["Unlimited"])، حداکثر 20 تا.',
+            'خواندن جواب › پکیج‌ها › روزهای پکیج: مسیر در جواب داده نشده است.',
+        ], self::refused($raw));
+
+        $raw['packages'] = 'plans';
+        self::assertSame(['خواندن جواب › پکیج‌ها: باید یک شیء JSON باشد.'], self::refused($raw), 'still a package panel\'s: its requests are not refused for it');
+
+        $raw = self::connectix();
+        $raw['packages']['traffic']['unit'] = 'tb';
+        self::assertSame(['خواندن جواب › پکیج‌ها › حجم پکیج › واحد: باید یکی از این‌ها باشد: bytes، kb، mb، gb.'], self::refused($raw));
+
+        $raw = self::connectix();
+        unset($raw['packages']['unlimited'], $raw['packages']['devices'], $raw['packages']['price']);
+        self::assertSame(['items' => 'plans', 'key' => 'id', 'title' => 'title', 'traffic' => ['path' => 'traffic_amount', 'unit' => 'gb'], 'days' => 'full_period_days'], Recipe::parse($raw)->toArray()['packages'], 'what is not given is not kept');
+    }
+
+    public function testTheUsersEndAndCredentialsAreHeldToTheirShape(): void
+    {
+        $raw = self::connectix();
+        $raw['user']['ended'] = ['path' => 'is_expired', 'values' => true];
+        $raw['user']['credentials'] = ['username' => 'username', 'password' => 'a..b'];
+        self::assertSame([
+            'خواندن جواب › تمام شده › مقدارهای تمام شده: فهرست مقدارها را بدهید (مثل [true])، حداکثر 20 تا.',
+            'خواندن جواب › نام کاربری و رمز › رمز: مسیر ' . '«' . self::latin('a..b') . '»' . ' درست نیست: بخش‌ها با یک نقطه از هم جدا می‌شوند (مثل data.user.name).',
+        ], self::refused($raw));
+    }
+
+    public function testAListAnsweredReadSaysHowManyMatchOnlyAsAList(): void
+    {
+        $recipe = Recipe::parse(self::connectix());
+        self::assertSame('clients.total', $recipe->user->total);
+        self::assertSame('clients.total', $recipe->toArray()['user']['total']);
+        self::assertEquals($recipe, Recipe::parse($recipe->toArray()), 'read again, the same');
+
+        $raw = self::marzban();
+        $raw['user']['total'] = 'total';
+        self::assertSame(['خواندن جواب › تعداد کل در جواب: فقط با «در این جا لیستی از کاربرهاست» به کار می‌رود.'], self::refused($raw), 'a single user\'s answer has no count');
+
+        $raw['user']['total'] = '';
+        self::assertArrayNotHasKey('total', Recipe::parse($raw)->toArray()['user'], 'blank is none');
+    }
+
+    public function testNoCreditIsAMatchAsTheOthers(): void
+    {
+        $raw = self::connectix();
+        $raw['errors']['no_credit'] = [];
+        self::assertSame(['خطاها › اعتبار کافی نیست: کدهای وضعیت یا متنی را که جواب باید داشته باشد بدهید.'], self::refused($raw));
+
+        $raw['errors']['no_credit'] = ['status' => [403], 'path' => 'message', 'contains' => 'credit'];
+        self::assertSame(['status' => [403], 'path' => 'message', 'contains' => 'credit'], Recipe::parse($raw)->toArray()['errors']['no_credit']);
+    }
+
+    public function testBasicAuthSendsTheFormsUsernameAndPasswordWithoutASignIn(): void
+    {
+        $raw = self::marzban();
+        $raw['auth']['mode'] = 'basic';
+        $recipe = Recipe::parse($raw);
+
+        self::assertSame(Auth::BASIC, $recipe->auth->mode);
+        self::assertSame(['mode' => 'basic'], $recipe->toArray()['auth'], 'a sign-in request given is not kept');
+        self::assertFalse($recipe->auth->cookies());
+        self::assertSame(RecipeField::NO_LOGIN, RecipeField::unsigned($recipe->auth, 'tok', 'admin', ''));
+        self::assertNull(RecipeField::unsigned($recipe->auth, null, 'admin', 'pass'));
+    }
+
+    public function testAMultipartBodyHasRowsAsAForm(): void
+    {
+        $raw = self::marzban();
+        $raw['requests']['update']['body'] = ['type' => 'multipart', 'json' => '{"a": 1}', 'form' => [['limit', '{{traffic_bytes}}'], ['note', '{{comment}}']]];
+        $recipe = Recipe::parse($raw);
+
+        self::assertTrue($recipe->requests['update']->uses('traffic_bytes'));
+        self::assertSame(['type' => 'multipart', 'json' => '', 'form' => [['limit', '{{traffic_bytes}}'], ['note', '{{comment}}']]], $recipe->toArray()['requests']['update']['body']);
+
+        $raw['requests']['update']['body']['form'] = [['x', '{{password}}']];
+        self::assertSame(['درخواست ویرایش کاربر › بدنه درخواست › فیلدهای فرم › ' . self::latin('x') . ': جای‌نمای ' . self::latin('{{password}}') . ' اینجا به کار نمی‌رود.'], self::refused($raw));
+
+        $raw['requests']['update']['body']['form'] = [];
+        self::assertSame(['درخواست ویرایش کاربر › بدنه درخواست › فیلدهای فرم: بدنه فرم ردیفی ندارد.'], self::refused($raw));
+    }
+
+    /** @return array<string, mixed> The Connectix-like package panel's recipe of the fixtures */
+    public static function connectix(): array
+    {
+        $recipe = json_decode((string) file_get_contents(__DIR__ . '/../../../Fixtures/custom-panel-connectix.json'), true);
+        self::assertIsArray($recipe);
+
+        /** @var array<string, mixed> $recipe */
+        return $recipe;
+    }
+
     /** @return array<string, mixed> The Marzban-like recipe of the fixtures */
     public static function marzban(): array
     {
@@ -385,6 +715,12 @@ final class RecipeTest extends TestCase
         self::assertNotNull($match);
 
         return $match;
+    }
+
+    /** Latin text as a refusal sets it apart (Problems::latin()). */
+    private static function latin(string $text): string
+    {
+        return "\u{2068}{$text}\u{2069}";
     }
 
     /** @param array<string, string> $headers */

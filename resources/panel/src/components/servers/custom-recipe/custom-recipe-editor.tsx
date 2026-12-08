@@ -28,9 +28,9 @@ type Section = 'auth' | 'names' | 'values' | 'requests' | 'answer' | 'errors' | 
 const SECTIONS: { value: Section; label: string; parts: string[] }[] = [
   { value: 'auth', label: 'ورود به پنل', parts: ['auth'] },
   { value: 'names', label: 'نام کاربرها', parts: ['names'] },
-  { value: 'values', label: 'مقدارها', parts: ['values'] },
+  { value: 'values', label: 'مقدارها', parts: ['values', 'secret'] },
   { value: 'requests', label: 'درخواست‌ها', parts: ['requests'] },
-  { value: 'answer', label: 'خواندن جواب', parts: ['user', 'list', 'configs_answer'] },
+  { value: 'answer', label: 'خواندن جواب', parts: ['user', 'list', 'configs_answer', 'packages', 'balance'] },
   { value: 'errors', label: 'خطاها', parts: ['errors'] },
   { value: 'trial', label: 'آزمایش کامل', parts: [] },
 ]
@@ -181,7 +181,7 @@ export function CustomRecipeEditor({ id, label, hint, value, onChange, error, ho
           {tab === 'requests' && <RequestsSection {...sectionProps} hints={hintsOf(parts)} id={`${id}-requests`} />}
           {tab === 'answer' && <AnswerSection {...sectionProps} hints={hintsOf(parts)} id={`${id}-answer`} host={host} />}
           {tab === 'errors' && <ErrorsSection {...sectionProps} hints={hintsOf(parts)} id={`${id}-errors`} />}
-          {tab === 'trial' && <TrialSection host={host} />}
+          {tab === 'trial' && <TrialSection recipe={recipe} host={host} id={`${id}-trial`} />}
         </section>
       ))}
     </div>

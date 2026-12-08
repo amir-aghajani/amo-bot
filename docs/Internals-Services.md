@@ -32,7 +32,8 @@ is panel-agnostic on purpose: clients go in as a `ClientSpec` and come out as a 
 (never, a fixed deadline, or a term counted from the first connection), inbounds are `InboundInfo` with an opaque key
 only the connector understands. What a panel cannot answer is a `null` on the DTO or an
 `UnsupportedOperationException`; the generic code branches only on `Capabilities` (inbounds, link rotation, an IP
-limit the panel enforces).
+limit the panel enforces, configs, fixed packages, days a package panel adds, a username and password —
+[on a panel that sells packages](#on-a-panel-that-sells-packages)).
 
 - **3X-UI** (`Drivers/ThreeXui`, v3+): `ThreeXuiClient` (token, or a cookie session behind the panel's CSRF guard with a
   TOTP code) → `ThreeXuiApi` (one method per endpoint, held to the panel's own OpenAPI file by `ThreeXuiContractTest`)
@@ -104,8 +105,11 @@ limit the panel enforces).
 - **«پنل سفارشی»** (`Drivers/Custom`): the owner's recipe of a panel's HTTP API — `CustomClient` (each request written
   from the recipe and sent to the panel's address alone, signed in as it says) → `CustomProvider`, which reads a user
   with get before every change, and back after a create, an update or a rotation. Each server can do what its recipe says (`ShapedPerServer`),
-  sold whole, and sells only with the pass of a full test run for its recipe, address and delivery
-  ([Drivers](Drivers.md#a-vpn-panel-connector), [Custom panel](Custom-Panel.md)).
+  sold whole — or, for a recipe that sells packages, by its packages: its catalogue is its inbounds (each
+  `InboundInfo::$package`, a `DTO\PackageTerms`) and `CustomProvider` is a `Contracts\PackagePanel` —, a username and
+  password where the recipe reads them or makes the password (`ClientInfo::$credentials`), the shop's credit where it
+  reads it (`balance()`), and sells only with the pass of a full test run for its recipe, address and delivery
+  ([Drivers](Drivers.md#a-vpn-panel-connector), [Custom panel](Custom-Panel.md), [Internals: panels](Internals-Panels.md)).
 - **Shared** (`Providers/Support`): `PanelConnection` and `PanelCredentials` (the fields every connector's form shares,
   and how a stored server reads them back), `PanelHttp` (the one request shape — the connection's TLS rule and
   timeouts, redirects never followed, an answer past 64 MiB (`ANSWER_MOST`) never read but refused,
@@ -181,8 +185,9 @@ a delivery with configs (`Delivery::configs()`) needs `ProviderRegistry::capabil
 ## Provisioning and the panel as the truth
 
 A **service** (`Subscriptions\Models\Subscription`) is one client on a panel, with its subscription link
-(`subscription_url`, nullable: a panel may serve none to a server delivering configs alone) and its config links as
-last read (`configs`, a JSON list; null until read). What the customer is handed follows its server's «تحویل سرویس»
+(`subscription_url`, nullable: a panel may serve none to a server delivering configs alone), its config links as
+last read (`configs`, a JSON list; null until read) and the username and password its customer signs in with
+(`credentials`, encrypted; null until read). What the customer is handed follows its server's «تحویل سرویس»
 ([what a service hands over](#what-a-service-hands-over)). The panel is the truth: `ProvisioningService` maps every
 answer onto the row through one function (`values()` → `mirror()`), stamped
 with when the panel was asked (`last_synced_at`), and works out the status from the result — a service whose time or
@@ -258,11 +263,29 @@ asked is taken back; a panel that cannot say leaves the delivery failed and a wa
 
 `Server::delivery()` (`Providers\Enums\Delivery`, the server form's «تحویل سرویس», kept in `meta.delivery`) says what a
 customer gets: `Subscription` the link — every server that says nothing —, `Configs` the client's config links alone,
-`Both`; `link()` and `configs()` say which parts. `Subscription::deliverable()` is the one answer to what the customer
-is handed now (`Subscriptions\DTO\Deliverable`): `link` while the delivery has one and the row knows it, `configs`
-while the delivery has them — null when never read, `[]` when the panel gave none —, neither for a deleted service. The
-bot's deliveries and buttons, the Store's `StoreSubscription` (`link`, `configs`, `delivery`) and its QR cards all read
-it, so a server switched to another delivery changes what every service on it shows at once.
+`Both`, `Credentials` the username and password alone, `SubscriptionCredentials` the link and them; `link()`,
+`configs()` and `credentials()` say which parts (explicit matches: a new case must be placed in each).
+`Subscription::deliverable()` is the one answer to what the customer is handed now (`Subscriptions\DTO\Deliverable`):
+`link` while the delivery has one and the row knows it, `configs` while the delivery has them — null when never read,
+`[]` when the panel gave none —, `credentials` while the delivery has them and some were read, none for a deleted
+service. The bot's deliveries and buttons, the Store's `StoreSubscription` (`link`, `configs`, `credentials`,
+`delivery`) and its QR cards all read it, so a server switched to another delivery changes what every service on it
+shows at once.
+
+The username and password (`Providers\DTO\Credentials`, `ClientInfo::$credentials`) are kept in one place,
+`Services\ServiceCredentials::keep()`, on every answer a change records (`record()`, a sale's `create()`, an adoption)
+and every read written (`apply()`: the sync, `inspect()`, support's sync): a half read as null or blank keeps the one
+kept — a panel that never shows a password keeps the one the shop made and sent (`{{secret}}`, which the custom
+connector hands back in that call's answer) —, a read of none (another connector, a client gone) leaves what is kept,
+and an unchanged read writes nothing (each encryption is a new ciphertext); it writes the column alone by the row's
+key, never logs. `Subscription::credentials()` decrypts it (`Core\Database\Casts\Encrypted`, no object caching), and
+the model hides it from its arrays. Only a connector whose `Capabilities::$credentials` says so may serve such a server:
+`ServerService::delivered()` refuses the form (`NO_CREDENTIALS`), `ServerReadiness` refuses a server saved before its
+recipe lost them. A sale whose client comes back without them is taken back (`ProvisioningService::NO_CREDENTIALS`), as
+is a move's on such a target; a move writes `credentials` null first, the previous panel's never kept. Staff rows
+(`SubscriptionDirectory::credentials()`) show what is kept, a gone service's too; customers see them only through
+`deliverable()`; notices the website keeps, emails and report-group posts carry none (the bot's own wording,
+[Internals: the Telegram bot](Internals-Telegram-Bot.md)).
 
 Configs are read in one place, `Services\ServiceConfigs`:
 
@@ -291,6 +314,54 @@ Configs are read in one place, `Services\ServiceConfigs`:
 A delivery without the link never asks `servesSubscriptions()` and keeps whatever link the panel gave, none included;
 `mirror()` keeps the row's link when an answer carries none. A claim (`ClaimRefusal::NoLink`) and an import
 (`ProblemReason::NoLink`) refuse a client without a link only where the server hands one over.
+
+### On a panel that sells packages
+
+`ProviderRegistry::sellsPackages($server)` (= `capabilities($server)->packages`) is the one question every surface asks;
+such a provider is a `Contracts\PackagePanel`. Its inbounds are its packages: `ServerService::storeInbounds()` writes
+each `InboundInfo::$package` into `server_inbounds.package_*` (`ServerInbound::packageTerms()` reads them back).
+
+- **Plans** (`PlanService::validateServers()`): an entry on such a server is exactly one package (never `all_inbounds`),
+  enabled and selectable, whose terms `ServerSelector::matches()` the plan's — traffic compared as a plan keeps it, at
+  hundredths of a gigabyte (`round(bytes / GiB, 2)` on both sides: 500 MB pairs with 0.49 GB), hours = days × 24, the
+  same devices —, judged only once the plan's own numbers pass. `ServerSelector::offered()` → `packageOf()` answers the
+  package or the reason (`PACKAGE_ONE`, `PACKAGE_GONE`, `PACKAGE_UNSELECTED`, `PACKAGE_MISMATCH`); a server sold whole
+  (`wholeServer()`, `builtOn()`) is `PACKAGES_ONLY`, and `moveTarget()` refuses it (`NO_MOVE_TO_PACKAGES`).
+- **A sale** (`provision()` → `makeOn()`) makes the client with the entry's one key; the provider ignores the spec's
+  terms. A create whose answer was lost looks the client up by name: there and switched as asked is the one made,
+  whatever its numbers; a panel that cannot say fails with `NoServerAvailableException(PACKAGE_MAYBE_BOUGHT)`, never a
+  second create.
+- **A renewal** (`renew()` → `renewPackage()`) takes the package of the order's plan on the service's server
+  (`ServerSelector::package()`: the plan's entry there, still on the panel and still the plan's, selectable or not —
+  else `NoServerAvailableException`, `NO_PACKAGE` for a plan with no entry there; an order with no plan,
+  `PACKAGE_NO_PLAN`), reads the client first, then `PackagePanel::renewClient()` once. The row takes what the panel
+  answers through `record()`, compared with nothing; `ServiceTerms::packageRenewal()` gives a service that had ended
+  the package's term counted back from the panel's deadline, and nothing is queued (`period_ends_at`, `next_period_*`).
+  The order keeps `delivered_bytes`, `delivered_hours` and `gave_plan` for a prorated delete's refund; `given_*`,
+  `reset_*` and `used_before_bytes` stay null.
+- **Days** — a grant's, support's extension, extra time — go through `packageDays()` → `PackagePanel::addDays()`,
+  refused before the panel is asked without `Capabilities::$addDays` (`UnsupportedOperationException`) or past
+  `ServiceTerms::daysLeft()`. Traffic on top is `UnsupportedOperationException`; `applyTerms()` never resets such a
+  panel's counters, and `took()` compares the switch alone.
+- **Purchases are never resent.** `bought()` runs each under the service's hold; a failure that
+  `mayHaveBeenDone()` is logged and thrown as the caller's refusal with `PACKAGE_MAYBE_BOUGHT` — a renewal's
+  `RenewalUnavailableException`, an extra's `ExtraUnavailableException`, so `OrderService` fails the order for support
+  with that diagnosis —, or as it came for a grant, which counts it failed (`Grants::failure()` words it so) and
+  support's extension, which `SubscriptionActions::extend()` turns into a 502 saying it.
+- **The doors** — `CustomerRenewal` (`plansFor()`, `pickable()`, `onSale()`, `preview()`: no plan whose
+  `ServerSelector::renewalProblem()` speaks, nothing built (`buildable()`), `ServiceTerms::packagePreview()` and one
+  method), `AutoRenewal` (`renews()`, `renew()`: logs and buys nothing), `CustomerExtras::refusal()`
+  (`PACKAGE_TRAFFIC`, `PACKAGE_DEVICES`, `PACKAGE_TIME` without add days), `SubscriptionActions` (`allowed()`,
+  `allow()`, `fits()`, `move()`: `PACKAGE_MOVE_FROM`, `PACKAGE_MOVE_TO`, `PACKAGE_TRAFFIC`, `PACKAGE_DAYS`,
+  `PACKAGE_EXTEND`), `Grants::takes()`, `ServerMigrations::packages()`, `TestServers::PACKAGE`,
+  `CustomServices::PACKAGE` (and `Catalog\Forms\BuilderServers` in its settings), `Imports\Choices::check()` and
+  `ServiceWriter::PACKAGE`, `RefundedDeliveries::PACKAGE` (`refusal()`, which `PaymentActions::allowed()` asks for the
+  refund button), and `Rewards::takes()`.
+- **The shop's credit** (`Services\PanelBalances`): `SyncSubscriptionsTask` reads every «پنل سفارشی» server's
+  `balance()` after its sync (services or not) into `meta.panel_balance` `{available, blocked, read_at}` under the
+  row's lock — a failed read keeps the last, a recipe without the request drops it —; `ServerReadiness` refuses a
+  blocked one (`BLOCKED`), `ServerService::update()` keeps it across a save, and `ProviderRegistry::fingerprint()`
+  leaves it out, so its writes never cost a new sign-in.
 
 ### Client names
 
@@ -451,7 +522,9 @@ recipient), the panels and the website's admins (`Admin\Api\SubscriptionsControl
   queues traffic, and either drops what was queued before. The order keeps its method (`orders.renewal_method`, part of
   its shape in `OrderService::openRenewal()` and `openCustomRenewal()`: an open renewal by another method is another
   order, and a key's request must name the same), so the delivery adds what the checkout showed. `renew()` adds the
-  order's package (`Order::package()`): its plan's, or a built one's own GB, days and devices.
+  order's package (`Order::package()`): its plan's, or a built one's own GB, days and devices. On a panel that sells
+  packages none of this arithmetic applies: the plan's package is bought again
+  ([on a panel that sells packages](#on-a-panel-that-sells-packages)).
 - **A renewal's devices** are its package's, whatever the service had: extra devices last as long as the period they
   were bought for. A running service renewed by `Extend` or `ResetTraffic` goes on with the period in use, so the
   package's limit is queued behind it (`next_period_ip_limit` at `period_ends_at` — the period queued already, else the
@@ -594,7 +667,9 @@ The database allows one running part per server (`running_server_id`, a generate
 on such a column, so `ServerService::delete()` removes a server's parts itself. Who gets it is decided per service at
 its turn, by the panel's word: running, not switched off, not still waiting for the first connection (unless ticked),
 and not one the grant's days would carry past the last day the shop keeps (`ServiceTerms::daysLeft()`): that service is
-passed by whole.
+passed by whole. A server that sells packages takes no traffic and days only with `Capabilities::$addDays`
+(`takes()`): a grant to it alone of what it takes none of is refused under the amount (`fitsOn()`), a mass grant leaves
+it out (`gives()`), and `audience()` and `reach()` count none of a server that takes nothing (`closed()`).
 
 ## Moving a server's services
 
@@ -603,7 +678,9 @@ another server, each by `ProvisioningService::move()`. A job (`ServerMigration`)
 was started (`upto_subscription_id`) — active ones, those switched off with `include_disabled`, of `plan_ids` when given —
 and is worked through like a grant's part (`Lease::work()`, its `start` turning a queued job running): one service at a
 time past a cursor, by whoever holds the job's lease (the page's `run()` a few seconds a request, `MigrationsTask` every
-minute by default), each service claimed before any panel is touched.
+minute by default), each service claimed before any panel is touched. Nothing moves from or onto a server that sells
+packages (`packages()`): `preview()` says why, `start()` refuses it, and a job whose source or target took to selling
+packages since fails at its next turn, before any panel is asked.
 Its status is queued (until its first turn), running, paused, then done, cancelled or failed; the database allows one open
 job (queued, running, paused) per source (`open_source_id`, a generated unique column — `ServerService::delete()` removes
 a server's jobs itself, as for grant parts, and refuses a server an open job is from or to). The lease holds while the
@@ -639,7 +716,8 @@ main bot's «خطاها» when a job starts and ends. The report and the card co
 
 A free test account («اکانت تست», [Test accounts](Test-Accounts.md)) is a service with `is_test` set and no plan.
 `Subscriptions\Services\TestAccounts` gives them: `offer()` lists the servers a customer may take one on now, `issue()`
-takes one.
+takes one. A server that sells packages gives none (`TestServers::among()` leaves it out, `update()` refuses its switch:
+`TestServers::PACKAGE`).
 
 - **The quota** (`TestAccountSettings`, the `test_accounts` settings group) is judged by `admit()`: the switch; then,
   for anyone but a bot admin, newcomers only (`Order::paidPurchases()`), the customer's tests for good or within a
@@ -656,10 +734,10 @@ takes one.
   (`ServiceTerms::startsInTime()`), able to take a client (`ServerSelector::wholeServer()` — `ServerReadiness`, then
   every inbound for sale), and in an agent's shop a pool holding the test's traffic.
 - **Made like a sale.** `ProvisioningService::provisionTest()` goes through the same `create()` as `provision()` — one
-  client on every inbound, the panel's link or configs required as the server delivers, the client taken back if the
-  row's transaction fails —, named by
-  `ClientNaming` by the shop's test pattern (`test_amir_3` by default; a move that must rename it keeps to it), with no IP
-  limit and `TestTerms::expiry()`: from the first connection, or a deadline from now.
+  client on every inbound, the panel's link, configs or username and password required as the server delivers, the
+  client taken back if the row's transaction fails —, named by `ClientNaming` by the shop's test pattern (`test_amir_3`
+  by default; a move that must rename it keeps to it), with no IP limit and `TestTerms::expiry()`: from the first
+  connection, or a deadline from now.
 - **An agent's pool** is drawn in the transaction that writes the service row and issues the claim (the closure
   `issue()` hands `provisionTest()`): `TrafficPool::drawTest()` writes one `sale` line «اکانت تست · سرویس …», so a test
   that falls through draws nothing and nothing is given back. A pool short at that moment (`TrafficShortException`)
@@ -765,11 +843,13 @@ no other. Nobody is told. The orders and the `test_accounts` rows lose their lin
 ## The sync and the tasks
 
 `SyncSubscriptionsTask` reads every running service from its panel every 15 minutes by default: one `listClients()` per
-server, then `apply()` per row — counters, quota, term, link and the IP limit where the panel keeps one (`ClientInfo::$ipLimit`;
-PasarGuard's null leaves the shop's), so what was changed by hand on the panel is what the next renewal, extra or
-grant builds on. A client missing from the list is asked for on its own; only that answer marks a service
-deleted, never a list that came back short. Every task that talks to panels skips servers in backoff and stops at its
-share of the scheduler's time (`Core\Scheduling\Budget`); one service that breaks is logged and stops no other.
+server — and every «پنل سفارشی» server, with services or not, whose balance it then reads (`PanelBalances`, unless that
+server's sync failed) —, then `apply()` per row — counters, quota, term, link, a username and password and the IP limit
+where the panel keeps one (`ClientInfo::$ipLimit`; PasarGuard's null leaves the shop's), so what was changed by hand on
+the panel is what the next renewal, extra or grant builds on. A client missing from the list is asked for on its own;
+only that answer marks a service deleted, never a list that came back short. Every task that talks to panels skips
+servers in backoff and stops at its share of the scheduler's time (`Core\Scheduling\Budget`); one service that breaks is
+logged and stops no other.
 
 ## Shops: the Bots module
 

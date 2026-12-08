@@ -24,6 +24,9 @@ interface MoveDialogProps {
   onMoved: (subscription: SubscriptionRow) => void
 }
 
+/** Why no service is moved onto a server that sells fixed packages (ServerSelector::NO_MOVE_TO_PACKAGES). */
+const NO_MOVE_TO_PACKAGES = 'این سرور پکیجی است؛ سرویسی به آن منتقل نمی‌شود.'
+
 /**
  * Moves services to another server, one request each so the admin sees each one go or fail. The batch itself lives in
  * useMoveBatch; the dialog cannot be closed while it runs.
@@ -82,17 +85,20 @@ function MoveBody({ subscriptions, batch, servers: readServers, onClose }: { sub
               <SelectValue placeholder={servers.isPending ? 'در حال بارگذاری…' : 'یک سرور انتخاب کنید'} />
             </SelectTrigger>
             <SelectContent>
-              {options.map((server) => (
-                // A server that cannot take a service now shows the server's reason.
-                <SelectItem
-                  key={server.id}
-                  value={String(server.id)}
-                  disabled={server.unsellable_reason !== null}
-                  hint={server.unsellable_reason ?? (server.active !== null ? `${formatNumber(server.active)} سرویس فعال` : undefined)}
-                >
-                  {server.name}
-                </SelectItem>
-              ))}
+              {options.map((server) => {
+                // A server that cannot take a service now shows the server's reason; one selling fixed packages takes none moved.
+                const refused = server.unsellable_reason ?? (server.packages ? NO_MOVE_TO_PACKAGES : null)
+                return (
+                  <SelectItem
+                    key={server.id}
+                    value={String(server.id)}
+                    disabled={refused !== null}
+                    hint={refused ?? (server.active !== null ? `${formatNumber(server.active)} سرویس فعال` : undefined)}
+                  >
+                    {server.name}
+                  </SelectItem>
+                )
+              })}
             </SelectContent>
           </Select>
         )}

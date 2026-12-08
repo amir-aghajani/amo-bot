@@ -8,6 +8,8 @@ import type { RequestSlot } from '@/lib/custom-panel/recipe'
 interface PlaceholderMenuProps {
   /** The request the template is of: only its placeholders are offered. */
   slot: RequestSlot
+  /** Of a package panel's recipe, whose create and update hold no terms. */
+  packages?: boolean
   /** The field the placeholder goes into, at its caret (a field keeps its caret while the menu has the focus). */
   target: RefObject<HTMLInputElement | HTMLTextAreaElement | null>
   value: string
@@ -22,7 +24,7 @@ interface PlaceholderMenuProps {
  * «جای‌نما»: the placeholders the request may hold, each with what it becomes; the one picked goes in at the field's
  * caret (over what is selected there), and the focus goes back to the field after it.
  */
-export function PlaceholderMenu({ slot, target, value, onChange, json = false, label }: PlaceholderMenuProps) {
+export function PlaceholderMenu({ slot, packages = false, target, value, onChange, json = false, label }: PlaceholderMenuProps) {
   // Where the caret goes once the value is drawn: after what was put in.
   const caret = useRef<number | null>(null)
 
@@ -58,7 +60,7 @@ export function PlaceholderMenu({ slot, target, value, onChange, json = false, l
         }}
       >
         <DropdownMenuLabel>جای‌نماهای این درخواست</DropdownMenuLabel>
-        {placeholdersOf(slot).map((placeholder) => (
+        {placeholdersOf(slot, packages).map((placeholder) => (
           <DropdownMenuItem key={placeholder.name} onSelect={() => insert(placeholder.name)} className="grid items-start gap-0 py-1.5">
             <bdi dir="ltr" className="text-footnote text-foreground">
               {written(placeholder.name)}

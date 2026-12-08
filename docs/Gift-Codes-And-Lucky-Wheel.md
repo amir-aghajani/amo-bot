@@ -11,7 +11,9 @@ What either gives reaches the customer the shop's one way for prizes and gifts:
 
 - **Toman** is a line of their wallet's ledger.
 - **Traffic or days** go to their newest running service that takes them — never a free test, nor one the days would
-  end after [the last day](Services.md#watch-out-for). In an agent's shop, the GB come out of the agent's traffic.
+  end after [the last day](Services.md#watch-out-for); on a server that sells packages no traffic, and days only where
+  its panel adds them ([Servers](Servers.md#a-server-that-sells-packages)). In an agent's shop, the GB come out of the
+  agent's traffic.
 - **A plan's service** is an order at no price, settled by the shop and delivered as any order: sent to the customer
   like a bought one, and never counted as their first purchase. Once its order is made, the service counts as given,
   even when its delivery fails (its panel down, a fault of the shop's own): the order waits under «نیازمند رسیدگی» for

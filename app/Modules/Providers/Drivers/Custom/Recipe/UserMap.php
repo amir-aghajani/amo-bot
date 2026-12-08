@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Providers\Drivers\Custom\Recipe;
 
 /**
- * Where a user is in the get request's answer (`root`; with `many`, a list in which the user is the item of its name),
+ * Where a user is in the get request's answer (`root`; with `many`, a list in which the user is the item of its name —
+ * and, `total`, how many the panel says match, so a user missing from a list cut short is not taken for one gone),
  * and where each of its values is in it — the same paths read each item of the list request's answer. Its name, quota,
  * term and switch are required, its traffic used one way (`used`, or `upload` and `download`); the rest as the panel
- * tells them: its id on the panel (what `{{id}}` stands for), a term waiting for the first connection, its subscription
- * link (a relative one put after `prefix`), its config links, presence and IP limit.
+ * tells them: its id on the panel (what `{{id}}` stands for), a second id (`{{second_id}}`: a package panel's current
+ * plan, say), a term waiting for the first connection, whether it has ended now, its subscription link (a relative one
+ * put after `prefix`), its config links, presence, IP limit, and its username and password (CredentialsMap).
  */
 final readonly class UserMap
 {
@@ -34,11 +36,18 @@ final readonly class UserMap
         public ?string $configsPath = null,
         public ?Value $online = null,
         public ?Value $ipLimit = null,
+        /** What `{{second_id}}` stands for. */
+        public ?string $secondId = null,
+        /** Matched, the user reads as ended now. */
+        public ?Flag $ended = null,
+        public ?CredentialsMap $credentials = null,
+        /** With `many`: where the answer says how many users match, more than it holds. */
+        public ?string $total = null,
     ) {}
 
     public static function read(mixed $raw, Problems $problems): ?self
     {
-        $raw = $problems->object($raw, self::WHERE, ['root', 'many', 'name', 'id', 'used', 'upload', 'download', 'limit', 'expire', 'on_hold', 'enabled', 'link', 'configs', 'online', 'ip_limit']);
+        $raw = $problems->object($raw, self::WHERE, ['root', 'many', 'total', 'name', 'id', 'second_id', 'used', 'upload', 'download', 'limit', 'expire', 'on_hold', 'enabled', 'ended', 'link', 'configs', 'online', 'ip_limit', 'credentials']);
         if ($raw === null) {
             return null;
         }
@@ -73,12 +82,19 @@ final readonly class UserMap
         }
         $online = self::optional($raw, 'online', $at('آنلاین بودن'), Value::PRESENCE, $problems);
         $ipLimit = self::optional($raw, 'ip_limit', $at('تعداد کاربر هم‌زمان'), null, $problems);
+        $secondId = self::optionalPath($raw, 'second_id', $at('شناسه دوم'), $problems);
+        $total = self::optionalPath($raw, 'total', $at('تعداد کل در جواب'), $problems);
+        if ($total !== null && !$many) {
+            $problems->add($at('تعداد کل در جواب'), 'فقط با «در این جا لیستی از کاربرهاست» به کار می‌رود.');
+        }
+        $ended = isset($raw['ended']) ? Flag::read($raw['ended'], $at('تمام شده'), 'مقدارهای تمام شده', $problems) : null;
+        $credentials = isset($raw['credentials']) ? CredentialsMap::read($raw['credentials'], $at('نام کاربری و رمز'), $problems) : null;
 
         if ($name === null || $limit === null || $expire === null || $enabledPath === null || count($problems->all()) > $before) {
             return null;
         }
 
-        return new self($root, $many, $name, $id, $used, $upload, $download, $limit, $expire, $onHold, $enabledPath, $enabledOn, $linkPath, $linkPrefix, $configs, $online, $ipLimit);
+        return new self($root, $many, $name, $id, $used, $upload, $download, $limit, $expire, $onHold, $enabledPath, $enabledOn, $linkPath, $linkPrefix, $configs, $online, $ipLimit, $secondId, $ended, $credentials, $total);
     }
 
     /** @return array<string, mixed> */
@@ -90,17 +106,21 @@ final readonly class UserMap
         return array_filter([
             'root' => $this->root,
             'many' => $this->many,
+            'total' => $this->total,
             'name' => $this->name,
             'id' => $this->id,
+            'second_id' => $this->secondId,
             ...array_map(static fn(?Value $value): ?array => $value?->toArray(), $values),
             'limit' => $this->limit->toArray(),
             'expire' => $this->expire->toArray(),
             ...array_map(static fn(?Value $value): ?array => $value?->toArray(), $more),
             'enabled' => ['path' => $this->enabledPath, 'on' => $this->enabledOn],
+            'ended' => $this->ended?->toArray(),
             'link' => $this->linkPath === null ? null : ['path' => $this->linkPath] + ($this->linkPrefix !== null ? ['prefix' => $this->linkPrefix] : []),
             'configs' => $this->configsPath === null ? null : ['path' => $this->configsPath],
             'online' => $this->online?->toArray(),
             'ip_limit' => $this->ipLimit?->toArray(),
+            'credentials' => $this->credentials?->toArray(),
         ], static fn(mixed $part): bool => $part !== null);
     }
 

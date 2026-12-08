@@ -17,9 +17,11 @@ use App\Modules\Catalog\Exceptions\NoServerAvailableException;
 use App\Modules\Catalog\Services\ServerSelector;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Providers\DTO\Capabilities;
 use App\Modules\Providers\Exceptions\PanelFailedException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
 use App\Modules\Subscriptions\DTO\Gift;
 use App\Modules\Subscriptions\DTO\RefundQuote;
@@ -52,6 +54,9 @@ use Psr\Log\LoggerInterface;
  * - A shop admin never changes their own service (notTheirOwn()).
  * - Panel work from an agent's shop or the website's admins is rate-limited (PANEL_WORK per PANEL_WORK_WINDOW, per
  *   shop); the owner in the main shop is not.
+ *
+ * On a server that sells fixed packages (Capabilities::$packages) a service takes no traffic, days only where its panel
+ * adds them (Capabilities::$addDays), and no move to or from it.
  */
 final class SubscriptionActions
 {
@@ -84,6 +89,17 @@ final class SubscriptionActions
     public const QUOTE_CHANGED = 'محاسبه بازگشت وجه این سرویس همین حالا تغییر کرد و سرویس هنوز در فروشگاه است: پرداختی دوره فعلی الان %s و مبلغ محاسبه‌شده %s است. مبلغ را دوباره بررسی کنید.';
     public const QUOTE_UNSEEN = 'همراه مبلغ بازگشت، شناسه محاسبه‌ای که مبلغ از آن انتخاب شده هم باید فرستاده شود؛ محاسبه بازگشت وجه را دوباره باز کنید.';
 
+    /**
+     * Refusals on a server that sells fixed packages (Capabilities::$packages), here and in the bulk work of the servers'
+     * pages (Grants, ServerMigrations): a move from it and onto it (the move's own refusal, ServerSelector::moveTarget()),
+     * traffic, days where its panel adds none, both.
+     */
+    public const PACKAGE_MOVE_FROM = 'این سرور پکیجی است؛ سرویسی از آن منتقل نمی‌شود.';
+    public const PACKAGE_MOVE_TO = ServerSelector::NO_MOVE_TO_PACKAGES;
+    public const PACKAGE_TRAFFIC = 'این سرور پکیجی است؛ حجم به سرویس‌هایش اضافه نمی‌شود.';
+    public const PACKAGE_DAYS = 'این سرور پکیجی است؛ زمان به سرویس‌هایش اضافه نمی‌شود.';
+    public const PACKAGE_EXTEND = 'این سرور پکیجی است؛ زمان و حجم به سرویس‌هایش اضافه نمی‌شود.';
+
     /** The column withOpenOrder() reads a service with: the number of its open order, or null. */
     private const OPEN_ORDER_COLUMN = 'open_order_id';
 
@@ -95,6 +111,7 @@ final class SubscriptionActions
         private readonly TrafficPool $pool,
         private readonly RefundQuotes $quotes,
         private readonly RateLimiter $limiter,
+        private readonly ProviderRegistry $providers,
         private readonly ConnectionInterface $db,
         private readonly LoggerInterface $logger,
     ) {}
@@ -117,9 +134,11 @@ final class SubscriptionActions
     /**
      * «افزایش زمان و حجم»: days and traffic on top of what the service has — exactly what a grant gives
      * (ProvisioningService::grant()) — checked against the panel right now: a service the panel ended or switched off
-     * takes nothing. In an agent's shop the traffic is drawn from the agent's pool before any panel is asked (refused
-     * under `traffic_gb` when short) and given back if the extension fails (TrafficPool::extending()); days cost
-     * nothing. The customer is notified, with the note, unless `notify` is off.
+     * takes nothing, one on a server selling fixed packages days alone, where its panel adds them (fits()) — days such a
+     * panel may have sold though its answer was lost are a 502 saying so (ProvisioningService::PACKAGE_MAYBE_BOUGHT).
+     * In an agent's shop the traffic is drawn from the agent's pool before any panel is asked (refused under
+     * `traffic_gb` when short) and given back if the extension fails (TrafficPool::extending()); days cost nothing. The
+     * customer is notified, with the note, unless `notify` is off.
      *
      * @param array<string, mixed> $input {days, traffic_gb, note?, notify?}
      * @throws ActorRefusedException 403 a shop admin's own service
@@ -134,7 +153,7 @@ final class SubscriptionActions
             throw ValidationException::on('status', SellingSuspendedException::STAFF);
         }
         $gift = Gift::fromInput($input, 'note');
-        self::fits($subscription, $gift);
+        $this->fits($subscription, $gift);
         $this->panelWork($subscription, $actor);
 
         $give = fn() => $this->onPanel($subscription, $actor, function () use ($subscription, $gift): void {
@@ -145,8 +164,17 @@ final class SubscriptionActions
             if ($client?->enabled !== true) {
                 throw ValidationException::on('status', 'این سرویس روی پنل غیرفعال شده است؛ زمان و حجم فقط به سرویس فعال اضافه می‌شود.');
             }
-            self::fits($subscription, $gift);
-            $this->provisioning->grant($subscription, $gift->days, $gift->bytes);
+            $this->fits($subscription, $gift);
+            try {
+                $this->provisioning->grant($subscription, $gift->days, $gift->bytes);
+            } catch (ProviderException $e) {
+                // Days a package panel may have sold the shop though its answer was lost: never sent again unasked.
+                if ($e->mayHaveBeenDone() && $this->providers->sellsPackages($subscription->server)) {
+                    throw new PanelFailedException("پنل «{$subscription->server->name}»: " . ProvisioningService::PACKAGE_MAYBE_BOUGHT, $e);
+                }
+
+                throw $e;
+            }
         });
         if ($subscription->shop()->isMain() || $gift->bytes === 0) {
             $give();
@@ -196,6 +224,7 @@ final class SubscriptionActions
      * Move the service to another server with what is left of it (ProvisioningService::move()); the customer gets what the
      * target hands over (its link, its configs). A refusal under `server_id` is about the target (no service can go there, so a batch stops); one under
      * `status` is about this service alone (a batch moves on) — except LEAVE_REFUSED, which is about the previous server.
+     * Neither server may sell fixed packages: a package is the panel's to make, never carried over.
      *
      * @param bool $leavePrevious do not contact the previous server (out of reach): its client stays there, written down
      *                            to be removed once that panel answers (ProvisioningService::move())
@@ -210,6 +239,9 @@ final class SubscriptionActions
             $this->mayLeave($subscription, $actor);
         }
         $target = Server::query()->find($serverId ?? 0) ?? throw ValidationException::on('server_id', 'سرور مقصد را انتخاب کنید.');
+        if ($this->providers->sellsPackages($target)) {
+            throw ValidationException::on('server_id', sprintf('«%s»: %s', $target->name, self::PACKAGE_MOVE_TO));
+        }
         // A server the owner keeps from the service's shop takes none of its staff's moves; the owner's own may go there.
         if (!$actor->isOwner() && $subscription->shop()->hidesServer($target->id)) {
             throw ValidationException::on('server_id', sprintf('«%s»: %s', $target->name, ServerSelector::HIDDEN_SERVER));
@@ -372,8 +404,9 @@ final class SubscriptionActions
      * What the modal may do with the service right now, by its state:
      * - sync: anything whose client the panel still had last time;
      * - extend: an active one (running, or waiting for its first connection) that can take days (it ends some day) or
-     *   traffic (it has a quota);
-     * - disable, move: an active one;
+     *   traffic (it has a quota) — on a server selling fixed packages, days alone, where its panel adds them;
+     * - disable: an active one;
+     * - move: an active one, on a server selling no fixed packages;
      * - enable: one switched off here — an ended one needs a renewal, not a switch;
      * - transfer: one that may change hands (ServiceTransfers::transferable(): no free test, its client still on its panel);
      * - delete: anything, including one whose client is gone from the panel — while no order of it is open (delete(),
@@ -383,21 +416,25 @@ final class SubscriptionActions
      */
     public function allowed(Subscription $subscription): array
     {
+        $panel = $this->providers->capabilities($subscription->server);
         $actions = [];
         foreach (SubscriptionAction::cases() as $action) {
-            $actions[$action->value] = self::may($subscription, $action);
+            $actions[$action->value] = self::may($subscription, $action, $panel);
         }
 
         return $actions;
     }
 
-    /** Whether the service's state allows `$action` now (allowed()). */
-    private static function may(Subscription $subscription, SubscriptionAction $action): bool
+    /** Whether the service's state, on a panel that can do what `$panel` says, allows `$action` now (allowed()). */
+    private static function may(Subscription $subscription, SubscriptionAction $action, Capabilities $panel): bool
     {
         return match ($action) {
             SubscriptionAction::Sync => $subscription->status !== SubscriptionStatus::Deleted,
-            SubscriptionAction::Extend => $subscription->isActive() && ($subscription->hasTerm() || $subscription->traffic_limit_bytes > 0),
-            SubscriptionAction::Disable, SubscriptionAction::Move => $subscription->isActive(),
+            SubscriptionAction::Extend => $subscription->isActive() && ($panel->packages
+                ? $panel->addDays && $subscription->hasTerm()
+                : $subscription->hasTerm() || $subscription->traffic_limit_bytes > 0),
+            SubscriptionAction::Disable => $subscription->isActive(),
+            SubscriptionAction::Move => $subscription->isActive() && !$panel->packages,
             SubscriptionAction::Enable => $subscription->status === SubscriptionStatus::Disabled,
             SubscriptionAction::Transfer => ServiceTransfers::transferable($subscription),
             SubscriptionAction::Delete => self::openOrderOf($subscription) === null,
@@ -454,19 +491,24 @@ final class SubscriptionActions
 
     /**
      * Refuse the action unless the service's state allows it, worded by that state (most often changed elsewhere a moment
-     * ago: switched off, ended, gone from its panel).
+     * ago: switched off, ended, gone from its panel) — or by its server's selling fixed packages.
      *
      * @throws ValidationException 422 on `status`
      */
     private function allow(Subscription $subscription, SubscriptionAction $action): void
     {
-        if (self::may($subscription, $action)) {
+        $panel = $this->providers->capabilities($subscription->server);
+        if (self::may($subscription, $action, $panel)) {
             return;
         }
 
         throw ValidationException::on('status', match (true) {
             $subscription->status === SubscriptionStatus::Deleted => 'کلاینت این سرویس دیگر روی پنل نیست؛ فقط می‌شود حذفش کرد.',
             $subscription->status === SubscriptionStatus::Expired => 'این سرویس منقضی شده است و تمدید لازم دارد.',
+            $subscription->isActive() && $panel->packages && $action === SubscriptionAction::Move => self::PACKAGE_MOVE_FROM,
+            $subscription->isActive() && $panel->packages && $action === SubscriptionAction::Extend => $panel->addDays
+                ? 'این سرویس تاریخ پایان ندارد؛ روزی به آن اضافه نمی‌شود.'
+                : self::PACKAGE_EXTEND,
             $subscription->isActive() => $action === SubscriptionAction::Enable
                 ? 'این سرویس فعال است.'
                 : 'این سرویس نه تاریخ پایان دارد نه سقف حجم؛ چیزی به آن اضافه نمی‌شود.',
@@ -510,19 +552,25 @@ final class SubscriptionActions
 
     /**
      * Refuse days for a service that never ends, or more than end it by the last day the shop keeps
-     * (ServiceTerms::daysLeft()), and traffic for an unlimited one, each under its field.
+     * (ServiceTerms::daysLeft()), and traffic for an unlimited one, each under its field — and on a server selling fixed
+     * packages, traffic, and days where its panel adds none.
      *
      * @throws ValidationException
      */
-    private static function fits(Subscription $subscription, Gift $gift): void
+    private function fits(Subscription $subscription, Gift $gift): void
     {
+        $panel = $this->providers->capabilities($subscription->server);
         $errors = [];
-        if ($gift->days > 0 && !$subscription->hasTerm()) {
+        if ($gift->days > 0 && $panel->packages && !$panel->addDays) {
+            $errors['days'][] = self::PACKAGE_DAYS;
+        } elseif ($gift->days > 0 && !$subscription->hasTerm()) {
             $errors['days'][] = 'این سرویس تاریخ پایان ندارد؛ روزی به آن اضافه نمی‌شود.';
         } elseif ($gift->days > 0 && ServiceTerms::daysLeft($subscription) < $gift->days) {
             $errors['days'][] = TermTooLongException::message();
         }
-        if ($gift->bytes > 0 && $subscription->traffic_limit_bytes === 0) {
+        if ($gift->bytes > 0 && $panel->packages) {
+            $errors['traffic_gb'][] = self::PACKAGE_TRAFFIC;
+        } elseif ($gift->bytes > 0 && $subscription->traffic_limit_bytes === 0) {
             $errors['traffic_gb'][] = 'حجم این سرویس نامحدود است؛ حجمی به آن اضافه نمی‌شود.';
         }
         ValidationException::ifAny($errors);

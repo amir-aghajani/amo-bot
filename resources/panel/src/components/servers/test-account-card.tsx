@@ -7,6 +7,7 @@ import { useReadFailure } from '@/components/page'
 import { SectionCard } from '@/components/section-card'
 import { SwitchRow } from '@/components/switch-row'
 import { TextLink } from '@/components/text-link'
+import { Card, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
@@ -30,14 +31,15 @@ const testAccountQuery = (id: number) =>
 
 /**
  * A server's free test accounts («اکانت تست»), saved apart from its connection: whether it gives them, a test's traffic
- * and hours, and whether the hours count from the first connection. Opened at `#test-account`, the page scrolls to it.
+ * and hours, and whether the hours count from the first connection — or, on a server that sells fixed packages
+ * (`packages`), that it gives none (TestServers::PACKAGE). Opened at `#test-account`, the page scrolls to it.
  */
-export function TestAccountCard({ serverId }: { serverId: number }) {
-  const read = useQuery(testAccountQuery(serverId))
+export function TestAccountCard({ serverId, packages }: { serverId: number; packages: boolean }) {
+  const read = useQuery({ ...testAccountQuery(serverId), enabled: !packages })
   const failure = useReadFailure(read)
   const ref = useRef<HTMLDivElement>(null)
   const { hash } = useLocation()
-  const drawn = read.data !== undefined
+  const drawn = packages || read.data !== undefined
 
   // The card loads after the page: the browser's own jump to the fragment came before it was there.
   useEffect(() => {
@@ -46,7 +48,16 @@ export function TestAccountCard({ serverId }: { serverId: number }) {
 
   return (
     <div id={ANCHOR} ref={ref}>
-      {read.data ? (
+      {packages ? (
+        <Card>
+          <CardHeader>
+            <CardHeading>
+              <CardTitle className="text-heading">اکانت تست</CardTitle>
+              <CardDescription>این سرور پکیجی است؛ اکانت تست روی آن ساخته نمی‌شود.</CardDescription>
+            </CardHeading>
+          </CardHeader>
+        </Card>
+      ) : read.data ? (
         <TestAccountForm key={serverId} serverId={serverId} terms={read.data} />
       ) : failure.error ? (
         <ErrorState what="اکانت تست سرور" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />

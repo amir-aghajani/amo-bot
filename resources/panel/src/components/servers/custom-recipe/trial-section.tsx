@@ -1,41 +1,98 @@
 import { useState } from 'react'
-import { CircleCheck, CircleMinus, CircleX, FlaskConical, TriangleAlert } from 'lucide-react'
+import { CircleCheck, CircleMinus, CircleX, Download, FlaskConical, TriangleAlert } from 'lucide-react'
 import { Callout } from '@/components/callout'
+import { Field } from '@/components/field'
 import { FormError } from '@/components/form-footer'
+import { useHoldOpen } from '@/components/modal'
 import type { RecipeHost } from '@/components/servers/custom-recipe/host'
 import { refusalWords, SectionIntro } from '@/components/servers/custom-recipe/parts'
 import { StepView } from '@/components/servers/custom-recipe/step-view'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { CustomPanelStep } from '@/lib/api-types'
-import { stepLabel } from '@/lib/custom-panel/trial'
+import { pages, sellsPackages, type Recipe } from '@/lib/custom-panel/recipe'
+import { packagesRead, packageToTry, stepLabel, type PackageOffer } from '@/lib/custom-panel/trial'
 import { isolate } from '@/lib/direction'
 import { messageOf } from '@/lib/failure'
+import { formatBytes, formatNumber, UNLIMITED } from '@/lib/format'
+import { useProbe } from '@/lib/use-probe'
 import { cn } from '@/lib/utils'
 
 /**
  * «آزمایش کامل»: the whole draft run on the real panel — sign in, make a test user, read, change, switch off and on,
- * reset, rotate, list, delete — each step listed as passed, failed or skipped, and opened to its request and answer. A run
- * that passed keeps its pass while the recipe, address and delivery stay as it ran on: the save then makes the server
- * sellable.
+ * reset, rotate, list, delete; a package panel's on a package picked from its catalogue, once its cost is agreed —
+ * each step listed as passed, failed or skipped, and opened to its request and answer. A run that passed keeps its pass
+ * while the recipe, address and delivery stay as it ran on: the save then makes the server sellable.
  */
-export function TrialSection({ host }: { host: RecipeHost | undefined }) {
+export function TrialSection({ recipe, host, id }: { recipe: Recipe; host: RecipeHost | undefined; id: string }) {
   if (!host) return <SectionIntro>آزمایش کامل در فرم سرور اجرا می‌شود.</SectionIntro>
+  return <Trial recipe={recipe} host={host} id={id} />
+}
+
+/** A package's terms in a line: its traffic, days, devices and price. */
+function termsOf(offer: PackageOffer): string {
+  return [
+    offer.totalBytes === 0 ? UNLIMITED : formatBytes(offer.totalBytes),
+    offer.days === 0 ? 'بدون پایان' : `${formatNumber(offer.days)} روز`,
+    offer.ipLimit === 0 ? 'بدون محدودیت کاربر' : `${formatNumber(offer.ipLimit)} کاربر`,
+    ...(offer.price !== null ? [`قیمت ${isolate(offer.price)}`] : []),
+  ].join('، ')
+}
+
+function Trial({ recipe, host, id }: { recipe: Recipe; host: RecipeHost; id: string }) {
   const { busy, held, result, failure, pass, run } = host.trial
   const failed = result?.steps.find((step) => !step.ok && !step.skipped)
+  const packages = sellsPackages(recipe)
+  // A package panel's run buys a real package and renews it once: the package picked and the cost agreed, each time.
+  const [picked, setPicked] = useState<PackageOffer | null>(null)
+  const [agreed, setAgreed] = useState(false)
+  const ready = !packages || (picked !== null && agreed)
+
+  const start = () => {
+    if (held || busy || !ready) return
+    if (packages && picked) {
+      // Agreed for this run alone: another run asks again.
+      setAgreed(false)
+      run({ package: picked.key, confirm_cost: true })
+    } else {
+      run()
+    }
+  }
 
   return (
     <div className="grid grid-cols-1 gap-4">
       <SectionIntro>
-        همه درخواست‌ها روی خود پنل آزمایش می‌شوند: یک کاربر آزمایشی ساخته، خوانده، ویرایش، خاموش و روشن و در آخر حذف می‌شود. تا این آزمایش با دستورها، آدرس و تحویل سرویس فعلی موفق نشود، این سرور قابل
-        فروش نیست.
+        {packages
+          ? 'همه درخواست‌ها روی خود پنل آزمایش می‌شوند: پکیج‌ها خوانده می‌شوند و یک کاربر آزمایشی روی پکیجی که انتخاب می‌کنید ساخته، خوانده، تمدید، خاموش و روشن و در آخر حذف می‌شود؛ ویرایش مشخصات و افزودن یک روز هم، وقتی درخواستشان هست. تا این آزمایش با دستورها، آدرس و تحویل سرویس فعلی موفق نشود، این سرور قابل فروش نیست.'
+          : 'همه درخواست‌ها روی خود پنل آزمایش می‌شوند: یک کاربر آزمایشی ساخته، خوانده، ویرایش، خاموش و روشن و در آخر حذف می‌شود. تا این آزمایش با دستورها، آدرس و تحویل سرویس فعلی موفق نشود، این سرور قابل فروش نیست.'}
       </SectionIntro>
 
+      {packages && (
+        <PackagePick
+          id={id}
+          host={host}
+          paged={pages(recipe.requests.packages)}
+          addsDays={recipe.requests.add_days !== undefined}
+          picked={picked}
+          onPick={(offer) => {
+            setPicked(offer)
+            setAgreed(false)
+          }}
+          agreed={agreed}
+          onAgree={setAgreed}
+        />
+      )}
+
       <div className="flex flex-wrap items-center gap-3">
-        {/* Held, not disabled, while a connection test, a save or a try runs: the button keeps the focus. */}
-        <Button variant="secondary" icon={FlaskConical} busy={busy} aria-disabled={held} onClick={run}>
+        {/* Held, not disabled, while a connection test, a save or a try runs — or a package run lacks its package or
+            the cost agreed: the button keeps the focus. */}
+        <Button variant="secondary" icon={FlaskConical} busy={busy} aria-disabled={held || !ready} onClick={start}>
           اجرای آزمایش کامل
         </Button>
         {busy && <span className="text-footnote text-muted-foreground">آزمایش در حال اجراست؛ چند درخواست پشت سر هم به پنل فرستاده می‌شود.</span>}
+        {!busy && !ready && <span className="text-footnote text-muted-foreground">پکیج را انتخاب و هزینه را تایید کنید.</span>}
       </div>
 
       {failure && <FormError message={failure.status === 422 ? `آزمایش اجرا نشد؛ این‌ها را در فرم درست کنید:\n${refusalWords(failure)}` : messageOf(failure)} failure={failure} />}
@@ -52,7 +109,9 @@ export function TrialSection({ host }: { host: RecipeHost | undefined }) {
             </Callout>
           ) : (
             <Callout tone="danger" icon={CircleX} role="status">
-              <span className="whitespace-pre-line">{failed ? `آزمایش در مرحله «${stepLabel(failed.step)}» ناموفق بود.${failed.problem ? `\n${failed.problem}` : ''}` : 'آزمایش موفق نبود.'}</span>
+              <span className="whitespace-pre-line">
+                {failed ? `آزمایش در مرحله «${stepLabel(failed.step, packages)}» ناموفق بود.${failed.problem ? `\n${failed.problem}` : ''}` : 'آزمایش موفق نبود.'}
+              </span>
             </Callout>
           )}
           {result.test_user !== null && !result.ok && (
@@ -60,7 +119,7 @@ export function TrialSection({ host }: { host: RecipeHost | undefined }) {
           )}
           <ol className="grid gap-1.5">
             {result.steps.map((step, index) => (
-              <StepRow key={`${step.step}-${index}`} step={step} />
+              <StepRow key={`${step.step}-${index}`} step={step} packages={packages} />
             ))}
           </ol>
         </div>
@@ -69,18 +128,98 @@ export function TrialSection({ host }: { host: RecipeHost | undefined }) {
   )
 }
 
+interface PackagePickProps {
+  id: string
+  host: RecipeHost
+  /** The packages request pages: a try reads its first page alone. */
+  paged: boolean
+  /** The run adds a day: a package of limited traffic is wanted. */
+  addsDays: boolean
+  picked: PackageOffer | null
+  onPick: (offer: PackageOffer | null) => void
+  agreed: boolean
+  onAgree: (agreed: boolean) => void
+}
+
+/**
+ * The package a package panel's run buys: the catalogue fetched from the panel by a try of «خواندن پکیج‌ها», one picked
+ * with its terms beside it, and its cost agreed — a package bought once and renewed once on the shop's credit.
+ */
+function PackagePick({ id, host, paged, addsDays, picked, onPick, agreed, onAgree }: PackagePickProps) {
+  const fetcher = useProbe(() => host.tryRequest('packages', ''))
+  useHoldOpen(fetcher.busy)
+  const [step, setStep] = useState<CustomPanelStep | null>(null)
+  const offers = packagesRead(step)
+
+  const fetchPackages = async () => {
+    if (fetcher.busy || host.tryHeld) return
+    const answered = await fetcher.run()
+    if (answered === undefined) return
+    setStep(answered)
+    onPick(packageToTry(packagesRead(answered), picked?.key ?? null, addsDays))
+  }
+
+  return (
+    <div className="grid gap-3 rounded-xl border border-border p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="secondary" icon={Download} busy={fetcher.busy} aria-disabled={host.tryHeld} onClick={() => void fetchPackages()}>
+          گرفتن پکیج‌ها از پنل
+        </Button>
+        <span className="text-footnote text-muted-foreground">
+          {paged ? 'فقط صفحه اول پکیج‌ها با درخواست «خواندن پکیج‌ها» گرفته می‌شود؛ چیزی خریده نمی‌شود.' : 'با درخواست «خواندن پکیج‌ها» گرفته می‌شوند؛ چیزی خریده نمی‌شود.'}
+        </span>
+      </div>
+      {fetcher.failure && <FormError message={refusalWords(fetcher.failure)} failure={fetcher.failure} />}
+      {step && !step.ok && <p className="text-footnote whitespace-pre-line text-danger">{step.problem ?? 'درخواست موفق نبود.'}</p>}
+      {step?.ok && offers.length === 0 && <p className="text-footnote text-warning">پکیجی خوانده نشد؛ جای پکیج‌ها را در «خواندن جواب» › «پکیج‌ها» بررسی کنید.</p>}
+
+      {offers.length > 0 && (
+        <Field id={`${id}-package`} label="پکیج آزمایش" hint={picked ? termsOf(picked) : `${formatNumber(offers.length)} پکیج خوانده شد.`}>
+          {(control) => (
+            <Select value={picked?.key ?? ''} onValueChange={(key) => onPick(offers.find((offer) => offer.key === key) ?? null)}>
+              <SelectTrigger {...control} className="w-full sm:max-w-md">
+                <SelectValue placeholder="یک پکیج انتخاب کنید" />
+              </SelectTrigger>
+              <SelectContent>
+                {offers.map((offer) => (
+                  <SelectItem key={offer.key} value={offer.key} hint={termsOf(offer)}>
+                    <bdi>{offer.title}</bdi>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </Field>
+      )}
+
+      {offers.length > 0 && addsDays && <p className="text-footnote text-muted-foreground">پنل‌هایی مثل Connectix به پکیج نامحدود روز اضافه نمی‌کنند؛ برای آزمایش پکیجی با حجم محدود انتخاب کنید.</p>}
+
+      {picked && (
+        <div className="flex items-start gap-2">
+          <Checkbox id={`${id}-cost`} className="mt-0.5" checked={agreed} onCheckedChange={(checked) => onAgree(checked === true)} />
+          <Label htmlFor={`${id}-cost`} className="leading-relaxed font-normal">
+            <span>
+              این آزمایش یک بار پکیج «<bdi>{picked.title}</bdi>» را می‌خرد و یک بار تمدیدش می‌کند؛ هزینه هر دو از اعتبار فروشگاه در پنل کم می‌شود.
+            </span>
+          </Label>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** One step: passed, failed or skipped, its problem, and its request and answer behind a press. */
-function StepRow({ step }: { step: CustomPanelStep }) {
+function StepRow({ step, packages }: { step: CustomPanelStep; packages: boolean }) {
   const [open, setOpen] = useState(!step.ok && !step.skipped)
   const Icon = step.skipped ? CircleMinus : step.ok ? CircleCheck : CircleX
   const state = step.skipped ? 'انجام نشد' : step.ok ? 'موفق' : 'ناموفق'
-  const inspectable = step.request !== null || step.status !== null
+  const inspectable = step.request !== null || step.status !== null || (step.read !== null && Object.keys(step.read).length > 0)
 
   return (
     <li className="grid gap-2 rounded-lg border border-border px-3 py-2">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <Icon className={cn('size-4 shrink-0', step.skipped ? 'text-faint' : step.ok ? 'text-success' : 'text-danger')} aria-hidden />
-        <span className={cn('text-body', step.skipped && 'text-muted-foreground')}>{stepLabel(step.step)}</span>
+        <span className={cn('text-body', step.skipped && 'text-muted-foreground')}>{stepLabel(step.step, packages)}</span>
         <span className="sr-only">: {state}</span>
         {step.status !== null && (
           <bdi dir="ltr" className="text-caption text-muted-foreground">

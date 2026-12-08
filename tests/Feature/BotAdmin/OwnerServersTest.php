@@ -573,7 +573,7 @@ final class OwnerServersTest extends BotTestCase
         $this->send($this->tap(Nav::to('svv', 'show', $server->id), chat: self::OWNER));
         $page = $this->said()[0];
         self::assertStringContainsString('تحویل سرویس: <b>کانفیگ</b>', $page);
-        self::assertStringContainsString('لینک اشتراک: <b>' . Fmt::e(ServerWords::LINKS_UNNEEDED) . '</b>', $page);
+        self::assertStringContainsString('لینک اشتراک: <b>' . Fmt::e(ServerWords::linksUnneeded(Delivery::Configs)) . '</b>', $page);
         self::assertStringNotContainsString('فعلا چیزی روی این سرور فروخته', $page, 'a panel serving no links costs it nothing');
 
         $probe = ['ok' => true, 'status' => null, 'inbounds' => [], 'serves_subscriptions' => false, 'subscription_probed' => true];

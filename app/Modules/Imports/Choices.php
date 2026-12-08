@@ -5,13 +5,14 @@ declare(strict_types=1);
 namespace App\Modules\Imports;
 
 use App\Core\Exceptions\ValidationException;
+use App\Modules\Imports\Writers\ServiceWriter;
 use App\Modules\Providers\Models\Server;
 use App\Support\Input;
 use App\Support\Validation;
 
 /**
  * What the owner decided an import brings (imports.choices): for each of the other bot's panels, the shop's server its
- * services are found on (`server`), a new server it is added as (`add`, only a panel the shop can add), or nothing
+ * services are found on (`server`, never one that sells fixed packages), a new server it is added as (`add`, only a panel the shop can add), or nothing
  * (`skip`) — a panel no connector of the shop speaks to can only be skipped —, and a switch for each kind of thing
  * (TOGGLES, each with its default; the tests only with the services, the plans switched on only with the plans).
  * Checked against the import's survey and the shop's servers, every refusal at once.
@@ -82,14 +83,16 @@ final class Choices
 
     /**
      * The owner's choices, checked against the survey's panels (Survey::toArray()) and the shop's servers: every panel with
-     * services named, a server only of the panel's own connector, an addition only of a panel the shop can add; a panel
+     * services named, a server only of the panel's own connector and none of `$packageServers` (a server that sells fixed
+     * packages takes in no service: Writers\ServiceWriter::PACKAGE), an addition only of a panel the shop can add; a panel
      * without services, or without a connector, left out is skipped. A switch left out takes its default; one that is no
      * boolean is refused.
      *
      * @param array<string, mixed> $survey
+     * @param list<int> $packageServers
      * @throws ValidationException every refusal at once, under `choices.panels.<key>` and `choices.<switch>`
      */
-    public static function check(mixed $input, array $survey): self
+    public static function check(mixed $input, array $survey, array $packageServers = []): self
     {
         if (!is_array($input)) {
             throw ValidationException::on('choices', self::UNREADABLE);
@@ -116,6 +119,7 @@ final class Choices
                 $action === self::SERVER => match (true) {
                     $serverId === null || !isset($servers[$serverId]) => self::NO_SERVER,
                     $servers[$serverId] !== $panel['driver'] => self::OTHER_CONNECTOR,
+                    in_array($serverId, $packageServers, true) => ServiceWriter::PACKAGE,
                     default => null,
                 },
                 default => self::CHOOSE,
@@ -152,13 +156,15 @@ final class Choices
 
     /**
      * What the review starts from while the owner has saved nothing: each panel found on the shop's server of its own
-     * connector at the same address (suggestedServer()), else added when it can be, else skipped; the switches' defaults.
+     * connector at the same address (suggestedServer()) — none of `$packageServers` —, else added when it can be, else
+     * skipped; the switches' defaults.
      *
      * @param array<string, mixed> $survey
+     * @param list<int> $packageServers
      */
-    public static function propose(array $survey): self
+    public static function propose(array $survey, array $packageServers = []): self
     {
-        $servers = self::servers();
+        $servers = self::servers($packageServers);
         $panels = [];
         foreach (self::panelsOf($survey) as $panel) {
             $suggested = self::suggestedServer($panel, $servers);
@@ -195,13 +201,15 @@ final class Choices
     }
 
     /**
-     * The shop's servers as suggestedServer() compares them, in the owner's order.
+     * The shop's servers as suggestedServer() compares them, in the owner's order, but `$packageServers` (those that sell
+     * fixed packages, which take in no service).
      *
+     * @param list<int> $packageServers
      * @return list<array{id: int, driver: string, base_url: string}>
      */
-    public static function servers(): array
+    public static function servers(array $packageServers = []): array
     {
-        return array_values(Server::query()->oldest('sort')->oldest('id')->get(['id', 'driver', 'base_url'])->map(static fn(Server $server): array => ['id' => $server->id, 'driver' => $server->driver, 'base_url' => $server->base_url])->all());
+        return array_values(Server::query()->whereKeyNot($packageServers)->oldest('sort')->oldest('id')->get(['id', 'driver', 'base_url'])->map(static fn(Server $server): array => ['id' => $server->id, 'driver' => $server->driver, 'base_url' => $server->base_url])->all());
     }
 
     public function on(string $toggle): bool

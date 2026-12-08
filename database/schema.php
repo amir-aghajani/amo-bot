@@ -466,6 +466,13 @@ return [
             $table->string('network', 32)->nullable();
             $table->string('security', 32)->nullable();
             $table->unsignedInteger('client_count')->default(0);
+            // On a panel that sells fixed packages (a reseller's plans) each row is one: its traffic (0 = unlimited), its
+            // whole days (0 = never ends), its devices (0 = none kept) and its price as the panel writes it — what a plan
+            // paired with it must equal. Null on every other panel.
+            $table->unsignedBigInteger('package_bytes')->nullable();
+            $table->unsignedInteger('package_days')->nullable();
+            $table->unsignedInteger('package_ip_limit')->nullable();
+            $table->string('package_price', 64)->nullable();
             $table->timestamp('synced_at')->nullable();
             $table->timestamps();
 
@@ -586,6 +593,9 @@ return [
             $table->string('label', 32)->nullable();
             $table->string('subscription_url', 500)->nullable();
             $table->json('configs')->nullable();
+            // The username and password the customer signs in with, on a server that hands them over (an account
+            // panel's, or one the shop made with its recipe's secret): encrypted, as last read; null until read.
+            $table->text('credentials')->nullable();
             $table->string('status', 16)->default('active');
             $table->unsignedBigInteger('traffic_limit_bytes')->default(0);
             $table->unsignedBigInteger('upload_bytes')->default(0);

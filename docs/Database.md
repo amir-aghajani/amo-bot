@@ -133,7 +133,16 @@ measured on MySQL and MariaDB:
 - **Secrets** (panel passwords, bot tokens, TOTP secrets, a website's captcha settings) are encrypted at rest by the
   `Encrypted` and `EncryptedArray` casts under `APP_KEY`; a value that no longer decrypts reads as empty and is logged.
   What only proves its holder — a customer session's bearer token, the mini app's fingerprint secret for a session — is
-  kept as its sha256 alone (`customer_sessions.token_hash`, `biometric_hash`), hidden from the model's arrays.
+  kept as its sha256 alone (`customer_sessions.token_hash`, `biometric_hash`), hidden from the model's arrays. A
+  customer's username and password for a service (`subscriptions.credentials`, since 0.12.1) are JSON encrypted the same
+  way, read through `Subscription::credentials()` as a `Credentials` (null when none, or none decrypts), hidden from the
+  model's arrays and kept by `ServiceCredentials::keep()` alone (a move empties it first, the previous panel's never
+  kept).
+- **Fixed packages** a panel sells (a «پنل سفارشی» that sells packages, since 0.12.1) are its `server_inbounds` rows,
+  each package's terms in `package_bytes` (0 unlimited), `package_days` (0 never ends), `package_ip_limit` (0 none) and
+  `package_price` (the panel's own words, 64 characters at most) — all null on every other panel. The shop's credit
+  there is no column: the sync keeps it in `servers.meta.panel_balance` (`{available, blocked, read_at}`), which a
+  panel's client ignores when it decides whether its connection changed.
 - **Another bot's data** («انتقال از ربات دیگر», [Architecture](Architecture.md#imports)) is four tables: `imports` —
   an import: the bot it is from (`migrator`), how its data came (`source`), its `phase`, how far its reading got
   (`reading`) and the tables it found (`schema`), the survey, the owner's `choices`, its `stage` and `cursor`, its

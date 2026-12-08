@@ -3,10 +3,11 @@
 # Services
 
 «فروش › اشتراک‌ها», in both panels: the customers' services. A service is one client on a server's panel; the customer
-adds its subscription link to their app, or its configs, each on its own — whichever its server delivers ([what
-customers get](Servers.md#what-customers-get)). The shop keeps a copy of each service's numbers, and the panel is the
-truth: about every 15 minutes by default the running services are read from their panels — counters, quota, end,
-link; the configs only when the service is opened —, and a service whose time or traffic ran out there ends here too.
+adds its subscription link to their app, or its configs, each on its own, or signs in with its username and password —
+whichever its server delivers ([what customers get](Servers.md#what-customers-get)). The shop keeps a copy of each
+service's numbers, and the panel is the truth: about every 15 minutes by default the running services are read from
+their panels — counters, quota, end, link, a username and password where the panel gives them; the configs only when
+the service is opened —, and a service whose time or traffic ran out there ends here too.
 
 **The term starts at the first connection**: a new service waits for it — «در انتظار اولین اتصال (n روز)», an hourly
 plan's «(n ساعت)» — and its end is set then. A term is kept in hours (an hourly plan's hours, a daily one's days × 24);
@@ -47,7 +48,10 @@ The link, with «کپی» (a link that no longer works — the client gone from 
 dead; one its server does not hand over, delivering configs alone, is said to be the panel's alone; none kept on a
 server that hands it — its panel gave none yet — is said so, «به‌روزرسانی از پنل» reading it); on a server that delivers
 configs, «کانفیگ‌ها» as last read, each under its name and protocol with its «کپی», and «کپی همه» (none read yet:
-«به‌روزرسانی از پنل» reads them; a deleted service's say they were never read); the customer, the plan, the server, the
+«به‌روزرسانی از پنل» reads them; a deleted service's say they were never read); «نام کاربری و رمز» as last read, each
+with its «کپی», on a server that hands them over or for a service that keeps them (one its server does not hand them
+to says so; none read yet: «به‌روزرسانی از پنل» reads them; a deleted service's are shown greyed, no longer working);
+the customer, the plan, the server, the
 traffic, the end and the term, the devices (and the limit a renewal queued, from when it holds), when it was first used
 and bought, whether «تمدید خودکار» is on, the next period when a renewal is queued («دوره بعدی»), and when the panel was
 last asked. While the shop is to remove it by itself — an ended service while [the automatic
@@ -56,11 +60,11 @@ removal](#what-runs-by-itself) is on, a free test by its rules —, «حذف خ�
 
 | Operation | Offered | What it does | The customer |
 |---|---|---|---|
-| «به‌روزرسانی از پنل» | Anything not gone from its panel | Reads it from the panel now and puts the copy right — its configs too, where its server delivers them; an ended service the panel extended runs again; a client the panel no longer has marks it «حذف‌شده» | Not told |
-| «افزایش زمان و حجم» | An active service that ends some day or has a quota | [Below](#adding-days-and-traffic) | Told, unless you untick it |
+| «به‌روزرسانی از پنل» | Anything not gone from its panel | Reads it from the panel now and puts the copy right — its configs too, where its server delivers them, and its username and password, where its panel gives them; an ended service the panel extended runs again; a client the panel no longer has marks it «حذف‌شده» | Not told |
+| «افزایش زمان و حجم» | An active service that ends some day or has a quota — on a server that sells packages, one that ends some day, where its panel adds days | [Below](#adding-days-and-traffic) | Told, unless you untick it |
 | «غیرفعال کردن» | An active service | Asks for an optional note; the client is switched off on its panel | Told, with your note |
 | «فعال کردن دوباره» | A service switched off here (an ended one needs a renewal) | The client switched on again | Told |
-| «انتقال به سرور دیگر» | An active service | [Below](#moving-services) | Gets the new link or configs |
+| «انتقال به سرور دیگر» | An active service, on a server that sells no packages | [Below](#moving-services) | Gets the new link, configs or username and password |
 | «انتقال به مشتری دیگر» | Anything but a free test or a service gone from its panel | [Below](#handing-a-service-to-another-customer) | Both told: it left the one, it is the other's |
 | «حذف سرویس» | While no order of it is open | Asks for an optional note, and offers part of what was paid back to the wallet ([below](#money-back-with-a-delete)); the client off its panel and the service off the shop — no trace but the report group's «حذف سرویس‌ها», which names who deleted it; the orders that sold it keep their record | Told when it was still active, or money went back to their wallet; otherwise an ended or switched-off one goes quietly |
 
@@ -82,6 +86,12 @@ not started —, «حجم (گیگابایت)» (0 to 10000) on top of its quota,
 end it after [the last day](#watch-out-for) are refused under «تعداد روز». The panel is read first: a service it has
 ended or switched off takes nothing.
 
+**On a server that sells packages** the panel adds the days itself, only where its recipe has «افزودن روز», and takes
+no traffic: «این سرور پکیجی است؛ حجم به سرویس‌هایش اضافه نمی‌شود.» under «حجم» (without the request the button is not
+offered: «این سرور پکیجی است؛ زمان و حجم به سرویس‌هایش اضافه نمی‌شود.»). Days whose answer was lost are never sent
+again — the panel may have sold them: «پنل «…»: ممکن است پکیج روی پنل خریده شده باشد؛ …». Look on the panel before you
+try again.
+
 **In an agent's shop the traffic is the agent's**: it comes out of their bot's pool first (the field's hint says how
 much is left, in the agent's own panel), refused while the pool is short, and given back if the extension fails; the
 days cost nothing. In the main shop it costs nobody.
@@ -93,15 +103,18 @@ the [mass gift](Broadcasts.md#the-mass-gift).
 
 «انتقال به سرور دیگر» — from a service's dialog, or the bar under the list for the services ticked — moves active
 services to another server. Pick «سرور مقصد»: a server that cannot take a service is shown with why (switched off, full,
-not checked, no subscription links, no configs from its connector, its connector missing), and a server whose inbounds
-offer nothing to sell for a service's plan refuses it («اینباند قابل فروشی ندارد؛ …»). «انتقال n سرویس» then moves
+not checked, no subscription links, no configs or username and password from its connector, its connector missing, one
+that sells packages: «این سرور پکیجی است؛ سرویسی به آن منتقل نمی‌شود.»), and a server whose inbounds offer nothing to
+sell for a service's plan refuses it («اینباند قابل فروشی ندارد؛ …»). A service on a server that sells packages is not
+moved: «این سرور پکیجی است؛ سرویسی از آن منتقل نمی‌شود.» «انتقال n سرویس» then moves
 them one at a time, a line of progress each; services not active, or on that server
 already, are left as they are.
 
 For each: the old panel is read, one client is made on the target — the same name unless the target has it, the traffic
 left as its quota, the same end (or the same term still waiting for its first connection) —, then the old client is
-deleted, and the customer gets what the target delivers — the new link (a QR card, or text), its configs, or both. If
-the target gives no link where it hands one over, or no configs where it hands those over, or the old panel refuses
+deleted, and the customer gets what the target delivers — the new link (a QR card, or text), its configs, its username
+and password, or the link with the configs or them. If the target gives no link where it hands one over, no configs
+where it hands those over, or no username and password where it hands them over, or the old panel refuses
 the delete and still has the old client as it was, the new client is taken back and the service stays where it was.
 A service moved switched off has its configs read once it runs again. An
 old client the panel switched off yet would not delete leaves the service moved: taking the new one back would leave
@@ -131,10 +144,10 @@ with it on, customers do it themselves in the bot and on the website).
 - **The service stays as it is** — its link, end, traffic, plan and server — and is the new customer's from then on: in
   their «سرویس‌های من», renewed and reminded for them. Its «تمدید خودکار» goes off: the new customer switches it on if
   their wallet should pay.
-- **The link and configs go with it**, so the previous customer's devices stay connected until the new one taps
-  «تغییر لینک» on its screen: the new customer's message says so, where its server can change a link. The previous customer can no
-  longer change the link or the «تمدید خودکار» switch — a press made just as the service changes hands is refused too
-  («این سرویس همین حالا به حساب دیگری منتقل شد.»).
+- **The link, configs and username and password go with it**, so the previous customer's devices stay connected until
+  the new one taps «تغییر لینک» on its screen: the new customer's message says so, where its server can change a link.
+  The previous customer can no longer change the link or the «تمدید خودکار» switch — a press made just as the service
+  changes hands is refused too («این سرویس همین حالا به حساب دیگری منتقل شد.»).
 - **Both customers are told** in the bot: the previous one that support moved it to another account (and which of their
   unpaid orders were cancelled with it, below), the new one what it is, with «📊 مشاهده سرویس».
 - **The report group's «خریدها»** hears of every transfer: from whom, to whom, and who did it.
@@ -258,6 +271,32 @@ be off, so look at it before you give it — it is yours to lower:
 On any service, free traffic given before a queued renewal's period began is still taken as used last once that period
 began, so the renewal's traffic may read as more used than it was — the amount, lower.
 
+### A service on a server that sells packages
+
+On a server whose panel sells fixed packages ([Servers](Servers.md#a-server-that-sells-packages)) a service's traffic,
+end and devices are its package's, set by the panel: the copy shows what the panel answers.
+
+- **A renewal buys the plan's package again** — the customer's, a manual one of yours, or «تمدید خودکار»'s: the panel
+  adds it at once, or queues it behind the package in use, as it decides. The shop queues no period of its own (no
+  «دوره بعدی»), and the renewal methods have no say: the checkout offers none to pick. Its preview shows what the
+  package gives: a service that ended starts it now — its traffic from zero, its days from now —; a running one keeps
+  the package in use and ends the package's days later.
+- **Only while the plan's package there is still the plan's** — on the panel, with the plan's terms; whether it is
+  marked for sale does not matter. Otherwise the service has no renewal: no checkout, not among the plans to pick,
+  «تمدید خودکار» buys nothing; a plan with no package on its server fails («پلن «…» روی سرور «…» پکیجی ندارد؛ …»).
+  Nothing the customer builds renews it ([Custom services](Custom-Services.md)).
+- **Once renewed it is renewed**: a renewal the panel queued leaves the end it reports where it was, so «تمدید خودکار»
+  buys once a deadline whatever that end still says, and «یادآوری» does not remind a service renewed during the package
+  in use.
+- **Extras**: no extra traffic or devices; extra time only where the panel adds days, added by the panel.
+- **A purchase whose answer was lost** — a renewal, extra days — is never sent again: the order fails for your retry
+  with «ممکن است پکیج روی پنل خریده شده باشد؛ پیش از تلاش دوباره، پنل را بررسی کنید.» Retry only once the panel shows
+  it did not take it: a retry buys again.
+- **A refund of a renewal or an extra takes nothing back** from the panel, so it is refused
+  ([Orders and payments](Orders-And-Payments.md#refunds)).
+- It is never moved, takes no traffic given, and days given only where its panel adds them. Deleting it — with money
+  back by the rule above —, switching it off and on, «تغییر لینک» and handing it to another customer work as anywhere.
+
 ## Test services
 
 A free test a customer took in the bot ([Test accounts](Test-Accounts.md)) is a service like the others, marked «تست»
@@ -330,21 +369,23 @@ service**, nor takes a customer's — another admin, or you, does.
 How often each of these runs is a default: you set it in
 [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule).
 
-- **The sync**, every 15 minutes by default: the running services read from their panels — their usage, and what you changed
-  there by hand: traffic, end, and on 3X-UI the device limit, which the next extra then builds on (a renewal brings its
-  plan's); a panel whose last contact failed is left alone ten minutes ([Servers](Servers.md#health)).
+- **The sync**, every 15 minutes by default: the running services read from their panels — their usage, and what you
+  changed there by hand: traffic, end, and on 3X-UI the device limit, which the next extra then builds on (a renewal
+  brings its plan's) — and a username and password where the panel gives them; a panel whose last contact failed is left
+  alone ten minutes ([Servers](Servers.md#health)).
 - **Renewal** — the customer renews a service on its own plan at its price today, in the bot or on the website, an ended
   one too — a running one, once it nears its end if the shop holds it back till then («آستانه مجاز تمدید»; a service
   that never ends has no end to near, so only a traffic percent can hold it back) —, by one of
   the shop's renewal methods: the days left carried over and the traffic left by the shop's rule («تمدید پلن فعلی»), the
   traffic counted afresh («ریست حجم + افزایش روز»), or the term started again with the traffic carried («ریست زمان +
   انتقال حجم») ([Bot settings](Bot-Settings.md#renewal)). Each brings its plan's device limit, the extra devices bought
-  for the period before gone with it ([Plans](Plans.md#devices-and-renewals)).
+  for the period before gone with it ([Plans](Plans.md#devices-and-renewals)). On a server that sells packages, the
+  plan's package bought again ([above](#a-service-on-a-server-that-sells-packages)).
 - **«حجم، زمان و کاربر اضافه»** — the customer buys more traffic, more days or more devices for a service, each on its
   own, in the bot or on the website, at its plan's prices or the shop's (off until you turn it on,
   [Bot settings](Bot-Settings.md#extra-traffic-time-and-devices)). Traffic brings a service whose traffic ran out back. Days for one
   whose time ran out start its term again from its next connection. Devices last until the period in use ends. One
-  ended on both counts needs a renewal.
+  ended on both counts needs a renewal. On a server that sells packages, days alone, where its panel adds them.
 - **«تمدید خودکار»** — the customer's switch: the wallet renews the service days before its end; a wallet short of it is
   told once a window and tried again until it can pay. Not on a plan whose term is shorter than those days — an hourly
   plan's: a renewal adds the plan's term, and a shorter one would leave the service due again at once —, and never for
@@ -352,8 +393,9 @@ How often each of these runs is a default: you set it in
   until a renewal on a plan gives it one. A service bought
   at a first-purchase price renews at the plan's price, as any; an agent's or a colleague's at the plan's agent price —
   and only a price within the wallet's least and most amount: one outside them is renewed by hand, its customer reminded
-  of its end ([Payment methods](Payment-Methods.md#the-least-and-most-amount)). The service's dialog shows the switch as
-  the customer left it, whether it renews then or not.
+  of its end ([Payment methods](Payment-Methods.md#the-least-and-most-amount)). On a server that sells packages, only
+  while its plan's package there still renews it. The service's dialog shows the switch as the customer left it,
+  whether it renews then or not.
 - **The next period** — a running service renewed before its end goes on with the paid period: when it ends, the plan's
   device limit takes over and — with the traffic not carried — what is left of the old traffic goes and the new
   period's begins. The dialog's «دوره بعدی» shows the traffic part; «کاربر هم‌زمان» says from when the plan's device
@@ -386,8 +428,9 @@ How often each of these runs is a default: you set it in
   purchase gets a new link to add to their app. Set «فاصله حذف» with that in mind — long enough for a customer to come
   back and renew.
 - **A client left on its panel keeps working** until you remove it there.
-- **A service handed on keeps its link and configs**: devices the previous customer added them to still connect. The
-  new customer cuts them off with «تغییر لینک» on the service's screen in the bot, where its panel can.
+- **A service handed on keeps its link, configs and username and password**: devices the previous customer added them to
+  still connect. The new customer cuts them off with «تغییر لینک» on the service's screen in the bot, where its panel
+  can.
 - **«غیرفعال» is yours, «منقضی‌شده» the panel's**: a switched-off service is switched on here; an ended one is renewed.
 - **The subscriptions list shows the open shop's services**: an agent's customers' services on your servers are in their
   shop.

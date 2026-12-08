@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "auth": { "mode": "token", "token": { "in": "header", "name": "Authorization", "value": "Bearer {{token}}" } },
+  "names": { "min": 3, "max": 32, "chars": "a-z0-9_", "lowercase": true },
+  "values": { "unlimited_traffic": "zero", "never_expires": "zero", "on": "active", "off": "disabled" },
+  "secret": { "length": 8, "chars": "a-z0-9" },
+  "requests": {
+    "create": {
+      "method": "POST",
+      "path": "/clients/store",
+      "query": [],
+      "headers": [],
+      "body": { "type": "multipart", "json": "", "form": [["password", "{{secret}}"], ["plan_id", "{{package}}"], ["name", "{{username}}"]] }
+    },
+    "get": {
+      "method": "GET",
+      "path": "/clients",
+      "query": [["name", "{{username}}"], ["recordPerPage", "100"]],
+      "headers": [],
+      "body": { "type": "none", "json": "", "form": [] }
+    },
+    "update": {
+      "method": "POST",
+      "path": "/clients/update",
+      "query": [],
+      "headers": [],
+      "body": { "type": "json", "json": "{\"id\": \"{{id}}\", \"notes\": \"{{comment}}\"}", "form": [] }
+    },
+    "delete": {
+      "method": "POST",
+      "path": "/clients/delete",
+      "query": [],
+      "headers": [],
+      "body": { "type": "json", "json": "{\"id\": \"{{id}}\"}", "form": [] }
+    },
+    "enable": {
+      "method": "POST",
+      "path": "/clients/update-is-active",
+      "query": [],
+      "headers": [],
+      "body": { "type": "json", "json": "{\"id\": \"{{id}}\", \"is_active\": true}", "form": [] }
+    },
+    "disable": {
+      "method": "POST",
+      "path": "/clients/update-is-active",
+      "query": [],
+      "headers": [],
+      "body": { "type": "json", "json": "{\"id\": \"{{id}}\", \"is_active\": false}", "form": [] }
+    },
+    "list": {
+      "method": "GET",
+      "path": "/clients",
+      "query": [["page", "{{page}}"], ["recordPerPage", "{{page_size}}"]],
+      "headers": [],
+      "body": { "type": "none", "json": "", "form": [] }
+    },
+    "packages": {
+      "method": "GET",
+      "path": "/clients/get-enabled-plans",
+      "query": [],
+      "headers": [],
+      "body": { "type": "none", "json": "", "form": [] }
+    },
+    "renew": {
+      "method": "POST",
+      "path": "/clients/add-plan",
+      "query": [],
+      "headers": [],
+      "body": { "type": "json", "json": "{\"id\": \"{{id}}\", \"plan_id\": \"{{package}}\"}", "form": [] }
+    },
+    "add_days": {
+      "method": "POST",
+      "path": "/clients/extend-plan",
+      "query": [],
+      "headers": [],
+      "body": { "type": "json", "json": "{\"id\": \"{{id}}\", \"client_plan_id\": \"{{second_id}}\", \"extend_days\": \"{{add_days}}\"}", "form": [] }
+    },
+    "balance": {
+      "method": "GET",
+      "path": "/seller/balance",
+      "query": [],
+      "headers": [],
+      "body": { "type": "none", "json": "", "form": [] }
+    }
+  },
+  "user": {
+    "root": "clients.data",
+    "many": true,
+    "total": "clients.total",
+    "name": "name",
+    "id": "id",
+    "second_id": "active_plan.id",
+    "used": { "path": "active_plan.used_traffic", "unit": "gb" },
+    "limit": { "path": "active_plan.traffic_amount", "unit": "gb" },
+    "expire": { "path": "expire_date", "unit": "iso" },
+    "enabled": { "path": "is_active", "on": [true] },
+    "ended": { "path": "is_expired", "values": [true] },
+    "link": { "path": "subscription_link" },
+    "credentials": { "username": "username", "password": "password" }
+  },
+  "list": { "items": "clients.data", "total": "total_clients", "page_size": 100 },
+  "packages": {
+    "items": "plans",
+    "key": "id",
+    "title": "title",
+    "traffic": { "path": "traffic_amount", "unit": "gb" },
+    "unlimited": ["Unlimited"],
+    "days": "full_period_days",
+    "devices": "count_of_devices",
+    "price": "sell_price"
+  },
+  "balance": {
+    "available": "available_credit",
+    "blocked": { "path": "is_blocked_by_unpaid_invoice", "values": [true] }
+  },
+  "errors": {
+    "not_found": { "status": [404] },
+    "no_credit": { "status": [403] },
+    "message": "message"
+  }
+}

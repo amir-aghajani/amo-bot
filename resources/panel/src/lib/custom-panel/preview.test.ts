@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { findUser, linesOf, previewUser, toBytes, toMoment } from '@/lib/custom-panel/preview'
-import { newRecipe, type Recipe } from '@/lib/custom-panel/recipe'
+import { findUser, linesOf, previewBalance, previewPackages, previewUser, toBytes, toMoment } from '@/lib/custom-panel/preview'
+import { newRecipe, newSecret, type PackagesMap, type Recipe } from '@/lib/custom-panel/recipe'
 
 const NOW = new Date('2026-12-07T12:00:00Z')
 
@@ -239,5 +239,85 @@ describe('what the shop reads of a user', () => {
     })
     expect(previewUser(days, { expire: 1e9 }, {}, NOW).expire).toEqual({ state: 'ok', value: null })
     expect(previewUser(days, { expire: -30_000 }, {}, NOW).expire).toEqual({ state: 'ok', value: null })
+  })
+})
+
+describe('what 0.12.1 reads of a user', () => {
+  it('reads a second id, and an ended user as ending now — a deadline gone by kept', () => {
+    const recipe = recipeWith((r) => {
+      r.user.second_id = 'plan.id'
+      r.user.ended = { path: 'is_expired', values: [true] }
+    })
+    const ended = previewUser(recipe, { username: 'a', expire: 1_900_000_000, is_expired: 'true', plan: { id: 9 } }, {}, NOW)
+    expect(ended.secondId).toEqual({ state: 'ok', value: '9' })
+    expect(ended.ended).toEqual({ state: 'ok', value: true })
+    expect(ended.expire).toEqual({ state: 'ok', value: NOW })
+    const past = previewUser(recipe, { expire: 1_700_000_000, is_expired: true }, {}, NOW)
+    expect(past.expire).toEqual({ state: 'ok', value: new Date(1_700_000_000_000) })
+    expect(previewUser(recipe, { expire: 1_900_000_000, is_expired: false }, {}, NOW).expire).toEqual({ state: 'ok', value: new Date(1_900_000_000_000) })
+    expect(previewUser(newRecipe(), {}, {}, NOW).ended).toEqual({ state: 'unmapped' })
+  })
+
+  it('reads the username and password at their paths — or the shop’s own name, and the secret it sends', () => {
+    const recipe = recipeWith((r) => {
+      r.user.credentials = { username: '', password: '' }
+    })
+    expect(previewUser(recipe, { username: 'shop_1' }, {}, NOW).credentials).toEqual({
+      username: { state: 'ok', value: 'shop_1' },
+      ownName: true,
+      password: { state: 'unmapped' },
+      passwordFrom: 'none',
+    })
+    recipe.secret = newSecret()
+    recipe.requests.create.body.json = '{"username": "{{username}}", "password": "{{secret}}"}'
+    expect(previewUser(recipe, { username: 'shop_1' }, {}, NOW).credentials?.passwordFrom).toBe('secret')
+    recipe.user.credentials = { username: 'login', password: 'pass' }
+    expect(previewUser(recipe, { login: ' amo123 ', pass: 1234 }, {}, NOW).credentials).toEqual({
+      username: { state: 'ok', value: 'amo123' },
+      ownName: false,
+      password: { state: 'ok', value: '1234' },
+      passwordFrom: 'answer',
+    })
+    expect(previewUser(newRecipe(), {}, {}, NOW).credentials).toBeNull()
+  })
+})
+
+describe('what is read of the packages', () => {
+  const map: PackagesMap = { items: 'plans', key: 'id', title: 'title', traffic: { path: 'traffic', unit: 'gb' }, unlimited: ['Unlimited'], days: 'days', devices: 'devices', price: 'price' }
+
+  it('reads each package with a key once, its traffic none when unlimited, its days and devices whole', () => {
+    const answer = {
+      plans: [
+        { id: 1, title: ' Gold ', traffic: 10, days: 30, devices: 2, price: 150000.5 },
+        { id: 1, title: 'Again', traffic: 5, days: 30 },
+        { title: 'No key', traffic: 5 },
+        { id: 'u', title: 'Free', traffic: ' unlimited ', days: 0, devices: 2 ** 32, price: '' },
+        { id: 'x', title: 'Odd', traffic: 'lots', days: 'a month', devices: -1 },
+      ],
+    }
+    expect(previewPackages(map, answer)).toEqual({
+      found: true,
+      packages: [
+        { key: '1', title: 'Gold', totalBytes: 10 * 1024 ** 3, days: 30, ipLimit: 2, price: '150000.5' },
+        { key: 'u', title: 'Free', totalBytes: null, days: 0, ipLimit: 0, price: null },
+        { key: 'x', title: 'Odd', totalBytes: null, days: 0, ipLimit: 0, price: null },
+      ],
+    })
+  })
+
+  it('says when there is no list where the packages are', () => {
+    expect(previewPackages(map, { plans: {} })).toEqual({ found: false, problem: expect.any(String) })
+    expect(previewPackages({ ...map, items: '' }, [{ id: 'a', title: 'A', traffic: 1, days: 1 }])).toMatchObject({ found: true, packages: [{ key: 'a' }] })
+  })
+})
+
+describe('what is read of the credit', () => {
+  it('reads what is left as the panel writes it, and whether the account is blocked', () => {
+    const recipe = recipeWith((r) => {
+      r.balance = { available: 'available_credit', blocked: { path: 'is_blocked', values: [true] } }
+    })
+    expect(previewBalance(recipe, { available_credit: 12.5, is_blocked: 'true' })).toEqual({ available: { state: 'ok', value: '12.5' }, blocked: { state: 'ok', value: true } })
+    expect(previewBalance(recipe, { available_credit: '' })).toEqual({ available: { state: 'bad', raw: '' }, blocked: { state: 'missing' } })
+    expect(previewBalance(newRecipe(), {})).toEqual({ available: { state: 'unmapped' }, blocked: { state: 'unmapped' } })
   })
 })

@@ -37,7 +37,8 @@ use Illuminate\Support\Carbon;
  * IP limit (Capabilities::$ipLimit); their prices are for 30 days, charged for the days left of the period in use
  * (deviceDays()). In an agent's shop, traffic is held to what the agent's pool still has, since the delivery draws it;
  * time and devices draw nothing — and none is sold while its selling is suspended (Bot::sells()), though one
- * paid before is still delivered.
+ * paid before is still delivered. On a server that sells fixed packages (Capabilities::$packages) a package's traffic
+ * and devices are the panel's: neither is sold, and time only where the panel adds days (Capabilities::$addDays).
  */
 final class CustomerExtras
 {
@@ -51,6 +52,10 @@ final class CustomerExtras
     public const UNLIMITED_DEVICES = 'تعداد کاربر این سرویس نامحدود است.';
     /** The service's panel does not hold a client to its IP limit (Capabilities::$ipLimit). */
     public const NO_DEVICE_LIMIT = 'سرور این سرویس تعداد کاربر را محدود نمی‌کند؛ کاربر اضافه برایش فروخته نمی‌شود.';
+    /** The service's server sells fixed packages (Capabilities::$packages): what it sells on top of one, and when. */
+    public const PACKAGE_TRAFFIC = 'این سرور پکیجی است؛ حجم اضافه نمی‌فروشد.';
+    public const PACKAGE_DEVICES = 'این سرور پکیجی است؛ کاربر اضافه نمی‌فروشد.';
+    public const PACKAGE_TIME = 'این سرور پکیجی است؛ زمان اضافه نمی‌فروشد.';
 
     /** The shop sells none of the kind for the service now: its prices offer none, or an agent's pool covers none. */
     public const NOT_SOLD = 'این فروشگاه برای این سرویس %s نمی‌فروشد.';
@@ -115,21 +120,25 @@ final class CustomerExtras
         if ($subscription->is_test) {
             return self::TEST;
         }
+        $panel = $this->providers->capabilities($subscription->server);
 
         return match ($kind) {
             ExtraKind::Traffic => match (true) {
+                $panel->packages => self::PACKAGE_TRAFFIC,
                 $subscription->traffic_limit_bytes === 0 => self::UNLIMITED,
                 $subscription->isExpiredByTime() => self::TIME_OVER,
                 default => null,
             },
             ExtraKind::Time => match (true) {
+                $panel->packages && !$panel->addDays => self::PACKAGE_TIME,
                 !$subscription->hasTerm() => self::NO_TERM,
                 $subscription->isExpiredByTraffic() => self::TRAFFIC_OVER,
                 default => null,
             },
             ExtraKind::Devices => match (true) {
+                $panel->packages => self::PACKAGE_DEVICES,
                 $subscription->ip_limit === 0 => self::UNLIMITED_DEVICES,
-                !$this->providers->capabilities($subscription->server)->ipLimit => self::NO_DEVICE_LIMIT,
+                !$panel->ipLimit => self::NO_DEVICE_LIMIT,
                 $subscription->isExpiredByTime() => self::TIME_OVER,
                 $subscription->isExpiredByTraffic() => self::TRAFFIC_OVER,
                 default => null,

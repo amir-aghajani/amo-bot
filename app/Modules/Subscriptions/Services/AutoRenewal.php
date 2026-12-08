@@ -10,6 +10,7 @@ use App\Core\Scheduling\Scheduler;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Exceptions\SellingSuspendedException;
 use App\Modules\Catalog\Models\Plan;
+use App\Modules\Catalog\Services\ServerSelector;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
@@ -48,7 +49,8 @@ use Psr\Log\LoggerInterface;
  * (endsInTime(); one that would not is reminded of its end, as one outside the wallet's bounds is). By ResetTime, which
  * starts the term afresh and throws away what was left of it, the renewal waits for the last run before the deadline
  * (lastRunMinutes()), so it loses no more than that; a wallet that cannot pay is still told at the window's start. A
- * deadline is renewed once, and two runs never charge a service twice (claim()).
+ * deadline is renewed once, and two runs never charge a service twice (claim()). On a server that sells fixed packages,
+ * only while its plan's package there still renews it (ServerSelector::renewalProblem()): anything else is never bought.
  */
 final class AutoRenewal
 {
@@ -69,6 +71,7 @@ final class AutoRenewal
         private readonly ConnectionInterface $db,
         private readonly LoggerInterface $logger,
         private readonly Intervals $intervals,
+        private readonly ServerSelector $selector,
     ) {}
 
     /**
@@ -106,9 +109,10 @@ final class AutoRenewal
 
     /**
      * Whether the service could renew itself, paid by `$wallet` (wallet(); none renews nothing): it runs, ends some day,
-     * still has a plan whose term is at least the renewal window (RenewalSettings::autoRenews()) and whose renewal ends
-     * it by the last day the shop keeps (endsInTime()), and the wallet takes its renewal price (PaymentMethods::within())
-     * — one it does not take is renewed by hand. One that could not is reminded of its end (ServiceReminders).
+     * still has a plan whose term is at least the renewal window (RenewalSettings::autoRenews()), whose renewal ends it
+     * by the last day the shop keeps (endsInTime()) and — on a package server — whose package there still renews it
+     * (ServerSelector::renewalProblem()), and the wallet takes its renewal price (PaymentMethods::within()) — one it does
+     * not take is renewed by hand. One that could not is reminded of its end (ServiceReminders).
      */
     public function renews(Subscription $subscription, ?PaymentMethod $wallet): bool
     {
@@ -130,7 +134,7 @@ final class AutoRenewal
         foreach ($subscriptions as $subscription) {
             $renews[$subscription->id] = false;
             $plan = $subscription->plan;
-            if ($subscription->isActive() && $subscription->duration_hours > 0 && $plan !== null && $this->settings->autoRenews($plan) && $this->endsInTime($subscription, $plan)) {
+            if ($subscription->isActive() && $subscription->duration_hours > 0 && $plan !== null && $this->settings->autoRenews($plan) && $this->endsInTime($subscription, $plan) && $this->selector->renewalProblem($plan, $subscription->server) === null) {
                 $priced[$subscription->user_id][] = [$subscription, $plan];
             }
         }
@@ -206,6 +210,13 @@ final class AutoRenewal
         // A plan whose term was shortened below the window since is not renewed, whatever the switch says — nor one whose
         // renewal would end the service past the last day the shop keeps: its panel is not asked, nor a short wallet told.
         if ($wallet === null || $plan === null || !$this->settings->autoRenews($plan) || !$this->endsInTime($subscription, $plan) || $subscription->server->isBackingOff()) {
+            return;
+        }
+        // On a package server, a plan whose package there no longer renews it buys nothing: its customer renews by hand.
+        $problem = $this->selector->renewalProblem($plan, $subscription->server);
+        if ($problem !== null) {
+            $this->logger->info('Auto-renewal of subscription {id} is not made: {reason}', ['id' => $subscription->id, 'reason' => $problem]);
+
             return;
         }
 

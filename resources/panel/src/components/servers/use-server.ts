@@ -36,7 +36,7 @@ export function useServer(id: number, created: Probe | null) {
     meta: { invalidates: [queryKeys.servers] },
     onSuccess: (data) => {
       write(() => data)
-      toast.success('اینباندها به‌روز شدند')
+      toast.success(data.server.capabilities.packages === true ? 'پکیج‌ها به‌روز شدند' : 'اینباندها به‌روز شدند')
     },
   })
 

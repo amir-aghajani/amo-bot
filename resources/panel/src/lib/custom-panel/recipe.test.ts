@@ -1,5 +1,28 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { keptMatch, lacksEquals, newLogin, newRecipe, newRequest, newSend, newToken, readRecipe, readsConfigs, recipeToSend } from '@/lib/custom-panel/recipe'
+import {
+  keptMatch,
+  lacksEquals,
+  newLogin,
+  newRecipe,
+  newRequest,
+  newSecret,
+  newSend,
+  newToken,
+  optionalRequests,
+  readRecipe,
+  readsConfigs,
+  readsCredentials,
+  recipeToSend,
+  requestLabel,
+  sellsPackages,
+  withoutPackages,
+  withPackages,
+} from '@/lib/custom-panel/recipe'
+
+/** A recipe the server's own tests use (tests/Fixtures), as its file holds it. */
+const fixture = (name: string): Record<string, unknown> => JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../../../../../tests/Fixtures', name), 'utf8')) as Record<string, unknown>
 
 describe('a new recipe', () => {
   it('holds every required part: the four requests, the user’s required readings and the not-found match', () => {
@@ -158,5 +181,128 @@ describe('the recipe as it is sent', () => {
     recipe.errors.taken = { status: [409], path: 'detail' }
     const sent = recipeToSend(recipe)
     expect(recipeToSend(readRecipe(JSON.parse(JSON.stringify(sent))))).toEqual(sent)
+  })
+})
+
+describe('the server’s own recipes', () => {
+  it.each(['custom-panel-0.12-rig.json', 'custom-panel-marzban.json', 'custom-panel-connectix.json'])('sends %s as its file holds it', (name) => {
+    const file = fixture(name)
+    expect(recipeToSend(readRecipe(file))).toEqual(file)
+  })
+
+  it.each(['custom-panel-0.12-rig.json', 'custom-panel-connectix.json'])('sends %s, kept in the server’s order, in that order key for key', (name) => {
+    const file = fixture(name)
+    expect(JSON.stringify(recipeToSend(readRecipe(file)))).toBe(JSON.stringify(file))
+  })
+
+  it('sends the requests in the server’s order, whatever order a file wrote them in', () => {
+    expect(Object.keys(recipeToSend(readRecipe(fixture('custom-panel-marzban.json'))).requests)).toEqual(['create', 'get', 'update', 'delete', 'reset', 'list', 'rotate', 'create_on_hold'])
+  })
+
+  it('reads the Connectix recipe as a package panel’s that gives a username and password', () => {
+    const recipe = readRecipe(fixture('custom-panel-connectix.json'))
+    expect(sellsPackages(recipe)).toBe(true)
+    expect(readsCredentials(recipe)).toBe(true)
+    expect(recipe.requests.update).toBeDefined()
+    expect(readsCredentials(readRecipe(fixture('custom-panel-0.12-rig.json')))).toBe(false)
+  })
+})
+
+describe('a package panel’s recipe', () => {
+  it('fills the requests its kind requires, and no update, when a file leaves them out', () => {
+    const recipe = readRecipe({ version: 1, packages: { key: 'id', title: 'title', traffic: { path: 't', unit: 'gb' }, days: 'd' }, requests: {} })
+    expect(Object.keys(recipe.requests)).toEqual(['create', 'get', 'delete', 'enable', 'disable', 'packages', 'renew'])
+    expect(recipe.requests.packages?.method).toBe('GET')
+    // A terms panel's has its update filled.
+    expect(Object.keys(readRecipe({ version: 1, requests: {} }).requests)).toEqual(['create', 'get', 'update', 'delete'])
+  })
+
+  it('is made from a new recipe with its requests as they start, and back again to the same requests', () => {
+    const packaged = withPackages(newRecipe())
+    expect(sellsPackages(packaged)).toBe(true)
+    const keys = Object.keys(packaged.requests)
+    keys.sort()
+    expect(keys).toEqual(['create', 'delete', 'disable', 'enable', 'get', 'packages', 'renew'])
+    expect(JSON.parse(packaged.requests.create.body.json)).toEqual({ username: '{{username}}', package: '{{package}}' })
+    const back = withoutPackages(packaged)
+    expect(sellsPackages(back)).toBe(false)
+    expect(back.requests.create).toEqual(newRecipe().requests.create)
+    expect(back.requests.update).toEqual(newRecipe().requests.update)
+    expect(back.requests.renew).toBeUndefined()
+    expect(back.requests.packages).toBeUndefined()
+  })
+
+  it('drops the terms panel’s own requests as it is made, and keeps a create or update the owner changed', () => {
+    const recipe = newRecipe()
+    recipe.requests.reset = newRequest('POST', '/reset')
+    recipe.requests.create_on_hold = newRequest('POST', '/hold')
+    recipe.requests.create = newRequest('POST', '/mine')
+    if (recipe.requests.update) recipe.requests.update.path = '/mine/{{username}}'
+    const packaged = withPackages(recipe)
+    expect(packaged.requests.reset).toBeUndefined()
+    expect(packaged.requests.create_on_hold).toBeUndefined()
+    expect(packaged.requests.create.path).toBe('/mine')
+    expect(packaged.requests.update?.path).toBe('/mine/{{username}}')
+  })
+
+  it('offers its own optional requests: an update («ویرایش مشخصات»), days added, the credit — never the terms panel’s', () => {
+    expect(optionalRequests(true)).toEqual(['update', 'list', 'rotate', 'configs', 'test', 'add_days', 'balance'])
+    expect(optionalRequests(false)).toEqual(['enable', 'disable', 'reset', 'list', 'rotate', 'configs', 'test', 'create_on_hold', 'update_on_hold', 'balance'])
+    expect(requestLabel('update', true)).toBe('ویرایش مشخصات')
+    expect(requestLabel('update', false)).toBe('ویرایش کاربر')
+  })
+})
+
+describe('what a 0.12.1 recipe sends', () => {
+  it('leaves out a page size its request does not page by, a credit map without its request, no words, and blank places', () => {
+    const recipe = withPackages(newRecipe())
+    recipe.requests.list = newRequest('GET', '/api/users')
+    recipe.list = { items: 'users', page_size: 50 }
+    recipe.balance = { available: 'credit' }
+    recipe.packages = { items: '', key: 'id', title: 'title', traffic: { path: 't', unit: 'gb' }, unlimited: [], days: 'd', devices: '', price: '', page_size: 20 }
+    const sent = recipeToSend(recipe)
+    expect(sent.list).toEqual({ items: 'users' })
+    expect(sent.balance).toBeUndefined()
+    expect(sent.packages).toEqual({ items: '', key: 'id', title: 'title', traffic: { path: 't', unit: 'gb' }, days: 'd' })
+    recipe.requests.list.query = [['page', '{{page}}']]
+    recipe.requests.packages = newRequest('GET', '/api/packages')
+    recipe.requests.packages.query = [['offset', '{{offset}}']]
+    recipe.requests.balance = newRequest('GET', '/api/balance')
+    const paged = recipeToSend(recipe)
+    expect(paged.list).toEqual({ items: 'users', page_size: 50 })
+    expect(paged.packages?.page_size).toBe(20)
+    expect(paged.balance).toEqual({ available: 'credit' })
+  })
+
+  it('keeps a username and password map with both keys — blank as "" —, the secret rule, Basic sign-in and a multipart body', () => {
+    const recipe = newRecipe()
+    recipe.auth = { mode: 'basic', token: newToken() }
+    recipe.secret = newSecret()
+    recipe.user.credentials = { password: 'pass' }
+    recipe.requests.create.body = { type: 'multipart', json: '{"a": 1}', form: [['name', '{{username}}']] }
+    const sent = recipeToSend(recipe)
+    expect(sent.auth).toEqual({ mode: 'basic' })
+    expect(sent.secret).toEqual(newSecret())
+    expect(sent.user.credentials).toEqual({ username: '', password: 'pass' })
+    expect(sent.requests.create.body).toEqual({ type: 'multipart', json: '', form: [['name', '{{username}}']] })
+    expect(readsCredentials(recipe)).toBe(true)
+  })
+
+  it('leaves out a flag emptied of its path, and blank ids and totals', () => {
+    const recipe = newRecipe()
+    recipe.user.ended = { path: '', values: [true] }
+    recipe.user.second_id = ''
+    recipe.user.id = ''
+    recipe.user.total = ''
+    const sent = recipeToSend(recipe)
+    expect(sent.user.ended).toBeUndefined()
+    expect('second_id' in sent.user || 'id' in sent.user || 'total' in sent.user).toBe(false)
+    recipe.user.ended = { path: 'is_expired', values: [true] }
+    expect(recipeToSend(recipe).user.ended).toEqual({ path: 'is_expired', values: [true] })
+  })
+
+  it('reads the words meaning unlimited traffic as texts alone, as the server takes them', () => {
+    const recipe = readRecipe({ version: 1, packages: { key: 'id', title: 't', traffic: { path: 'x', unit: 'gb' }, unlimited: ['Unlimited', 7, null], days: 'd' } })
+    expect(recipe.packages?.unlimited).toEqual(['Unlimited'])
   })
 })

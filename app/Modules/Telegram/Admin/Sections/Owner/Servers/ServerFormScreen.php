@@ -23,7 +23,9 @@ use App\Modules\Telegram\Admin\Ui\Words as UiWords;
  * card, secrets kept unless typed again or cleared. «🧪 تست اتصال» asks the panel with the draft before anything is
  * saved — a saved server's test sends its id, so its kept secrets stand in —; a new server is asked as it is added, and
  * its page shows what its panel answered. A connector whose form has a part only the web panel draws («پنل سفارشی»'s
- * recipe) is added there; its servers' other settings edit here, that part kept as it is (DescribedForm).
+ * recipe) is added there; its servers' other settings edit here, that part kept as it is (DescribedForm). «تحویل سرویس»
+ * offers the username and password only where the panel gives them (deliveries()) — the one kept stays offered, for the
+ * API to say why it no longer goes.
  *
  * Actions besides the form's: `new` (driver key), `edit` (server id), `test`.
  */
@@ -51,7 +53,29 @@ final class ServerFormScreen extends FormScreen
     {
         $driver = ServerWords::driver($admin, (string) ($state['driver'] ?? ''));
 
-        return $driver === null ? null : new DescribedForm(Json::rows($driver, 'fields'), $this->crypt);
+        return $driver === null ? null : new DescribedForm(self::deliveries(Json::rows($driver, 'fields'), $state), $this->crypt);
+    }
+
+    /**
+     * `$fields` with «تحویل سرویس» offering the username and password (Delivery::credentials()) only where the panel
+     * gives them — the server's own capabilities (`credentials` in the state: a custom panel's are its recipe's), a new
+     * one's connector's — or where the server keeps one of them now.
+     *
+     * @param list<array<string, mixed>> $fields
+     * @param array<string, mixed> $state
+     * @return list<array<string, mixed>>
+     */
+    private static function deliveries(array $fields, array $state): array
+    {
+        if (($state['credentials'] ?? false) === true) {
+            return $fields;
+        }
+        $kept = Json::text(Json::part($state, 'stored'), 'delivery');
+
+        return array_map(static fn(array $field): array => ($field['name'] ?? null) !== 'delivery' ? $field : ['options' => array_values(array_filter(
+            is_array($field['options'] ?? null) ? $field['options'] : [],
+            static fn(mixed $option): bool => is_array($option) && (!Delivery::of($option['value'] ?? null)->credentials() || ($option['value'] ?? null) === $kept),
+        ))] + $field, $fields);
     }
 
     protected function title(array $state): string
@@ -119,13 +143,16 @@ final class ServerFormScreen extends FormScreen
                         ->back(ServerDriversScreen::ID);
                 }
 
-                return $this->begin($admin, [
+                $state = [
                     'key' => 0,
                     'driver' => $driver['key'],
                     'label' => (string) ($driver['label'] ?? ''),
                     'notes' => array_values(array_filter((array) ($driver['notes'] ?? []), is_string(...))),
                     'stored' => null,
-                ], $this->form($admin, ['driver' => $driver['key']]) ?? $form, walk: true);
+                    'credentials' => is_array($driver['traits'] ?? null) && ($driver['traits']['credentials'] ?? null) === true,
+                ];
+
+                return $this->begin($admin, $state, $this->form($admin, $state) ?? $form, walk: true);
             case 'edit':
                 $id = self::id($args);
                 $server = (array) ($admin->api->get("/servers/{$id}")['server'] ?? []);
@@ -134,6 +161,7 @@ final class ServerFormScreen extends FormScreen
                     'driver' => (string) ($server['driver'] ?? ''),
                     'name' => (string) ($server['name'] ?? ''),
                     'stored' => Json::part($server, 'form'),
+                    'credentials' => ServerWords::givesCredentials($server),
                 ];
                 $edited = $this->form($admin, $state);
                 if ($edited === null) {

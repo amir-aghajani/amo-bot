@@ -28,8 +28,8 @@ A new shop sells once it has a bot, a server, a plan and a way to pay. In order:
 2. **A server** — «سرورها» › «افزودن سرور»: a VPN panel's address and its API token (or a username and password),
    tested, then saved; then mark which of its inbounds the shop sells on ([Servers](Servers.md)) — a panel none of the
    connectors speaks is a «پنل سفارشی» ([Custom panel](Custom-Panel.md)). Its customers get
-   each service's subscription link; «تحویل سرویس» hands them its configs instead, or both
-   ([what customers get](Servers.md#what-customers-get)).
+   each service's subscription link; «تحویل سرویس» hands them its configs instead, or both — or, on a panel that gives
+   them, a username and password ([what customers get](Servers.md#what-customers-get)).
 3. **A plan** — «فروشگاه › پلن‌ها» › «افزودن پلن»: its name, price, traffic, days and devices, and the server it is sold
    on ([Plans](Plans.md)). Categories are optional.
 4. **A way to pay** — the wallet is built in; for card-to-card payments add your card in «فروشگاه › روش‌های پرداخت»
@@ -88,7 +88,7 @@ live: there is no need to reload.
 |---|---|
 | [The panels](Panels.md) | Signing in, the shop on screen, the menu, the dashboard, lists, live updates, failures |
 | [Managing the shop from the bot](Bot-Management.md) | «⚙️ مدیریت» in the bot's private chat: your Telegram account linked, an agent's, the shop's admins and their seat, the home — its queues, the bot's switch, «⚡️ کلیدهای اصلی» —, the search and the settings search, the menus, typed answers |
-| [Servers](Servers.md) | The VPN panels the shop sells on: adding one, what its customers get (the subscription link, configs or both), its inbounds, its health, days and traffic for its services, moving them all to another server |
+| [Servers](Servers.md) | The VPN panels the shop sells on: adding one, what its customers get (the subscription link, configs, both, or a username and password), the packages of a panel that sells them, its inbounds, its health, days and traffic for its services, moving them all to another server |
 | [Custom panel](Custom-Panel.md) | «پنل سفارشی»: a panel none of the connectors speaks, its HTTP API described in a recipe — the editor, the placeholders, the full test run that lets it sell, what it offers, a worked example |
 | [Plans](Plans.md) | Plans, the servers they are sold on, and their categories |
 | [Payment methods](Payment-Methods.md) | The wallet, card-to-card, the automatic approval of receipts, and the online gateways |

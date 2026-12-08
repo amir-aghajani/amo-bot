@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Owner\Servers;
 
+use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Sections\Owner\Words as OwnerWords;
 use App\Modules\Telegram\Admin\Ui\Admin;
@@ -189,7 +190,7 @@ final class ServerMigrationFormScreen extends BaseScreen
             '<b>' . Fmt::e(ServerMigrationsScreen::MODES['migrate']) . '</b>: ' . Fmt::e(self::MODE_HINTS['migrate']),
             '<b>' . Fmt::e(ServerMigrationsScreen::MODES['rescue']) . '</b>: ' . Fmt::e(self::MODE_HINTS['rescue']),
             '<b>سرویس‌های غیرفعال‌شده</b>: سرویس‌هایی که پشتیبانی غیرفعال کرده است، غیرفعال روی سرور مقصد ساخته می‌شوند. سرویس‌های تمام‌شده منتقل نمی‌شوند.',
-            '<b>پیام به مشتری‌ها</b>: هر مشتری لینک یا کانفیگ‌های جدید را، هر کدام که سرور مقصد تحویل می‌دهد، در تلگرام، از ربات فروشگاه خودش، یا با ایمیل می‌گیرد.',
+            '<b>پیام به مشتری‌ها</b>: هر مشتری لینک، کانفیگ‌ها یا نام کاربری و رمز جدید را، هر کدام که سرور مقصد تحویل می‌دهد، در تلگرام، از ربات فروشگاه خودش، یا با ایمیل می‌گیرد.',
         ]));
 
         return $view;
@@ -228,7 +229,7 @@ final class ServerMigrationFormScreen extends BaseScreen
 
     /**
      * The servers it may move to: the others, each with its services against its capacity — one that cannot take
-     * services now says why and is not offered.
+     * services now (a package server never does) says why and is not offered.
      *
      * @param array<string, mixed> $state
      */
@@ -241,8 +242,9 @@ final class ServerMigrationFormScreen extends BaseScreen
                 continue;
             }
             $name = Fmt::name((string) ($server['name'] ?? ''));
-            if (is_string($server['unsellable_reason'] ?? null)) {
-                $view->line('⛔️ ' . Fmt::e($name) . ' — ' . Fmt::e($server['unsellable_reason']));
+            $closed = is_string($server['unsellable_reason'] ?? null) ? $server['unsellable_reason'] : (ServerWords::sellsPackages($server) ? SubscriptionActions::PACKAGE_MOVE_TO : null);
+            if ($closed !== null) {
+                $view->line('⛔️ ' . Fmt::e($name) . ' — ' . Fmt::e($closed));
 
                 continue;
             }

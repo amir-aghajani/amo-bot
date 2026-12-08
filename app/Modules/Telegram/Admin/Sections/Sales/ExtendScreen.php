@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Sales;
 
 use App\Modules\Subscriptions\DTO\Gift;
+use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
@@ -20,7 +21,8 @@ use App\Support\Unit;
 /**
  * «🎁 افزایش زمان و حجم» for one service (the panel's ExtendForm): days and GB on top of what it
  * has — the panel's presets at a tap, any amount typed; each off when the service cannot take it (no end date, no
- * quota) —, a note for the customer and whether to tell them, then one request. In an agent's shop the GB come out of
+ * quota; traffic on a server that sells fixed packages, whose panel adds days alone) —, a note for the customer and
+ * whether to tell them, then one request. In an agent's shop the GB come out of
  * the bot's traffic, said with what is left; days cost nothing. The draft is the screen's state until sent.
  *
  * Actions (each with the service's id): `new` (a fresh form, as the service's button opens it), `d` (days: 0 none),
@@ -201,7 +203,8 @@ final class ExtendScreen extends BaseScreen
 
     /**
      * What traffic does to the service — and, in an agent's shop, what it comes out of, with what is left of it (the
-     * agent's own) —, or why it takes none: [hint, off, the bot's traffic left or null].
+     * agent's own) —, or why it takes none (unlimited, or on a package server): [hint, off, the bot's traffic left or
+     * null].
      *
      * @param array<string, mixed> $service
      * @return array{0: string, 1: bool, 2: int|null}
@@ -210,6 +213,10 @@ final class ExtendScreen extends BaseScreen
     {
         if ((int) (Json::part($service, 'traffic')['limit'] ?? 0) <= 0) {
             return ['حجم این سرویس نامحدود است.', true, null];
+        }
+        $server = (int) (Json::part($service, 'server')['id'] ?? 0);
+        if (array_filter(Sales::servers($admin), static fn(array $row): bool => $row['id'] === $server && $row['packages']) !== []) {
+            return [SubscriptionActions::PACKAGE_TRAFFIC, true, null];
         }
         if ($admin->seat->shop()->isMain()) {
             return ['روی حجم سرویس اضافه می‌شود.', false, null];

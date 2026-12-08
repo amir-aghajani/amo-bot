@@ -28,8 +28,8 @@ function createdProbe(state: unknown): Probe | null {
 }
 
 /**
- * One server: its inbounds (what is sold), its free test accounts, its connection, its state and checks, the gifts to its
- * services, moving its services to another server, and deleting it.
+ * One server: its inbounds (what is sold — a package panel's packages), its free test accounts, its connection, its state
+ * and checks, the gifts to its services, moving its services to another server, and deleting it.
  */
 export function ServerDetailPage() {
   const id = Number(useParams().id)
@@ -46,8 +46,7 @@ function ServerDetail({ id }: { id: number }) {
   const page = useServer(id, created)
   const { detail, check } = page
   const failed = useReadFailure(detail)
-  // The connectors as they describe themselves: the connection's form, the words the status card says of it, and
-  // whether the server's panel has inbounds at all.
+  // The connectors as they describe themselves: the connection's form and the words the status card says of it.
   const drivers = useQuery(serverDriversQuery)
   useTitleSubject(detail.data?.server.name)
 
@@ -122,8 +121,8 @@ function ServerDetail({ id }: { id: number }) {
 
       <div className="grid gap-4 xl:grid-cols-3">
         <div className="grid min-w-0 content-start gap-4 xl:col-span-2">
-          <InboundsCard page={page} inbounds={inbounds} driver={driver} />
-          <TestAccountCard serverId={server.id} />
+          <InboundsCard page={page} server={server} inbounds={inbounds} />
+          <TestAccountCard serverId={server.id} packages={server.capabilities.packages === true} />
           <ConnectionCard page={page} server={server} drivers={drivers} driver={driver} />
         </div>
 

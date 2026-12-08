@@ -394,7 +394,8 @@ nowhere, or an agent's traffic does not cover it) still brings its servers here.
 }
 ```
 
-`available` — the server itself takes a new customer now (switched on, able to hand over what it delivers — checked
-and serving subscription links, or giving configs —, with room); a server whose last contact failed is still
-available, as the bot still sells on it. It says nothing of a plan: whether a plan can be bought on a server is its `locations` in `GET /plans`, the one word on that. `checked_at` — when
-the shop last talked to it, `null` for never.
+`available` — the server itself takes a new customer now (switched on, able to hand over what it delivers — checked and
+serving subscription links, or giving configs or a username and password —, with room, the shop's account on its panel
+not blocked); a server whose last contact failed is still available, as the bot still sells on it. It says nothing of a
+plan: whether a plan can be bought on a server is its `locations` in `GET /plans`, the one word on that. `checked_at` —
+when the shop last talked to it, `null` for never.

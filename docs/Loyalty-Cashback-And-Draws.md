@@ -104,8 +104,10 @@ it on:
 - «تعداد برنده‌ها» — 1 to 20; a customer wins once at most;
 - «جایزه هر برنده»:
   - «شارژ کیف پول» — Toman, 1,000 to 100,000,000;
-  - «حجم» — 1 to 10,000 GB, to their newest running service that takes it, never a free test;
-  - «زمان» — 1 to 365 days, the same way;
+  - «حجم» — 1 to 10,000 GB, to their newest running service that takes it, never a free test nor one on a server that
+    sells packages;
+  - «زمان» — 1 to 365 days, the same way — on a server that sells packages, only where its panel adds days
+    ([Servers](Servers.md#a-server-that-sells-packages));
   - «سرویس رایگان» — a plan's service given free, sent to them as a bought one;
 - «شانس شرکت‌کننده‌ها» — «هر خرید یک شانس» (every paid order an entry) or «هر خریدار یک شانس» (every buyer once);
 - «نماینده‌ها شرکت داده نشوند» — on by default, the main shop only.

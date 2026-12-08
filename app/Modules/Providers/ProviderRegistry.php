@@ -11,6 +11,7 @@ use App\Modules\Providers\Contracts\ProviderInterface;
 use App\Modules\Providers\Contracts\ShapedPerServer;
 use App\Modules\Providers\DTO\Capabilities;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\Services\PanelBalances;
 use App\Modules\Providers\Support\PanelHttp;
 
 /**
@@ -98,6 +99,15 @@ final class ProviderRegistry
     }
 
     /**
+     * Whether the server's panel sells fixed packages (Capabilities::$packages): plans pair with its packages, renewals
+     * buy them again, and nothing that sets a service's traffic or end directly is offered on it.
+     */
+    public function sellsPackages(Server $server): bool
+    {
+        return $this->capabilities($server)->packages;
+    }
+
+    /**
      * The client of the server's panel, reused while its connection is unchanged. A server not stored yet (a probe of the
      * form) gets one of its own.
      *
@@ -123,7 +133,10 @@ final class ProviderRegistry
         return $provider;
     }
 
-    /** Everything a client is built from: a change to any of it is another connection. */
+    /**
+     * Everything a client is built from: a change to any of it is another connection. The panel balance a sync keeps in
+     * `meta` (PanelBalances) is what the panel said, not how to reach it: its every write would sign in again.
+     */
     private static function fingerprint(Server $server): string
     {
         return hash('sha256', (string) json_encode([
@@ -133,7 +146,7 @@ final class ProviderRegistry
             $server->username,
             $server->password,
             $server->totp_secret,
-            $server->meta,
+            array_diff_key($server->meta ?? [], [PanelBalances::META => true]),
             $server->proxy_enabled,
             $server->proxy_host,
             $server->proxy_port,

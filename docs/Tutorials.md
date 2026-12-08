@@ -184,12 +184,12 @@ Two marks say where a file is:
 ## Quick connect addresses
 
 A guide's «اتصال سریع» address hands the app a service's subscription link: the mini app fills it in at the customer's
-tap. It is for the link alone: a service whose server delivers configs alone has no «اتصال سریع» — its customer copies
-each config, or scans its QR card, into the app ([what customers get](Servers.md#what-customers-get)). Three
-placeholders, and no other: `{link}` — the link as it is; `{link_encoded}` — the link encoded to sit inside
-an address; `{name}` — the service's name, encoded; one of the first two must be there. An address that ends in
-`#{name}` drops that end when the link carries a `#` of its own. The four the shop knows, as the mini app always opened
-them:
+tap. It is for the link alone: a service whose server delivers configs, or a username and password, alone has no «اتصال
+سریع» — its customer copies each config, or scans its QR card, into the app, or signs in there ([what customers
+get](Servers.md#what-customers-get)). Three placeholders, and no other: `{link}` — the link as it is; `{link_encoded}` —
+the link encoded to sit inside an address; `{name}` — the service's name, encoded; one of the first two must be there.
+An address that ends in `#{name}` drops that end when the link carries a `#` of its own. The four the shop knows, as the
+mini app always opened them:
 
 | App | Address |
 |---|---|

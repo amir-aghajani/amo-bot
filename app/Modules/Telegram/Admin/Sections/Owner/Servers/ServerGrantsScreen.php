@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Owner\Servers;
 
+use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Sections\Owner\Words;
 use App\Modules\Telegram\Admin\Ui\Admin;
@@ -17,7 +18,8 @@ use App\Modules\Telegram\Admin\Ui\Words as UiWords;
 /**
  * «🎁 افزودن زمان و حجم» on a server (the panel's grants card): days and traffic for the services running on it, the
  * latest grants with how far each got — what holds one up, the last service its panel refused —, a new one (not while
- * one runs: ServerGrantFormScreen), and stopping the one under way, asked first. The panel works the grant under way
+ * one runs: ServerGrantFormScreen; none on a package server whose panel adds no days, said why), and stopping the one
+ * under way, asked first. The panel works the grant under way
  * while its page is open; here «⏩ پیشبرد» works a batch of it and shows where it is (the scheduler carries on anyway).
  *
  * Actions: `run` (grant id), `stop` (grant id: asks), `stopped` (grant id: cancels).
@@ -63,6 +65,8 @@ final class ServerGrantsScreen extends BaseScreen
         }
         if ($running !== null) {
             $view->row(Button::to('⏩ پیشبرد', self::ID, 'run', (int) $running['id'])->primary(), Button::to('🚫 لغو افزودن زمان و حجم', self::ID, 'stop', (int) $running['id'])->danger());
+        } elseif (ServerWords::sellsPackages($server) && !ServerWords::addsDays($server)) {
+            $view->line()->line('⛔️ ' . SubscriptionActions::PACKAGE_EXTEND);
         } else {
             $view->row(Button::to('🎁 افزودن به سرویس‌ها', ServerGrantFormScreen::ID, 'new', $id)->success());
         }

@@ -14,6 +14,7 @@ use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Services\PaymentMethods;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Rewards\DTO\Given;
 use App\Modules\Rewards\DTO\Reward;
 use App\Modules\Rewards\Enums\RewardKind;
@@ -31,8 +32,9 @@ use Psr\Log\LogLevel;
  * Delivers every prize or gift to a customer — the wheel's, the nightly draw's, a gift code's, the referral
  * program's:
  * - Toman: a wallet line;
- * - traffic or days: granted on a running service of theirs (ProvisioningService::grant()); in an agent's shop the GB
- *   come out of the agent's pool;
+ * - traffic or days: granted on a running service of theirs (ProvisioningService::grant()) — on a server that sells
+ *   fixed packages, days alone and only where its panel adds them —; in an agent's shop the GB come out of the agent's
+ *   pool;
  * - a plan: a free service — a purchase order at no price (`pricing` gift) on the plan's first server that can deliver
  *   it, settled by the shop's wallet row taking nothing, then delivered like any order (a failed delivery waits for
  *   support's retry: given all the same); never of a plan the owner keeps from an agent's sale (Plan::$hidden_by_owner).
@@ -51,6 +53,7 @@ final class Rewards
         private readonly PaymentMethods $methods,
         private readonly CustomerNotifier $notifier,
         private readonly LoggerInterface $logger,
+        private readonly ProviderRegistry $providers,
     ) {}
 
     /**
@@ -127,20 +130,26 @@ final class Rewards
             ->where('user_id', $user->id)
             ->latest('id')
             ->get()
-            ->first(static fn(Subscription $subscription): bool => self::takes($subscription, $reward));
+            ->first(fn(Subscription $subscription): bool => $this->takes($subscription, $reward));
     }
 
     /**
      * Whether the service can take it: active and no free test (removed once it ends), and for days one that ends some day
      * with time and traffic left — a deadline passed though no sync has said so yet is over: days would bring it back —, no
      * later, with them, than the last day the shop keeps (ServiceTerms::daysLeft()); for traffic one with a quota and time
-     * left.
+     * left. On a server that sells fixed packages (Capabilities::$packages) no traffic, and days only where its panel adds
+     * them (Capabilities::$addDays).
      */
-    private static function takes(Subscription $subscription, Reward $reward): bool
+    private function takes(Subscription $subscription, Reward $reward): bool
     {
-        return $subscription->isActive() && !$subscription->is_test && match ($reward->kind) {
-            RewardKind::Days => $subscription->hasTerm() && !$subscription->isExpiredByTime() && !$subscription->isExpiredByTraffic() && ServiceTerms::daysLeft($subscription) >= $reward->dayCount(),
-            RewardKind::Traffic => $subscription->traffic_limit_bytes > 0 && !$subscription->isExpiredByTime(),
+        if (!$subscription->isActive() || $subscription->is_test) {
+            return false;
+        }
+        $panel = $this->providers->capabilities($subscription->server);
+
+        return match ($reward->kind) {
+            RewardKind::Days => (!$panel->packages || $panel->addDays) && $subscription->hasTerm() && !$subscription->isExpiredByTime() && !$subscription->isExpiredByTraffic() && ServiceTerms::daysLeft($subscription) >= $reward->dayCount(),
+            RewardKind::Traffic => !$panel->packages && $subscription->traffic_limit_bytes > 0 && !$subscription->isExpiredByTime(),
             default => false,
         };
     }
@@ -156,7 +165,7 @@ final class Rewards
     private function onService(User $user, Reward $reward, ?Subscription $service): Given
     {
         $service ??= $this->serviceFor($user, $reward);
-        if ($service === null || $service->user_id !== $user->id || !self::takes($service, $reward)) {
+        if ($service === null || $service->user_id !== $user->id || !$this->takes($service, $reward)) {
             throw new RewardUnavailableException(RewardUnavailableException::NO_SERVICE);
         }
 

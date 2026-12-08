@@ -163,6 +163,14 @@ enum BotText: string
     // A server delivering configs («تحویل سرویس»): the configs in place of the card, or after it when it delivers both
     case PaySuccessConfigs = 'pay_success_configs';
     case ConfigsFollowUp = 'configs_follow_up';
+    // A server delivering the username and password: them in place of the card, or after it when it delivers the link
+    // too; each line of `%credentials%`, the words when none were read, and the stand-in the website and email keep
+    case PaySuccessCredentials = 'pay_success_credentials';
+    case CredentialsFollowUp = 'credentials_follow_up';
+    case CredentialsUsername = 'credentials_username';
+    case CredentialsPassword = 'credentials_password';
+    case CredentialsUnavailable = 'credentials_unavailable';
+    case CredentialsKeptElsewhere = 'credentials_kept_elsewhere';
     case PayProvisionFailed = 'pay_provision_failed';
     case PayFirstPurchaseUsed = 'pay_first_purchase_used';
     case PayServiceChangedHands = 'pay_service_changed_hands';
@@ -207,6 +215,7 @@ enum BotText: string
     // one service's screen
     case ServiceDetails = 'service_details';
     case ServiceRotateHint = 'service_rotate_hint';
+    case ServiceCredentials = 'service_credentials';
     case ServiceStale = 'service_stale';
     case ServiceRemoval = 'service_removal';
     case ServiceTestRemoval = 'service_test_removal';
@@ -257,12 +266,14 @@ enum BotText: string
     case ServiceRotatedUnsent = 'service_rotated_unsent';
     case LinkRotated = 'link_rotated';
     case ConfigsRotated = 'configs_rotated';
+    case CredentialsRotated = 'credentials_rotated';
 
     // what support did to a service
     case ServiceDisabledBySupport = 'service_disabled_by_support';
     case ServiceEnabledBySupport = 'service_enabled_by_support';
     case ServiceMoved = 'service_moved';
     case ServiceMovedConfigs = 'service_moved_configs';
+    case ServiceMovedCredentials = 'service_moved_credentials';
     case ServiceDeletedBySupport = 'service_deleted_by_support';
     // What a prorated refund gave back with the delete, in the delete notice
     case ServiceDeletedRefund = 'service_deleted_refund';
@@ -532,6 +543,7 @@ enum BotText: string
     case TestBuyButton = 'test_buy_button';
     case TestDelivered = 'test_delivered';
     case TestDeliveredConfigs = 'test_delivered_configs';
+    case TestDeliveredCredentials = 'test_delivered_credentials';
     case TestUnsent = 'test_unsent';
     case TestFailed = 'test_failed';
     case TestPlanName = 'test_plan_name';

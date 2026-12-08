@@ -16,10 +16,10 @@ import { TextLink } from '@/components/text-link'
 import { Button } from '@/components/ui/button'
 import { CustomerFacts, userLabel } from '@/components/user-identity'
 import { api, ApiError } from '@/lib/api'
-import type { SubscriptionRefundQuoteResponse, SubscriptionRow } from '@/lib/api-types'
+import type { ServiceCredentials, SubscriptionRefundQuoteResponse, SubscriptionRow } from '@/lib/api-types'
 import { useMainShop } from '@/lib/auth'
 import { copyText } from '@/lib/clipboard'
-import { configProtocol, configsText, configTitle, handsConfigs, handsLink } from '@/lib/config-links'
+import { configProtocol, configsText, configTitle, DELIVERY_LABELS, handsConfigs, handsCredentials, handsLink, type Delivery } from '@/lib/config-links'
 import { idLabel, isolate } from '@/lib/direction'
 import { messageOf } from '@/lib/failure'
 import { formatBytes, formatDate, formatDevices, formatDuration, formatMoney, formatNumber, timeAgo } from '@/lib/format'
@@ -117,7 +117,7 @@ interface SubscriptionModalProps {
   traffic?: number
 }
 
-/** A service as the admin manages it: its link and configs, the facts, and every operation its state allows. */
+/** A service as the admin manages it: its link, configs and username and password, the facts, and every operation its state allows. */
 export function SubscriptionModal({ subscription, gone, onClose, onChanged, onDeleted, onStale, onMove, serverPage, traffic }: SubscriptionModalProps) {
   return (
     <DetailModal subject={subscription} gone={gone} title={(subject) => <bdi dir="ltr">{subject.name}</bdi>} description={(subject) => `اشتراک ${idLabel(subject.id)}`} onClose={onClose}>
@@ -283,8 +283,11 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
 
   return (
     <div className="grid gap-5">
-      {(subscription.link !== null || handsLink(subscription.delivery)) && <LinkBox link={subscription.link} dead={dead} handed={handsLink(subscription.delivery)} syncable={syncable} />}
+      {(subscription.link !== null || handsLink(subscription.delivery)) && <LinkBox link={subscription.link} dead={dead} delivery={subscription.delivery} syncable={syncable} />}
       {handsConfigs(subscription.delivery) && <ConfigsBox configs={subscription.configs} dead={dead} syncable={syncable} />}
+      {(subscription.credentials !== null || handsCredentials(subscription.delivery)) && (
+        <CredentialsBox credentials={subscription.credentials} dead={dead} delivery={subscription.delivery} syncable={syncable} />
+      )}
       <Facts subscription={subscription} serverPage={serverPage} />
       <OperationsSection
         ops={ops}
@@ -363,14 +366,18 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
   )
 }
 
+/** Said under what a service keeps but its server does not hand its customers: what the server's «تحویل سرویس» is. */
+const notHanded = (what: string, delivery: Delivery) => `مشتری ${what} را نمی‌گیرد: «تحویل سرویس» سرورش «${DELIVERY_LABELS[delivery]}» است.`
+
 /**
  * The customer's subscription link: a click selects it, the button copies it. A dead link (client or service gone) is
  * still shown — a customer may paste it to support — but marked dead and not copyable. One the server does not hand its
- * customers (`handed` false: it delivers configs alone) is said to be the panel's alone. None kept while the server hands
- * it (its panel gave none — a server that delivered configs alone until now) is said to be so, pointing at
- * «به‌روزرسانی از پنل», which reads it, where the service offers it (`syncable`).
+ * customers (its `delivery` hands configs or a username and password alone) is said to be the panel's alone. None kept
+ * while the server hands it (its panel gave none — a server that delivered configs alone until now) is said to be so,
+ * pointing at «به‌روزرسانی از پنل», which reads it, where the service offers it (`syncable`).
  */
-function LinkBox({ link, dead, handed, syncable }: { link: string | null; dead: boolean; handed: boolean; syncable: boolean }) {
+function LinkBox({ link, dead, delivery, syncable }: { link: string | null; dead: boolean; delivery: Delivery; syncable: boolean }) {
+  const handed = handsLink(delivery)
   if (link === null) {
     return (
       <div className="grid gap-1.5">
@@ -398,7 +405,7 @@ function LinkBox({ link, dead, handed, syncable }: { link: string | null; dead: 
       {dead ? (
         <span className="text-footnote text-muted-foreground">این لینک دیگر کار نمی‌کند.</span>
       ) : (
-        !handed && <span className="text-footnote text-muted-foreground">مشتری این لینک را نمی‌گیرد: «تحویل سرویس» سرورش «کانفیگ» است.</span>
+        !handed && <span className="text-footnote text-muted-foreground">{notHanded('این لینک', delivery)}</span>
       )}
     </div>
   )
@@ -457,6 +464,63 @@ function ConfigsBox({ configs, dead, syncable }: { configs: string[] | null; dea
       )}
       {dead && configs !== null && configs.length > 0 && <span className="text-footnote text-muted-foreground">این کانفیگ‌ها دیگر کار نمی‌کنند.</span>}
     </div>
+  )
+}
+
+/**
+ * The username and password the customer signs in with, as the panel last gave them — or as the shop made them —, each
+ * selected by a click and copied by its button; a part the panel never gave is a dash. Kept for a server whose delivery
+ * no longer hands them over, they are said to be the panel's alone; a gone service's are marked dead, not copyable. None
+ * read while the server hands them is said to be so, pointing at «به‌روزرسانی از پنل» where the service offers it.
+ */
+function CredentialsBox({ credentials, dead, delivery, syncable }: { credentials: ServiceCredentials | null; dead: boolean; delivery: Delivery; syncable: boolean }) {
+  if (credentials === null) {
+    return (
+      <div className="grid gap-1.5">
+        <span className="text-footnote text-muted-foreground">نام کاربری و رمز</span>
+        <div className="rounded-lg border border-dashed border-border p-3 text-footnote text-muted-foreground">
+          {dead ? 'نام کاربری و رمز این سرویس از پنل خوانده نشده بود.' : `نام کاربری و رمز هنوز از پنل خوانده نشده است${syncable ? '؛ «به‌روزرسانی از پنل» را بزنید.' : '.'}`}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="grid gap-1.5">
+      <span className="text-footnote text-muted-foreground">نام کاربری و رمز</span>
+      <ul className="grid gap-1.5">
+        <CredentialRow label="نام کاربری" value={credentials.username} dead={dead} done="نام کاربری کپی شد" />
+        <CredentialRow label="رمز" value={credentials.password} dead={dead} done="رمز کپی شد" />
+      </ul>
+      {dead ? (
+        <span className="text-footnote text-muted-foreground">این نام کاربری و رمز دیگر کار نمی‌کنند.</span>
+      ) : (
+        !handsCredentials(delivery) && <span className="text-footnote text-muted-foreground">{notHanded('نام کاربری و رمز', delivery)}</span>
+      )}
+    </div>
+  )
+}
+
+/** One part of a username and password: its name over it, a click selects it, its button copies it; a dash when none. */
+function CredentialRow({ label, value, dead, done }: { label: string; value: string | null; dead: boolean; done: string }) {
+  return (
+    <li className="flex items-center gap-2 rounded-lg border border-border bg-fill p-2 ps-3">
+      <span className="grid min-w-0 flex-1 gap-0.5">
+        <span className="text-caption text-muted-foreground">{label}</span>
+        {value === null ? (
+          <span className="text-footnote text-faint">—</span>
+        ) : (
+          <span dir="ltr" className={cn('text-footnote break-all select-all', dead && 'text-muted-foreground')}>
+            {value}
+          </span>
+        )}
+      </span>
+      {!dead && value !== null && (
+        <Button size="sm" variant="secondary" icon={Copy} aria-label={`کپی ${label}`} onClick={() => void copyText(value, done)}>
+          کپی
+        </Button>
+      )}
+    </li>
   )
 }
 

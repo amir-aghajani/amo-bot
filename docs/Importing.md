@@ -119,7 +119,11 @@ address and its services. A panel's services are found on one of the shop's serv
 plans that sold on it are sold there. For each, «سرویس‌های «…» کجا بروند»:
 
 - **«سرور «…»»** — one of the shop's servers of the same connector. The one at the panel's own address (its scheme,
-  host and port) is marked «پیشنهادی: همان آدرس پنل» and chosen to start with.
+  host and port) is marked «پیشنهادی: همان آدرس پنل» and chosen to start with. Never a server that sells packages
+  ([Servers](Servers.md#a-server-that-sells-packages)): the shop takes in only what it sold there itself, each service
+  paired with a plan's package, so such a server is neither offered nor suggested, and the review refuses one chosen
+  before it took to selling packages («این سرور پکیجی است؛ سرویس ربات قبلی روی آن آورده نمی‌شود.»); a server that turns
+  to selling packages while the import runs leaves its services behind with the same words in [the report](#the-report).
 - **«افزودن به‌عنوان سرور تازه»** — the panel becomes a new server, named as the other bot named it, from the other
   bot's own connection: its address, and the API token or the admin's username and password it signed in with; the TLS
   check on, the timeout at its default, no proxy, and — for a 3X-UI panel whose links the other bot built on another

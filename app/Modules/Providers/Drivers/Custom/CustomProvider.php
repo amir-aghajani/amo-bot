@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Providers\Drivers\Custom;
 
+use App\Modules\Providers\Contracts\PackagePanel;
 use App\Modules\Providers\Contracts\ProviderInterface;
 use App\Modules\Providers\Drivers\Custom\Recipe\AnswerMatch;
 use App\Modules\Providers\Drivers\Custom\Recipe\Auth;
@@ -13,6 +14,8 @@ use App\Modules\Providers\Drivers\Custom\Recipe\Request;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\DTO\ClientSpec;
+use App\Modules\Providers\DTO\Credentials;
+use App\Modules\Providers\DTO\InboundInfo;
 use App\Modules\Providers\DTO\PanelStatus;
 use App\Modules\Providers\Enums\AuthenticationFailure;
 use App\Modules\Providers\Exceptions\AuthenticationException;
@@ -26,23 +29,37 @@ use App\Modules\Providers\Support\PanelConnection;
 /**
  * ProviderInterface for «پنل سفارشی»: what the owner's recipe describes, on CustomClient. A client is a user by its
  * name; every write on one reads it first with the get request (a missing one is the contract's NotFoundException, and
- * `{{id}}` its id as get read it — a failure of that read sent no write: readBefore(); a request that needs an id get
- * did not read is never sent), and a create, update or rotation is read back with get, its own answer not read (a
- * failure of that read comes after the write: afterWrite()) — a create or update the panel left switched otherwise than
- * asked switched then. A write whose answer never came may have been done (ConnectionException), as may one the panel
- * failed with a 5xx. A web page where an answer should be — a web server's or a proxy's, for a route it does not know —
- * is never the panel's word (not even its "not found"): an unexpected answer, the panel out of reach.
+ * `{{id}}` and `{{second_id}}` what get read — a failure of that read sent no write: readBefore(); a request that needs
+ * one get did not read is never sent), and a create, update, rotation, renewal or days added is read back with get, its
+ * own answer not read (a failure of that read comes after the write: afterWrite()) — a create or update the panel left
+ * switched otherwise than asked switched then. A write whose answer never came may have been done (ConnectionException),
+ * as may one the panel failed with a 5xx; neither is ever sent again (only a refusal of a kept sign-in, which took
+ * nothing, is: CustomClient). A web page where an answer should be — a web server's or a proxy's, for a route it does
+ * not know — is never the panel's word (not even its "not found"): an unexpected answer, the panel out of reach.
  *
  * What the recipe lacks the shop does without: no enable/disable request — the update sent with the client's values
  * as get read them and the switch changed; no list — the sync asks client by client; no reset, rotate or configs — not
  * possible (UnsupportedOperationException); no test — the connection test reads a name that cannot exist and expects
  * the recipe's "not found". A term waiting for the first connection goes by `create_on_hold`/`update_on_hold`, else as
- * a deadline that far from now. There are no inbounds (a server is sold whole), no host status, and a link finds no
- * client (claims do not reach a custom server). The building blocks a test run steps through one request at a time
- * (CustomTrial) are public beside the contract. The panel's words a failure quotes are masked (CustomClient::masked()).
+ * a deadline that far from now. A list or a catalogue that pages is asked page after page (PAGES_MOST at most).
+ *
+ * A package panel's recipe (Recipe::sellsPackages(), PackagePanel) sells the panel's packages: they are its inbounds
+ * (listInbounds()), a client is made on one, renewed by buying one again and given days by its own request; its update
+ * changes details alone, and without one an update is a read (and a switch). A create's or renewal's refusal the recipe
+ * reads as the shop's credit on the panel too low is said so (CustomApiException::noCreditFor()); days added buy
+ * nothing. Where the recipe gives a user's username and password (`user.credentials`, or a secret the shop makes:
+ * `{{secret}}`), the client carries them — the secret a create or rotation sent as its password when the panel shows
+ * none (withSecret()).
+ *
+ * There is no host status, and a link finds no client (claims do not reach a custom server). The building blocks a test
+ * run steps through one request at a time (CustomTrial) are public beside the contract. The panel's words a failure
+ * quotes are masked (CustomClient::masked()).
  */
-final class CustomProvider implements ProviderInterface
+final class CustomProvider implements ProviderInterface, PackagePanel
 {
+    /** The most pages of a list or a catalogue asked for: past them, a list is read client by client. */
+    public const PAGES_MOST = 100;
+
     private const HINT_NOT_JSON = 'جواب پنل JSON نبود؛ آدرس پنل و مسیر این درخواست را بررسی کنید.';
     private const HINT_PAGE = 'به‌جای جواب API پنل یک صفحه وب برگشت؛ آدرس پنل و مسیر این درخواست را بررسی کنید.';
     private const HINT_NO_USER = 'جواب در «جای کاربر در جواب» کاربری نداشت؛ مسیرهای «خواندن جواب» را با «آزمایش کامل» بررسی کنید.';
@@ -50,9 +67,17 @@ final class CustomProvider implements ProviderInterface
     private const HINT_TEST = 'پنل برای نامی که وجود ندارد «کاربر پیدا نشد» نگفت؛ «خطاها › کاربر پیدا نشد» را در دستورها بررسی کنید.';
     private const HINT_TOKEN = 'پنل توکن را نپذیرفت؛ توکن API و دستور «ورود به پنل» را بررسی کنید.';
     private const HINT_SIGN_IN = 'پنل بدون ورود جواب نمی‌دهد؛ «ورود به پنل» را در دستورها تنظیم کنید.';
+    private const HINT_BASIC = 'پنل نام کاربری و رمز را نپذیرفت؛ نام کاربری و رمز یک ادمین پنل را در فرم سرور بدهید.';
+    private const HINT_PAGES = 'پنل بیش از 100 صفحه پکیج نشان داد؛ «پکیج‌های هر صفحه» را در دستورها بزرگ‌تر کنید.';
 
     /** A request that needs `{{id}}` while get read none: never sent (the request's label). */
     private const NO_ID = 'شناسه کاربر از جواب پنل خوانده نشد، اما درخواست «%s» به آن نیاز دارد؛ «خواندن جواب › شناسه کاربر» را بررسی کنید.';
+
+    /** A get that lists users, cut short, without the one asked for: no word that it is gone (no server down either). */
+    private const CUT = 'پنل کاربرهای بیشتری از آنچه در جواب آمده با این نام دارد و کاربر در جواب نبود؛ نمی‌شود گفت کاربر حذف شده است.';
+
+    /** A request that needs `{{second_id}}` while get read none: never sent (the request's label). */
+    private const NO_SECOND_ID = 'شناسه دوم کاربر از جواب پنل خوانده نشد، اما درخواست «%s» به آن نیاز دارد؛ «خواندن جواب › شناسه دوم» را بررسی کنید.';
 
     public function __construct(
         private readonly CustomClient $client,
@@ -105,10 +130,10 @@ final class CustomProvider implements ProviderInterface
         throw new UnsupportedOperationException('A custom panel reports no host statistics.');
     }
 
-    /** A custom server is sold whole. */
+    /** A package panel's packages (packages()); none elsewhere — a custom server is sold whole. */
     public function listInbounds(): array
     {
-        return [];
+        return $this->recipe->sellsPackages() ? $this->packages() : [];
     }
 
     /** Whether the recipe says where a user's subscription link is. */
@@ -118,24 +143,42 @@ final class CustomProvider implements ProviderInterface
     }
 
     /**
-     * The create request, then the user read with get; one the panel left switched otherwise than wanted is switched
-     * then (its failure, too, one after the write).
+     * The create request — on a package panel, on the one package `$inboundKeys` names, `$spec`'s terms left to it —,
+     * then the user read with get; one the panel left switched otherwise than wanted is switched then (its failure, too,
+     * one after the write).
      */
     public function createClient(array $inboundKeys, ClientSpec $spec): ClientInfo
     {
-        $this->create($spec);
+        $package = null;
+        if ($this->recipe->sellsPackages()) {
+            if (count($inboundKeys) !== 1) {
+                throw (new ProviderException('A package panel\'s client is made on exactly one of its packages.'))->beforeWrite();
+            }
+            $package = $inboundKeys[0];
+        }
+        $secret = $this->create($spec, $package);
 
-        return $this->after($spec->name, $spec->enabled);
+        return $this->after($spec->name, $spec->enabled, $secret);
     }
 
     /**
      * The update request, then the user read with get; one the panel left switched otherwise than wanted — an update
-     * that sends no switch, on a user switched off — is switched then (its failure, too, one after the write).
+     * that sends no switch, on a user switched off — is switched then (its failure, too, one after the write). A package
+     * panel's update sends its details alone; without one, the user is read, and switched when it is not as wanted.
      */
     public function updateClient(ClientSpec $spec): ClientInfo
     {
         $before = $this->before($spec->name);
-        $this->update($spec, $before->id);
+        // Only a package panel's recipe may lack it.
+        if ($this->recipe->request('update') === null) {
+            if ($before->client->enabled === $spec->enabled) {
+                return $before->client;
+            }
+            $this->switched($before, $spec->enabled);
+
+            return $this->after($spec->name);
+        }
+        $this->update($spec, $before->id, $before->secondId);
 
         return $this->after($spec->name, $spec->enabled);
     }
@@ -146,9 +189,9 @@ final class CustomProvider implements ProviderInterface
             throw new UnsupportedOperationException('This custom panel\'s recipe has no rotate request.');
         }
         $before = $this->before($name);
-        $this->rotate($name, $before->id);
+        $secret = $this->rotate($name, $before->id, $before->secondId);
 
-        return $this->after($name);
+        return $this->after($name, secret: $secret);
     }
 
     public function setClientEnabled(string $name, bool $enabled): void
@@ -162,7 +205,7 @@ final class CustomProvider implements ProviderInterface
     public function deleteClient(string $name): void
     {
         $before = $this->before($name);
-        $this->remove($name, $before->id);
+        $this->remove($name, $before->id, $before->secondId);
     }
 
     public function findClient(string $name, bool $presence = false): ?ClientInfo
@@ -208,7 +251,7 @@ final class CustomProvider implements ProviderInterface
             throw new UnsupportedOperationException('This custom panel\'s recipe has no reset request.');
         }
         $before = $this->before($name);
-        $this->reset($name, $before->id);
+        $this->reset($name, $before->id, $before->secondId);
     }
 
     /** The configs get reads (`user.configs`), else the configs request's (`configs_answer`). */
@@ -221,26 +264,85 @@ final class CustomProvider implements ProviderInterface
         if ($request === null) {
             throw new UnsupportedOperationException('This custom panel\'s recipe says nowhere where a user\'s configs are.');
         }
+        if (!$request->uses('id') && !$request->uses('second_id')) {
+            return $this->configs($name, null);
+        }
+        $before = $this->before($name);
 
-        return $this->configs($name, $request->uses('id') ? $this->before($name)->id : null);
+        return $this->configs($name, $before->id, $before->secondId);
+    }
+
+    /**
+     * The renew request buying package `$packageKey` again for the user `$name` — read first —, then the user read with
+     * get (the panel may have queued it: what it shows is what is answered). Never sent twice: a lost answer may have
+     * bought it.
+     */
+    public function renewClient(string $name, string $packageKey): ClientInfo
+    {
+        if ($this->recipe->request('renew') === null) {
+            throw new UnsupportedOperationException('This custom panel\'s recipe sells no packages.');
+        }
+        $before = $this->before($name);
+        $this->renew($name, $before->id, $before->secondId, $packageKey);
+
+        return $this->after($name);
+    }
+
+    /** The add-days request for the user `$name` — read first —, then the user read with get. Never sent twice. */
+    public function addDays(string $name, int $days): ClientInfo
+    {
+        if ($this->recipe->request('add_days') === null) {
+            throw new UnsupportedOperationException('This custom panel\'s recipe has no add-days request.');
+        }
+        $before = $this->before($name);
+        $this->extend($name, $before->id, $before->secondId, $days);
+
+        return $this->after($name);
+    }
+
+    /**
+     * The shop's account on the panel as the «اعتبار پنل» request says it: what is left to spend (the panel's own
+     * number, as it writes it; null when it says none) and whether it is blocked from selling. Null without the request.
+     *
+     * @return array{available: string|null, blocked: bool}|null
+     * @throws ProviderException
+     */
+    public function balance(): ?array
+    {
+        $request = $this->recipe->request('balance');
+        $map = $this->recipe->balance;
+        if ($request === null || $map === null) {
+            return null;
+        }
+        $answer = $this->send($request, Vars::panel());
+        $this->passed($request, $answer);
+
+        return Reader::balance($map, $this->json($request, $answer));
     }
 
     // ---------------------------------------------------------------- one request each (a test run's steps)
 
     /**
      * The create request for `$spec` — its on-hold form for a term waiting for the first connection, when the recipe
-     * has one. A refusal the recipe reads as the name taken is the 409 the shop takes for one.
+     * has one; on a package panel, on package `$package` —, with a new secret when it sends `{{secret}}`. A refusal the
+     * recipe reads as the name taken is the 409 the shop takes for one; one it reads as no credit is said so.
      *
+     * @return string|null The secret it sent: the user's password
      * @throws ProviderException
      */
-    public function create(ClientSpec $spec): void
+    public function create(ClientSpec $spec, ?string $package = null): ?string
     {
         [$request, $onHold] = $this->termed('create', $spec);
-        $answer = $this->send($request, Vars::client($spec, $this->recipe->values, null, $onHold));
+        $secret = $this->secretFor($request);
+        $vars = Vars::client($spec, $this->recipe->values, null, $onHold);
+        $vars = $package !== null ? $vars->withPackage($package) : $vars;
+        $answer = $this->send($request, $secret !== null ? $vars->withSecret($secret) : $vars);
         if ($this->recipe->errors->taken?->matches($answer) === true) {
             throw CustomApiException::taken($request, $this->words($answer));
         }
-        $this->passed($request, $answer);
+        $this->bought($request, $answer);
+
+        return $secret;
     }
 
     /**
@@ -262,14 +364,15 @@ final class CustomProvider implements ProviderInterface
     }
 
     /**
-     * The update request for `$spec` (its on-hold form when there is one), `{{id}}` being `$id`.
+     * The update request for `$spec` (its on-hold form when there is one), `{{id}}` being `$id` and `{{second_id}}`
+     * `$secondId`; `$unknown` left out of its body.
      *
      * @throws ProviderException
      */
-    public function update(ClientSpec $spec, mixed $id, string ...$unknown): void
+    public function update(ClientSpec $spec, mixed $id, mixed $secondId = null, string ...$unknown): void
     {
         [$request, $onHold] = $this->termed('update', $spec);
-        $this->passed($request, $this->send($request, Vars::client($spec, $this->recipe->values, $id, $onHold)->unknown(...$unknown)));
+        $this->passed($request, $this->send($request, Vars::client($spec, $this->recipe->values, $id, $onHold)->withSecondId($secondId)->unknown(...$unknown)));
     }
 
     /**
@@ -284,27 +387,63 @@ final class CustomProvider implements ProviderInterface
         $name = $before->client->name;
         $request = $this->recipe->request($enabled ? 'enable' : 'disable');
         if ($request !== null) {
-            $this->passed($request, $this->send($request, Vars::named($name, $before->id)));
+            $this->passed($request, $this->send($request, Vars::named($name, $before->id)->withSecondId($before->secondId)));
 
             return;
         }
         $client = $before->client;
         $unknown = $client->ipLimit === null ? ['comment', 'telegram_id', 'ip_limit'] : ['comment', 'telegram_id'];
-        $this->update(new ClientSpec(name: $name, totalBytes: $client->totalBytes, expiry: $client->expiry, ipLimit: $client->ipLimit ?? 0, enabled: $enabled), $before->id, ...$unknown);
+        $this->update(new ClientSpec(name: $name, totalBytes: $client->totalBytes, expiry: $client->expiry, ipLimit: $client->ipLimit ?? 0, enabled: $enabled), $before->id, $before->secondId, ...$unknown);
     }
 
     /** @throws ProviderException */
-    public function reset(string $name, mixed $id): void
+    public function reset(string $name, mixed $id, mixed $secondId = null): void
     {
         $request = $this->recipe->request('reset') ?? throw new UnsupportedOperationException('This custom panel\'s recipe has no reset request.');
-        $this->passed($request, $this->send($request, Vars::named($name, $id)));
+        $this->passed($request, $this->send($request, Vars::named($name, $id)->withSecondId($secondId)));
     }
 
-    /** @throws ProviderException */
-    public function rotate(string $name, mixed $id): void
+    /**
+     * The rotate request, with a new secret when it sends `{{secret}}`.
+     *
+     * @return string|null The secret it sent: the user's new password
+     * @throws ProviderException
+     */
+    public function rotate(string $name, mixed $id, mixed $secondId = null): ?string
     {
         $request = $this->recipe->request('rotate') ?? throw new UnsupportedOperationException('This custom panel\'s recipe has no rotate request.');
-        $this->passed($request, $this->send($request, Vars::named($name, $id)));
+        $secret = $this->secretFor($request);
+        $vars = Vars::named($name, $id)->withSecondId($secondId);
+        $this->passed($request, $this->send($request, $secret !== null ? $vars->withSecret($secret) : $vars));
+
+        return $secret;
+    }
+
+    /**
+     * The renew request: package `$package` bought again for the user. A refusal the recipe reads as no credit is said
+     * so.
+     *
+     * @throws ProviderException
+     */
+    public function renew(string $name, mixed $id, mixed $secondId, string $package): void
+    {
+        $request = $this->recipe->request('renew') ?? throw new UnsupportedOperationException('This custom panel\'s recipe sells no packages.');
+        $this->bought($request, $this->send($request, Vars::named($name, $id)->withSecondId($secondId)->withPackage($package)));
+    }
+
+    /**
+     * The add-days request: `$days` whole days (one at least) added to the user's term. It buys nothing: a refusal is
+     * the panel's own, in its words — never read as no credit.
+     *
+     * @throws ProviderException
+     */
+    public function extend(string $name, mixed $id, mixed $secondId, int $days): void
+    {
+        $request = $this->recipe->request('add_days') ?? throw new UnsupportedOperationException('This custom panel\'s recipe has no add-days request.');
+        if ($days < 1) {
+            throw new \InvalidArgumentException('Days are added one at least.');
+        }
+        $this->passed($request, $this->send($request, Vars::named($name, $id)->withSecondId($secondId)->withAddDays($days)));
     }
 
     /**
@@ -312,10 +451,10 @@ final class CustomProvider implements ProviderInterface
      *
      * @throws NotFoundException|ProviderException
      */
-    public function remove(string $name, mixed $id): void
+    public function remove(string $name, mixed $id, mixed $secondId = null): void
     {
         $request = $this->recipe->requests['delete'];
-        $answer = $this->send($request, Vars::named($name, $id));
+        $answer = $this->send($request, Vars::named($name, $id)->withSecondId($secondId));
         if (!$answer->succeeded() && $this->recipe->errors->notFound->matches($answer)) {
             throw new NotFoundException("The custom panel has no user \"{$name}\".");
         }
@@ -323,7 +462,8 @@ final class CustomProvider implements ProviderInterface
     }
 
     /**
-     * The list request's users, and the total the panel says it has when the recipe maps one.
+     * The list request's users — page after page while it pages —, and the total the panel says it has when the recipe
+     * maps one; a list past PAGES_MOST pages without a total has one of PHP_INT_MAX: more than any list gives.
      *
      * @return array{users: list<UserReading>, total: int|null}
      * @throws ProviderException
@@ -332,38 +472,79 @@ final class CustomProvider implements ProviderInterface
     {
         $request = $this->recipe->request('list') ?? throw new UnsupportedOperationException('This custom panel\'s recipe has no list request.');
         $map = $this->recipe->list ?? throw new UnsupportedOperationException('This custom panel\'s recipe has no list request.');
-        $answer = $this->send($request, Vars::panel());
-        $this->passed($request, $answer);
-        $json = $this->json($request, $answer);
-        [$found, $items] = Paths::get($json, $map->items);
-        if (!$found || !is_array($items) || !array_is_list($items)) {
-            throw CustomApiException::refused($request, $answer->status, 'the answer has no list of users where the recipe says');
-        }
+        [$items, $total, $past] = $this->pages($request, $map->pageSize, function (Answer $answer) use ($request, $map): array {
+            $this->passed($request, $answer);
+            $json = $this->json($request, $answer);
+            [$found, $items] = Paths::get($json, $map->items);
+            if (!$found || !is_array($items) || !array_is_list($items)) {
+                throw CustomApiException::refused($request, $answer->status, 'the answer has no list of users where the recipe says');
+            }
+            $total = null;
+            if ($map->total !== null) {
+                [$counted, $value] = Paths::get($json, $map->total);
+                $total = $counted ? Reader::count($value) : null;
+            }
+
+            return [$items, $total];
+        });
         $users = [];
         foreach ($items as $item) {
             if (is_array($item)) {
-                $users[] = Reader::user($this->recipe->user, $item, $this->connection);
+                $users[] = $this->withSecret(Reader::user($this->recipe->user, $item, $this->connection), null);
             }
         }
-        $total = null;
-        if ($map->total !== null) {
-            [$counted, $value] = Paths::get($json, $map->total);
-            $total = $counted ? Reader::count($value) : null;
-        }
 
-        return ['users' => $users, 'total' => $total];
+        return ['users' => $users, 'total' => $past && $total === null ? PHP_INT_MAX : $total];
     }
 
     /**
-     * The configs request's links for `$name` (`{{id}}` being `$id`), read as `configs_answer` says.
+     * A package panel's packages, as the «خواندن پکیج‌ها» request answers them — page after page while it pages —, each
+     * once (by its key). More than PAGES_MOST pages is a failure: the catalogue is never taken in part.
+     *
+     * @return list<InboundInfo>
+     * @throws ProviderException
+     */
+    public function packages(): array
+    {
+        $request = $this->recipe->request('packages');
+        $map = $this->recipe->packages;
+        if ($request === null || $map === null) {
+            throw new UnsupportedOperationException('This custom panel\'s recipe sells no packages.');
+        }
+        [$items, , $past] = $this->pages($request, $map->pageSize, function (Answer $answer) use ($request, $map): array {
+            $this->passed($request, $answer);
+            [$found, $items] = Paths::get($this->json($request, $answer), $map->items);
+            if (!$found || !is_array($items) || !array_is_list($items)) {
+                throw CustomApiException::refused($request, $answer->status, 'the answer has no list of packages where the recipe says');
+            }
+
+            return [$items, null];
+        });
+        if ($past) {
+            throw new CustomApiException($request->method, $request->path, 200, 'more pages of packages than the shop reads', self::HINT_PAGES);
+        }
+        $packages = [];
+        foreach ($items as $item) {
+            $package = is_array($item) ? Reader::package($map, $item) : null;
+            if ($package !== null && !isset($packages[$package->key])) {
+                $packages[$package->key] = $package;
+            }
+        }
+
+        return array_values($packages);
+    }
+
+    /**
+     * The configs request's links for `$name` (`{{id}}` being `$id`, `{{second_id}}` `$secondId`), read as
+     * `configs_answer` says.
      *
      * @return list<string>
      * @throws NotFoundException|ProviderException
      */
-    public function configs(string $name, mixed $id): array
+    public function configs(string $name, mixed $id, mixed $secondId = null): array
     {
         $request = $this->recipe->request('configs') ?? throw new UnsupportedOperationException('This custom panel\'s recipe has no configs request.');
-        $answer = $this->send($request, Vars::named($name, $id));
+        $answer = $this->send($request, Vars::named($name, $id)->withSecondId($secondId));
         if (!$answer->succeeded() && $this->recipe->errors->notFound->matches($answer)) {
             throw new NotFoundException("The custom panel has no user \"{$name}\".");
         }
@@ -374,6 +555,37 @@ final class CustomProvider implements ProviderInterface
         }
 
         return Reader::configs(Paths::get($this->json($request, $answer), $format->path)[1]);
+    }
+
+    /**
+     * `$user` with the username and password its customer gets, on a recipe that gives them — it says where they are
+     * (`user.credentials`), or makes the secret (`secret`): a username without a path the shop's name; a password
+     * without one, or read blank, `$secret` — what the request just made sent —, else none (the shop keeps the one it
+     * has). As it is elsewhere.
+     */
+    public function withSecret(UserReading $user, ?string $secret): UserReading
+    {
+        $map = $this->recipe->user->credentials;
+        if ($map === null && $this->recipe->secret === null) {
+            return $user;
+        }
+        $read = $user->client->credentials;
+        $username = $map === null ? ($user->client->name !== '' ? $user->client->name : null) : $read?->username;
+        $client = $user->client;
+
+        return new UserReading(new ClientInfo(
+            name: $client->name,
+            enabled: $client->enabled,
+            uploadBytes: $client->uploadBytes,
+            downloadBytes: $client->downloadBytes,
+            totalBytes: $client->totalBytes,
+            expiry: $client->expiry,
+            subscriptionUrl: $client->subscriptionUrl,
+            online: $client->online,
+            lastOnlineAt: $client->lastOnlineAt,
+            ipLimit: $client->ipLimit,
+            credentials: new Credentials($username, $read->password ?? $secret),
+        ), $user->id, $user->configs, $user->read, $user->secondId);
     }
 
     /** A name no user has: what the connection test reads, the panel's rule followed. */
@@ -409,11 +621,12 @@ final class CustomProvider implements ProviderInterface
 
     /**
      * The user `$name` read back after a write — switched as `$enabled` says when it is given and the panel left it
-     * otherwise, and read again —: any failure of it — none there among them — comes after the write.
+     * otherwise, and read again; with the password `$secret` the write sent when the panel shows none —: any failure of
+     * it — none there among them — comes after the write.
      *
      * @throws ProviderException
      */
-    private function after(string $name, ?bool $enabled = null): ClientInfo
+    private function after(string $name, ?bool $enabled = null, ?string $secret = null): ClientInfo
     {
         $get = $this->recipe->requests['get'];
         try {
@@ -426,25 +639,61 @@ final class CustomProvider implements ProviderInterface
             throw $e->afterWrite();
         }
 
-        return $user->client;
+        return $this->withSecret($user, $secret)->client;
     }
 
     /**
      * The request for `$spec`'s term: `$key`'s on-hold form for a term waiting for the first connection, when the recipe
-     * has it; else `$key` itself.
+     * has it; else `$key` itself — none for a package panel's recipe without an update.
      *
      * @return array{Request, bool}
+     * @throws UnsupportedOperationException
      */
     private function termed(string $key, ClientSpec $spec): array
     {
         $onHold = $spec->expiry->pendingSeconds() !== null ? $this->recipe->request("{$key}_on_hold") : null;
 
-        return $onHold !== null ? [$onHold, true] : [$this->recipe->requests[$key], false];
+        return $onHold !== null ? [$onHold, true] : [$this->recipe->request($key) ?? throw new UnsupportedOperationException("This custom panel's recipe has no {$key} request."), false];
+    }
+
+    /** A new secret by the recipe's rule, for a request that sends `{{secret}}`; null for one that does not. */
+    private function secretFor(Request $request): ?string
+    {
+        return $this->recipe->secret !== null && $request->uses('secret') ? $this->recipe->secret->generate() : null;
     }
 
     /**
-     * `$request` sent written with `$vars` — never one that needs `{{id}}` while get read none: a failure before any
-     * write, in the owner's words (NO_ID), rather than a request to the wrong address (`/api/users/`).
+     * `$request`'s items — page after page when it pages (`{{page}}` or `{{offset}}`, `$size` a page) until a page gives
+     * fewer than `$size`, the total the panel says is reached, or PAGES_MOST pages were asked; else its one answer's.
+     *
+     * @param \Closure(Answer): array{list<mixed>, int|null} $read A page's items, and the total it says
+     * @return array{list<mixed>, int|null, bool} The items, the total last said, and whether there were pages past the last asked
+     * @throws ProviderException
+     */
+    private function pages(Request $request, ?int $size, \Closure $read): array
+    {
+        if (!$request->paged() || $size === null) {
+            [$items, $total] = $read($this->send($request, Vars::panel()));
+
+            return [$items, $total, false];
+        }
+        $all = [];
+        $total = null;
+        for ($page = 1; $page <= self::PAGES_MOST; $page++) {
+            [$items, $total] = $read($this->send($request, Vars::page($page, $size)));
+            $all = [...$all, ...$items];
+            if (count($items) < $size || ($total !== null && count($all) >= $total)) {
+                return [$all, $total, false];
+            }
+        }
+
+        return [$all, $total, true];
+    }
+
+    /**
+     * `$request`'s send written with `$vars` — never one that needs `{{id}}` or `{{second_id}}` while get read none: a
+     * failure before any write, in the owner's words (NO_ID, NO_SECOND_ID), rather than a request to the wrong address
+     * (`/api/users/`).
      *
      * @throws ProviderException
      */
@@ -453,8 +702,26 @@ final class CustomProvider implements ProviderInterface
         if ($request->uses('id') && trim($vars->text('id')) === '') {
             throw (new ProviderException(sprintf(self::NO_ID, $request->label())))->beforeWrite();
         }
+        if ($request->uses('second_id') && trim($vars->text('second_id')) === '') {
+            throw (new ProviderException(sprintf(self::NO_SECOND_ID, $request->label())))->beforeWrite();
+        }
 
         return $this->client->send($request, $vars);
+    }
+
+    /**
+     * Hold the answer to a request that buys (a create, a renewal) as passed() does — a refusal the recipe reads as the
+     * shop's credit on the panel too low said so.
+     *
+     * @throws ProviderException
+     */
+    private function bought(Request $request, Answer $answer): void
+    {
+        try {
+            $this->passed($request, $answer);
+        } catch (CustomApiException $e) {
+            throw $this->recipe->errors->noCredit?->matches($answer) === true ? CustomApiException::noCreditFor($request, $answer->status, $this->words($answer)) : $e;
+        }
     }
 
     /**
@@ -474,6 +741,7 @@ final class CustomProvider implements ProviderInterface
             throw match ($this->recipe->auth->mode) {
                 Auth::TOKEN => AuthenticationException::rejectedToken(401, self::HINT_TOKEN),
                 Auth::LOGIN => AuthenticationException::sessionRejected(401),
+                Auth::BASIC => AuthenticationException::loginFailed($this->words($answer), false, self::HINT_BASIC),
                 default => new AuthenticationException('The panel asks for a sign-in (HTTP 401).', AuthenticationFailure::Missing, $this->words($answer), self::HINT_SIGN_IN, httpStatus: 401),
             };
         }
@@ -507,7 +775,8 @@ final class CustomProvider implements ProviderInterface
 
     /**
      * The user `$name` in get's answer: at the recipe's `root` — with `many`, the item of its name among a list (none:
-     * null) — and held to its name.
+     * null, unless the total the answer says, `user.total`, is more than the list holds: a list cut short, which says
+     * nothing of the user — CUT) — and held to its name.
      *
      * @throws ProviderException
      */
@@ -515,7 +784,8 @@ final class CustomProvider implements ProviderInterface
     {
         $get = $this->recipe->requests['get'];
         $map = $this->recipe->user;
-        [$found, $root] = Paths::get($this->json($get, $answer), $map->root);
+        $json = $this->json($get, $answer);
+        [$found, $root] = Paths::get($json, $map->root);
         if (!$found || !is_array($root)) {
             throw new CustomApiException($get->method, $get->path, $answer->status, 'the answer has no user where the recipe says', self::HINT_NO_USER);
         }
@@ -525,7 +795,7 @@ final class CustomProvider implements ProviderInterface
                 throw new CustomApiException($get->method, $get->path, $answer->status, 'the answer is of another user than the one asked for', self::HINT_NO_USER);
             }
 
-            return $user;
+            return $this->withSecret($user, null);
         }
         if (!array_is_list($root)) {
             throw new CustomApiException($get->method, $get->path, $answer->status, 'the answer has no list of users where the recipe says', self::HINT_NO_USER);
@@ -534,8 +804,15 @@ final class CustomProvider implements ProviderInterface
         if (count($named) > 1) {
             throw new CustomApiException($get->method, $get->path, $answer->status, 'two users by the one name asked for', self::HINT_TWO);
         }
+        if ($named === [] && $map->total !== null) {
+            [$counted, $value] = Paths::get($json, $map->total);
+            $total = $counted ? Reader::count($value) : null;
+            if ($total !== null && $total > count($root)) {
+                throw new ProviderException(self::CUT);
+            }
+        }
 
-        return $named === [] ? null : Reader::user($map, $named[0], $this->connection);
+        return $named === [] ? null : $this->withSecret(Reader::user($map, $named[0], $this->connection), null);
     }
 
     /**

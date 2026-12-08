@@ -7,6 +7,10 @@ namespace App\Modules\Subscriptions\Services;
 use App\Core\Database\Transitions;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Notifications\Services\CustomerNotifier;
+use App\Modules\Orders\Enums\OrderStatus;
+use App\Modules\Orders\Enums\OrderType;
+use App\Modules\Orders\Models\Order;
+use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Api\Pacer;
@@ -22,7 +26,9 @@ use Illuminate\Database\Eloquent\Builder;
  * renewed, given traffic, counters reset, or no longer running — so it is reminded again next time. The rows are read
  * as the last sync left them. A service with «تمدید خودکار» on hears about its deadline from the renewal instead — but
  * in an agent's shop whose selling is suspended, which renews nothing, or at a renewal price the wallet does not take
- * (AutoRenewal::renews()); a banned customer and a free test hear nothing.
+ * (AutoRenewal::renews()); a banned customer and a free test hear nothing. On a server that sells fixed packages a
+ * renewal is queued behind the package in use, which keeps its end (alreadyRenewed()): one bought during it is told
+ * nothing.
  */
 final class ServiceReminders
 {
@@ -34,6 +40,7 @@ final class ServiceReminders
         private readonly AutoRenewal $autoRenewal,
         private readonly CustomerNotifier $notifier,
         private readonly Pacer $pacer,
+        private readonly ProviderRegistry $providers,
     ) {}
 
     /** Send the reminders that are due; returns how many went out. */
@@ -66,7 +73,7 @@ final class ServiceReminders
             }
             $renewable = $this->autoRenewal->renews($subscription, $wallet);
             // «تمدید خودکار» speaks for itself: it renews the service, or says the wallet is short.
-            if ($renewable && $subscription->auto_renew) {
+            if (($renewable && $subscription->auto_renew) || $this->alreadyRenewed($subscription)) {
                 continue;
             }
             if (Transitions::claim($subscription, 'expiry_reminded_at')) {
@@ -77,6 +84,25 @@ final class ServiceReminders
         }
 
         return $sent;
+    }
+
+    /**
+     * Whether the service was renewed during the package in use, on a server that sells fixed packages — the panel queues
+     * the renewal and the end it reports stays where it was, so its deadline says nothing of it: a renewal delivered
+     * since the current package began (its end, less its term).
+     */
+    private function alreadyRenewed(Subscription $subscription): bool
+    {
+        if ($subscription->expires_at === null || !$this->providers->sellsPackages($subscription->server)) {
+            return false;
+        }
+
+        return Order::query()
+            ->where('subscription_id', $subscription->id)
+            ->where('type', OrderType::Renewal->value)
+            ->where('status', OrderStatus::Fulfilled->value)
+            ->where('fulfilled_at', '>=', $subscription->expires_at->copy()->subHours($subscription->duration_hours))
+            ->exists();
     }
 
     /** Services that used `$percent` percent of their quota or more. */

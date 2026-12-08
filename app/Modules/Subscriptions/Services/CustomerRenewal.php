@@ -6,11 +6,14 @@ namespace App\Modules\Subscriptions\Services;
 
 use App\Modules\Catalog\DTO\CustomPrice;
 use App\Modules\Catalog\Models\Plan;
+use App\Modules\Catalog\Models\PlanServer;
 use App\Modules\Catalog\Services\CustomServices;
 use App\Modules\Catalog\Services\ServerSelector;
 use App\Modules\Orders\DTO\Quote;
 use App\Modules\Orders\Services\OrderService;
 use App\Modules\Orders\Services\Pricing;
+use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Subscriptions\DTO\RenewalPreview;
 use App\Modules\Subscriptions\DTO\RenewalWindow;
 use App\Modules\Subscriptions\Enums\RenewalMethod;
@@ -43,6 +46,12 @@ use Illuminate\Database\Eloquent\Relations\Relation;
  * adds its package (methods(), Enums\RenewalMethod): the customer picks among them, a checkout starting on the first.
  * Both are kept by preview(), the one door every renewal checkout goes through; when it opens none, refusal() says why
  * (Enums\RenewalRefusal), which the bot and the website only put in their words.
+ *
+ * On a server that sells fixed packages (ProviderRegistry::sellsPackages()) a renewal buys the plan's package there again
+ * (ProvisioningService::renew()): only a plan whose package the panel still sells as the plan's renews there
+ * (ServerSelector::renewalProblem()) — any other is neither the service's renewal nor among its plans to pick —, nothing
+ * the customer builds does, and the preview shows what the package gives rather than the shop's own working out
+ * (ServiceTerms::packagePreview()), offering no methods to pick among (the package is bought again, whatever the method).
  */
 final class CustomerRenewal
 {
@@ -55,6 +64,7 @@ final class CustomerRenewal
         private readonly Pricing $pricing,
         private readonly CustomServices $custom,
         private readonly OrderService $orders,
+        private readonly ProviderRegistry $providers,
     ) {}
 
     /** The plan the service renews on (its own) while its customer may renew it now; null otherwise. */
@@ -71,7 +81,7 @@ final class CustomerRenewal
      */
     public function choices(Subscription $subscription): Collection
     {
-        return self::picksPlan($subscription) ? $this->onSale([(int) $subscription->server_id])[(int) $subscription->server_id] : new Collection();
+        return self::picksPlan($subscription) ? $this->onSale([(int) $subscription->server_id => $subscription->server])[(int) $subscription->server_id] : new Collection();
     }
 
     /**
@@ -96,10 +106,14 @@ final class CustomerRenewal
         }
 
         $package = $renewsWith instanceof Plan ? $renewsWith->package() : $this->custom->package($renewsWith->gb, $renewsWith->days);
+        $packages = $this->providers->sellsPackages($subscription->server);
         // With the devices a service waiting for its first connection keeps on top, as its delivery adds them.
-        $after = ServiceTerms::renewal($subscription, $package, $this->settings->carriesTraffic(), $method, CustomerExtras::devicesBought($subscription))->preview($subscription);
+        $after = $packages
+            ? ServiceTerms::packagePreview($subscription, $package)
+            : ServiceTerms::renewal($subscription, $package, $this->settings->carriesTraffic(), $method, CustomerExtras::devicesBought($subscription))->preview($subscription);
 
-        return new RenewalPreview($renewsWith, $package, $after, $this->pricing->renewal($subscription->user, $subscription, $renewsWith), $method, $this->methods());
+        // A package bought again is one way to renew, whatever the shop's methods: nothing to pick among there.
+        return new RenewalPreview($renewsWith, $package, $after, $this->pricing->renewal($subscription->user, $subscription, $renewsWith), $method, $packages ? [$method] : $this->methods());
     }
 
     /**
@@ -156,11 +170,11 @@ final class CustomerRenewal
 
     /**
      * Whether the service may be renewed now with a package its customer builds («سرویس دلخواه»): one without a plan
-     * (picksPlan()) while the builder is offered (CustomServices::offered()).
+     * (picksPlan()) while the builder is offered (CustomServices::offered()), on a server that sells no fixed packages.
      */
     public function buildable(Subscription $subscription): bool
     {
-        return self::picksPlan($subscription) && $this->custom->offered();
+        return self::picksPlan($subscription) && $this->custom->offered() && !$this->providers->sellsPackages($subscription->server);
     }
 
     /**
@@ -222,7 +236,8 @@ final class CustomerRenewal
     }
 
     /**
-     * planFor() for a page of services, by id, reading an agent's traffic once.
+     * planFor() for a page of services, by id, reading an agent's traffic once — and their servers once: on a package
+     * server, only a plan whose package there still renews it (ServerSelector::renewalProblem()).
      *
      * @param iterable<Subscription> $subscriptions
      * @return array<int, Plan|null>
@@ -230,9 +245,18 @@ final class CustomerRenewal
     public function plansFor(iterable $subscriptions): array
     {
         $plans = [];
+        $on = [];
         foreach ($subscriptions as $subscription) {
             $plan = $subscription->plan;
             $plans[$subscription->id] = $plan !== null && in_array($subscription->status, self::RENEWABLE, true) && self::renewsSomething($plan) ? $plan : null;
+            $on[$subscription->id] = (int) $subscription->server_id;
+        }
+        $servers = self::serversOf(array_values(array_unique(array_intersect_key($on, array_filter($plans)))));
+        foreach ($plans as $id => $plan) {
+            $server = $servers[$on[$id]] ?? null;
+            if ($plan !== null && ($server === null || $this->selector->renewalProblem($plan, $server) !== null)) {
+                $plans[$id] = null;
+            }
         }
         // In an agent's bot the agent's traffic must cover it, as for a sale: the delivery draws it.
         $covered = $this->selector->coverage(array_filter($plans));
@@ -258,10 +282,14 @@ final class CustomerRenewal
                 $picking[$subscription->id] = (int) $subscription->server_id;
             }
         }
-        $builds = $picking !== [] && $this->custom->offered();
-        $onSale = $builds ? [] : $this->onSale(array_values(array_unique($picking)));
+        $servers = self::serversOf(array_values(array_unique($picking)));
+        // Nothing is built on a server that sells fixed packages: its services pick a plan whatever the builder.
+        $builds = $picking !== [] && $this->custom->offered()
+            ? array_filter($servers, fn(Server $server): bool => !$this->providers->sellsPackages($server))
+            : [];
+        $onSale = $this->onSale(array_diff_key($servers, $builds));
         foreach ($picking as $id => $serverId) {
-            $pickable[$id] = $builds || $onSale[$serverId]->isNotEmpty();
+            $pickable[$id] = isset($builds[$serverId]) || ($onSale[$serverId] ?? new Collection())->isNotEmpty();
         }
 
         return $pickable;
@@ -294,31 +322,46 @@ final class CustomerRenewal
     /**
      * The active plans that give a renewal something, by each of the servers given that they are sold on — read once.
      * Whether a server could take a new sale now (its room, its switch, its inbounds) is no matter: a renewal makes no
-     * new client. In an agent's shop the agent's traffic must cover the plan, as for any renewal (ServerSelector::coverage()).
+     * new client — but on a package server only a plan whose package there still renews it (ServerSelector::renewalProblem()).
+     * In an agent's shop the agent's traffic must cover the plan, as for any renewal (ServerSelector::coverage()).
      *
-     * @param list<int> $serverIds
+     * @param array<int, Server> $servers By id
      * @return array<int, Collection<int, Plan>>
      */
-    private function onSale(array $serverIds): array
+    private function onSale(array $servers): array
     {
-        if ($serverIds === []) {
+        if ($servers === []) {
             return [];
         }
+        $serverIds = array_keys($servers);
         $plans = Plan::active()
             ->whereHas('servers', static fn(Builder $entry) => $entry->whereIn('server_id', $serverIds))
-            ->with(['servers' => static fn(Relation $entry) => $entry->whereIn('server_id', $serverIds)])
+            ->with(['servers' => static fn(Relation $entry) => $entry->whereIn('server_id', $serverIds)->with('inbounds')])
             ->get()
             ->filter(self::renewsSomething(...));
         $covered = $this->selector->coverage($plans);
 
         $byServer = [];
-        foreach ($serverIds as $serverId) {
-            $byServer[$serverId] = $plans
-                ->filter(static fn(Plan $plan): bool => $covered[$plan->id] && $plan->servers->contains(static fn($entry): bool => (int) $entry->server_id === $serverId))
-                ->values();
+        foreach ($servers as $serverId => $server) {
+            $byServer[$serverId] = $plans->filter(function (Plan $plan) use ($covered, $serverId, $server): bool {
+                $entry = $plan->servers->first(static fn(PlanServer $entry): bool => (int) $entry->server_id === $serverId);
+
+                return $covered[$plan->id] && $entry !== null && $this->selector->renewalProblem($plan, $server, $entry) === null;
+            })->values();
         }
 
         return $byServer;
+    }
+
+    /**
+     * The servers of these ids, by id, read in one go: a page of services is read without them.
+     *
+     * @param list<int> $ids
+     * @return array<int, Server>
+     */
+    private static function serversOf(array $ids): array
+    {
+        return $ids === [] ? [] : Server::query()->whereKey($ids)->get()->keyBy('id')->all();
     }
 
     /**

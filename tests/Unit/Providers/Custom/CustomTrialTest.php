@@ -6,14 +6,20 @@ namespace Tests\Unit\Providers\Custom;
 
 use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Exceptions\ValidationException;
+use App\Modules\Providers\Drivers\Custom\CustomApiException;
 use App\Modules\Providers\Drivers\Custom\CustomClient;
+use App\Modules\Providers\Drivers\Custom\CustomDriver;
 use App\Modules\Providers\Drivers\Custom\CustomPass;
 use App\Modules\Providers\Drivers\Custom\Recipe\Recipe;
 use App\Modules\Providers\Drivers\Custom\Trial\CustomTrial;
 use App\Modules\Providers\Drivers\Custom\Trial\CustomTry;
+use App\Modules\Providers\DTO\ClientSpec;
 use App\Modules\Providers\Enums\Delivery;
+use App\Modules\Providers\Services\ServerService;
+use App\Modules\Providers\Support\PanelHttp;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
+use Tests\Support\FakeConnectix;
 use Tests\Support\FakeCustomPanel;
 use Tests\Support\FakePanel;
 use Tests\TestCase;
@@ -21,8 +27,10 @@ use Tests\TestCase;
 /**
  * «آزمایش کامل» on a fake panel the fixture's recipe describes: every step one request, each shown with its secrets
  * masked; all passed, the pass of that recipe, address and delivery; a step failed, the run stopped and the test user
- * deleted all the same — or, its delete failing, the owner told to remove it by hand. And the one read-only request the
- * editor tries: never a write.
+ * deleted all the same — or, its delete failing, the owner told to remove it by hand. A package panel's run — the
+ * fixture's Connectix recipe on the fake of Connectix's API — buys the package picked once and renews it once, never
+ * more, whatever answer is lost; it needs the package and the cost confirmed. And the one read-only request the editor
+ * tries: never a write.
  */
 final class CustomTrialTest extends TestCase
 {
@@ -367,6 +375,229 @@ final class CustomTrialTest extends TestCase
         self::assertSame(['count' => 0, 'total' => PHP_INT_MAX], $step['read']);
     }
 
+    public function testAPackageRunBuysItsPackageOnceAndRenewsItOnceEveryStepPassing(): void
+    {
+        $connectix = $this->outgoingFake(FakeConnectix::class);
+
+        $run = $this->trial()->run(self::connectix(), 'owner-x');
+
+        self::assertTrue($run['ok']);
+        self::assertSame(
+            ['login', 'packages', 'create', 'get', 'configs', 'update', 'get_updated', 'add_days', 'get_extended', 'renew', 'get_renewed', 'disable', 'get_disabled', 'enable', 'get_enabled', 'rotate', 'get_rotated', 'list', 'delete', 'get_deleted'],
+            array_column($run['steps'], 'step'),
+            'no reset: the package sets the traffic',
+        );
+        self::assertSame(['login', 'configs', 'rotate', 'get_rotated'], array_column(array_filter($run['steps'], static fn(array $step): bool => $step['skipped']), 'step'), 'a token, a link and no rotation');
+        self::assertSame([], array_filter($run['steps'], static fn(array $step): bool => !$step['ok'] && !$step['skipped']), 'every step that ran passed');
+        self::assertSame([1, 1], [$connectix->purchases('store'), $connectix->purchases('add-plan')], 'one create and one renewal bought');
+        self::assertSame([1, 1], [count(array_keys($connectix->calls, 'POST /clients/store', true)), count(array_keys($connectix->calls, 'POST /clients/add-plan', true))]);
+        self::assertSame([], $connectix->clients, 'the test user deleted');
+        $fingerprint = CustomPass::fingerprint(Recipe::parse(RecipeTest::connectix()), 'https://panel.example' . FakeConnectix::BASE, Delivery::SubscriptionCredentials);
+        self::assertTrue($this->service(CustomPass::class)->verify((string) $run['pass'], $fingerprint));
+
+        $steps = array_column($run['steps'], null, 'step');
+        self::assertSame(3, $steps['packages']['read']['count']);
+        self::assertSame(['key' => FakeConnectix::PLAN_15, 'title' => '(1x) 15GB-1M + 3D', 'total_bytes' => 15 * 1024 ** 3, 'days' => 33, 'ip_limit' => 1, 'price' => '60000'], $steps['packages']['read']['packages'][0]);
+        self::assertSame(0, $steps['packages']['read']['packages'][2]['total_bytes'], '"Unlimited" is no limit');
+        $get = $steps['get']['read'];
+        self::assertSame(15 * 1024 ** 3, $get['limit'], 'the package\'s traffic');
+        self::assertSame(Carbon::now()->addDays(33)->format(\DateTimeInterface::ATOM), $get['expire'], 'its days from now');
+        self::assertTrue($get['enabled']);
+        self::assertIsString($get['second_id']);
+        self::assertStringStartsWith('https://sub.connectix.example/s/', $get['link']);
+        self::assertMatchesRegularExpression('/^' . FakeConnectix::PREFIX . '[a-z]{5}$/', (string) $get['credentials']['username'], 'the username the panel made');
+        self::assertSame('••••', $get['credentials']['password']);
+        self::assertSame(Carbon::now()->addDays(34)->format(\DateTimeInterface::ATOM), $steps['get_extended']['read']['expire'], 'a day added');
+        self::assertSame($steps['get_extended']['read']['expire'], $steps['get_renewed']['read']['expire'], 'the renewal queued behind the package in use');
+
+        // The secret the shop made never shows: not where it shows what it sent, not in what the panel answered.
+        $password = array_values($connectix->deleted)[0]['password'];
+        self::assertMatchesRegularExpression('/^[a-z0-9]{8}$/', $password);
+        self::assertSame('••••', json_decode((string) $steps['get']['answer'], true)['clients']['data'][0]['password']);
+        self::assertStringContainsString('••••', (string) $steps['create']['request']['body']);
+        foreach ($run['steps'] as $step) {
+            self::assertStringNotContainsString($password, (string) json_encode([$step['read'], $step['request'], $step['answer']]), $step['step']);
+        }
+    }
+
+    public function testAPackageRunNeedsItsPackageAndTheCostConfirmedAndATermsRunReadsNeither(): void
+    {
+        self::assertTrue($this->trial()->run(self::draft() + ['package' => '', 'confirm_cost' => false], 'owner-z')['ok']);
+
+        $connectix = $this->outgoingFake(FakeConnectix::class);
+        self::assertSame(['package' => [CustomTrial::COST]], self::refused(fn() => $this->trial()->run(array_diff_key(self::connectix(), ['package' => true]), 'owner-y')));
+        foreach ([null, false, 'true', 1] as $confirmed) {
+            self::assertSame(['confirm_cost' => [CustomTrial::COST]], self::refused(fn() => $this->trial()->run(self::connectix(['confirm_cost' => $confirmed]), 'owner-y')), var_export($confirmed, true));
+        }
+        self::assertSame([], $connectix->calls, 'nothing sent');
+        self::assertTrue($this->trial()->run(self::connectix(), 'owner-y')['ok'], 'a form refused costs no run');
+    }
+
+    public function testAPackageNotInTheCatalogueFailsItsStepAndNothingIsBought(): void
+    {
+        $connectix = $this->outgoingFake(FakeConnectix::class);
+
+        $run = $this->trial()->run(self::connectix(['package' => FakeConnectix::PLAN_HIDDEN]), 'owner-aa');
+
+        self::assertFalse($run['ok']);
+        self::assertNull($run['test_user']);
+        $steps = array_column($run['steps'], null, 'step');
+        self::assertFalse($steps['packages']['ok']);
+        self::assertStringContainsString(FakeConnectix::PLAN_HIDDEN, (string) $steps['packages']['problem']);
+        self::assertSame(3, $steps['packages']['read']['count'], 'the catalogue shown all the same');
+        self::assertTrue($steps['create']['skipped'] && $steps['delete']['skipped'], 'nothing made, nothing to delete');
+        self::assertSame(0, $connectix->purchases());
+        self::assertSame(['GET /clients/get-enabled-plans'], $connectix->calls);
+    }
+
+    public function testACreateWhoseAnswerWasLostIsLookedForAndDeletedAndNeverBoughtTwice(): void
+    {
+        $connectix = $this->outgoingFake(FakeConnectix::class);
+        $connectix->loses = 'POST /clients/store';
+
+        $run = $this->trial()->run(self::connectix(), 'owner-ab');
+
+        $steps = array_column($run['steps'], null, 'step');
+        self::assertFalse($steps['create']['ok']);
+        self::assertNotNull($run['test_user'], 'it may have been made');
+        self::assertTrue($steps['delete']['ok'], 'looked for, found, deleted');
+        self::assertSame([], $connectix->clients);
+        self::assertSame(1, $connectix->purchases());
+        self::assertSame(['GET /clients/get-enabled-plans', 'POST /clients/store', 'GET /clients', 'POST /clients/delete'], $connectix->calls, 'never sent again');
+    }
+
+    public function testARenewalWhoseAnswerWasLostStopsTheRunAndIsNeverSentAgain(): void
+    {
+        $connectix = $this->outgoingFake(FakeConnectix::class);
+        foreach (['loses' => 'owner-ac', 'fails' => 'owner-ad'] as $how => $admin) {
+            $connectix->calls = [];
+            $connectix->purchases = [];
+            $connectix->{$how} = 'POST /clients/add-plan';
+
+            $run = $this->trial()->run(self::connectix(), $admin);
+
+            self::assertFalse($run['ok'], $how);
+            $failed = array_values(array_filter($run['steps'], static fn(array $step): bool => !$step['ok'] && !$step['skipped']));
+            self::assertSame(['renew'], array_column($failed, 'step'), $how);
+            $after = array_column(array_slice($run['steps'], 10), 'skipped', 'step');
+            self::assertSame(['get_renewed' => true, 'disable' => true, 'get_disabled' => true, 'enable' => true, 'get_enabled' => true, 'rotate' => true, 'get_rotated' => true, 'list' => true, 'delete' => false, 'get_deleted' => true], $after, $how);
+            self::assertSame([1, 1], [$connectix->purchases('store'), $connectix->purchases('add-plan')], "{$how}: bought once");
+            self::assertSame(1, count(array_keys($connectix->calls, 'POST /clients/add-plan', true)), $how);
+            self::assertSame('POST /clients/delete', end($connectix->calls), "{$how}: cleaned up");
+            self::assertSame([], $connectix->clients, $how);
+        }
+    }
+
+    public function testARotationThatGivesANewPasswordPassesThoughTheLinkStays(): void
+    {
+        $this->outgoingFake(FakeConnectix::class);
+        $draft = self::connectix();
+        $draft['recipe']['requests']['rotate'] = ['method' => 'POST', 'path' => '/clients/update', 'query' => [], 'headers' => [], 'body' => ['type' => 'json', 'json' => '{"id": "{{id}}", "password": "{{secret}}"}', 'form' => []]];
+
+        $run = $this->trial()->run($draft, 'owner-al');
+
+        self::assertTrue($run['ok']);
+        $steps = array_column($run['steps'], null, 'step');
+        self::assertTrue($steps['get_rotated']['ok'] && !$steps['get_rotated']['skipped']);
+        self::assertSame($steps['get']['read']['link'], $steps['get_rotated']['read']['link'], 'the link the same');
+        self::assertSame('••••', $steps['get_rotated']['read']['credentials']['password']);
+        self::assertStringContainsString('"password":"••••"', (string) $steps['rotate']['request']['body']);
+    }
+
+    public function testADayAddedMustMoveTheEndADayOn(): void
+    {
+        // An add-days request the panel answers without adding anything.
+        $connectix = $this->outgoingFake(FakeConnectix::class);
+        $draft = self::connectix();
+        $draft['recipe']['requests']['add_days'] = ['method' => 'GET', 'path' => '/seller/balance', 'query' => [['id', '{{id}}'], ['days', '{{add_days}}']], 'headers' => [], 'body' => ['type' => 'none', 'json' => '', 'form' => []]];
+
+        $run = $this->trial()->run($draft, 'owner-ak');
+
+        $failed = array_values(array_filter($run['steps'], static fn(array $step): bool => !$step['ok'] && !$step['skipped']));
+        self::assertSame(['get_extended'], array_column($failed, 'step'));
+        self::assertStringContainsString('«افزودن روز»', (string) $failed[0]['problem']);
+        self::assertSame([1, 0], [$connectix->purchases('store'), $connectix->purchases('add-plan')], 'stopped before the renewal');
+        self::assertSame([], $connectix->clients);
+    }
+
+    public function testACreateRefusedForTheShopsCreditMadeNothing(): void
+    {
+        $connectix = $this->outgoingFake(FakeConnectix::class);
+        $connectix->creditLimit = 10000;
+
+        $run = $this->trial()->run(self::connectix(), 'owner-ae');
+
+        $steps = array_column($run['steps'], null, 'step');
+        self::assertStringContainsString(CustomApiException::NO_CREDIT, (string) $steps['create']['problem']);
+        self::assertNull($run['test_user']);
+        self::assertTrue($steps['delete']['skipped']);
+        self::assertSame(0, $connectix->purchases());
+    }
+
+    public function testATermsRunHoldsTheUsernameAndPasswordItsDeliveryHandsOver(): void
+    {
+        // The shop makes the password and the panel keeps the shop's name as the username.
+        $draft = self::draft();
+        $draft['delivery'] = 'subscription_credentials';
+        $draft['recipe']['secret'] = ['length' => 12, 'chars' => 'a-zA-Z0-9'];
+        $draft['recipe']['user']['credentials'] = ['username' => '', 'password' => ''];
+        foreach (['create', 'create_on_hold'] as $key) {
+            $draft['recipe']['requests'][$key]['body']['json'] = (string) preg_replace('/^\{/', '{"password": "{{secret}}", ', $draft['recipe']['requests'][$key]['body']['json']);
+        }
+
+        $run = $this->trial()->run($draft, 'owner-af');
+
+        self::assertTrue($run['ok']);
+        self::assertSame(['username' => $run['test_user'], 'password' => '••••'], $run['steps'][2]['read']['credentials']);
+        self::assertSame(['login', 'create', 'get', 'configs', 'update', 'get_updated', 'disable', 'get_disabled', 'enable', 'get_enabled', 'reset', 'rotate', 'get_rotated', 'list', 'delete', 'get_deleted'], array_column($run['steps'], 'step'));
+
+        // Handed over alone, with no link or configs read: a rotation must change the password — a new secret.
+        $draft['delivery'] = 'credentials';
+        unset($draft['recipe']['user']['link'], $draft['recipe']['user']['configs']);
+        $failed = array_values(array_filter($this->trial()->run($draft, 'owner-ai')['steps'], static fn(array $step): bool => !$step['ok'] && !$step['skipped']));
+        self::assertSame(['get_rotated'], array_column($failed, 'step'), 'a rotation that sends no secret keeps the password');
+        $draft['recipe']['requests']['rotate']['query'] = [['password', '{{secret}}']];
+        self::assertTrue($this->trial()->run($draft, 'owner-aj')['ok']);
+
+        // A delivery of them on a recipe that gives none: the get fails, the test user deleted.
+        $plain = self::draft();
+        $plain['delivery'] = 'credentials';
+        $run = $this->trial()->run($plain, 'owner-ag');
+        $failed = array_values(array_filter($run['steps'], static fn(array $step): bool => !$step['ok'] && !$step['skipped']));
+        self::assertSame(['get'], array_column($failed, 'step'));
+        self::assertStringContainsString('«خواندن جواب › نام کاربری و رمز»', (string) $failed[0]['problem']);
+        self::assertSame([], $this->panel->users);
+    }
+
+    public function testATryReadsAPackagePanelsCatalogueCreditAndFirstPage(): void
+    {
+        $connectix = $this->outgoingFake(FakeConnectix::class);
+        $draft = self::connectix();
+
+        $packages = $this->try()->run(['request' => 'packages'] + $draft, 'owner-ah')['step'];
+        self::assertSame('packages', $packages['step']);
+        self::assertTrue($packages['ok']);
+        self::assertSame([FakeConnectix::PLAN_15, FakeConnectix::PLAN_45, FakeConnectix::PLAN_UNLIMITED], array_column($packages['read']['packages'], 'key'));
+        self::assertSame(3, $packages['read']['count']);
+
+        $balance = $this->try()->run(['request' => 'balance'] + $draft, 'owner-ah')['step'];
+        self::assertSame(['available' => '1000000', 'blocked' => false], $balance['read']);
+
+        // A list that pages is asked its first page; one without its page size is refused, nothing sent.
+        $this->service(CustomDriver::class)->connectWith($this->service(ServerService::class)->draft($draft), $this->service(PanelHttp::class), Recipe::parse(RecipeTest::connectix()))->create(new ClientSpec('sara_1'), FakeConnectix::PLAN_15);
+        $list = $this->try()->run(['request' => 'list'] + $draft, 'owner-ah')['step'];
+        self::assertSame('https://panel.example' . FakeConnectix::BASE . '/clients?page=1&recordPerPage=100', $list['request']['url']);
+        self::assertSame('sara_1', $list['read']['first']['name']);
+        self::assertSame('••••', $list['read']['first']['credentials']['password'], 'a password read is shown masked');
+        self::assertArrayNotHasKey('password', $list['read']['first']);
+        $unpaged = $draft;
+        unset($unpaged['recipe']['list']['page_size']);
+        $calls = count($connectix->calls);
+        self::assertStringContainsString('کاربرهای هر صفحه', self::refused(fn() => $this->try()->run(['request' => 'list'] + $unpaged, 'owner-ah'))['recipe'][0]);
+        self::assertCount($calls, $connectix->calls);
+        self::assertSame(['GET /clients/get-enabled-plans', 'GET /seller/balance', 'POST /clients/store', 'GET /clients'], $connectix->calls, 'nothing but reads tried');
+    }
+
     private function trial(): CustomTrial
     {
         return $this->service(CustomTrial::class);
@@ -383,6 +614,22 @@ final class CustomTrialTest extends TestCase
         return [
             'driver' => 'custom', 'name' => 'Custom', 'base_url' => 'https://panel.example', 'username' => FakeCustomPanel::USERNAME, 'password' => FakeCustomPanel::PASSWORD,
             'recipe' => RecipeTest::marzban(), 'verify_tls' => true, 'timeout' => 30, 'proxy_enabled' => false, 'is_active' => true, 'delivery' => 'subscription',
+        ];
+    }
+
+    /**
+     * A whole server form of the fixture's Connectix recipe on the fake Connectix panel, delivering the link and the
+     * username and password, its package picked and the cost confirmed.
+     *
+     * @param array<string, mixed> $with
+     * @return array<string, mixed>
+     */
+    private static function connectix(array $with = []): array
+    {
+        return $with + [
+            'driver' => 'custom', 'name' => 'Connectix', 'base_url' => 'https://panel.example' . FakeConnectix::BASE, 'api_token' => FakeConnectix::TOKEN,
+            'recipe' => RecipeTest::connectix(), 'verify_tls' => true, 'timeout' => 30, 'proxy_enabled' => false, 'is_active' => true, 'delivery' => 'subscription_credentials',
+            'package' => FakeConnectix::PLAN_15, 'confirm_cost' => true,
         ];
     }
 

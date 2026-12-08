@@ -197,12 +197,18 @@ function buttonsWords({ shown, left, bounds }: Offered, words: QuantityWords): s
 
 /**
  * The servers a service may be built on, ticked among the shop's servers; one that cannot sell now says why beside it.
- * While the shop's servers are read, or could not be, the list says so.
+ * One that sells fixed packages takes no service built (CustomServices::PACKAGE): left out — or, ticked before it
+ * turned to selling them, shown so, for the save to go once it is unticked. While the shop's servers are read, or could
+ * not be, the list says so.
  */
 function ServerChoice({ value, onChange, error }: { value: number[]; onChange: (ids: number[]) => void; error?: string }) {
   const query = useQuery(serversQuery)
-  const servers = query.data?.servers ?? []
-  const options = servers.map((server) => ({ value: server.id, label: server.name, hint: server.unsellable_reason === null ? undefined : 'الان نمی‌فروشد' }))
+  const servers = (query.data?.servers ?? []).filter((server) => server.capabilities.packages !== true || value.includes(server.id))
+  const options = servers.map((server) => ({
+    value: server.id,
+    label: server.name,
+    hint: server.capabilities.packages === true ? 'سرور پکیجی؛ سرویس دلخواه روی آن ساخته نمی‌شود' : server.unsellable_reason === null ? undefined : 'الان نمی‌فروشد',
+  }))
   // A server ticked before it was deleted is shown unticked: kept until the list is changed, its id names no server the
   // builder offers.
   const known = value.filter((id) => servers.some((server) => server.id === id))

@@ -13,16 +13,20 @@ use App\Modules\Providers\Exceptions\ProviderException;
  * `panelMessage` is its own words (the recipe's `errors.message`, else the start of a body that is no JSON), the message
  * names the call for the log, and the hint which request of the recipe to look at. A name taken (the recipe's
  * `errors.taken`) is the 409 the shop takes for one (taken()); a 403 is never another admin's user. An error of its own
- * (a 5xx) on a write may have come after the write was done (mayHaveBeenDone()). Also an answer about one call the shop
- * cannot take — two users by one name —, which marks no server down.
+ * (a 5xx) on a write may have come after the write was done (mayHaveBeenDone()) — but never a refusal the recipe reads
+ * as the shop's credit on the panel too low (noCreditFor(): nothing bought). Also an answer about one call the shop cannot
+ * take — two users by one name —, which marks no server down.
  */
 final class CustomApiException extends PanelApiException
 {
     /** HTTP 409: what the shop takes for a name taken (ProvisioningService). */
     public const CONFLICT = 409;
 
+    /** What a create or a renewal refused for the shop's credit on the panel says to the owner. */
+    public const NO_CREDIT = 'اعتبار حساب فروشگاه در پنل برای این کار کافی نیست.';
+
     /** The recipe's requests that change a user: what a write is, whatever method the panel takes it by. */
-    public const WRITES = ['create', 'create_on_hold', 'update', 'update_on_hold', 'delete', 'enable', 'disable', 'reset', 'rotate'];
+    public const WRITES = ['create', 'create_on_hold', 'update', 'update_on_hold', 'delete', 'enable', 'disable', 'reset', 'rotate', 'renew', 'add_days'];
 
     public function __construct(
         string $method,
@@ -32,8 +36,16 @@ final class CustomApiException extends PanelApiException
         string $hint = '',
         /** Whether the call was a write (WRITES): a 5xx to it may have come after the panel took it. */
         private readonly bool $write = false,
+        /** Whether the recipe reads it as the shop's credit on the panel too low (`errors.no_credit`). */
+        private readonly bool $credit = false,
     ) {
         parent::__construct(self::callFailed('Custom panel', $method, $path, $httpStatus, $panelMessage), $httpStatus, $panelMessage, $hint);
+    }
+
+    /** `$request` refused for the shop's credit on the panel (the recipe's `errors.no_credit`): nothing was bought. */
+    public static function noCreditFor(Request $request, int $httpStatus, string $panelMessage): self
+    {
+        return new self($request->method, $request->path, $httpStatus, $panelMessage, self::NO_CREDIT, write: true, credit: true);
     }
 
     /** The create request's refusal the recipe reads as the name taken: the shop tries its next name. */
@@ -71,9 +83,9 @@ final class CustomApiException extends PanelApiException
         return false;
     }
 
-    /** A 5xx on a write is the panel's own error, which may have come after it took the write. */
+    /** A 5xx on a write is the panel's own error, which may have come after it took the write — not one read as no credit. */
     public function mayHaveBeenDone(): bool
     {
-        return !$this->sentNoWrite() && (parent::mayHaveBeenDone() || ($this->write && $this->httpStatus >= 500));
+        return !$this->sentNoWrite() && !$this->credit && (parent::mayHaveBeenDone() || ($this->write && $this->httpStatus >= 500));
     }
 }

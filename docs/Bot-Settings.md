@@ -259,7 +259,9 @@ payments](Orders-And-Payments.md#receipts)):
 
 «تمدید سرویس», two cards:
 
-- **«تمدید سرویس»** — the rule of every renewal, the customer's and the automatic one, in three parts:
+- **«تمدید سرویس»** — the rule of every renewal, the customer's and the automatic one — but on a server that sells
+  packages, where a renewal buys the plan's package again whatever these say
+  ([Services](Services.md#a-service-on-a-server-that-sells-packages)) —, in three parts:
   - **«حجم باقی‌مانده به دوره جدید منتقل شود»** (off), for «تمدید پلن فعلی»: off, the traffic the paid period leaves
     unused stays usable until that period ends, then goes, and the new period starts with the plan's traffic; on, it is
     added to the new period. Renewing early never takes anything away before its time.
@@ -427,13 +429,14 @@ by their link](Service-Claims.md).
   offer it too. Off, only support transfers a service, from its dialog
   ([Services](Services.md#handing-a-service-to-another-customer)) — which support may whatever this says.
 
-The service goes as it is — its link or configs, end and traffic, and its name on the panel, which by the default
-pattern carries the previous owner's username ([service usernames](#service-usernames)) —, its «تمدید خودکار» off. The
-recipient is told in the bot — and that the previous owner keeps the link until they tap «تغییر لینک» —, and every transfer is reported in
-the report group's «خریدها». The recipient must have started the bot once. A free test, a service gone from its panel,
-and one with an order the customer made still open (waiting for its payment or receipt, being delivered, or failed and
-waiting for you) stay where they are. A customer looks up at most 10 ids in 10 minutes and hands on at most 5 services
-an hour. What the customer sees, step by step: [Bot guide](Bot-Guide.md#handing-a-service-to-another-customer).
+The service goes as it is — its link, configs or username and password, end and traffic, and its name on the panel,
+which by the default pattern carries the previous owner's username ([service usernames](#service-usernames)) —, its
+«تمدید خودکار» off. The recipient is told in the bot — and that the previous owner keeps the link until they tap «تغییر
+لینک» —, and every transfer is reported in the report group's «خریدها». The recipient must have started the bot once. A
+free test, a service gone from its panel, and one with an order the customer made still open (waiting for its payment or
+receipt, being delivered, or failed and waiting for you) stay where they are. A customer looks up at most 10 ids in 10
+minutes and hands on at most 5 services an hour. What the customer sees, step by step: [Bot
+guide](Bot-Guide.md#handing-a-service-to-another-customer).
 
 ## Referrals
 

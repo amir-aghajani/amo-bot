@@ -26,7 +26,9 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * again from its panel, its inbounds for sale, its connection's form, its free test accounts, the days and traffic given
  * to its services, moving its services, and «🗑 حذف سرور» (red, asked first). A server whose panel has no inbounds
  * (ServerWords::soldWhole(), Hiddify's) says it is sold whole instead, with nothing of inbounds to count, read or pick.
- * The server opened is kept for its sections (ServerWords::current()).
+ * One whose panel sells fixed packages (ServerWords::sellsPackages()) counts, reads and lists its packages in their
+ * place, says the shop's credit there as last read, and offers no test accounts nor moves — its grants only where its
+ * panel adds days. The server opened is kept for its sections (ServerWords::current()).
  *
  * Actions: `check`, `sync` (the inbounds read again; an older button on a server sold whole only says so), `del` (asks),
  * `gone` (deletes).
@@ -75,7 +77,9 @@ final class ServerScreen extends BaseScreen
                 }
                 $answer = $admin->api->post("/servers/{$id}/inbounds/sync");
                 $inbounds = array_filter((array) ($answer['inbounds'] ?? []), is_array(...));
-                $admin->notice('✅ اینباندها از پنل خوانده شدند: ' . Fmt::plain(Fmt::number(count($inbounds))) . ' اینباند');
+                $admin->notice(ServerWords::sellsPackages($server)
+                    ? '✅ پکیج‌ها از پنل خوانده شدند: ' . Fmt::plain(Fmt::number(count($inbounds))) . ' پکیج'
+                    : '✅ اینباندها از پنل خوانده شدند: ' . Fmt::plain(Fmt::number(count($inbounds))) . ' اینباند');
 
                 return $this->view($admin, (array) ($answer['server'] ?? []), self::probe($admin, $id));
             case 'del':
@@ -128,6 +132,7 @@ final class ServerScreen extends BaseScreen
         $address = (string) ($server['base_url'] ?? '');
         $reason = is_string($server['unsellable_reason'] ?? null) ? $server['unsellable_reason'] : null;
         $delivery = Delivery::of($server['delivery'] ?? null);
+        $packages = ServerWords::sellsPackages($server);
         $view = View::make(Icons::SERVERS . ' ' . Fmt::name((string) ($server['name'] ?? '')), Words::ROOT, Fmt::bare(ServersScreen::TITLE));
         if ($reason !== null) {
             $view->line('⚠️ فعلا چیزی روی این سرور فروخته یا به آن منتقل نمی‌شود: ' . Fmt::e($reason));
@@ -138,15 +143,17 @@ final class ServerScreen extends BaseScreen
             'آخرین بررسی' => is_string($server['last_checked_at'] ?? null) ? Fmt::date($server['last_checked_at'], true) : null,
             'کانکتور' => Fmt::ltr((string) ($server['driver_label'] ?? '')),
             'آدرس پنل' => Fmt::code($address),
-            'اینباندهای فروش' => $whole ? null : Fmt::number((int) ($counts['selectable_inbounds'] ?? 0)) . ' از ' . Fmt::number((int) ($counts['inbounds'] ?? 0)),
+            ($packages ? 'پکیج‌های فروش' : 'اینباندهای فروش') => $whole ? null : Fmt::number((int) ($counts['selectable_inbounds'] ?? 0)) . ' از ' . Fmt::number((int) ($counts['inbounds'] ?? 0)),
+            // The shop's credit on a package panel, in the panel's own words: every sale and renewal there spends it.
+            'اعتبار پنل' => ServerWords::balance($server, $reason),
             'اشتراک‌های فعال' => $this->active($admin, $server),
             'احراز هویت' => $form === null || !array_key_exists('auth_mode', $form) && !array_key_exists('username', $form) ? null : $this->wayIn($form, $driver),
             'تحویل سرویس' => Fmt::e($delivery->label()),
-            // A server delivering configs alone sells without links: whether its panel serves them is no matter.
+            // A server delivering no link sells without them: whether its panel serves them is no matter.
             'لینک اشتراک' => match ($delivery->link() ? $server['serves_subscriptions'] ?? null : 'unneeded') {
                 true => is_string($form['subscription_url'] ?? null) && $form['subscription_url'] !== '' ? Fmt::ltr($form['subscription_url']) : 'از تنظیمات پنل',
                 false => self::noLinks($driver, $reason),
-                'unneeded' => ServerWords::LINKS_UNNEEDED,
+                'unneeded' => Fmt::e(ServerWords::linksUnneeded($delivery)),
                 default => '⚠️ نامشخص — سرور را بررسی کنید',
             },
             "پراکسی \u{2068}SOCKS5\u{2069}" => $form === null ? null : self::proxy($form),
@@ -158,10 +165,15 @@ final class ServerScreen extends BaseScreen
         if ($whole) {
             $view->note(ServerWords::SOLD_WHOLE);
         }
+        if ($packages) {
+            $view->note('پنل این سرور پکیج‌های ثابت می‌فروشد: هر پلن یکی از پکیج‌ها را می‌فروشد و تمدید همان پکیج را دوباره می‌خرد؛ هر خرید و تمدید از اعتبار فروشگاه در پنل کم می‌شود. حجم و کاربر اضافه، اکانت تست، سرویس دلخواه و انتقال سرویس به این سرور یا از آن نیست' . (ServerWords::addsDays($server) ? '.' : '؛ زمان هم به سرویس‌هایش اضافه نمی‌شود.'));
+        }
         if ($probe !== null) {
-            // Whether it could deliver configs is its own (a Hiddify server's need where its links start).
+            // Whether it could deliver configs, or the username and password, is its own (a Hiddify server's need where
+            // its links start; a custom panel's recipe).
             $configs = is_array($server['capabilities'] ?? null) ? ($server['capabilities']['configs'] ?? null) === true : null;
-            $view->section('🔌 نتیجه بررسی اتصال')->lines(...ServerWords::probe($probe, $driver, $delivery, $configs));
+            $credentials = is_array($server['capabilities'] ?? null) ? ServerWords::givesCredentials($server) : null;
+            $view->section('🔌 نتیجه بررسی اتصال')->lines(...ServerWords::probe($probe, $driver, $delivery, $configs, $credentials));
         } elseif (is_string($server['last_error'] ?? null)) {
             $view->section('🔴 آخرین خطا')->line(Fmt::e($server['last_error']));
             if (is_string($server['last_error_detail'] ?? null)) {
@@ -174,18 +186,25 @@ final class ServerScreen extends BaseScreen
 
         return $view
             // A panel without inbounds has none to read or pick: the card says it is sold whole.
-            ->row(Button::to('🔌 بررسی اتصال', self::ID, 'check', $id)->primary(), $whole ? null : Button::to('🔄 خواندن اینباندها از پنل', self::ID, 'sync', $id))
+            ->row(Button::to('🔌 بررسی اتصال', self::ID, 'check', $id)->primary(), $whole ? null : Button::to($packages ? '🔄 خواندن پکیج‌ها از پنل' : '🔄 خواندن اینباندها از پنل', self::ID, 'sync', $id))
             ->row(
                 // How many are for sale is the card's: the button says only where it goes.
-                $whole ? null : Button::to(ServerInboundsScreen::TITLE, ServerInboundsScreen::ID, 'show', $id),
+                $whole ? null : Button::to($packages ? ServerWords::PACKAGES : ServerInboundsScreen::TITLE, ServerInboundsScreen::ID, 'show', $id),
                 $driver !== null ? Button::to(Words::edit('تنظیمات اتصال'), ServerFormScreen::ID, 'edit', $id) : null,
             )
-            ->row(Button::to(Icons::TESTS . ' اکانت تست', TestServerScreen::ID, 'srv', $id, TestServerScreen::FROM_SERVER), Button::to(ServerGrantsScreen::TITLE, ServerGrantsScreen::ID, 'show', $id))
-            ->row(Button::to(ServerMigrationsScreen::TITLE, ServerMigrationsScreen::ID, 'show', $id), $address !== '' ? Button::copy(Words::copy('آدرس پنل'), $address) : null)
+            // A package server gives no tests and takes no services moved onto or off it; its grants are days alone, where
+            // its panel adds them (their history stays on their page).
+            ->row(
+                $packages ? null : Button::to(Icons::TESTS . ' اکانت تست', TestServerScreen::ID, 'srv', $id, TestServerScreen::FROM_SERVER),
+                $packages && !ServerWords::addsDays($server) ? null : Button::to(ServerGrantsScreen::TITLE, ServerGrantsScreen::ID, 'show', $id),
+            )
+            ->row($packages ? null : Button::to(ServerMigrationsScreen::TITLE, ServerMigrationsScreen::ID, 'show', $id), $address !== '' ? Button::copy(Words::copy('آدرس پنل'), $address) : null)
             ->row(Button::to(Words::DELETE . ' سرور', self::ID, 'del', $id)->danger())
-            ->help($whole
-                ? '<b>🔌 بررسی اتصال</b>: پنل همین حالا پرسیده می‌شود و وضعیت هسته و منابع سرور این‌جا نشان داده می‌شود. <b>🗑 حذف</b> فقط برای سروری است که اشتراکی رویش نیست؛ وگرنه آن را در تنظیمات اتصال غیرفعال کنید.'
-                : '<b>🔌 بررسی اتصال</b>: پنل همین حالا پرسیده می‌شود و وضعیت هسته، منابع سرور و اینباندهایش این‌جا نشان داده می‌شود. <b>🔄 خواندن اینباندها</b>: فهرست اینباندها دوباره از پنل خوانده می‌شود؛ علامت فروش هر کدام می‌ماند. <b>🗑 حذف</b> فقط برای سروری است که اشتراکی رویش نیست؛ وگرنه آن را در تنظیمات اتصال غیرفعال کنید.')
+            ->help(match (true) {
+                $whole => '<b>🔌 بررسی اتصال</b>: پنل همین حالا پرسیده می‌شود و وضعیت هسته و منابع سرور این‌جا نشان داده می‌شود. <b>🗑 حذف</b> فقط برای سروری است که اشتراکی رویش نیست؛ وگرنه آن را در تنظیمات اتصال غیرفعال کنید.',
+                $packages => '<b>🔌 بررسی اتصال</b>: پنل همین حالا پرسیده می‌شود. <b>🔄 خواندن پکیج‌ها</b>: فهرست پکیج‌هایی که پنل می‌فروشد دوباره خوانده می‌شود؛ علامت فروش هر کدام می‌ماند. اعتبار فروشگاه در پنل هر ۱۵ دقیقه خوانده می‌شود. <b>🗑 حذف</b> فقط برای سروری است که اشتراکی رویش نیست؛ وگرنه آن را در تنظیمات اتصال غیرفعال کنید.',
+                default => '<b>🔌 بررسی اتصال</b>: پنل همین حالا پرسیده می‌شود و وضعیت هسته، منابع سرور و اینباندهایش این‌جا نشان داده می‌شود. <b>🔄 خواندن اینباندها</b>: فهرست اینباندها دوباره از پنل خوانده می‌شود؛ علامت فروش هر کدام می‌ماند. <b>🗑 حذف</b> فقط برای سروری است که اشتراکی رویش نیست؛ وگرنه آن را در تنظیمات اتصال غیرفعال کنید.',
+            })
             ->back(ServersScreen::ID)
             ->refresh(self::ID, 'show', $id);
     }

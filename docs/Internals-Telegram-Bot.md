@@ -448,6 +448,20 @@ after it, and the whole words a notice keeps for the website —, and `deliver()
   its name (`ConfigLinks::name()`) above it, a blank line between: what does not fit one message (`TextKind`'s limit)
   goes on in messages of `<code>` blocks alone, never cutting a config. Configs never go in a caption.
 - **Both**: the card, then `ConfigsFollowUp` with the configs.
+- **The username and password** (`credentials`): the text's own counterpart in its place (`PaySuccessCredentials`,
+  `CredentialsRotated`, `ServiceMovedCredentials`, `TestDeliveredCredentials`), no card — `credentialsDelivery()`.
+  `%credentials%` (`ServiceCard::credentials()`) is a line each, `CredentialsUsername` and `CredentialsPassword` with
+  `%username%` and `%password%` in `<code>`, a half not known or past `CREDENTIAL_MOST` (512 UTF-16 units) left out —
+  never shown cut —, `CredentialsUnavailable` for neither; a wording that would pass one message gives way to the lines
+  alone. They never go in a caption, and the words the website keeps (and an email sends) carry
+  `CredentialsKeptElsewhere` in their place: a password is kept encrypted, never in a notice.
+- **The link and them** (`subscription_credentials`): the card, then `CredentialsFollowUp`, a message of its own.
+
+The service's screen (`SubscriptionHandler`) shows them under its details (`ServiceCredentials`, through the same
+`credentials()`), never for a deleted service; a rotation whose delivery Telegram refused adds «📊 مشاهده سرویس» to
+`ServiceRotatedUnsent`'s buttons on such a server, the screen being where they are. A renewal on a panel that sells fixed
+packages says nothing of traffic carried over (`renewalText()`): the panel decides it. The report group's posts and the
+customer card never carry them.
 
 The last configs message carries «کد QR کانفیگ‌ها» (`sub:{id}:qr`) while the QR card is on: `sendConfigQrs()` sends a QR
 card of each config, `QR_MOST` (10) at most, its name as caption, one too long for a code skipped, all in one album
@@ -767,6 +781,20 @@ owner's shop pick too: `pickShop()` empties every screen's state, `forgetShop()`
 `here()` keeps where the window is, for the path a question or a confirmation shows. `Ui\Fmt` formats what a screen
 shows (`e()` for whatever came from a person or the panel, `ltr()` and `code()` for Latin in a Persian line, money,
 quotas, dates in the Jalali calendar, `onOff()` and `active()` for the chips, `badge()` for a count).
+
+**Servers that sell packages, and credentials** — `Owner\Servers\ServerWords` says what a server's own capabilities
+(`GET /servers/{id}`, a custom panel's being its recipe's) allow: `sellsPackages()`, `addsDays()`, `givesCredentials()`,
+`balance()` (the credit, in the panel's words, with when it was read), `linksUnneeded()`. `ServerScreen` counts, reads
+and lists packages in the inbounds' place (`ServerInboundsScreen`: each with its terms and «قیمت در پنل», its switch),
+says the credit, and leaves out the tests and the moves, and the grants unless the panel adds days
+(`ServerGrantFormScreen` asks days alone there, `ServerGrantsScreen` says why none otherwise). `ServerFormScreen` offers
+the two credentials deliveries only where the capabilities say so, keeping a stored one in the list for the API to
+refuse. `Catalog\PlanServersScreen`'s `pk` picks a package server's one package, sets the draft's traffic (two decimals
+of a GB), term (days × 24) and devices to its own, and refuses an unlimited one in an agent's shop; `sameTerms()` mirrors
+`ServerSelector::matches()` for an early warning, the API's refusal standing. `Sales\SubscriptionScreen` shows the
+username and password with copy buttons (gone: said to work no more, no buttons); `ExtendScreen`, `Sales::servers()`
+(`packages`), `ServerMigrationFormScreen`, `CustomSettingsScreen` and the report group's `CustomerServices` presets keep
+traffic, moves and the builder off package servers, in the services' own sentences.
 
 **Permissions mirror the door**: a screen allows every seat (`BaseScreen::allows()`) — the routes it reads are both
 panels'; over the servers, the agency, the mass gifts and the shop switcher, `$seat->isOwner()`; over what the main shop

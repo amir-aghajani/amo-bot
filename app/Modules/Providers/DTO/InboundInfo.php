@@ -26,5 +26,7 @@ final class InboundInfo
         /** none, tls, reality, …. */
         public readonly ?string $security = null,
         public readonly int $clientCount = 0,
+        /** On a panel that sells fixed packages (Capabilities::$packages), this is one: its terms; null elsewhere. */
+        public readonly ?PackageTerms $package = null,
     ) {}
 }

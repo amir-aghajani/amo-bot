@@ -18,6 +18,7 @@ use App\Modules\Bots\CurrentBot;
 use App\Modules\Providers\Contracts\KeepsBesideItsForm;
 use App\Modules\Providers\Contracts\PanelDriver;
 use App\Modules\Providers\DTO\InboundInfo;
+use App\Modules\Providers\DTO\PackageTerms;
 use App\Modules\Providers\DTO\PanelStatus;
 use App\Modules\Providers\Enums\Delivery;
 use App\Modules\Providers\Exceptions\PanelFailedException;
@@ -39,6 +40,7 @@ use App\Support\Input;
 use App\Support\Persian;
 use App\Support\Text as Words;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Carbon;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -68,6 +70,12 @@ final class ServerService
 
     /** The longest words of an inbound the shop's copy keeps (server_inbounds), as the panel's admin typed them. */
     private const INBOUND_WORDS = ['tag' => 128, 'remark' => 255];
+
+    /** The longest price of a package the copy keeps (`package_price`), as its panel writes it. */
+    private const PRICE_WORDS = 64;
+
+    /** A server delivering the username and password on a connector, or a recipe, that gives none. */
+    public const NO_CREDENTIALS = 'این اتصال نام کاربری و رمز مشتری را نمی‌دهد؛ «تحویل سرویس» را «لینک اشتراک» یا «کانفیگ» انتخاب کنید.';
 
     /** What a probe reports when the connection itself failed: nothing beyond the error (and, as ever, its capabilities). */
     private const NOT_PROBED = ['ok' => false, 'status' => null, 'inbounds' => null, 'serves_subscriptions' => null, 'subscription_probed' => false];
@@ -134,6 +142,7 @@ final class ServerService
             'delivery' => $server->delivery()->value,
             'capabilities' => $this->providers->capabilities($server)->traits(),
             'unsellable_reason' => $this->readiness->problem($server),
+            'panel_balance' => self::panelBalance($server),
             'counts' => [
                 'inbounds' => (int) $server->getAttribute('inbounds_count'),
                 'selectable_inbounds' => (int) $server->getAttribute('selectable_inbounds_count'),
@@ -168,14 +177,15 @@ final class ServerService
     {
         $driver = $this->driverOf($input, null);
         $form = self::form($driver->describe()->form);
-        $columns = self::beside($driver, $input, self::columns($form, $form->check($input, static fn(): mixed => null)), null);
+        $columns = $this->delivered($driver, self::beside($driver, $input, self::columns($form, $form->check($input, static fn(): mixed => null)), null));
 
         return Server::query()->create($columns + ['driver' => $driver->key(), 'sort' => Sorting::next(Server::class)]);
     }
 
     /**
      * Same check as create(), on the server's own connector (another one is refused); a blank secret keeps the stored one
-     * while the address stays on its host.
+     * while the address stays on its host. What the shop keeps of the panel beside the form — its credit on a package
+     * panel (PanelBalances), which decides whether it sells — stays until the sync reads it again.
      *
      * @param array<string, mixed> $input
      * @throws ValidationException
@@ -184,7 +194,9 @@ final class ServerService
     {
         $driver = $this->driverOf($input, $server);
         $form = self::form($driver->describe()->form);
-        $server->fill(self::beside($driver, $input, self::columns($form, $form->check($input, self::kept($server))), $server))->save();
+        $columns = $this->delivered($driver, self::beside($driver, $input, self::columns($form, $form->check($input, self::kept($server))), $server));
+        $columns['meta'] = (is_array($columns['meta'] ?? null) ? $columns['meta'] : []) + array_intersect_key($server->meta ?? [], [PanelBalances::META => true]);
+        $server->fill($columns)->save();
 
         return $server;
     }
@@ -251,7 +263,7 @@ final class ServerService
      * not be listed, `serves_subscriptions` null (`subscription_probed` false) when that could not be asked. With it,
      * what the server's panel can do (capabilitiesOf()), whatever the connection did.
      *
-     * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool, capabilities: array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string}}
+     * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool, capabilities: array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string, packages?: true, add_days?: true, credentials?: true}}
      */
     public function probe(Server $server): array
     {
@@ -286,7 +298,7 @@ final class ServerService
      * ones stand for (while the address stays on its host).
      *
      * @param array<string, mixed> $input
-     * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool, capabilities: array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string}}
+     * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool, capabilities: array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string, packages?: true, add_days?: true, credentials?: true}}
      * @throws ValidationException
      */
     public function probeInput(array $input): array
@@ -324,7 +336,7 @@ final class ServerService
      * (which decides whether it can be sold; a probe that could not ask leaves the last answer), and its inbounds — only
      * when they were listed, so a failed listing changes nothing.
      *
-     * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool, capabilities: array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string}}
+     * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool, capabilities: array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string, packages?: true, add_days?: true, credentials?: true}}
      * @throws ValidationException on `driver`: this installation lacks its connector
      */
     public function check(Server $server): array
@@ -410,14 +422,16 @@ final class ServerService
                 hint: 'اختیاری: ربات ایموجی اول نام را به شکل پرمیوم نشان می‌دهد؛ روی دکمه لوکیشن به شکل آیکون. جاهای دیگر همان ایموجی معمولی دیده می‌شود.',
             )),
             ...$connection->fields,
-            new Choice('delivery', self::META . 'delivery', Delivery::Subscription->value, [Delivery::Subscription->value, Delivery::Configs->value, Delivery::Both->value], 'تحویل سرویس یکی از گزینه‌ها است.', required: false, spec: new FieldSpec(
+            new Choice('delivery', self::META . 'delivery', Delivery::Subscription->value, array_map(static fn(Delivery $delivery): string => $delivery->value, Delivery::cases()), 'تحویل سرویس یکی از گزینه‌ها است.', required: false, spec: new FieldSpec(
                 'تحویل سرویس',
-                hint: 'مشتری بعد از خرید چه می‌گیرد: لینک اشتراک (همه کانفیگ‌ها در یک لینک که با تغییرات پنل به‌روز می‌شود)، کانفیگ‌ها (هر کانفیگ جدا، همان‌طور که پنل می‌دهد) یا هر دو.',
+                hint: 'مشتری بعد از خرید چه می‌گیرد: لینک اشتراک (همه کانفیگ‌ها در یک لینک که با تغییرات پنل به‌روز می‌شود)، کانفیگ‌ها (هر کانفیگ جدا، همان‌طور که پنل می‌دهد)، هر دو، یا نام کاربری و رمز ورود (برای پنلی که آن‌ها را می‌دهد؛ تنها یا کنار لینک اشتراک).',
                 advanced: true,
                 options: [
                     Delivery::Subscription->value => Delivery::Subscription->label(),
                     Delivery::Configs->value => Delivery::Configs->label(),
                     Delivery::Both->value => Delivery::Both->label(),
+                    Delivery::Credentials->value => Delivery::Credentials->label(),
+                    Delivery::SubscriptionCredentials->value => Delivery::SubscriptionCredentials->label(),
                 ],
             )),
             new Capacity('capacity', 'capacity', spec: new FieldSpec('ظرفیت', hint: 'حداکثر اشتراک فعال روی این سرور؛ خالی = نامحدود.', placeholder: '200', advanced: true)),
@@ -490,6 +504,25 @@ final class ServerService
     }
 
     /**
+     * `$columns` as they are, unless their delivery hands over the username and password («تحویل سرویس»,
+     * Delivery::credentials()) on a panel that gives none — as the server they describe would have it: a custom panel
+     * gives them by its recipe (Capabilities::$credentials). Refused then: such a server could deliver nothing.
+     *
+     * @param array<string, mixed> $columns columns()'
+     * @return array<string, mixed>
+     * @throws ValidationException on `delivery`
+     */
+    private function delivered(PanelDriver $driver, array $columns): array
+    {
+        $delivery = Delivery::of(is_array($columns['meta'] ?? null) ? $columns['meta']['delivery'] ?? null : null);
+        if ($delivery->credentials() && !$this->providers->capabilities(new Server($columns + ['driver' => $driver->key()]))->credentials) {
+            throw ValidationException::on('delivery', self::NO_CREDENTIALS);
+        }
+
+        return $columns;
+    }
+
+    /**
      * What a stored server keeps under its form's keys (columns() in reverse); the way in is read off which credentials
      * it keeps.
      *
@@ -531,7 +564,7 @@ final class ServerService
      * keeps it: a Hiddify panel that told where its links start gives configs, though the form's draft never knew. The
      * server itself is left as it is (check() saves it).
      *
-     * @return array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string}
+     * @return array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string, packages?: true, add_days?: true, credentials?: true}
      */
     private function capabilitiesOf(Server $server, ?bool $servesSubscriptions): array
     {
@@ -547,7 +580,8 @@ final class ServerService
      * Store the panel's inbounds: new ones added (not for sale until the owner opts them in), known ones refreshed, and
      * one the panel no longer lists switched off — kept with the owner's choice, since services and plans may point at
      * it, and sold again should it come back. Their words are cut to what the copy keeps (INBOUND_WORDS): a panel sets
-     * no such limit.
+     * no such limit. A package's terms go to `package_*` (none: null), so a plan paired with one is judged by what the
+     * panel sells now (ServerSelector).
      *
      * @param list<array<string, mixed>> $inbounds As presentInbound() makes them
      */
@@ -558,9 +592,16 @@ final class ServerService
             foreach (self::INBOUND_WORDS as $column => $max) {
                 $inbound[$column] = Words::fit((string) $inbound[$column], $max);
             }
+            $package = is_array($inbound['package'] ?? null) ? $inbound['package'] : [];
             ServerInbound::query()->updateOrCreate(
                 ['server_id' => $server->id, 'remote_key' => $inbound['remote_key']],
-                array_diff_key($inbound, ['remote_key' => true]) + ['synced_at' => $now],
+                array_diff_key($inbound, ['remote_key' => true, 'package' => true]) + [
+                    'package_bytes' => $package['total_bytes'] ?? null,
+                    'package_days' => $package['days'] ?? null,
+                    'package_ip_limit' => $package['ip_limit'] ?? null,
+                    'package_price' => is_string($package['price'] ?? null) ? Words::fit($package['price'], self::PRICE_WORDS) : null,
+                    'synced_at' => $now,
+                ],
             );
         }
 
@@ -580,9 +621,10 @@ final class ServerService
     }
 
     /**
-     * An inbound in the API's one shape, straight from the panel (a probe) or from the shop's copy.
+     * An inbound in the API's one shape, straight from the panel (a probe) or from the shop's copy — with the package it
+     * is on a panel that sells them (`package`, null elsewhere).
      *
-     * @return array{remote_key: string, tag: string, protocol: string|null, port: int|null, remark: string, enabled: bool, network: string|null, security: string|null, client_count: int}
+     * @return array{remote_key: string, tag: string, protocol: string|null, port: int|null, remark: string, enabled: bool, network: string|null, security: string|null, client_count: int, package: array{title: string, total_bytes: int, days: int, ip_limit: int, price: string|null}|null}
      */
     private static function presentInbound(InboundInfo $inbound): array
     {
@@ -596,6 +638,23 @@ final class ServerService
             'network' => $inbound->network,
             'security' => $inbound->security,
             'client_count' => $inbound->clientCount,
+            'package' => self::presentPackage($inbound->package),
+        ];
+    }
+
+    /**
+     * A package as the API shows it (an inbound's `package`); null for none.
+     *
+     * @return array{title: string, total_bytes: int, days: int, ip_limit: int, price: string|null}|null
+     */
+    public static function presentPackage(?PackageTerms $package): ?array
+    {
+        return $package === null ? null : [
+            'title' => $package->title,
+            'total_bytes' => $package->totalBytes,
+            'days' => $package->days,
+            'ip_limit' => $package->ipLimit,
+            'price' => $package->price,
         ];
     }
 
@@ -611,7 +670,28 @@ final class ServerService
             network: $row->network,
             security: $row->security,
             clientCount: $row->client_count,
+            package: $row->packageTerms(),
         );
+    }
+
+    /**
+     * The shop's credit on a package panel as the sync last read it (`meta.panel_balance`, PanelBalances): what is left in
+     * the panel's own words, and whether an unpaid invoice blocks the account; null for none kept.
+     *
+     * @return array{available: string|null, blocked: bool, read_at: string}|null
+     */
+    private static function panelBalance(Server $server): ?array
+    {
+        $kept = is_array($server->meta[PanelBalances::META] ?? null) ? $server->meta[PanelBalances::META] : null;
+        if ($kept === null || !is_string($kept['read_at'] ?? null)) {
+            return null;
+        }
+
+        return [
+            'available' => is_string($kept['available'] ?? null) ? $kept['available'] : null,
+            'blocked' => ($kept['blocked'] ?? false) === true,
+            'read_at' => Carbon::parse($kept['read_at'])->toIso8601String(),
+        ];
     }
 
     /** @return array<string, mixed> */

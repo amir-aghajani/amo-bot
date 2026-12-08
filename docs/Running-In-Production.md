@@ -84,7 +84,7 @@ task runs at its defaults.
 | «شروع دوره تمدیدشده» | A renewed service's next period, begun where the paid one ended | 10 minutes |
 | «افزودن زمان و حجم و هدیه همگانی» | «افزودن زمان و حجم» and «هدیه همگانی» that no open screen is working on, a batch at a time | minute |
 | «انتقال سرویس‌ها» | «انتقال سرویس‌ها» that no open page is working on, a batch at a time; then the clients a rescue left on a panel that answers again, removed ([Servers](Servers.md#moving-its-services)) | minute |
-| «همگام‌سازی سرویس‌ها» | Every running service read from its panel — usage, end, link —, one call per server | 15 minutes |
+| «همگام‌سازی سرویس‌ها» | Every running service read from its panel — usage, end, link —, one call per server; and the shop's credit on each «پنل سفارشی» panel that tells it, a blocked account stopping that server's sales | 15 minutes |
 | «یادآوری‌ها» | «یادآوری» for the services near their end or low on traffic ([Bot settings](Bot-Settings.md#reminders)) | 15 minutes |
 | «حذف سرویس‌های تمام‌شده» | The services that are done with, removed from their panels by each shop's rules: ended services the set hours after their end, where the shop removes them ([Bot settings](Bot-Settings.md#ended-services)), and free tests that ended or never connected ([Test accounts](Test-Accounts.md#the-clean-up)) — a stopped agent's shop too | 15 minutes |
 | «شرایط نمایندگی» | The agents' terms: an agency's end and a month's minimum purchase warned of ahead, then the agent's selling suspended — or allowed again once the month's minimum is met ([Agency](Agency.md)) | hour (60 minutes) |

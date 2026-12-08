@@ -16,6 +16,7 @@ use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
 use App\Modules\Subscriptions\DTO\Gift;
 use App\Modules\Subscriptions\Enums\GrantAudience;
@@ -43,7 +44,8 @@ use Psr\Log\LoggerInterface;
  * audience (every server, the agents' bots, one customer group, one server), and running when their turn comes by the
  * panel's word (share()). Services still waiting for their first connection only when the owner ticks
  * `include_unstarted`; ended or switched-off services never, nor one its days would end past the last day the shop keeps
- * (LocalTime::LAST_DAY) — each passed by, and counted.
+ * (LocalTime::LAST_DAY) — each passed by, and counted. On a server that sells fixed packages a service takes no traffic,
+ * and days only where its panel adds them (takes()): one that can take nothing of the grant is no part of it.
  *
  * How it runs: one part per server it reaches, each worked through one service at a time past a cursor by whoever holds
  * the part's lease — the open screen, or Tasks\GrantsTask every minute — so it finishes however many services there are,
@@ -68,6 +70,7 @@ final class Grants
         private readonly ConnectionInterface $db,
         private readonly LoggerInterface $logger,
         private readonly Reviewers $reviewers,
+        private readonly ProviderRegistry $providers,
     ) {}
 
     /**
@@ -76,8 +79,9 @@ final class Grants
      * shop's (the mass gift is the owner's).
      *
      * @param array<string, mixed> $input
-     * @throws ValidationException on the amounts, the reason, `audience`, `server_id`, `group_id`, or on `grant`: a server
-     *                             it would reach already has a grant under way, or no service could take it
+     * @throws ValidationException on the amounts (also what a server selling fixed packages takes none of, given that one
+     *                             server), the reason, `audience`, `server_id`, `group_id`, or on `grant`: a server it
+     *                             would reach already has a grant under way, or no service could take it
      */
     public function start(array $input, Actor $actor): Grant
     {
@@ -92,9 +96,15 @@ final class Grants
             $id = Input::integer($input, 'group_id') ?? 0;
             $group = CurrentBot::run(CurrentBot::main(), static fn(): ?CustomerGroup => CustomerGroup::query()->find($id)) ?? throw ValidationException::on('group_id', 'گروه مشتریان را انتخاب کنید.');
         }
-        $serverIds = $server !== null
-            ? [$server->id]
-            : self::forAudience(self::services(), $audience, $group?->id)->distinct()->orderBy('server_id')->pluck('server_id')->map(intval(...))->all();
+        if ($server !== null) {
+            $this->fitsOn($server, $values);
+            $serverIds = [$server->id];
+        } else {
+            $reached = self::forAudience(self::services(), $audience, $group?->id)->distinct()->pluck('server_id')->map(intval(...))->all();
+            $serverIds = Server::query()->whereKey($reached)->orderBy('id')->get()
+                ->filter(fn(Server $on): bool => $this->gives($on, $values))
+                ->map(static fn(Server $on): int => $on->id)->values()->all();
+        }
 
         try {
             return $this->db->transaction(function () use ($values, $audience, $server, $group, $serverIds, $actor): Grant {
@@ -214,7 +224,8 @@ final class Grants
 
     /**
      * Whom a new mass grant would reach, by the shop's last copy of its services: everyone, the agents, each server with
-     * services, and each of the main shop's customer groups in the admin's order — two grouped reads in all.
+     * services, and each of the main shop's customer groups in the admin's order — two grouped reads in all. A server
+     * whose services take no grant (closed()) and its services are left out.
      *
      * @return array{all: array{running: int, unstarted: int}, agents: array{running: int, unstarted: int}, servers: list<array{id: int, name: string, running: int, unstarted: int}>, groups: list<array{id: int, name: string, running: int, unstarted: int}>}
      */
@@ -222,8 +233,9 @@ final class Grants
     {
         $all = $agents = self::NOBODY;
         $servers = [];
+        $closed = $this->closed();
         $agentBots = Bot::activeAgents()->pluck('id')->map(intval(...))->all();
-        foreach (self::tally(self::services()) as ['server' => $server, 'bot' => $bot, 'reach' => $reach]) {
+        foreach (self::tally(self::services()->whereNotIn('server_id', $closed)) as ['server' => $server, 'bot' => $bot, 'reach' => $reach]) {
             $all = self::together($all, $reach);
             $agents = in_array($bot, $agentBots, true) ? self::together($agents, $reach) : $agents;
             $servers[$server] = self::together($servers[$server] ?? self::NOBODY, $reach);
@@ -234,19 +246,22 @@ final class Grants
             'all' => $all,
             'agents' => $agents,
             'servers' => $names->map(static fn(string $name, int $id): array => ['id' => $id, 'name' => $name] + $servers[$id])->values()->all(),
-            'groups' => self::groupReach(),
+            'groups' => self::groupReach($closed),
         ];
     }
 
     /**
      * Whom a grant on the server would reach, by the shop's last copy of its services (every bot's): those running and
-     * those still waiting for their first connection. The panel decides when the grant runs: a customer may have
-     * connected since.
+     * those still waiting for their first connection — nobody on a server whose services take no grant (takes()). The
+     * panel decides when the grant runs: a customer may have connected since.
      *
      * @return array{running: int, unstarted: int}
      */
     public function reach(Server $server): array
     {
+        if (!in_array(true, $this->takes($server), true)) {
+            return self::NOBODY;
+        }
         $reach = self::NOBODY;
         foreach (self::tally(self::services()->where('server_id', $server->id)) as $row) {
             $reach = self::together($reach, $row['reach']);
@@ -371,7 +386,7 @@ final class Grants
                 : $lease->increment('failed', ['last_subscription_id' => $subscription->id, 'waiting_reason' => null, 'last_failure' => $this->failure($part, $subscription, $e)]);
         }
 
-        $share = $client !== null ? self::share($part->grant, $subscription, $client) : null;
+        $share = $client !== null ? $this->share($part->grant, $subscription, $client) : null;
         if ($share === null) {
             return $lease->increment('skipped', ['last_subscription_id' => $subscription->id, 'waiting_reason' => null]);
         }
@@ -399,9 +414,10 @@ final class Grants
         } catch (ProviderException $e) {
             // A failure that may have come after the panel took the update (ProviderException::mayHaveBeenDone(): a
             // timeout, a connection cut mid-way, a proxy's 5xx page) is counted, not retried: the service must not be
-            // given twice. So is a refusal: asking again would not change it.
+            // given twice — on a package panel, days it may have sold the shop. So is a refusal: asking again would not
+            // change it.
             if ($e->mayHaveBeenDone() || !$e->unavailable()) {
-                GrantPart::query()->whereKey($part->id)->increment('failed', 1, ['last_failure' => $this->failure($part, $subscription, $e)]);
+                GrantPart::query()->whereKey($part->id)->increment('failed', 1, ['last_failure' => $this->failure($part, $subscription, $e, given: true)]);
 
                 return true;
             }
@@ -422,25 +438,81 @@ final class Grants
 
     /**
      * What the service takes of the grant, by the panel's word just read: the days when it has a term, the traffic when
-     * it has a quota. Null when the grant is not for it: not running (ended, or switched off on the panel itself), still
-     * waiting for its first connection without the owner's tick, able to take neither — or its days would end it past
-     * the last day the shop keeps (ServiceTerms::daysLeft()).
+     * it has a quota — each where its server takes it (takes()). Null when the grant is not for it: not running (ended,
+     * or switched off on the panel itself), still waiting for its first connection without the owner's tick, able to
+     * take neither — or its days would end it past the last day the shop keeps (ServiceTerms::daysLeft()).
      *
      * @return array{int, int}|null [days, bytes]
      */
-    private static function share(Grant $grant, Subscription $subscription, ClientInfo $client): ?array
+    private function share(Grant $grant, Subscription $subscription, ClientInfo $client): ?array
     {
         if (!$subscription->isActive() || !$client->enabled || ($subscription->awaitsFirstUse() && !$grant->include_unstarted)) {
             return null;
         }
-        if ($grant->days > 0 && $subscription->hasTerm() && ServiceTerms::daysLeft($subscription) < $grant->days) {
+        $takes = $this->takes($subscription->server);
+        $days = $takes['days'] && $subscription->hasTerm() ? $grant->days : 0;
+        if ($days > 0 && ServiceTerms::daysLeft($subscription) < $days) {
             return null;
         }
-
-        $days = $subscription->hasTerm() ? $grant->days : 0;
-        $bytes = $subscription->traffic_limit_bytes > 0 ? $grant->traffic_bytes : 0;
+        $bytes = $takes['traffic'] && $subscription->traffic_limit_bytes > 0 ? $grant->traffic_bytes : 0;
 
         return $days === 0 && $bytes === 0 ? null : [$days, $bytes];
+    }
+
+    /**
+     * What a grant may give the services on the server: anything, but on one that sells fixed packages
+     * (Capabilities::$packages) no traffic, and days only where its panel adds them (Capabilities::$addDays).
+     *
+     * @return array{days: bool, traffic: bool}
+     */
+    private function takes(Server $server): array
+    {
+        $panel = $this->providers->capabilities($server);
+
+        return ['days' => !$panel->packages || $panel->addDays, 'traffic' => !$panel->packages];
+    }
+
+    /**
+     * Whether the services on the server take something of a grant of these amounts (validate()'s).
+     *
+     * @param array{days: int, traffic_bytes: int} $values
+     */
+    private function gives(Server $server, array $values): bool
+    {
+        $takes = $this->takes($server);
+
+        return ($values['days'] > 0 && $takes['days']) || ($values['traffic_bytes'] > 0 && $takes['traffic']);
+    }
+
+    /**
+     * Refuse a grant to the one server of what its services take none of (takes()), under each amount's field.
+     *
+     * @param array{days: int, traffic_bytes: int} $values
+     * @throws ValidationException
+     */
+    private function fitsOn(Server $server, array $values): void
+    {
+        $takes = $this->takes($server);
+        $errors = [];
+        if ($values['days'] > 0 && !$takes['days']) {
+            $errors['days'][] = SubscriptionActions::PACKAGE_DAYS;
+        }
+        if ($values['traffic_bytes'] > 0 && !$takes['traffic']) {
+            $errors['traffic_gb'][] = SubscriptionActions::PACKAGE_TRAFFIC;
+        }
+        ValidationException::ifAny($errors);
+    }
+
+    /**
+     * The servers whose services take no grant at all (takes()): those selling fixed packages whose panels add no days.
+     *
+     * @return list<int>
+     */
+    private function closed(): array
+    {
+        return Server::query()->get()
+            ->reject(fn(Server $server): bool => in_array(true, $this->takes($server), true))
+            ->map(static fn(Server $server): int => $server->id)->values()->all();
     }
 
     /**
@@ -469,18 +541,19 @@ final class Grants
 
     /**
      * Each of the main shop's customer groups, in the admin's order, with whom a grant to it would reach: its customers'
-     * active services counted in one grouped read.
+     * active services counted in one grouped read, but those on the servers `$closed` (closed()).
      *
+     * @param list<int> $closed
      * @return list<array{id: int, name: string, running: int, unstarted: int}>
      */
-    private static function groupReach(): array
+    private static function groupReach(array $closed): array
     {
         $groups = CurrentBot::run(CurrentBot::main(), static fn() => CustomerGroup::query()->orderBy('sort')->orderBy('id')->get(['id', 'name']));
         if ($groups->isEmpty()) {
             return [];
         }
 
-        $rows = self::services()->toBase()
+        $rows = self::services()->whereNotIn('subscriptions.server_id', $closed)->toBase()
             ->join('customer_group_user', 'customer_group_user.user_id', '=', 'subscriptions.user_id')
             ->whereIn('customer_group_user.customer_group_id', $groups->modelKeys())
             ->select('customer_group_user.customer_group_id')
@@ -595,12 +668,16 @@ final class Grants
         return ['status' => GrantStatus::Cancelled, 'finished_at' => now(), 'waiting_reason' => null] + Lease::FREE;
     }
 
-    /** A service the panel refused, for the owner: its name on the panel and why — logged too. */
-    private function failure(GrantPart $part, Subscription $subscription, ProviderException $e): string
+    /**
+     * A service the panel refused, for the owner: its name on the panel and why — logged too. Days `$given` to a panel
+     * that sells packages whose answer was lost may be there, bought: ProvisioningService::PACKAGE_MAYBE_BOUGHT says so.
+     */
+    private function failure(GrantPart $part, Subscription $subscription, ProviderException $e, bool $given = false): string
     {
         $this->logger->warning('Grant {id} could not give to subscription {subscription}: {message}', ['id' => $part->grant_id, 'subscription' => $subscription->id, 'message' => $e->getMessage()]);
+        $why = $given && $e->mayHaveBeenDone() && $this->providers->sellsPackages($subscription->server) ? ProvisioningService::PACKAGE_MAYBE_BOUGHT : ProviderErrorPresenter::describe($e);
 
-        return Text::fit("سرویس {$subscription->remote_name}: " . ProviderErrorPresenter::describe($e), self::TEXT_MAX);
+        return Text::fit("سرویس {$subscription->remote_name}: {$why}", self::TEXT_MAX);
     }
 
     /**

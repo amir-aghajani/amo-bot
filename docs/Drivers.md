@@ -114,15 +114,32 @@ folder but its registration and its request shape.
      the description's `no_links` trait). `configs` says its client answers `configsOf()` (below): only then may a
      server on it deliver configs ([what customers get](Servers.md#what-customers-get)); a server delivering them on
      a connector without it is refused (`ServerReadiness::NO_CONFIGS`), and the description's `configs` trait tells
-     the panels. What a connector does not claim, the shop does not offer. A connector whose abilities depend on the
-     server's own settings implements `Contracts\ShapedPerServer` beside `PanelDriver`: `capabilitiesOf(Server)` —
-     what that server's panel can do, while `capabilities()` stays the most any can, for the add-server picker —
-     and `problemOf(Server)`, a reason in the owner's words it cannot sell yet (asked first by `ServerReadiness`), or
-     null. Three connectors are: Hiddify Manager, whose configs come from under where its users' links start, so a
-     server gives them only once the shop knows where; Guard, whose servers delivering configs offer no rotation — its
-     revoke renews the link, not the key its configs carry; and «پنل سفارشی», each of whose servers can do what its
-     recipe says. Ask `ProviderRegistry::capabilities($server)` wherever you have the server —
-     a key alone (`capabilities('3x-ui')`) answers the connector's most;
+     the panels. `credentials` says its client reads a client's username and password (`ClientInfo::$credentials`, a
+     `DTO\Credentials`, either part null when unknown): only then may a server on it hand them over — `Enums\Delivery`
+     `credentials` («نام کاربری و رمز») or `subscription_credentials`, beside the link (`Delivery::credentials()`) —, a
+     save otherwise refused (`ServerService::NO_CREDENTIALS`, which `ServerReadiness` says too of one saved before);
+     the shop keeps the last it read on the service, encrypted (`subscriptions.credentials`,
+     `Subscriptions\Services\ServiceCredentials::keep()`: a read without a password keeps the one kept). `packages` says
+     its panel sells fixed packages of its own (a reseller's plans), and its client implements
+     `Contracts\PackagePanel` beside `ProviderInterface`: its inbounds are those packages, each `InboundInfo` with its
+     `package` (a `DTO\PackageTerms`: the title, `totalBytes` with 0 unlimited, whole `days` with 0 never ending,
+     `ipLimit` with 0 none, and the panel's own `price` — shown to the owner, never compared), kept on the server's
+     inbounds (`server_inbounds.package_*`); `createClient()` gets exactly one of their keys and leaves the terms to the
+     package; `renewClient($name, $packageKey)` buys it again (the panel adds it at once or queues it) and
+     `addDays($name, $days)` adds whole days where `addDays` is claimed (else `UnsupportedOperationException`), each
+     answering the client as read after. Every one of those three costs the owner's credit there: a lost answer is
+     `mayHaveBeenDone()`, and the shop never sends it again. `ProviderRegistry::sellsPackages($server)` is the one
+     question the shop asks: it then pairs each plan with one package of the same traffic, days and devices, renews by
+     buying it again, and offers nothing that sets a service's traffic or end there. `traits()` names `packages`,
+     `add_days` and `credentials` only when true. What a connector does not claim, the shop does not offer. A connector
+     whose abilities depend on the server's own settings implements `Contracts\ShapedPerServer` beside `PanelDriver`:
+     `capabilitiesOf(Server)` — what that server's panel can do, while `capabilities()` stays the most any can, for the
+     add-server picker — and `problemOf(Server)`, a reason in the owner's words it cannot sell yet (asked first by
+     `ServerReadiness`), or null. Three connectors are: Hiddify Manager, whose configs come from under where its users'
+     links start, so a server gives them only once the shop knows where; Guard, whose servers delivering configs offer
+     no rotation — its revoke renews the link, not the key its configs carry; and «پنل سفارشی», each of whose servers
+     can do what its recipe says. Ask `ProviderRegistry::capabilities($server)` wherever you have the server — a key
+     alone (`capabilities('3x-ui')`) answers the connector's most;
    - `connect(Server, PanelHttp)` — the client of one server's panel, built on `PanelConnection::of($server)` and
      `PanelCredentials::of($server)`. `ProviderRegistry::forServer()` keeps it five minutes while the server's connection
      stays the same, so a session or token it signed in for serves the calls that follow.
@@ -135,8 +152,9 @@ folder but its registration and its request shape.
    switched off is made switched off on its new server; a panel that only makes users switched on, as PasarGuard does,
    switches the new one off at once, and takes it back if that is refused) and come out as a `ClientInfo` (name,
    enabled, counters, quota, expiry, the subscription link, presence, the IP limit the panel keeps or none — the sync
-   copies it onto the service); `findClientByLink()` says whose a `DTO\ClientLink` is — a subscription link's tokens, or
-   a config's credentials — for a customer claiming a client made by hand ([Services added by their
+   copies it onto the service —, and the username and password where the connector claims `credentials`, every read
+   of them kept on the service); `findClientByLink()` says whose a `DTO\ClientLink` is — a subscription link's tokens,
+   or a config's credentials — for a customer claiming a client made by hand ([Services added by their
    link](Service-Claims.md)): match whatever your panel's links carry, and never trust a token you cannot verify
    yourself — PasarGuard signs its tokens, so its connector asks the panel's own subscription route (`…/{token}/info`)
    whose user a token is, rather than reading the token; inbounds are `InboundInfo` with an opaque `key` your connector
@@ -538,49 +556,85 @@ The eleven that exist:
 - **«پنل سفارشی»** (`Drivers/Custom`, key `custom`, registered last): no panel of its own — the panel's HTTP API as the
   owner describes it in a recipe ([Custom panel](Custom-Panel.md)). `CustomDriver` is `ShapedPerServer` and
   `Contracts\KeepsBesideItsForm`. Its form is `PanelConnection::address()` refusing no page, an optional `api_token`,
-  `username` and `password` (bound to the connection; which the recipe needs is `RecipeField::conflict()`'s), the recipe
-  — `RecipeField`, of `FieldType::Recipe` (`panel_recipe`), kept under `meta.recipe`, a save without it (the bot's)
-  keeping the one kept —, then `PanelConnection::options()`; its requests are `ServerCustomRequest` and
-  `ServerCustomTestRequest`, with `recipe` and `recipe_pass`. `Recipe\Recipe::parse()` reads a recipe (`version: 1`, the
-  API's `CustomPanelRecipe`) strictly into typed parts — `Auth` and `Attach`, a `ClientNameRule`, `Values`, each
-  `Request` (its templates held to `Templates::allowed()`), `UserMap` and `Value`, `ListMap`, `ConfigsAnswer`, `Errors`
-  and `AnswerMatch`, `Expect` —, refusing every problem at once in the owner's words (`RecipeRefused`); `canonical()` is
-  the one form it is kept, compared and fingerprinted in. `capabilitiesOf()` is the recipe's (rotation with a `rotate`
-  request, an IP limit with `user.ip_limit` read and `{{ip_limit}}` in create and update and their on-hold forms
-  (`CustomDriver::limitsDevices()`), configs with `user.configs` or a `configs` request, its name rule, `noLinks`
-  without `user.link`, `wholeDays` and `wholeDayTerms` for a recipe of whole days); `problemOf()` names a recipe it
-  cannot take, or a server without a pass. `CustomClient` writes a request with a request's values (`Templates`, `Vars`:
-  a JSON body's lone placeholder typed, a path's values URL-encoded, "no limit" as `values` says) and sends it through
-  `PanelHttp` to the address alone, signed in as `auth` says — a login's token or cookies kept for a saved server in
-  `MarzbanTokens`, a 401 or 403 to a kept one — or a redirect, to a kept session of cookies — signing in again once; a
-  request a value would break (a `{{id}}` get read none for, a value emptying a path) is never sent, its refusal naming
-  the request and the part. A web page where an answer should be (`AnswerMatch::isPage()`: a body that starts with `<`)
-  matches no `errors` match: a non-2xx one is an unexpected answer, never a user gone. `CustomProvider` is the contract
-  over it: a user is read with get before every change (`readBefore()`), and back after create, update and rotate
-  (`afterWrite()`), whose own answers it does not read; a switch without enable and disable requests is the update, and
-  a create or update that leaves the user switched otherwise than asked is followed by the switch; `listClients()` needs
-  a list request (a `list.total` above the items is the client-by-client sync); `status()` and what the recipe lacks are
-  `UnsupportedOperationException`, and `findClientByLink()` answers null: a link finds no client on it. `Reader` reads a
-  user by the `UserMap`'s paths and units, a number too large for its column read as no limit or never;
-  `UnreadyProvider` stands for a server whose recipe is none it takes. **The test run** — `Trial\CustomTrial`,
-  `POST /servers/custom/trial` (`Admin\Api\CustomPanelsController`, the owner's, one every 10 seconds an admin,
-  `LongRunning` so the test user is deleted even when the caller hangs up) — steps a draft through the provider's public
-  one-request methods, `CustomClient::record()` handing each request and answer to `Trial\Steps` as an `Exchange`
-  (secrets masked, an answer cut to 16 KB, a JSON one kept JSON; the API's `CustomPanelStep`). Every step passed,
-  `CustomPass::token()` signs with `APP_KEY` (`Encrypter::mac()`) the fingerprint of the recipe's canonical form, the
-  address and the delivery; a save sends it as `recipe_pass`, and `besideForm()` — which `ServerService` asks a
-  `KeepsBesideItsForm` driver as it saves — keeps the fingerprint under `meta.recipe_pass`. `Trial\CustomTry`,
-  `POST /servers/custom/try` (30 a minute), sends one read-only request of a draft — login, get, list, configs, test —
-  for the editor to map fields from. **The editor** is `resources/panel/src/components/servers/custom-recipe/`
-  (`CustomRecipeEditor`, a section a tab), drawn by `DriverFields` for a `panel_recipe` field, lazily; `ServerForm`
-  gives it the trial and the tries (`RecipeHost`) and sends a pass with the save while the recipe, address and delivery
-  are as the run had them. Its logic is `resources/panel/src/lib/custom-panel/`, with vitest tests: the recipe's shape
-  and defaults (`recipe.ts`), the live hints mirroring the server's check (`check.ts`), the placeholders each request
-  may hold (`placeholders.ts`, as `Templates::allowed()`), paths, the tree's choices and the preview (`paths.ts`,
-  `fields.ts`, `preview.ts`), the file (`file.ts`) and what a pass stands for (`trial.ts`). The bot draws no
-  `panel_recipe` field (`Telegram\Admin\Sections\Owner\Forms\DescribedForm`): a custom server is added in the web panel,
-  and its other fields edit in the bot. Its tests are `tests/Unit/Providers/Custom/` and
-  `tests/Feature/CustomPanelConnectorTest`; `tests/Fixtures/custom-panel-marzban.json` is a recipe that passes a run.
+  `username` and `password` (bound to the connection; which the recipe needs is `RecipeField::conflict()`'s: the token
+  for `auth.mode` token, the username and password for login and basic), the recipe — `RecipeField`, of
+  `FieldType::Recipe` (`panel_recipe`), kept under `meta.recipe`, a save without it (the bot's) keeping the one kept —,
+  then `PanelConnection::options()`; its requests are `ServerCustomRequest` and `ServerCustomTestRequest`, with `recipe`
+  and `recipe_pass`. `Recipe\Recipe::parse()` reads a recipe (`version: 1`, the API's `CustomPanelRecipe`) strictly into
+  typed parts — `Auth` and `Attach`, a `ClientNameRule`, `Values` and the `SecretRule` of `{{secret}}`, each `Request`
+  (its templates held to `Templates::allowed()`, a body of none, JSON, form or multipart rows), `UserMap` and `Value`
+  (with the second id, `ended` and `user.total`, a `Flag` and a `CredentialsMap`), `ListMap`, `ConfigsAnswer`,
+  `PackagesMap`, `BalanceMap`, `Errors` and `AnswerMatch` (`no_credit` among them), `Expect` —, refusing every problem
+  at once in the owner's words (`RecipeRefused`). A recipe with a `packages` part is a package panel's
+  (`sellsPackages()`): its requests are held to that kind (`PACKAGE_REQUIRED`, `PACKAGES_ONLY`, `TERMS_ONLY`), its
+  create and update to no terms placeholder, its create and renewal to `{{package}}`. `canonical()` is the one form it
+  is kept, compared and fingerprinted in — every part added since 0.12.0 left out while unused, so a recipe saved before
+  keeps its form and its pass (`tests/Unit/Providers/Custom/RecipeCompatTest`). `capabilitiesOf()` is the recipe's
+  (rotation with a `rotate` request, an IP limit with `user.ip_limit` read and `{{ip_limit}}` in create and update and
+  their on-hold forms (`CustomDriver::limitsDevices()`), configs with `user.configs` or a `configs` request, its name
+  rule, `noLinks` without `user.link`, `wholeDays` and `wholeDayTerms` for a recipe of whole days, `inbounds` and
+  `packages` for a package panel's, `addDays` with its `add_days` request, `credentials` with `user.credentials` or a
+  `secret` rule), while `capabilities()` — the card — claims `packages`, `add_days` and `credentials` at most and no
+  inbounds: ask a custom server's own. `problemOf()` names a recipe it cannot take, or a server without a pass.
+  `CustomClient` writes a request with a request's values (`Templates`, `Vars`: a JSON body's lone placeholder typed, a
+  path's values URL-encoded, "no limit" as `values` says, `{{page}}`/`{{offset}}`/`{{page_size}}` a page's) and sends it
+  through `PanelHttp` to the address alone, signed in as `auth` says — the form's username and password as HTTP Basic on
+  every request (a blank one a failure before any write; a test run shows `Basic ••••`), or a login's token or cookies
+  kept for a saved server in `MarzbanTokens`, a 401 or 403 to a kept one — or a redirect, to a kept session of cookies —
+  signing in again once; rows of a multipart body go between a boundary of its own, over any `Content-Type` the recipe
+  gives; every `{{secret}}` a request sent is masked as the form's secrets are for the client's life. A request a value
+  would break (a `{{id}}` or `{{second_id}}` get read none for, a value emptying a path) is never sent, its refusal
+  naming the request and the part. A web page where an answer should be (`AnswerMatch::isPage()`: a body that starts
+  with `<`) matches no `errors` match: a non-2xx one is an unexpected answer, never a user gone. `CustomProvider` is the
+  contract — and `PackagePanel` — over it: a user is read with get before every change (`readBefore()`), and back after
+  create, update, rotate, renewal and days added (`afterWrite()`), whose own answers it does not read; a switch without
+  enable and disable requests is the update, and a create or update that leaves the user switched otherwise than asked
+  is followed by the switch; a list or a catalogue holding a paging placeholder is asked page after page (`pages()`, to
+  `PAGES_MOST`, 100: past them a list reads client by client and a catalogue fails whole); `listClients()` needs a list
+  request (a `list.total` above the items is the client-by-client sync), and a get that lists users says by `user.total`
+  that a list cut short holds no word of the user (a plain `ProviderException`, no server down). A package panel's
+  `listInbounds()` is its catalogue (`packages()`, read by `Reader::package()`), `createClient()` takes one key as
+  `{{package}}`, `updateClient()` sends «ویرایش مشخصات» when the recipe has it and else reads (and switches),
+  `renewClient()` and `addDays()` send their request once; create and renewal go through `bought()`, where a refusal
+  `errors.no_credit` matches is `CustomApiException::noCreditFor()` (`NO_CREDIT`, nothing bought, never
+  `mayHaveBeenDone()`), days added never read so, and a 5xx to any write (`CustomApiException::WRITES`, renewal and days
+  added among them) may have been done. A secret the recipe makes is new for every create or rotation that sends it, and
+  answered in that client's `credentials` (`withSecret()`), the panel's own password standing over it. `balance()` reads
+  the «اعتبار پنل» request (`Reader::balance()`): `Services\PanelBalances` keeps it from
+  `Subscriptions\Tasks\SyncSubscriptionsTask`, every custom server after its sync, under `meta.panel_balance`
+  (`{available, blocked, read_at}`; a failed read keeps the last; `ProviderRegistry`'s fingerprint leaves it out, so a
+  read signs nothing in again), the admin API's server `panel_balance`, and a blocked one does not sell
+  (`ServerReadiness::BLOCKED`). `status()` and what the recipe lacks are `UnsupportedOperationException`, and
+  `findClientByLink()` answers null: a link finds no client on it. `Reader` reads a user by the `UserMap`'s paths and
+  units — a number too large for its column read as no limit or never, a user `ended` matches ended now, the username
+  and password where `user.credentials` says (a username without a path the shop's name) —; `UnreadyProvider` stands for
+  a server whose recipe is none it takes. **The test run** — `Trial\CustomTrial`, `POST /servers/custom/trial`
+  (`Admin\Api\CustomPanelsController`, the owner's, one every 10 seconds an admin, `LongRunning` so the test user is
+  deleted even when the caller hangs up) — steps a draft through the provider's public one-request methods,
+  `CustomClient::record()` handing each request and answer to `Trial\Steps` as an `Exchange` (secrets masked, an answer
+  cut to 16 KB, a JSON one kept JSON, a user's password masked in what a step read; the API's `CustomPanelStep`). A
+  package panel's draft needs `package` and `confirm_cost: true` (`CustomTrial::COST`, refused before the rate limiter
+  counts a run), reads the catalogue first, makes the test user on that package, adds a day where it can and renews it
+  once — one create and one renewal bought, never more — and skips `reset`. Every step passed, `CustomPass::token()`
+  signs with `APP_KEY` (`Encrypter::mac()`) the fingerprint of the recipe's canonical form, the address and the
+  delivery; a save sends it as `recipe_pass`, and `besideForm()` — which `ServerService` asks a `KeepsBesideItsForm`
+  driver as it saves — keeps the fingerprint under `meta.recipe_pass`. `Trial\CustomTry`, `POST /servers/custom/try` (30
+  a minute), sends one read-only request of a draft — login, get, list, configs, test, packages, balance; a list or a
+  catalogue that pages asked its first page — for the editor to map fields from. **The editor** is
+  `resources/panel/src/components/servers/custom-recipe/` (`CustomRecipeEditor`, a section a tab), drawn by
+  `DriverFields` for a `panel_recipe` field, lazily; `ServerForm` gives it the trial and the tries (`RecipeHost`) and
+  sends a pass with the save while the recipe, address and delivery are as the run had them — a package panel's run with
+  the package picked and the cost agreed. Its logic is `resources/panel/src/lib/custom-panel/`, with vitest tests: the
+  recipe's shape and defaults, and the switch between a terms panel's and a package panel's (`recipe.ts`,
+  `withPackages()`, `withoutPackages()`), the live hints mirroring the server's check (`check.ts`), the placeholders
+  each request may hold (`placeholders.ts`, as `Templates::allowed()`), paths, the tree's choices and the preview
+  (`paths.ts`, `fields.ts`, `preview.ts`), the file (`file.ts`) and what a pass stands for (`trial.ts`). The bot draws
+  no `panel_recipe` field (`Telegram\Admin\Sections\Owner\Forms\DescribedForm`): a custom server is added in the web
+  panel, and its other fields edit in the bot. Its tests are `tests/Unit/Providers/Custom/` and
+  `tests/Feature/CustomPanelConnectorTest`; `tests/Fixtures/custom-panel-marzban.json` is a recipe that passes a run,
+  and `tests/Fixtures/custom-panel-connectix.json` a package panel's that passes one against
+  `tests/Support/FakeConnectix` — Connectix's Seller External API 1.2.0 as its description says it, the transport of the
+  container's outgoing client —, through a sale, a renewal queued, days added, a switch, the sync and a delete.
 
 ## A payment gateway
 

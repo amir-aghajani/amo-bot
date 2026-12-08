@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Sales;
 
+use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
@@ -392,9 +393,10 @@ final class Sales
     /**
      * The servers a services screen picks from — to narrow the list by, or to move a service to —, read as the seat's
      * panel reads them: the owner's seat every server with its running services, an agent's the shop's as the plan form
-     * offers them. Each with why nothing can be moved onto it now (null when it can).
+     * offers them. Each with why nothing can be moved onto it now (null when it can), and whether its panel sells fixed
+     * packages (`packages`: nothing is moved onto it, nor traffic added to its services).
      *
-     * @return list<array{id: int, name: string, reason: string|null, active: int|null}>
+     * @return list<array{id: int, name: string, reason: string|null, active: int|null, packages: bool}>
      * @throws ApiRefusal
      */
     public static function servers(Admin $admin): array
@@ -408,6 +410,8 @@ final class Sales
             'name' => Fmt::name((string) ($server['name'] ?? '')),
             'reason' => Json::text($server, 'unsellable_reason'),
             'active' => $owner && is_numeric(Json::part($server, 'counts')['active_subscriptions'] ?? null) ? (int) Json::part($server, 'counts')['active_subscriptions'] : null,
+            // The owner's rows say it among their capabilities, the plan form's in a word of their own.
+            'packages' => Json::on($owner ? Json::part($server, 'capabilities') : $server, $owner ? 'packages' : 'sells_packages'),
         ], $servers);
     }
 
@@ -430,7 +434,8 @@ final class Sales
     /**
      * The servers a service (or several) may be moved to, as a picker's buttons — each to `$screen`'s `$action` with
      * `$args` and the server's id, its running services beside it —, and the lines of those that cannot take one now,
-     * with the server's reason; the servers in `$skip` (where they are already) left out.
+     * with the server's reason (a package server's: nothing is moved onto one); the servers in `$skip` (where they are
+     * already) left out.
      *
      * @param list<int> $skip
      * @param list<int|string> $args
@@ -445,8 +450,9 @@ final class Sales
             if (in_array($server['id'], $skip, true)) {
                 continue;
             }
-            if ($server['reason'] !== null) {
-                $closed[] = '⛔️ ' . Fmt::e($server['name']) . ': ' . Fmt::e($server['reason']);
+            $reason = $server['reason'] ?? ($server['packages'] ? SubscriptionActions::PACKAGE_MOVE_TO : null);
+            if ($reason !== null) {
+                $closed[] = '⛔️ ' . Fmt::e($server['name']) . ': ' . Fmt::e($reason);
 
                 continue;
             }

@@ -32,7 +32,7 @@ use Illuminate\Support\Carbon;
  * (listClients(), or one by one from a panel that cannot list them — and from a «پنل سفارشی» one, whose listing may come
  * back short, each client the listing does not show), its contact recorded on the server; a panel that
  * does not answer is asked again the next few steps (the step stops before its service), then leaves its services for
- * a later import of the same data to pick up.
+ * a later import of the same data to pick up. A server that sells fixed packages takes none in (PACKAGE).
  *
  * A service with a plan comes as one sold from it; one without, as a claimed one (`claimed_at`), which a renewal gives a
  * plan; a reminder the other bot sent for its term counted as sent. A client the shop keeps already stays its customer's — linked when that is this customer. One the other bot
@@ -49,6 +49,12 @@ final class ServiceWriter
 
     /** The longest «نام دلخواه» the shop keeps. */
     private const LABEL_MAX = 32;
+
+    /**
+     * A service whose panel maps to a server that sells fixed packages (Capabilities::$packages): the shop takes in only
+     * what it sold there itself, each paired with a package of a plan.
+     */
+    public const PACKAGE = 'این سرور پکیجی است؛ سرویس ربات قبلی روی آن آورده نمی‌شود.';
 
     /**
      * This step's reading of each server's clients, by server id: its clients by name and when it answered, null clients
@@ -116,6 +122,11 @@ final class ServiceWriter
         if (!$this->providers->has($server->driver)) {
             // One the other bot believed gone is not worth a word: counted as ended, looked for again by a later import.
             $run->skipped(self::KIND, $key, $service->maybeGone ? ProblemReason::Ended : ProblemReason::PanelUnreachable, $where . ': ' . ServerReadiness::NO_CONNECTOR);
+
+            return;
+        }
+        if ($this->providers->sellsPackages($server)) {
+            $run->skipped(self::KIND, $key, ProblemReason::Refused, $where . ': ' . self::PACKAGE);
 
             return;
         }

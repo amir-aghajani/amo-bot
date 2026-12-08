@@ -7,6 +7,7 @@ namespace App\Modules\Catalog\Services;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Exceptions\SellingSuspendedException;
 use App\Modules\Bots\Models\Bot;
+use App\Modules\Catalog\DTO\Package;
 use App\Modules\Catalog\Exceptions\NoServerAvailableException;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Catalog\Models\PlanServer;
@@ -14,6 +15,7 @@ use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Models\ServerInbound;
 use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Services\ServerReadiness;
+use App\Support\Traffic;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\Relation;
 
@@ -23,6 +25,10 @@ use Illuminate\Database\Eloquent\Relations\Relation;
  * panel deals in inbounds) and, in an agent's shop, plans the agent's prepaid traffic covers, on servers the owner does
  * not keep from that shop (Bot::hiddenServerIds()), while its selling is not suspended (Bot::sells()). A list's
  * plans and servers are read in one go, never a few queries per plan.
+ *
+ * On a server that sells fixed packages (ProviderRegistry::sellsPackages()) a plan is sold through its entry's one
+ * package, while that package is still on sale and its traffic, term and devices are still the plan's (matches()); the
+ * server is never sold whole, nor moved to.
  */
 final class ServerSelector
 {
@@ -37,6 +43,23 @@ final class ServerSelector
     /** A server the owner keeps from an agent's shop (Bot::hiddenServerIds()). */
     public const HIDDEN_SERVER = 'پشتیبانی فروشگاه اصلی این سرور را برای این فروشگاه پنهان کرده است؛ سرویس تازه‌ای روی آن ساخته نمی‌شود.';
 
+    /** An entry on a package server that picks the whole server, or not exactly one package (PlanService refuses it). */
+    public const PACKAGE_ONE = 'روی سرور پکیجی، پلن باید دقیقا یکی از پکیج‌های سرور را انتخاب کند.';
+
+    /** A package whose traffic, term or devices are not the plan's (matches()): the package's title, the server's name. */
+    public const PACKAGE_MISMATCH = 'پکیج «%s» روی سرور «%s» با حجم، زمان یا تعداد کاربر این پلن یکی نیست.';
+
+    /** A package the panel no longer sells, and one the owner has not opted in for sale. */
+    public const PACKAGE_GONE = 'پکیج «%s» دیگر روی پنل سرور «%s» نیست؛ پکیج دیگری برای این پلن انتخاب کنید.';
+    public const PACKAGE_UNSELECTED = 'پکیج «%s» روی سرور «%s» برای فروش علامت نخورده است؛ در صفحه سرور آن را علامت بزنید.';
+
+    /** What a package server is not: sold whole (a free test, a service the customer built), or a move's target. */
+    public const PACKAGES_ONLY = 'این سرور پکیجی است؛ فقط پلنی که به یکی از پکیج‌هایش وصل است روی آن فروخته می‌شود.';
+    public const NO_MOVE_TO_PACKAGES = 'این سرور پکیجی است؛ سرویسی به آن منتقل نمی‌شود.';
+
+    /** A renewal on a package server by a plan with no entry there: the plan's name, the server's. */
+    public const NO_PACKAGE = 'پلن «%s» روی سرور «%s» پکیجی ندارد؛ با پلنی که روی همین سرور است تمدید کنید.';
+
     public function __construct(
         private readonly ProviderRegistry $providers,
         private readonly ServerReadiness $readiness,
@@ -50,20 +73,26 @@ final class ServerSelector
      */
     public function choices(Plan $plan): array
     {
-        return $this->choicesAmong(self::entriesOf(new Collection([$plan]))[$plan->id], $plan->shop()->hiddenServerIds());
+        return $this->choicesAmong($plan, self::entriesOf(new Collection([$plan]))[$plan->id], $plan->shop()->hiddenServerIds());
     }
 
     /**
-     * Why customers of the current shop are not sold on the server (for the plan's `$entry`, when given) right now — the
-     * owner keeping it from this shop first —; null when they are.
+     * Why customers of the current shop are not sold on the server (for `$plan`'s `$entry`, when given) right now — the
+     * owner keeping it from this shop first —; null when they are. A package server's entry is judged against its plan:
+     * `$plan`, read when not given.
      */
-    public function problem(Server $server, ?PlanServer $entry = null): ?string
+    public function problem(Server $server, ?PlanServer $entry = null, ?Plan $plan = null): ?string
     {
         if (CurrentBot::get()->hidesServer($server->id)) {
             return self::HIDDEN_SERVER;
         }
+        $problem = $this->readiness->problem($server);
+        if ($problem !== null || $entry === null) {
+            return $problem;
+        }
+        $offered = $this->offered($server, $entry, $plan);
 
-        return $this->readiness->problem($server) ?? ($entry !== null && $this->inbounds($server, $entry) === null ? self::NO_INBOUND : null);
+        return is_string($offered) ? $offered : null;
     }
 
     /**
@@ -130,10 +159,11 @@ final class ServerSelector
      */
     public function moveTarget(?Plan $plan, Server $server): Collection
     {
-        $problem = $this->readiness->problem($server);
-        $inbounds = $problem === null ? $this->inbounds($server, $plan?->servers()->where('server_id', $server->id)->first()) : null;
+        // A package is bought on the panel, never carried over with what is left of a service.
+        $problem = $this->readiness->problem($server) ?? ($this->providers->sellsPackages($server) ? self::NO_MOVE_TO_PACKAGES : null);
+        $offered = $problem ?? $this->offered($server, $plan?->servers()->where('server_id', $server->id)->first());
 
-        return $inbounds ?? throw new NoServerAvailableException(sprintf('«%s»: %s', $server->name, $problem ?? self::NO_INBOUND));
+        return is_string($offered) ? throw new NoServerAvailableException(sprintf('«%s»: %s', $server->name, $offered)) : $offered;
     }
 
     /**
@@ -144,7 +174,9 @@ final class ServerSelector
      */
     public function wholeServer(Server $server): ?Collection
     {
-        return $this->readiness->problem($server) === null ? $this->inbounds($server, null) : null;
+        $offered = $this->readiness->problem($server) === null ? $this->offered($server, null) : null;
+
+        return $offered instanceof Collection ? $offered : null;
     }
 
     /**
@@ -155,9 +187,69 @@ final class ServerSelector
      */
     public function builtOn(Server $server): array
     {
-        $inbounds = $this->wholeServer($server);
+        $offered = $this->readiness->problem($server) === null ? $this->offered($server, null) : null;
+        if ($offered instanceof Collection) {
+            return ['server' => $server, 'inbounds' => $offered];
+        }
 
-        return $inbounds !== null ? ['server' => $server, 'inbounds' => $inbounds] : throw new NoServerAvailableException(sprintf('«%s»: %s', $server->name, $this->problem($server) ?? self::NO_INBOUND));
+        throw new NoServerAvailableException(sprintf('«%s»: %s', $server->name, $this->problem($server) ?? $offered ?? self::NO_INBOUND));
+    }
+
+    /**
+     * The package a service on the package server `$server` is renewed by with `$plan`: the plan's entry's one there,
+     * while the panel still sells it and it is still the plan's (packageOf()) — whether or not the owner still offers it
+     * to new customers, and whatever else keeps the server from new sales: a renewal makes no new client.
+     *
+     * @throws NoServerAvailableException saying why the plan cannot renew there
+     */
+    public function package(Plan $plan, Server $server): ServerInbound
+    {
+        $renewed = $this->renewedBy($plan, $server);
+
+        return is_string($renewed) ? throw new NoServerAvailableException($renewed) : $renewed->firstOrFail();
+    }
+
+    /**
+     * Why `$plan` cannot renew a service on `$server` (package()); null when it can — always on a server that sells no
+     * packages, where any plan renews by its terms. What a renewal's checkout, its plans to pick and «تمدید خودکار» ask
+     * before anything is paid. `$entry`, the plan's on that server with its inbounds, when the caller read it already.
+     */
+    public function renewalProblem(Plan $plan, Server $server, ?PlanServer $entry = null): ?string
+    {
+        if (!$this->providers->sellsPackages($server)) {
+            return null;
+        }
+        $renewed = $this->renewedBy($plan, $server, $entry);
+
+        return is_string($renewed) ? $renewed : null;
+    }
+
+    /**
+     * The one package `$plan` renews by on the package server — its entry there (`$entry`, read when not given) —, or why
+     * none.
+     *
+     * @return Collection<int, ServerInbound>|string
+     */
+    private function renewedBy(Plan $plan, Server $server, ?PlanServer $entry = null): Collection|string
+    {
+        $entry ??= $plan->servers()->where('server_id', $server->id)->with('inbounds')->first();
+
+        return $entry === null ? sprintf(self::NO_PACKAGE, $plan->name, $server->name) : self::packageOf($server, $entry, $plan, forSale: false);
+    }
+
+    /**
+     * Whether a plan of these terms sells the package: its traffic — as a plan keeps it, in hundredths of a gigabyte, so
+     * a package of 500 MB is a plan of 0.49 GB —, its term — the package's whole days in hours, so a term in hours that
+     * is no whole number of days never is — and its devices are the package's own, as last synced.
+     */
+    public static function matches(Package $terms, ServerInbound $package): bool
+    {
+        $sold = $package->packageTerms();
+
+        return $sold !== null
+            && Traffic::bytesOfGb(round($terms->bytes / Traffic::GIGABYTE, 2)) === Traffic::bytesOfGb(round($sold->totalBytes / Traffic::GIGABYTE, 2))
+            && $terms->hours === $sold->days * Package::HOURS_A_DAY
+            && $terms->ipLimit === $sold->ipLimit;
     }
 
     /**
@@ -200,7 +292,7 @@ final class ServerSelector
      */
     public function resolve(Plan $plan, ?int $serverId, bool $paid = false): array
     {
-        $choices = $paid && $serverId !== null ? $this->choicesAmong(self::entriesOf(new Collection([$plan]))[$plan->id], []) : $this->choices($plan);
+        $choices = $paid && $serverId !== null ? $this->choicesAmong($plan, self::entriesOf(new Collection([$plan]))[$plan->id], []) : $this->choices($plan);
         if ($choices === []) {
             throw new NoServerAvailableException("هیچ‌کدام از سرورهای پلن «{$plan->name}» الان در دسترس نیست.");
         }
@@ -236,7 +328,7 @@ final class ServerSelector
         $weighed = [];
         foreach ($plans as $plan) {
             $shop = $plan->shop();
-            $choices = $this->choicesAmong($entries[$plan->id], $shop->hiddenServerIds());
+            $choices = $this->choicesAmong($plan, $entries[$plan->id], $shop->hiddenServerIds());
             $weighed[$plan->id] = [
                 'reason' => match (true) {
                     $entries[$plan->id]->isEmpty() => self::NO_SERVER,
@@ -297,23 +389,23 @@ final class ServerSelector
     }
 
     /**
-     * The entries a customer may pick, as choices() hands them out: none on a server of `$hidden` (those the owner keeps
-     * from the shop, Bot::hiddenServerIds()).
+     * The plan's entries a customer may pick, as choices() hands them out: none on a server of `$hidden` (those the owner
+     * keeps from the shop, Bot::hiddenServerIds()).
      *
      * @param Collection<int, PlanServer> $entries
      * @param list<int> $hidden
      * @return list<array{server: Server, inbounds: Collection<int, ServerInbound>}>
      */
-    private function choicesAmong(Collection $entries, array $hidden): array
+    private function choicesAmong(Plan $plan, Collection $entries, array $hidden): array
     {
         $choices = [];
         foreach ($entries as $entry) {
             if (in_array((int) $entry->server_id, $hidden, true)) {
                 continue;
             }
-            $inbounds = $this->readiness->problem($entry->server) === null ? $this->inbounds($entry->server, $entry) : null;
-            if ($inbounds !== null) {
-                $choices[] = ['server' => $entry->server, 'inbounds' => $inbounds];
+            $offered = $this->readiness->problem($entry->server) === null ? $this->offered($entry->server, $entry, $plan) : null;
+            if ($offered instanceof Collection) {
+                $choices[] = ['server' => $entry->server, 'inbounds' => $offered];
             }
         }
 
@@ -321,18 +413,42 @@ final class ServerSelector
     }
 
     /**
-     * What a sale on the server gets: the entry's inbounds, else every inbound the server sells, or an empty list on a
-     * panel without inbounds; null when there is nothing to sell.
+     * What a sale on the server gets — the entry's inbounds, else every inbound the server sells, or an empty list on a
+     * panel without inbounds —, or why there is nothing to sell. On a package server, the entry's one package while it
+     * is on sale and still `$plan`'s (read when not given): never the whole server.
      *
-     * @return Collection<int, ServerInbound>|null
+     * @return Collection<int, ServerInbound>|string
      */
-    private function inbounds(Server $server, ?PlanServer $entry): ?Collection
+    private function offered(Server $server, ?PlanServer $entry, ?Plan $plan = null): Collection|string
     {
+        if ($this->providers->sellsPackages($server)) {
+            return $entry === null ? self::PACKAGES_ONLY : self::packageOf($server, $entry, $plan ?? Plan::query()->withoutGlobalScope(CurrentBot::SCOPE)->findOrFail($entry->plan_id));
+        }
         if (!$this->providers->capabilities($server)->inbounds) {
             return new Collection();
         }
         $inbounds = $entry?->sellableInbounds() ?? $server->sellableInbounds();
 
-        return $inbounds->isNotEmpty() ? $inbounds : null;
+        return $inbounds->isNotEmpty() ? $inbounds : self::NO_INBOUND;
+    }
+
+    /**
+     * The package server's entry's one package, while the panel still sells it, the owner has it on sale (`$forSale`: a
+     * renewal does not ask) and it is still the plan's (matches()); else why not.
+     *
+     * @return Collection<int, ServerInbound>|string
+     */
+    private static function packageOf(Server $server, PlanServer $entry, Plan $plan, bool $forSale = true): Collection|string
+    {
+        $picked = $entry->all_inbounds ? new Collection() : ($entry->relationLoaded('inbounds') ? $entry->inbounds : $entry->inbounds()->get());
+        $package = $picked->count() === 1 ? $picked->firstOrFail() : null;
+
+        return match (true) {
+            $package === null => self::PACKAGE_ONE,
+            (int) $package->server_id !== $server->id || !$package->enabled => sprintf(self::PACKAGE_GONE, $package->remark, $server->name),
+            $forSale && !$package->is_selectable => sprintf(self::PACKAGE_UNSELECTED, $package->remark, $server->name),
+            !self::matches($plan->package(), $package) => sprintf(self::PACKAGE_MISMATCH, $package->remark, $server->name),
+            default => new Collection([$package]),
+        };
     }
 }

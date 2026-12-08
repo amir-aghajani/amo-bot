@@ -283,12 +283,12 @@ traffic and term, «(از اولین اتصال)» when the term counts from the
 its server's colour and row width as a purchase's locations are. More than 20 servers are paged, 20 a page, with «بعدی»
 and «قبلی».
 
-A tap makes the test at once and sends it as a bought service comes — a QR card of its link, or text; its configs; or
-both ([a service delivered](#a-service-delivered)) —, with «📊 مشاهده سرویس». A test that could not be sent still
-counts: the bot says so («⚠️ اکانت تست شما ساخته شد ولی ارسال آن ناموفق
-بود؛ …») with the same button to open it. It is then one of their services, its plan named «اکانت تست»: no renewal, no
-extra traffic, time or devices, no reminders. Once it ends, or if it is never connected, the shop removes it after a
-while, without a word — its screen says when.
+A tap makes the test at once and sends it as a bought service comes — a QR card of its link, or text; its configs; its
+username and password; or the link and them ([a service delivered](#a-service-delivered)) —, with «📊 مشاهده سرویس». A
+test that could not be sent still counts: the bot says so («⚠️ اکانت تست شما ساخته شد ولی ارسال آن ناموفق بود؛ …») with
+the same button to open it. It is then one of their services, its plan named «اکانت تست»: no renewal, no extra traffic,
+time or devices, no reminders. Once it ends, or if it is never connected, the shop removes it after a while, without a
+word — its screen says when.
 
 What a customer may take is the shop's rule — so many tests each, in all or within so many days, a cap a day, perhaps
 for newcomers only ([Test accounts](Test-Accounts.md#the-quota)). A test refused says why, with «🔐 خرید اشتراک» under
@@ -324,10 +324,19 @@ A new service — bought, a free test, a gift code's, one support made for them 
   the text whole, «کانفیگ‌های این سرویس الان در دسترس نیست؛ …» in their place (the text «کانفیگ‌ها در دسترس نیست»); a
   tap under an old message on a server switched to «لینک اشتراک» since says the configs are not handed over apart.
 - **Both**: the link's card, then «📄 کانفیگ‌های سرویس …» with the configs.
+- **The username and password**: the text's own version in the card's place — «✅ سرویس با موفقیت ایجاد شد» and the
+  service's details, then «🔐 اطلاعات ورود:» with «👤 نام کاربری» and «🔑 رمز عبور», each on its line, a tap copies it.
+  A free test comes as «🧪 اکانت تست رایگان شما آماده است», a service moved as «🔄 سرویس شما به سرور دیگری منتقل شد», a
+  new link as «🔄 اطلاعات ورود سرویس شما تغییر کرد». None read yet from the panel: «نام کاربری و رمز این سرویس هنوز از
+  سرور خوانده نشده است؛ …» in their place (the text «نام کاربری و رمز در دسترس نیست»).
+- **The link and the username and password**: the link's card, then «🔐 اطلاعات ورود سرویس …» with them.
 
-Configs never go in a picture's caption. Configs due but none read are said so instead: «کانفیگ‌های این سرویس الان در
-دسترس نیست؛ کمی بعد از صفحه سرویس دوباره بگیرید.» Each is a bot text you may reword
-([Bot texts and keyboards](Bot-Texts-And-Keyboards.md)).
+Configs, a username and a password never go in a picture's caption; a wording of yours too long for one message with
+them gives way to them alone, and one longer than any real panel's (512 characters) is left out, never shown cut. The
+copy of a delivery the shop's website keeps and an email sends carries no username or password: «نام کاربری و رمز ورود
+را در صفحه همین سرویس ببینید.» in their place. Configs due but none read are said so instead: «کانفیگ‌های این سرویس الان
+در دسترس نیست؛ کمی بعد از صفحه سرویس دوباره بگیرید.» Each is a bot text you may reword ([Bot texts and
+keyboards](Bot-Texts-And-Keyboards.md)).
 
 ### A service's screen
 
@@ -349,6 +358,8 @@ Its buttons:
 - «♻️ تمدید سرویس» — [its renewal](#renewing) (a free test has none; one without a plan picks what to renew on first);
 - «🔗 لینک اشتراک» — while the service has a link to hand over: the link in place of the screen, as a QR card or text,
   a tap to copy — no panel asked, so it works while the panel is down;
+- the username and password — while its server hands them over: «🔐 اطلاعات ورود:» on the screen itself, each a tap to
+  copy, as last read (the screen read them as it opened; none read yet says so);
 - «📄 کانفیگ‌ها» — while its server delivers configs ([Servers](Servers.md#what-customers-get)): its configs in place of
   the screen, as last read (the screen read them as it opened), each a tap to copy, «🔳 کد QR کانفیگ‌ها» under them
   while the QR card is on; none kept, the panel is asked once, and none to be had says «کانفیگ‌های این سرویس الان در
@@ -361,8 +372,9 @@ Its buttons:
   plan) — and while on, to turn it off; turned on, it says when and how much; a double tap sets what the button says
   once;
 - «⚠️ ارسال گزارش اختلال» — a support ticket about this service, its first message awaited;
-- «⚙️ تغییر لینک» — new credentials and a new link or configs, asked first (every device on the old ones drops), when
-  its server can; the new link — or the new configs — comes as a delivery;
+- «⚙️ تغییر لینک» — a new link, configs or password, asked first (every device on the old ones drops), when its server
+  can; what is new comes as a delivery — and when Telegram would not take it, a word with the buttons to get it again,
+  «📊 مشاهده سرویس» for the username and password;
 - «🔁 انتقال سرویس» — [to another customer](#handing-a-service-to-another-customer), while the shop lets customers (never
   a free test);
 - «⬅️ بازگشت به لیست سرویس‌ها».
@@ -381,10 +393,11 @@ gives it to another customer of the shop, free:
 3. **Confirmed**, the service is theirs: the question turns into «✅ سرویس … به … منتقل شد …», with the way back to
    «سرویس‌های من». The recipient gets «🎁 سرویس … به حساب شما منتقل شد …» with «📊 مشاهده سرویس».
 
-The service goes as it is — its link or configs, end and traffic —, its «تمدید خودکار» off. The link going with it,
-the previous owner's devices stay connected until the recipient taps «⚙️ تغییر لینک»: where its server can change a link, the
-recipient's message says so («🔐 صاحب قبلی این سرویس هنوز لینک آن را دارد؛ …»). A checkout of the service still on the
-previous owner's screen orders nothing once it is handed on: a tap on it says the service is not theirs any more.
+The service goes as it is — its link, configs or username and password, end and traffic —, its «تمدید خودکار» off. The
+link going with it, the previous owner's devices stay connected until the recipient taps «⚙️ تغییر لینک»: where its
+server can change a link, the recipient's message says so («🔐 صاحب قبلی این سرویس هنوز لینک آن را دارد؛ …»). A checkout
+of the service still on the previous owner's screen orders nothing once it is handed on: a tap on it says the service is
+not theirs any more.
 
 A service with an order the customer made still open waits for it («⚠️ این سرویس الان منتقل نمی‌شود: …») — a renewal or
 an extra waiting for its payment or receipt, or being delivered. An unpaid one is dropped by itself after 48 hours by default,
@@ -428,6 +441,11 @@ under it too.
   نمی‌تواند بعد از ۲۸ دی ۱۴۱۶ باشد؛ مدت کوتاه‌تری انتخاب کنید.» — and «تمدید خودکار» is not offered for it: its
   customer is reminded of its end instead.
 - **Many plans or categories to pick from** are paged past 90, as in [buying](#buying).
+- **On a server that sells packages** ([Servers](Servers.md#a-server-that-sells-packages)) the renewal buys the plan's
+  package again: the checkout shows what the package gives — a service that ended starts it now, its traffic from zero;
+  a running one ends the package's days later, the panel adding it at once or after the one in use — and no row of
+  renewal methods. While the plan's package there is gone from the panel or no longer of the plan's terms, the service
+  is not renewed, nor offered among the plans to pick; nothing is built for it, and «تمدید خودکار» buys nothing.
 
 While the shop offers more than one renewal method ([Bot settings](Bot-Settings.md#renewal)) the checkout has a row of
 them — «✅ تمدید پلن فعلی», «ریست حجم + افزایش روز», «ریست زمان + انتقال حجم» —, opens on the first one on, and draws the
@@ -468,7 +486,9 @@ connection, as a renewal's do (its screen says so). What is not offered:
 - neither, for a service switched off by support, nor for one that ended on both counts — that is a renewal's;
 - traffic, for an unlimited service; time, for one that never ends;
 - devices, for a service of unlimited devices, one whose time or traffic ran out, or one on a server whose panel has no
-  device limit (PasarGuard, Marzban, Hiddify Manager, S-UI, Guard, a «پنل سفارشی» whose recipe keeps none).
+  device limit (PasarGuard, Marzban, Hiddify Manager, S-UI, Guard, a «پنل سفارشی» whose recipe keeps none);
+- on a server that sells packages, traffic and devices, and time where its panel adds no days («این سرور پکیجی است؛ …»):
+  days it does add come from the panel itself.
 
 A service whose traffic or time ran out is not in «🛍️ سرویس‌های من», which lists the running ones: the menu's
 «♻️ تمدید سرویس» list reaches it, and its renewal's checkout offers the extra it may take beside the renewal. In an
@@ -534,7 +554,7 @@ transfers an hour.
 | An online payment that came in after its order had closed (paid another way, cancelled, expired) | «💳 پرداخت شما برای سفارش #… پس از بسته شدن آن سفارش رسید؛ …»: its money went to their wallet, with the balance now |
 | A receipt rejected, an order cancelled, a payment refunded | A word, with your note, as a reply to their receipt |
 | A payment reminder from the panel | A nudge, with «📎 ارسال رسید» and «🔄 پرداخت دوباره» (the order's checkout again, with its discount code while it holds) |
-| A service switched off or on, deleted (while running, or with money back to the wallet), moved, given days or traffic | A word — a moved one with its new link or configs, a delete with the amount that went back |
+| A service switched off or on, deleted (while running, or with money back to the wallet), moved, given days or traffic | A word — a moved one with its new link, configs or username and password, a delete with the amount that went back |
 | A service handed to them, by its previous customer or support — or handed on by support | A word — theirs now with «📊 مشاهده سرویس» |
 | Money another customer sent to their wallet («انتقال موجودی») | A word, with the balance now (the sender's own notice is kept on the website, in Telegram only when they sent it from there) |
 | A service near its end or its traffic's end (when the shop turned reminders on) | A reminder, «📊 مشاهده سرویس» |
@@ -559,6 +579,8 @@ answers nobody else at all:
 - **«⚙️ مدیریت»** under the menu, or `/admin` — the shop managed from the private chat, the panel's sections as the
   bot's menus: for you every section in any shop, for an agent their panel's, and for the shop's admins the same as
   you in the main bot, or as the agent in an agent's bot ([Managing the shop from the bot](Bot-Management.md#the-shops-admins)).
+  A service's screen there shows its username and password to copy, and a server that sells packages its packages and
+  the shop's credit on its panel ([Managing the shop from the bot](Bot-Management.md)).
 - **`/broadcast`** — a message to many customers, composed in the bot: the message, then a draft card — how it goes, to
   whom, pinned or not, link buttons —, then the run's progress with its controls ([Broadcasts](Broadcasts.md)).
   «⚙️ مدیریت › 🤖 ربات › 📣 ارسال همگانی» starts the same, and follows every run.

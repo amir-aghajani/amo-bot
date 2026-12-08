@@ -8,11 +8,16 @@ import type { CustomPanelStep } from '@/lib/api-types'
 /** Each step in the owner's words. */
 const STEP_LABELS: Record<CustomPanelStep['step'], string> = {
   login: 'ورود به پنل',
+  packages: 'خواندن پکیج‌ها',
   create: 'ساخت کاربر آزمایشی',
   get: 'خواندن کاربر',
   configs: 'خواندن کانفیگ‌ها',
   update: 'ویرایش کاربر',
   get_updated: 'خواندن بعد از ویرایش',
+  add_days: 'افزودن روز',
+  get_extended: 'خواندن بعد از افزودن روز',
+  renew: 'تمدید با پکیج',
+  get_renewed: 'خواندن بعد از تمدید',
   disable: 'خاموش کردن',
   get_disabled: 'خواندن بعد از خاموش کردن',
   enable: 'روشن کردن',
@@ -24,11 +29,75 @@ const STEP_LABELS: Record<CustomPanelStep['step'], string> = {
   delete: 'حذف کاربر آزمایشی',
   get_deleted: 'خواندن بعد از حذف (نباید پیدا شود)',
   test: 'تست اتصال',
+  balance: 'اعتبار پنل',
 }
 
-/** A step's name; one the API adds later is named by its key. */
-export function stepLabel(step: string): string {
+/** A step's name — a package panel's update named for what it changes there (`packages`); one the API adds later by its key. */
+export function stepLabel(step: string, packages = false): string {
+  if (packages && step === 'update') return 'ویرایش مشخصات'
   return STEP_LABELS[step as CustomPanelStep['step']] ?? step
+}
+
+/** How a secret is shown: never itself. */
+export const MASK = '••••'
+
+/**
+ * What a step read, a password in it — at any depth (a credential read, a list's first user) — shown as MASK whatever
+ * the server sent: the customer's password is never drawn on the owner's screen.
+ */
+export function maskedRead(read: unknown): unknown {
+  if (Array.isArray(read)) return read.map(maskedRead)
+  if (typeof read !== 'object' || read === null) return read
+  return Object.fromEntries(Object.entries(read).map(([key, value]) => [key, key === 'password' && value !== null && value !== '' ? MASK : maskedRead(value)]))
+}
+
+/** A package of the panel's catalogue a test run can buy: its key, and its terms to show the owner. */
+export interface PackageOffer {
+  key: string
+  title: string
+  /** Bytes; 0 = unlimited. */
+  totalBytes: number
+  /** Whole days; 0 = a term without end. */
+  days: number
+  /** Devices at once; 0 = none kept. */
+  ipLimit: number
+  price: string | null
+}
+
+const wholeOf = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : 0)
+
+/**
+ * The packages a try of «خواندن پکیج‌ها» read (`read.packages`: each its key, title, total_bytes, days, ip_limit and
+ * price); none when it read none — an item without a key left out, each key once.
+ */
+export function packagesRead(step: CustomPanelStep | null | undefined): PackageOffer[] {
+  const listed = step?.read?.packages
+  if (!Array.isArray(listed)) return []
+  const offers = new Map<string, PackageOffer>()
+  for (const item of listed) {
+    if (typeof item !== 'object' || item === null) continue
+    const { key, title, total_bytes, days, ip_limit, price } = item as Record<string, unknown>
+    const id = typeof key === 'string' || typeof key === 'number' ? String(key).trim() : ''
+    if (id === '' || offers.has(id)) continue
+    offers.set(id, {
+      key: id,
+      title: typeof title === 'string' && title.trim() !== '' ? title : id,
+      totalBytes: wholeOf(total_bytes),
+      days: wholeOf(days),
+      ipLimit: wholeOf(ip_limit),
+      price: typeof price === 'string' && price !== '' ? price : typeof price === 'number' ? String(price) : null,
+    })
+  }
+  return [...offers.values()]
+}
+
+/**
+ * The package a run is set to buy once the catalogue is read: the one picked before while it is still listed — else,
+ * when the run adds days (`addsDays`), the first of limited traffic, a panel such as Connectix adding no days to an
+ * unlimited one; else none, for the owner to pick.
+ */
+export function packageToTry(offers: readonly PackageOffer[], picked: string | null, addsDays: boolean): PackageOffer | null {
+  return offers.find((offer) => offer.key === picked) ?? (addsDays ? offers.find((offer) => offer.totalBytes > 0) : undefined) ?? null
 }
 
 /** An answer's text as JSON when it is (pretty, two spaces deep), with the value; else as it came (a page, plain text). */

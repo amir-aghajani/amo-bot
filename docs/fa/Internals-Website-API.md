@@ -213,17 +213,18 @@ Session کجا ایستاده (`session`: روش ورودش، اینکه رمز 
   شده (`gb`، `days`: <code dir="ltr">renewsWith()</code>) — و از <code dir="ltr">CustomerRenewal::preview()</code> می‌گذرد؛
   <code dir="ltr">refused()</code> مقدار <code dir="ltr">refusal()</code> آن را به فیلد و عبارتی که سایت نشان می‌دهد تبدیل
   می‌کند.
-- **سرویس‌ها** (`CustomerSubscriptions`): اینکه هر کدام چه کاری می‌تواند بکند برای یک صفحه کامل یکجا سنجیده می‌شود؛ خواندن از
-  پنل و لینک‌های تازه برای هر کاربر محدودیت تعداد دارند، و شکست پنل به شکل خلاصه‌اش گفته می‌شود، هرگز تشخیص مالک فروشگاه.
-  <code dir="ltr">update()</code> مقدار `auto_renew` و `label` (نام دلخواه کاربر برای سرویس، `subscriptions.label`) را با هم
-  می‌سنجد، و نام فقط تا وقتی سرویس هنوز مال اوست نوشته می‌شود — <code dir="ltr">ProvisioningService::newOwner()</code> وقتی
-  سرویس دست به دست می‌شود آن را پاک می‌کند —؛ <code dir="ltr">qrCard()</code> کارت QR ربات را می‌کشد (`Telegram\Qr\QrCard`)،
-  از لینک، یا از یک کانفیگ با جایش (<code dir="ltr">?config=N</code>)، هر کدام فقط تا وقتی تحویل سرویس آن را می‌دهد
+- **سرویس‌ها** (`CustomerSubscriptions`): اینکه هر کدام چه کاری می‌تواند بکند برای یک صفحه کامل یکجا سنجیده می‌شود؛
+  خواندن از پنل و لینک‌های تازه برای هر کاربر محدودیت تعداد دارند، و شکست پنل به شکل خلاصه‌اش گفته می‌شود، هرگز تشخیص
+  مالک فروشگاه. <code dir="ltr">update()</code> مقدار `auto_renew` و `label` (نام دلخواه کاربر برای سرویس،
+  `subscriptions.label`) را با هم می‌سنجد، و نام فقط تا وقتی سرویس هنوز مال اوست نوشته می‌شود
+  — <code dir="ltr">ProvisioningService::newOwner()</code> وقتی سرویس دست به دست می‌شود آن را پاک می‌کند
+  —؛ <code dir="ltr">qrCard()</code> کارت QR ربات را می‌کشد (`Telegram\Qr\QrCard`)، از لینک، یا از یک کانفیگ با جایش
+  (<code dir="ltr">?config=N</code>)، هر کدام فقط تا وقتی تحویل سرویس آن را می‌دهد
   (<code dir="ltr">Subscription::deliverable()</code>)، ۳۰ تا در دقیقه، و وقتی نمی‌تواند یا چنین کانفیگی نیست یک 503
   (`QrCardUnavailableException`، برای کانفیگ <code dir="ltr">config()</code>). سرویس آنچه را تحویل می‌دهد همان‌طور نشان
-  می‌دهد که `SubscriptionPresenter` از <code dir="ltr">deliverable()</code> می‌خواند — `link`، `configs`، `delivery` —،
-  پس هر پاسخ تحویلی (پیش‌فاکتور، کد هدیه، پرداخت آنلاین، تست) همین را دنبال می‌کند؛ به‌روزرسانی، کانفیگ‌ها را از راه
-  <code dir="ltr">ProvisioningService::look()</code> دوباره می‌خواند.
+  می‌دهد که `SubscriptionPresenter` از <code dir="ltr">deliverable()</code> می‌خواند — `link`، `configs`، `credentials`،
+  `delivery` —، پس هر پاسخ تحویلی (پیش‌فاکتور، کد هدیه، پرداخت آنلاین، تست) همین را دنبال می‌کند؛ به‌روزرسانی، کانفیگ‌ها
+  را از راه <code dir="ltr">ProvisioningService::look()</code> دوباره می‌خواند.
 - **فروش‌های ویژه** (`StoreSales`): فروش‌های ویژه در جریان (<code dir="ltr">Sale::running()</code>)، برای یک بنر؛ قیمت‌ها از
   قبل آن‌ها را دارند.
 - **برنامه‌ها**: `CustomerTestAccounts` یک تست رایگان را از راه `Subscriptions\Services\TestAccounts` و زیر سهمیه ربات می‌دهد؛

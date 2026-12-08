@@ -86,9 +86,15 @@ const SettingsPage = lazyPage(
 
 /** The owner reads the servers themselves for the subscriptions screen: with each one's running services, every shop's. */
 const ownerServers: ServerChoices = () =>
-  api
-    .get<ServersResponse>('/servers')
-    .then((data) => data.servers.map((server) => ({ id: server.id, name: server.name, unsellable_reason: server.unsellable_reason, active: server.counts.active_subscriptions })))
+  api.get<ServersResponse>('/servers').then((data) =>
+    data.servers.map((server) => ({
+      id: server.id,
+      name: server.name,
+      unsellable_reason: server.unsellable_reason,
+      active: server.counts.active_subscriptions,
+      packages: server.capabilities.packages === true,
+    })),
+  )
 
 const serverPage = (id: number) => `/servers/${id}`
 

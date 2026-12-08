@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { configName, configProtocol, configsText, configTitle, DELIVERY_LABELS, HANDED_WORDS, handsConfigs, handsLink } from '@/lib/config-links'
+import { configName, configProtocol, configsText, configTitle, DELIVERY_LABELS, deliveryChoices, HANDED_WORDS, handsConfigs, handsCredentials, handsLink } from '@/lib/config-links'
 
 /*
  * A service's config links as the panels and the mini app show them (lib/config-links): each named as the PHP side's
@@ -92,16 +92,35 @@ describe('the configs together', () => {
 })
 
 describe("what a server's delivery hands over", () => {
-  it('is the link, the configs, or both', () => {
-    expect((['subscription', 'configs', 'both'] as const).map((delivery) => [handsLink(delivery), handsConfigs(delivery)])).toEqual([
-      [true, false],
-      [false, true],
-      [true, true],
+  it('is the link, the configs, both, or the username and password — alone or beside the link', () => {
+    const deliveries = ['subscription', 'configs', 'both', 'credentials', 'subscription_credentials'] as const
+    expect(deliveries.map((delivery) => [handsLink(delivery), handsConfigs(delivery), handsCredentials(delivery)])).toEqual([
+      [true, false, false],
+      [false, true, false],
+      [true, true, false],
+      [false, false, true],
+      [true, false, true],
     ])
   })
 
   it('is named as the server form names it', () => {
-    expect(DELIVERY_LABELS).toEqual({ subscription: 'لینک اشتراک', configs: 'کانفیگ', both: 'لینک اشتراک و کانفیگ' })
+    expect(DELIVERY_LABELS).toEqual({
+      subscription: 'لینک اشتراک',
+      configs: 'کانفیگ',
+      both: 'لینک اشتراک و کانفیگ',
+      credentials: 'نام کاربری و رمز',
+      subscription_credentials: 'لینک اشتراک و نام کاربری و رمز',
+    })
     expect(HANDED_WORDS.both).toBe('لینک اشتراک و کانفیگ‌ها')
+    expect(HANDED_WORDS.subscription_credentials).toBe('لینک اشتراک و نام کاربری و رمز')
+  })
+
+  it('offers the username and password only where the panel gives them, and the one held always', () => {
+    const options = (['subscription', 'configs', 'both', 'credentials', 'subscription_credentials'] as const).map((value) => ({ value, label: DELIVERY_LABELS[value] }))
+    const offered = (credentials: boolean, current: string) => deliveryChoices(options, credentials, current).map((option) => option.value)
+    expect(offered(true, 'subscription')).toEqual(['subscription', 'configs', 'both', 'credentials', 'subscription_credentials'])
+    expect(offered(false, 'subscription')).toEqual(['subscription', 'configs', 'both'])
+    // A server saved with them whose panel no longer gives them keeps its choice in sight.
+    expect(offered(false, 'credentials')).toEqual(['subscription', 'configs', 'both', 'credentials'])
   })
 })

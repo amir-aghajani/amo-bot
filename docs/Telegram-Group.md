@@ -139,23 +139,25 @@ all) and paid orders, their own discount, their role, whether they are banned (a
 groups and who brought them. Its buttons open the card's sections — each rewrites the card in place, with «⬅️ بازگشت»
 back to the front:
 
-- **«🛍 سرویس‌ها»** — their services, newest first, eight a page: its state (🟢 running, 🔴 ended, ⏸ switched off,
-  ⚫️ gone from its panel), the client's name, the plan, the server and its end («(حجم تمام شده)» in place of the days
-  left once its traffic ran out before its date). A service opens with its usage, end,
-  devices and link — on a server that delivers configs, how many were read last («📄 کانفیگ: ۳ عدد», or «هنوز خوانده
-  نشده»), the configs themselves being the customer's —, and what its state allows ([A service's dialog](Services.md#a-services-dialog)): «🔄 همگام‌سازی»;
-  «➕ زمان و حجم» — 7 or 30 days, 10 or 50 GB, or «✍️ مقدار دلخواه» (reply «30 10» for 30 days and 10 GB) —, asked
-  first, the customer told, and given once: its «✔️ بله» pressed twice, or by two admins, says it was done already (in
-  an agent's shop, their traffic is drawn once); «⏸ غیرفعال» (asked first) / «▶️ فعال»; «🗑 حذف», asked first: the
-  client goes off its panel too. With money paid for its current period, the question shows what would go back to the
-  customer's wallet — what was paid, «حجم پرداختی باقی‌مانده» and «زمان پرداختی باقی‌مانده», «سهم برگشتی» with the rule,
-  the fee, each counted order's line (its share left of its amount, and what that is worth), the amount (with why, when
-  it is 0) and «🕘 آخرین خواندن مصرف» — and offers «🗑 حذف و بازگشت ۵۰٬۰۰۰ تومان به کیف پول» and
-  «🗑 حذف بدون بازگشت وجه», which delete at once, or «✏️ مبلغ دیگر»: reply with the amount — «۵۰ هزار تومان» too —, up
-  to what was paid, and the card asks once more with it, «✔️ بله». An amount chosen from a breakdown that changed since is
-  refused in a popup and the choice shown afresh; for a service that ended, or with nothing paid, the delete is asked
-  with a line saying why nothing goes back ([money back with a delete](Services.md#money-back-with-a-delete)). While an order of the service is open, the
-  service says which one holds its delete.
+- **«🛍 سرویس‌ها»** — their services, newest first, eight a page: its state (🟢 running, 🔴 ended, ⏸ switched off, ⚫️ gone
+  from its panel), the client's name, the plan, the server and its end («(حجم تمام شده)» in place of the days left once
+  its traffic ran out before its date). A service opens with its usage, end, devices and link — on a server that
+  delivers configs, how many were read last («📄 کانفیگ: ۳ عدد», or «هنوز خوانده نشده»), the configs themselves being the
+  customer's; never a username or password, which no post of the group carries, whatever the server delivers —, and what
+  its state allows ([A service's dialog](Services.md#a-services-dialog)): «🔄 همگام‌سازی»; «➕ زمان و حجم» — 7 or 30 days,
+  10 or 50 GB (days alone on a server that sells packages, where its panel adds them), or «✍️ مقدار دلخواه» (reply «30
+  10» for 30 days and 10 GB) —, asked first, the customer told, and given once: its «✔️ بله» pressed twice, or by two
+  admins, says it was done already (in an agent's shop, their traffic is drawn once); «⏸ غیرفعال» (asked first) / «▶️
+  فعال»; «🗑 حذف», asked first: the client goes off its panel too. With money paid for its current period, the question
+  shows what would go back to the customer's wallet — what was paid, «حجم پرداختی باقی‌مانده» and «زمان پرداختی
+  باقی‌مانده», «سهم برگشتی» with the rule, the fee, each counted order's line (its share left of its amount, and what
+  that is worth), the amount (with why, when it is 0) and «🕘 آخرین خواندن مصرف» — and offers «🗑 حذف و بازگشت ۵۰٬۰۰۰
+  تومان به کیف پول» and «🗑 حذف بدون بازگشت وجه», which delete at once, or «✏️ مبلغ دیگر»: reply with the amount — «۵۰
+  هزار تومان» too —, up to what was paid, and the card asks once more with it, «✔️ بله». An amount chosen from a
+  breakdown that changed since is refused in a popup and the choice shown afresh; for a service that ended, or with
+  nothing paid, the delete is asked with a line saying why nothing goes back ([money back with a
+  delete](Services.md#money-back-with-a-delete)). While an order of the service is open, the service says which one
+  holds its delete.
 - **«👛 کیف پول»** — the balance, an agent's credit, the ledger's latest five lines and who wrote them. «➕ افزایش
   موجودی» / «➖ کاهش موجودی» ask for the amount — any digits, «۵۰ هزار تومان» too — and, on a second line, a note the
   customer reads in their wallet's history ([The wallet](Customers.md#the-wallet)); a decrease that would leave the

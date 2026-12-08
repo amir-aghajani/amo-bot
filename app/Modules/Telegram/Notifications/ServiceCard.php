@@ -7,7 +7,10 @@ namespace App\Modules\Telegram\Notifications;
 use App\Modules\Orders\Enums\OrderFailure;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Providers\DTO\Credentials;
+use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Support\ConfigLinks;
+use App\Modules\Subscriptions\DTO\Deliverable;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\RenewalMethod;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
@@ -36,9 +39,10 @@ use Psr\Log\LoggerInterface;
  * A service as the bot shows it: the values every service text is filled with, the QR card of its link with the text as
  * caption, and its configs. What the customer is handed follows its server's «تحویل سرویس» (Subscription::deliverable()):
  * deliver() is the one place a service goes out (a delivery, a new link, a move, a test) — the link's card, its configs
- * in messages of their own (never in a caption), or both —; send() sends the card and show() puts it in place of a
- * tapped message. The card is used when the setting is on, GD can draw it and the text fits a caption; otherwise — or
- * when Telegram will not take the card — the text goes alone: a missing picture never costs the customer their link.
+ * or its username and password in messages of their own (never in a caption), or the card and them —; send() sends the
+ * card and show() puts it in place of a tapped message. The card is used when the setting is on, GD can draw it and the
+ * text fits a caption; otherwise — or when Telegram will not take the card — the text goes alone: a missing picture never
+ * costs the customer their link.
  */
 final class ServiceCard
 {
@@ -57,6 +61,12 @@ final class ServiceCard
     /** The most of a delivery's words the website keeps (bytes): its column holds 64 KB, thirty long configs could be more. */
     private const WORDS_MOST = 32_000;
 
+    /**
+     * The longest username or password shown (UTF-16 units): one longer is no panel's real one — it is left out, never
+     * shown cut —, and two of this length always fit one message with their lines.
+     */
+    private const CREDENTIAL_MOST = 512;
+
     public function __construct(
         private readonly BotApi $api,
         private readonly BotSettings $settings,
@@ -64,6 +74,7 @@ final class ServiceCard
         private readonly ServiceCleanup $cleanup,
         private readonly QrCard $qr,
         private readonly BotTexts $texts,
+        private readonly ProviderRegistry $providers,
         private readonly LoggerInterface $logger,
     ) {}
 
@@ -73,8 +84,8 @@ final class ServiceCard
      * a card's line to copy); a free test, which has no plan, is named as one, a service its
      * customer built as one, and one added by its link and not renewed on a plan as having none. Its end says its traffic
      * ran out, in place of the days left, once it did (Messages::expiry()). The link is the subscription link the customer
-     * is handed (Subscription::deliverable()) — '' when its server delivers configs alone —, never the configs: those go
-     * into a text of their own (`%configs%`, delivery()).
+     * is handed (Subscription::deliverable()) — '' when its server delivers no link —, never the configs nor the username
+     * and password: those go into texts of their own (`%configs%`, `%credentials%`: delivery()).
      *
      * @return array{client: string, plan: string|Html|PremiumText, server: PremiumText, duration: string, expires: string, traffic: string, remaining: string, subscription: string}
      */
@@ -116,12 +127,16 @@ final class ServiceCard
      * — its QR card with `$text` (PaySuccess, LinkRotated, ServiceMoved, TestDelivered) —; the configs alone — `$text`'s
      * configs counterpart (configsText()) in its place —; or both: the card, then ConfigsFollowUp. Configs due but none
      * kept (never read, or the panel gave none) leave that text as it is, ConfigsUnavailable in their place (unavailable()).
-     * Only the row is read: a delivery never waits on a panel.
+     * The username and password go the same way (credentialsDelivery()). Only the row is read: a delivery never waits on
+     * a panel.
      */
     public function delivery(Subscription $subscription, BotText $text): ServiceDelivery
     {
         $deliverable = $subscription->deliverable();
         $delivery = $deliverable->delivery;
+        if ($delivery->credentials()) {
+            return $this->credentialsDelivery($subscription, $text, $deliverable);
+        }
         if (!$delivery->configs()) {
             $caption = $this->text($subscription, $text);
 
@@ -129,7 +144,7 @@ final class ServiceCard
         }
 
         $own = $delivery->link() ? BotText::ConfigsFollowUp : self::configsText($text);
-        $values = $own === BotText::ConfigsFollowUp ? ['client' => $subscription->remote_name] : $this->configsValues($subscription);
+        $values = $own === BotText::ConfigsFollowUp ? ['client' => $subscription->remote_name] : $this->unlinkedValues($subscription);
         $configs = $deliverable->configs ?? [];
         if ($configs === []) {
             $words = $this->unavailable($own, $values);
@@ -144,6 +159,23 @@ final class ServiceCard
         $caption = $this->text($subscription, $text);
 
         return new ServiceDelivery($caption, $messages, $configs !== [], BotTexts::paragraphs($caption, $words));
+    }
+
+    /**
+     * `%credentials%`: the username and the password the customer signs in with, each on its line (CredentialsUsername,
+     * CredentialsPassword) — a half not known, or past CREDENTIAL_MOST, left out —; CredentialsUnavailable when neither is
+     * to be had. For a delivery and the service's screen alone: never a report, never what the website keeps.
+     */
+    public function credentials(?Credentials $credentials): Html
+    {
+        $lines = [];
+        foreach ([[BotText::CredentialsUsername, 'username', $credentials?->username], [BotText::CredentialsPassword, 'password', $credentials?->password]] as [$text, $name, $value]) {
+            if ($value !== null && $value !== '' && Limits::length($value) <= self::CREDENTIAL_MOST) {
+                $lines[] = $this->texts->part($text, [$name => $value]);
+            }
+        }
+
+        return $lines === [] ? $this->texts->part(BotText::CredentialsUnavailable) : Html::lines(...$lines);
     }
 
     /**
@@ -190,7 +222,7 @@ final class ServiceCard
      */
     public function showConfigs(Context $ctx, Subscription $subscription, array $configs, array $keyboard): void
     {
-        $messages = $this->split(BotText::ConfigsRequested, $this->configsValues($subscription), $configs);
+        $messages = $this->split(BotText::ConfigsRequested, $this->unlinkedValues($subscription), $configs);
         $markup = $this->qrOffered() ? ['inline_keyboard' => [[$this->qrButton($subscription)], ...$keyboard['inline_keyboard']]] : $keyboard;
         $first = array_shift($messages);
         $shown = $ctx->edit($first, ($messages === [] ? ['reply_markup' => $markup] : []) + BotApi::NO_LINK_PREVIEW);
@@ -383,7 +415,7 @@ final class ServiceCard
 
     /**
      * A renewal's text (Renewed, AutoRenewed) with `%leftover%`: what becomes of the traffic left — expiring with the
-     * current period, or carried over.
+     * current period, or carried over; nothing on a server that sells fixed packages, whose panel decides it.
      *
      * @param array<string, scalar|Html> $extra The text's own values
      */
@@ -391,7 +423,7 @@ final class ServiceCard
     {
         $subscription = self::subscriptionOf($renewal);
         $leftover = $this->periodNote($subscription);
-        if ($leftover === '' && $this->carried($renewal, $subscription)) {
+        if ($leftover === '' && !$this->providers->sellsPackages($subscription->server) && $this->carried($renewal, $subscription)) {
             $leftover = $this->texts->part(BotText::RenewalLeftoverCarried);
         }
 
@@ -500,11 +532,12 @@ final class ServiceCard
     }
 
     /**
-     * values() for a text that hands configs over: all but the link (TextCatalog::CONFIGS_SERVICE, `%configs%` aside).
+     * values() for a text that hands the service over without its link — its configs, or its username and password —:
+     * all but the link (TextCatalog::CONFIGS_SERVICE and CREDENTIALS_SERVICE, `%configs%` and `%credentials%` aside).
      *
      * @return array<string, string|Html|PremiumText>
      */
-    private function configsValues(Subscription $subscription): array
+    private function unlinkedValues(Subscription $subscription): array
     {
         return array_diff_key($this->values($subscription), ['subscription' => true]);
     }
@@ -519,6 +552,43 @@ final class ServiceCard
             BotText::TestDelivered => BotText::TestDeliveredConfigs,
             default => throw new \LogicException("The bot text \"{$text->value}\" hands no service over."),
         };
+    }
+
+    /** The same for a server delivering the username and password alone. */
+    private static function credentialsText(BotText $text): BotText
+    {
+        return match ($text) {
+            BotText::PaySuccess => BotText::PaySuccessCredentials,
+            BotText::LinkRotated => BotText::CredentialsRotated,
+            BotText::ServiceMoved => BotText::ServiceMovedCredentials,
+            BotText::TestDelivered => BotText::TestDeliveredCredentials,
+            default => throw new \LogicException("The bot text \"{$text->value}\" hands no service over."),
+        };
+    }
+
+    /**
+     * delivery() on a server handing over the username and password: `$text`'s counterpart (credentialsText()) with them
+     * in place of the card — or, beside the link, the card then CredentialsFollowUp —, a message of their own, never a
+     * caption. An admin's wording that would pass what one message holds gives way to them alone. What the website keeps
+     * (and an email sends) has CredentialsKeptElsewhere in their place: a password is kept encrypted, never in a notice.
+     */
+    private function credentialsDelivery(Subscription $subscription, BotText $text, Deliverable $deliverable): ServiceDelivery
+    {
+        $link = $deliverable->delivery->link();
+        $own = $link ? BotText::CredentialsFollowUp : self::credentialsText($text);
+        $values = $link ? ['client' => $subscription->remote_name] : $this->unlinkedValues($subscription);
+        $credentials = $this->credentials($deliverable->credentials);
+        $message = $this->texts->render($own, $values + ['credentials' => $credentials]);
+        if (TelegramHtml::visibleLength($message) > Limits::MESSAGE) {
+            $message = $credentials->html;
+        }
+        $kept = $this->texts->render($own, $values + ['credentials' => $this->texts->part(BotText::CredentialsKeptElsewhere)]);
+        if (!$link) {
+            return new ServiceDelivery(null, [$message], false, $kept);
+        }
+        $caption = $this->text($subscription, $text);
+
+        return new ServiceDelivery($caption, [$message], false, BotTexts::paragraphs($caption, $kept));
     }
 
     /**

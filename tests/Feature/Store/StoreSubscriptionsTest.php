@@ -98,6 +98,7 @@ final class StoreSubscriptionsTest extends HttpTestCase
             'server' => ['id' => $this->server->id, 'name' => 'Berlin'],
             'link' => 'https://fake.test/sub/ali_1',
             'configs' => null,
+            'credentials' => null,
             'delivery' => 'subscription',
             'traffic' => ['limit_bytes' => 30 * Traffic::GIGABYTE, 'used_bytes' => 3 * Traffic::GIGABYTE, 'remaining_bytes' => 27 * Traffic::GIGABYTE],
             'term' => ['duration_days' => 30, 'duration_hours' => 720, 'starts_at' => '2026-10-07T12:00:00+00:00', 'expires_at' => '2026-11-06T12:00:00+00:00', 'awaits_first_use' => false],

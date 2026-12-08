@@ -3,8 +3,8 @@ import { PageTabs } from '@/components/page-tabs'
 import { CodeInput, Hints, SectionIntro, WholeInput } from '@/components/servers/custom-recipe/parts'
 import { SwitchRow } from '@/components/switch-row'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { MAX_MOST, MIN_MOST, type Hint } from '@/lib/custom-panel/check'
-import { NAME_CHARS, type Absent, type NameChars, type Recipe } from '@/lib/custom-panel/recipe'
+import { hintsAt, MAX_MOST, MIN_MOST, type Hint } from '@/lib/custom-panel/check'
+import { NAME_CHARS, newSecret, SECRET_CHARS, SECRET_LENGTH, sellsPackages, type Absent, type NameChars, type Recipe, type SecretChars } from '@/lib/custom-panel/recipe'
 import { formatNumber } from '@/lib/format'
 
 /** Each set of characters a name may hold, in words. */
@@ -75,36 +75,58 @@ export function NamesSection({ recipe, onChange, hints, id }: SectionProps) {
   )
 }
 
-/** «مقدارها»: how "no limit" and "never ends" are sent, and what `{{status}}` becomes for on and off. */
+/** Each set of characters the shop's secret for a user is made of, in words. */
+const SECRET_CHARS_LABELS: Record<SecretChars, string> = {
+  '0-9': 'فقط عدد',
+  'a-z0-9': 'حروف کوچک انگلیسی و عدد',
+  'a-zA-Z0-9': 'حروف کوچک و بزرگ انگلیسی و عدد',
+}
+
+/**
+ * «مقدارها»: how "no limit" and "never ends" are sent (a terms panel's: a package panel sends no terms), what
+ * `{{status}}` becomes for on and off, and «رمز کاربرها» — the rule of the secret the shop makes for a user
+ * (`{{secret}}`), turned on or off.
+ */
 export function ValuesSection({ recipe, onChange, hints, id }: SectionProps) {
   const values = recipe.values
   const set = (changes: Partial<Recipe['values']>) => onChange({ ...recipe, values: { ...values, ...changes } })
+  const secret = recipe.secret
+  const setSecret = (changes: Partial<NonNullable<Recipe['secret']>>) => onChange({ ...recipe, secret: { ...(secret ?? newSecret()), ...changes } })
+  const packages = sellsPackages(recipe)
 
   return (
     <div className="grid grid-cols-1 gap-4">
-      <SectionIntro>این مقدارها در درخواست‌ها فرستاده می‌شوند. در جواب پنل، ۰، null یا نبودن مقدار همیشه یعنی بی‌حد یا بدون پایان؛ مقدارهای روشن بودن هم در «خواندن جواب» گفته می‌شوند.</SectionIntro>
-      <FieldGroup label="حجم نامحدود فرستاده شود به شکل">
-        <PageTabs
-          as="choice"
-          size="sm"
-          className="w-fit"
-          aria-label="حجم نامحدود فرستاده شود به شکل"
-          value={values.unlimited_traffic}
-          tabs={ABSENT}
-          onChange={(value) => set({ unlimited_traffic: value })}
-        />
-      </FieldGroup>
-      <FieldGroup label="بدون تاریخ پایان فرستاده شود به شکل">
-        <PageTabs
-          as="choice"
-          size="sm"
-          className="w-fit"
-          aria-label="بدون تاریخ پایان فرستاده شود به شکل"
-          value={values.never_expires}
-          tabs={ABSENT}
-          onChange={(value) => set({ never_expires: value })}
-        />
-      </FieldGroup>
+      <SectionIntro>
+        {packages
+          ? 'این مقدارها در درخواست‌ها فرستاده می‌شوند. حجم و زمان را پکیج پنل تعیین می‌کند و فروشگاه آن‌ها را نمی‌فرستد؛ مقدارهای روشن بودن در «خواندن جواب» گفته می‌شوند.'
+          : 'این مقدارها در درخواست‌ها فرستاده می‌شوند. در جواب پنل، ۰، null یا نبودن مقدار همیشه یعنی بی‌حد یا بدون پایان؛ مقدارهای روشن بودن هم در «خواندن جواب» گفته می‌شوند.'}
+      </SectionIntro>
+      {!packages && (
+        <>
+          <FieldGroup label="حجم نامحدود فرستاده شود به شکل">
+            <PageTabs
+              as="choice"
+              size="sm"
+              className="w-fit"
+              aria-label="حجم نامحدود فرستاده شود به شکل"
+              value={values.unlimited_traffic}
+              tabs={ABSENT}
+              onChange={(value) => set({ unlimited_traffic: value })}
+            />
+          </FieldGroup>
+          <FieldGroup label="بدون تاریخ پایان فرستاده شود به شکل">
+            <PageTabs
+              as="choice"
+              size="sm"
+              className="w-fit"
+              aria-label="بدون تاریخ پایان فرستاده شود به شکل"
+              value={values.never_expires}
+              tabs={ABSENT}
+              onChange={(value) => set({ never_expires: value })}
+            />
+          </FieldGroup>
+        </>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id={`${id}-on`} label="وضعیت روشن" hint={statusHint('روشن', 'true')}>
           <CodeInput value={values.on} onChange={(event) => set({ on: event.target.value })} placeholder="active" />
@@ -113,7 +135,54 @@ export function ValuesSection({ recipe, onChange, hints, id }: SectionProps) {
           <CodeInput value={values.off} onChange={(event) => set({ off: event.target.value })} placeholder="disabled" />
         </Field>
       </div>
-      <Hints hints={hints} />
+      <Hints hints={hintsAt(hints, 'values')} />
+
+      <div className="grid gap-3">
+        <SwitchRow
+          label="رمز کاربرها"
+          hint={
+            <>
+              فروشگاه برای هر کاربر رمز می‌سازد: <bdi dir="ltr">{'{{secret}}'}</bdi> در هر درخواست یک رمز تصادفی تازه با این قاعده است و همانی که فرستاده شود رمز مشتری می‌ماند؛ در ساخت کاربر و تغییر
+              لینک به کار می‌رود.
+            </>
+          }
+          checked={secret !== undefined}
+          bordered={false}
+          onCheckedChange={(on) => {
+            if (on) {
+              setSecret({})
+            } else {
+              const next = { ...recipe }
+              delete next.secret
+              onChange(next)
+            }
+          }}
+        />
+        {secret && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field id={`${id}-secret-length`} label="طول رمز (حرف)" hint={`از ${formatNumber(SECRET_LENGTH.min)} تا ${formatNumber(SECRET_LENGTH.max)} حرف.`}>
+              <WholeInput value={secret.length} onChange={(length) => setSecret({ length })} />
+            </Field>
+            <Field id={`${id}-secret-chars`} label="حرف‌های مجاز">
+              {(control) => (
+                <Select value={secret.chars} onValueChange={(chars) => setSecret({ chars: chars as SecretChars })}>
+                  <SelectTrigger {...control} className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SECRET_CHARS.map((chars) => (
+                      <SelectItem key={chars} value={chars} hint={<bdi dir="ltr">{chars}</bdi>}>
+                        {SECRET_CHARS_LABELS[chars]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </Field>
+          </div>
+        )}
+        <Hints hints={hintsAt(hints, 'secret')} />
+      </div>
     </div>
   )
 }

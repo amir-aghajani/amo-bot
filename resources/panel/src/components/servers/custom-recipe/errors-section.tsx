@@ -3,7 +3,7 @@ import { CodeInput, Hints, ParsedInput, SectionIntro } from '@/components/server
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import type { Hint } from '@/lib/custom-panel/check'
-import { keptMatch, type Recipe, type RecipeMatch } from '@/lib/custom-panel/recipe'
+import { keptMatch, sellsPackages, type Recipe, type RecipeMatch } from '@/lib/custom-panel/recipe'
 import { readStatuses } from '@/lib/custom-panel/scalars'
 
 interface ErrorsSectionProps {
@@ -14,8 +14,9 @@ interface ErrorsSectionProps {
 }
 
 /**
- * «خطاها»: how get says there is no such user (required), how create says the name is taken — each by a status, the
- * panel's words, or both at once —, and where the panel's own words of a refusal are, shown to the owner cut short.
+ * «خطاها»: how get says there is no such user (required), how create says the name is taken, how a create or a package
+ * panel's renewal says the shop's credit on the panel is not enough — each by a status, the panel's words, or both at
+ * once —, and where the panel's own words of a refusal are, shown to the owner cut short.
  */
 export function ErrorsSection({ recipe, onChange, hints, id }: ErrorsSectionProps) {
   const errors = recipe.errors
@@ -44,6 +45,24 @@ export function ErrorsSection({ recipe, onChange, hints, id }: ErrorsSectionProp
           <div className="grid gap-2 ps-6">
             <MatchEditor id={`${id}-taken-match`} match={errors.taken} onChange={(taken) => set({ taken })} />
             <Hints hints={hintsOf('errors.taken')} />
+          </div>
+        )}
+      </div>
+
+      <div className="grid gap-2">
+        <div className="flex items-center gap-2">
+          <Checkbox id={`${id}-no-credit`} checked={errors.no_credit !== undefined} onCheckedChange={(checked) => set({ no_credit: checked === true ? { status: [403] } : undefined })} />
+          <Label htmlFor={`${id}-no-credit`}>اعتبار کافی نیست</Label>
+        </div>
+        <p className="text-footnote text-muted-foreground">
+          {sellsPackages(recipe)
+            ? 'جواب ساخت کاربر یا تمدید با پکیج وقتی اعتبار فروشگاه در پنل کافی نیست؛ کار با «اعتبار حساب فروشگاه در پنل برای این کار کافی نیست.» ناموفق می‌شود، نه با خطای معمولی.'
+            : 'جواب ساخت کاربر وقتی اعتبار فروشگاه در پنل کافی نیست؛ کار با «اعتبار حساب فروشگاه در پنل برای این کار کافی نیست.» ناموفق می‌شود، نه با خطای معمولی.'}
+        </p>
+        {errors.no_credit && (
+          <div className="grid gap-2 ps-6">
+            <MatchEditor id={`${id}-no-credit-match`} match={errors.no_credit} onChange={(no_credit) => set({ no_credit })} />
+            <Hints hints={hintsOf('errors.no_credit')} />
           </div>
         )}
       </div>

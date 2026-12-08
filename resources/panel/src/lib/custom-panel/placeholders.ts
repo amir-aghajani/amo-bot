@@ -1,8 +1,9 @@
 import type { RequestSlot } from '@/lib/custom-panel/recipe'
 
 /*
- * The `{{name}}` placeholders a recipe's templates may hold, and where each may stand — the server refuses an unknown
- * or misplaced one as the recipe is saved; the editor says so as it is typed and offers only the right ones.
+ * The `{{name}}` placeholders a recipe's templates may hold, and where each may stand (Templates::allowed()) — the
+ * server refuses an unknown or misplaced one as the recipe is saved; the editor says so as it is typed and offers only
+ * the right ones. A package panel's recipe (`packages`) sends no terms: its package sets them.
  */
 
 /** A placeholder and what it becomes, in the owner's words. */
@@ -14,6 +15,10 @@ export interface Placeholder {
 const ALL: Record<string, string> = {
   username: 'نام کاربر در پنل',
   id: 'شناسه کاربر در پنل (اول با خواندن کاربر گرفته می‌شود)',
+  second_id: 'شناسه دوم کاربر در پنل (اول با خواندن کاربر گرفته می‌شود)',
+  package: 'شناسه پکیج پلن، از خواندن پکیج‌ها',
+  secret: 'یک رمز تصادفی تازه برای هر درخواست، با قاعده «رمز کاربرها»؛ همانی که فرستاده شود رمز مشتری می‌ماند',
+  add_days: 'تعداد روزهایی که اضافه می‌شود (دست‌کم ۱)',
   traffic_bytes: 'حجم به بایت',
   traffic_kb: 'حجم به کیلوبایت',
   traffic_mb: 'حجم به مگابایت',
@@ -30,6 +35,9 @@ const ALL: Record<string, string> = {
   comment: 'توضیح سرویس',
   enabled: 'روشن بودن (true یا false)',
   status: 'وضعیت با کلمه‌های بخش مقدارها',
+  page: 'شماره صفحه، از ۱',
+  offset: 'تعداد موردهای پیش از این صفحه، از ۰',
+  page_size: 'تعداد موردهای هر صفحه («کاربرهای هر صفحه» یا «پکیج‌های هر صفحه»)',
   uuid: 'یک UUID تازه برای هر درخواست',
   random: '۱۶ حرف تصادفی',
   now_unix: 'الان به ثانیه یونیکس',
@@ -39,9 +47,8 @@ const ALL: Record<string, string> = {
 
 const pick = (...names: string[]): readonly string[] => names
 
-/** Every placeholder about a user's values: what a create may send (an update the user's id too). */
-const USER = pick(
-  'username',
+/** A user's terms: what a package panel's create and update never send, its package setting them (Templates::TERMS). */
+export const TERMS = pick(
   'traffic_bytes',
   'traffic_kb',
   'traffic_mb',
@@ -54,51 +61,64 @@ const USER = pick(
   'on_hold_seconds',
   'on_hold_days',
   'ip_limit',
-  'telegram_id',
-  'comment',
-  'enabled',
-  'status',
-  'uuid',
-  'random',
-  'now_unix',
 )
 
-/** What a request about one user that changes none of its values may send: its id too, read by get first. */
-const NAMED = pick('username', 'id', 'uuid', 'random', 'now_unix')
+/** What a create or an update says of the user beside its name: its terms, contact, note and switch. */
+const DETAILS = pick(...TERMS, 'telegram_id', 'comment', 'enabled', 'status')
+
+/** What every request about a user may send beside it. */
+const COMMON = pick('uuid', 'random', 'now_unix')
 
 /** What a request about no user may send. */
 const NONE = pick('random', 'now_unix')
 
-/** The placeholders each request may hold. */
-const BY_SLOT: Record<RequestSlot, readonly string[]> = {
-  login: pick('username', 'password', 'uuid', 'random', 'now_unix'),
-  create: USER,
-  create_on_hold: USER,
-  update: ['username', 'id', ...USER.slice(1)],
-  update_on_hold: ['username', 'id', ...USER.slice(1)],
-  // get is what reads the id: it names the user by its name.
-  get: pick('username', 'uuid', 'random', 'now_unix'),
-  delete: NAMED,
-  enable: NAMED,
-  disable: NAMED,
-  reset: NAMED,
-  rotate: NAMED,
-  configs: NAMED,
-  list: NONE,
-  test: NONE,
+/** What pages a list or a catalogue. */
+const PAGING = pick('page', 'offset', 'page_size')
+
+/** The placeholders each request may hold, in a recipe of its kind (`packages`), in the order they are offered. */
+function namesOf(slot: RequestSlot, packages: boolean): readonly string[] {
+  const details = packages ? DETAILS.filter((name) => !TERMS.includes(name)) : DETAILS
+  switch (slot) {
+    case 'login':
+      return pick('username', 'password', ...COMMON)
+    // A create names no id (the user is not made yet); it sets the user's password when it sends a secret.
+    case 'create':
+    case 'create_on_hold':
+      return pick('username', ...(packages ? ['package'] : []), 'secret', ...details, ...COMMON)
+    case 'update':
+    case 'update_on_hold':
+      return pick('username', 'id', 'second_id', ...details, ...COMMON)
+    // get is what reads the id: it names the user by its name.
+    case 'get':
+      return pick('username', ...COMMON)
+    case 'rotate':
+      return pick('username', 'id', 'second_id', 'secret', ...COMMON)
+    case 'renew':
+      return pick('username', 'id', 'second_id', 'package', ...COMMON)
+    case 'add_days':
+      return pick('username', 'id', 'second_id', 'add_days', ...COMMON)
+    case 'list':
+    case 'packages':
+      return pick(...PAGING, ...NONE)
+    case 'test':
+    case 'balance':
+      return NONE
+    default:
+      return pick('username', 'id', 'second_id', ...COMMON)
+  }
 }
 
 /** What a sign-in's token is sent as (`auth.token.value`, `auth.login.send.value`) may hold: the token alone. */
 export const TOKEN_ONLY: readonly string[] = ['token']
 
-/** The placeholders a request may hold, in order, with what each becomes. */
-export function placeholdersOf(slot: RequestSlot): Placeholder[] {
-  return BY_SLOT[slot].map((name) => ({ name, about: ALL[name] ?? '' }))
+/** The placeholders a request may hold in a recipe of its kind (`packages`), in order, with what each becomes. */
+export function placeholdersOf(slot: RequestSlot, packages = false): Placeholder[] {
+  return namesOf(slot, packages).map((name) => ({ name, about: ALL[name] ?? '' }))
 }
 
-/** Whether a request may hold `name`. */
-export function allowedIn(slot: RequestSlot, name: string): boolean {
-  return BY_SLOT[slot].includes(name)
+/** Whether a request may hold `name` in a recipe of its kind (`packages`). */
+export function allowedIn(slot: RequestSlot, name: string, packages = false): boolean {
+  return namesOf(slot, packages).includes(name)
 }
 
 /** Whether `name` is a placeholder anywhere. */

@@ -73,7 +73,9 @@ loyalty, cashback and the draw care about). The resulting `Quote` is written ont
 
 **A service the customer builds** («سرویس دلخواه», [Custom services](Custom-Services.md)) is a purchase without a plan.
 `Catalog\Services\CustomServices` is its whole rule: offered in the main shop alone while switched on, both tier lists
-sell and one of its servers can take a client (`ServerSelector::wholeServer()`); each quantity (`Enums\CustomQuantity`:
+sell and one of its servers can take a client (`ServerSelector::wholeServer()`) and sells no fixed packages (a server
+that does is refused in its settings, `Catalog\Forms\BuilderServers`, and at checkout, `CustomServices::PACKAGE`); each
+quantity (`Enums\CustomQuantity`:
 traffic, days — one set of methods for both: `tiers()`, `bounds()`, `options()`, `allowed()`, `price()`) within its
 bounds — the least never below the first tier, so whatever is in bounds is priced — at `DTO\PriceTiers::priceOf()`, the
 whole quantity at its tier's rate (`quote()` → `DTO\CustomPrice`). `Pricing::custom()` takes that as the base and treats
@@ -236,21 +238,22 @@ comes with an exception that has its own `failedSo()`, a case here, and a bot te
 `Orders\Services\ManualOrders::make()` is «افزودن سفارش» (`POST /users/{id}/orders`, both panels and — with the
 `manual_orders` grant — the website's admins): a purchase for a customer of a plan, or of support's own numbers carried
 on the order as a built one's are (`traffic_bytes`, `days`, `devices`, each 0 for no limit — `Order::isBuilt()`,
-`Order::package()`), on a server checked up front (`ServerSelector::resolve()` / `builtOn()`), in an agent's shop against
-their pool (`Bot::trafficRefusal()`: no unlimited quota, nor more than is left) and never on a server or of a plan
-the owner keeps from it (`Bot::hidesServer()`, `Plan::$hidden_by_owner`), named by `ClientNaming::chosen()` (a buyer's
-typed-name rules, whichever ways the shop offers), refused for the actor's own account (`ActorRefusedException::ownOrder()`), for an
-agent's shop whose selling is suspended (`Bot::sells()`, on `status`, whoever asks — the owner too, who opens it
-again first: `SellingSuspendedException::OWNER`) and for a wallet short of the amount (`Checkout::shortfall()`).
-`OrderService::openManual()` makes it anew — never an open order of the same shape found — with `created_by` (the
-actor's name) and `support_note`, its `Idempotency-Key` kept in `request_keys` as a website's is; a key that came to an
-order answers with it before anything stateful is asked (a suspension since, the wallet it emptied, the name it took).
-`PaymentService::payBySupport()` then settles it at once under the actor's name, as the wallet's checkout does — the
-wallet row (charging the customer — refused up front while the wallet is switched off —; taking nothing for a free one)
-or the built-in **outside** row (`Drivers\Outside`, money taken outside the shop) — and delivers it; a wallet spent in
-the same moment cancels the order and refuses. The customer is told once it is fulfilled
-(`CustomerNotifier::paymentSettled()`); `ShopReports::purchaseText()` adds who made it — the owner's login as «پشتیبانی»
-(`Reviewers::shared()`) — and how it was paid.
+`Order::package()`), on a server checked up front (`ServerSelector::resolve()` / `builtOn()` — never one that sells
+fixed packages for support's own numbers, `ServerSelector::PACKAGES_ONLY`; a plan's there is its package), in an agent's
+shop against their pool (`Bot::trafficRefusal()`: no unlimited quota, nor more than is left) and never on a server or of
+a plan the owner keeps from it (`Bot::hidesServer()`, `Plan::$hidden_by_owner`), named by `ClientNaming::chosen()` (a
+buyer's typed-name rules, whichever ways the shop offers), refused for the actor's own account
+(`ActorRefusedException::ownOrder()`), for an agent's shop whose selling is suspended (`Bot::sells()`, on `status`,
+whoever asks — the owner too, who opens it again first: `SellingSuspendedException::OWNER`) and for a wallet short of
+the amount (`Checkout::shortfall()`). `OrderService::openManual()` makes it anew — never an open order of the same shape
+found — with `created_by` (the actor's name) and `support_note`, its `Idempotency-Key` kept in `request_keys` as a
+website's is; a key that came to an order answers with it before anything stateful is asked (a suspension since, the
+wallet it emptied, the name it took). `PaymentService::payBySupport()` then settles it at once under the actor's name,
+as the wallet's checkout does — the wallet row (charging the customer — refused up front while the wallet is switched
+off —; taking nothing for a free one) or the built-in **outside** row (`Drivers\Outside`, money taken outside the shop)
+— and delivers it; a wallet spent in the same moment cancels the order and refuses. The customer is told once it is
+fulfilled (`CustomerNotifier::paymentSettled()`); `ShopReports::purchaseText()` adds who made it — the owner's login as
+«پشتیبانی» (`Reviewers::shared()`) — and how it was paid.
 
 How it counts falls out of the existing rules, by `pricing` and the payment's method: a free one is `pricing` gift at no
 price — no purchase (`Order::bought()`), nothing earned; a wallet one is `regular` at support's amount — a purchase,
@@ -379,21 +382,25 @@ outside), so its refund takes back the referral commission it earned too (`Refer
 referrer spent it (`RefundRefusedException::commissionSpent()`); the referrer is told after
 (`CustomerNotifier::commissionTakenBack()`). Any other refund's money stays in the shop as wallet credit, and its
 commission stands. Taking back what an order gave a service is the services side's: Payments owns
-`Contracts\RefundedOrders` and Subscriptions' `RefundedDeliveries` implements it. A purchase's service goes through the
-services screen's own delete (`SubscriptionActions::delete()`, no message of its own), refused while another order of
-the service is unpaid or kept (`Order::KEPT`: paid, being delivered, delivered or failed —
+`Contracts\RefundedOrders` and Subscriptions' `RefundedDeliveries` implements it — `takeBack()`, and `refusal()`, what
+is refused whatever happens, which `PaymentActions::allowed()` asks for a delivered order's refund button and
+`PaymentActions::refusal()` says when one is asked anyway: a renewal or an extra on a server that sells fixed packages
+(`RefundedDeliveries::PACKAGE`), whose panel takes nothing back — support deletes the service and refunds again, or
+credits the wallet by hand ([Orders and payments](Orders-And-Payments.md#refunds)). A purchase's service goes through
+the services screen's own delete (`SubscriptionActions::delete()`, no message of its own), refused while another order
+of the service is unpaid or kept (`Order::KEPT`: paid, being delivered, delivered or failed —
 `SubscriptionActions::orderHolding()`): `RefundRefusedException::serviceInUse()` tells support what to do first by that
 order's status — cancel it, wait for its delivery, or refund it. A renewal's or an extra's gift is undone by
 `ProvisioningService::undo()` (`ServiceTerms::takeBack()`): a renewal's term and traffic as `given_hours` and
-`given_bytes` kept them at delivery and its device limit put back (`given_ip_limit`, `ip_limit_was`,
-`ip_limit_queued`, `ip_limit_reset_was`: `ServiceTerms::limitPutBack()`), an extra's `days`, `traffic_bytes` or
-`devices` — as far as the service still has them: what a later renewal started afresh, and what only the last renewal
-standing undoes, is handed on to it ([the take-back](Internals-Services.md#renewals-extras-and-reminders)); once —
-`taken_back_at` is written with the row and checked under the service's hold —, its client switched on or off as the
-panel had it, but for one the panel switched off as it ran out, which what is given back runs again
-(`ProvisioningService::onAfter()`). Only a delivered order is taken back from, and never from a service another customer has now
-(`RefundRefusedException::serviceChangedHands()`, asked first and again under the hold: a transfer since; a merge
-moves the orders with the services). A refusal, or a panel that fails, leaves the payment unrefunded:
+`given_bytes` kept them at delivery and its device limit put back (`given_ip_limit`, `ip_limit_was`, `ip_limit_queued`,
+`ip_limit_reset_was`: `ServiceTerms::limitPutBack()`), an extra's `days`, `traffic_bytes` or `devices` — as far as the
+service still has them: what a later renewal started afresh, and what only the last renewal standing undoes, is handed
+on to it ([the take-back](Internals-Services.md#renewals-extras-and-reminders)); once — `taken_back_at` is written with
+the row and checked under the service's hold —, its client switched on or off as the panel had it, but for one the panel
+switched off as it ran out, which what is given back runs again (`ProvisioningService::onAfter()`). Only a delivered
+order is taken back from, and never from a service another customer has now
+(`RefundRefusedException::serviceChangedHands()`, asked first and again under the hold: a transfer since; a merge moves
+the orders with the services). A refusal, or a panel that fails, leaves the payment unrefunded:
 `PaymentActions::refund()` asks it before `PaymentService::refund()`, and hands that the order's state it judged by
 (`$seen`) — an order delivered in between is refused under the order's lock, to be refunded again (and taken back).
 
@@ -555,7 +562,8 @@ off by default).
 ## Rewards
 
 `Rewards::give(user, Reward, reason)` is how every prize or gift reaches a customer — Toman as a wallet line, traffic
-or days granted on their newest running service that takes them (from the agent's pool in an agent's shop), or a plan as
+or days granted on their newest running service that takes them (`takes()`: on a server that sells fixed packages no
+traffic, and days only with `Capabilities::$addDays`; from the agent's pool in an agent's shop), or a plan as
 a free service: a purchase order at no price, `pricing` gift (so never their first purchase), settled by the wallet row.
 `Eligibility` answers "can this reach them now?" before anything is spent (a wheel slice, a gift code). Both read the
 shop afresh (`Bot::sellsNow()`): in an agent's shop whose selling is suspended, only Toman is given.

@@ -45,9 +45,15 @@ Each part shows only while the shop offers it, as the bot's buttons do.
   server that delivers configs ([what customers get](Servers.md#what-customers-get)), «کانفیگ‌ها» lists each config
   under its name and protocol, a tap copies it, its QR card shown beside it at a tap — kept while the page is open, and
   downloadable on a computer —, and «کپی همه» copies them all; «اتصال سریع» is for the link alone. Configs not read yet
-  say they are not available now. The pay outcome and a free test just taken show the configs too, when the service
-  delivered has them. Then renewing — early too, within the shop's renewal window —, extra traffic, time and devices,
-  «تمدید خودکار» (while on, always to turn off), a new link, the customer's own name for the service
+  say they are not available now. On a server that hands over a username and password, «نام کاربری و رمز» shows each
+  with a tap to copy, and a word to sign in with them in the connection app and give them to nobody; not read yet:
+  «نام کاربری و رمز این سرویس الان در دسترس نیست؛ کمی بعد «به‌روزرسانی از سرور» را بزنید.». The pay outcome and a free
+  test just taken show the configs, or the username and password, too, when the service delivered has them. Then
+  renewing — early too, within the shop's renewal window; on a server that sells packages, the plan's package bought
+  again ([Services](Services.md#a-service-on-a-server-that-sells-packages)) —, extra traffic, time and devices (the row
+  naming only what the service may buy: «خرید زمان اضافه»),
+  «تمدید خودکار» (while on, always to turn off), a new link («تغییر رمز» where the server hands over a username and
+  password alone), the customer's own name for the service
   ([Services](Services.md#a-customers-own-name-for-a-service)), handing it to another customer, a ticket about it, and
   adding a service by its link ([Services added by their link](Service-Claims.md)).
 - **Wallet** — the balance, a top-up, the history of the wallet and of the orders — each order's invoice, which

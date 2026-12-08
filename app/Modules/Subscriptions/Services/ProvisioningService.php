@@ -17,6 +17,7 @@ use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Exceptions\DeliveryTakenOverException;
 use App\Modules\Orders\Exceptions\ServiceChangedHandsException;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Providers\Contracts\PackagePanel;
 use App\Modules\Providers\Contracts\ProviderInterface;
 use App\Modules\Providers\DTO\Capabilities;
 use App\Modules\Providers\DTO\ClientInfo;
@@ -71,6 +72,11 @@ use Psr\Log\LoggerInterface;
  * - A change the panel took is always recorded, even when its lease was lost meanwhile (record()): undoing or retrying
  *   it would apply it twice.
  * Every contact is recorded on the server (ServerHealth), so a panel that stops answering is left alone a while.
+ *
+ * On a panel that sells fixed packages (ProviderRegistry::sellsPackages(), Contracts\PackagePanel) the shop never sets a
+ * client's traffic or end: a sale makes the client on the plan's package, a renewal buys a package again, days are added
+ * by the panel, and each row takes what the panel answers. Each of these costs the owner's credit there, so one whose
+ * answer was lost is never sent again: it goes to support (PACKAGE_MAYBE_BOUGHT).
  */
 final class ProvisioningService
 {
@@ -126,6 +132,18 @@ final class ProvisioningService
      * none: delivered with the link alone (create()).
      */
     public const NO_CONFIGS_YET = 'برای کلاینت کانفیگی نداد؛ لینک اشتراک تحویل شد و کانفیگ‌ها وقتی مشتری سرویس را باز کند دوباره خوانده می‌شوند.';
+
+    /**
+     * The owner's diagnosis of a purchase on a panel that sells packages — a sale, a renewal, days added — whose answer
+     * was lost: it may have been made (and paid there), so it is never sent again before someone looks.
+     */
+    public const PACKAGE_MAYBE_BOUGHT = 'ممکن است پکیج روی پنل خریده شده باشد؛ پیش از تلاش دوباره، پنل را بررسی کنید.';
+
+    /** A renewal on a package server by an order with no plan to take the package from (a service the customer built). */
+    public const PACKAGE_NO_PLAN = 'سرور این سرویس پکیجی است و فقط با پلنی که روی همین سرور است تمدید می‌شود.';
+
+    /** Why a sale on a server delivering the username and password is taken back: its panel gave none. */
+    public const NO_CREDENTIALS = 'برای کلاینت نام کاربری و رمز نداد؛ دستورهای پنل را بررسی کنید.';
 
     /** The order whose delivery the calls to panels under way are for (delivering()); null outside one. */
     private ?Order $delivering = null;
@@ -335,7 +353,8 @@ final class ProvisioningService
      * row as the panel answered (`$client`, asked at `$observedAt`) through values() — its link the panel's, none from a
      * panel that serves none (whether its server may do without is the caller's: a server delivering configs) —, its
      * configs not read here (ServiceClaims reads them once it is claimed; an import leaves them to the customer's first
-     * look), marked claimed, the customer's as any new owner's (newOwner()), its IP limit the panel's, and no plan unless
+     * look) but its username and password kept as read (ServiceCredentials), marked claimed, the customer's as any new
+     * owner's (newOwner()), its IP limit the panel's, and no plan unless
      * `$carried` brings one (a stale record of the customer's: its plan and «تمدید خودکار»; an import of another bot's
      * service: its plan, with `claimed_at` null — one sold from that plan, no claim).
      * - Ended by time or traffic, it comes ended, to renew — whether or not the panel switched it off (3x-ui switches a
@@ -372,7 +391,9 @@ final class ProvisioningService
             if (!$client->enabled && $values['status'] === SubscriptionStatus::Active) {
                 $values = ['status' => SubscriptionStatus::Disabled, 'disabled_at' => $observedAt] + $values;
             }
-            $subscription->fill($values)->save();
+            $subscription->fill($values);
+            ServiceCredentials::keep($subscription, $client->credentials);
+            $subscription->save();
             $claimed($subscription);
 
             return $subscription;
@@ -391,11 +412,12 @@ final class ProvisioningService
      * on the row a service that had ended brought back (revived()). A service handed to another customer since the order
      * was claimed for delivery gets nothing: a transfer holds the service as this does (ServiceTransfers::transfer()), so
      * the owner read under the hold stands. One support switched off since fails with the reason, as an extra does
-     * (addExtra()) — renewed, it would run again —, no panel asked: support refunds it, or retries once it is on.
+     * (addExtra()) — renewed, it would run again —, no panel asked: support refunds it, or retries once it is on. On a
+     * panel that sells packages the package is bought again instead (renewPackage()).
      *
      * @param \Closure(Subscription): void $complete
      * @throws NotFoundException when the panel no longer has the client: there is nothing to renew
-     * @throws RenewalUnavailableException|ServiceChangedHandsException|TermTooLongException
+     * @throws RenewalUnavailableException|ServiceChangedHandsException|TermTooLongException|NoServerAvailableException
      * @throws ProviderException|ServiceBusyException
      */
     public function renew(Order $order, \Closure $complete): Subscription
@@ -406,6 +428,9 @@ final class ProvisioningService
             self::stillTheirs($order, $subscription);
             if ($subscription->status === SubscriptionStatus::Disabled) {
                 throw new RenewalUnavailableException(CustomerExtras::NOT_RUNNING);
+            }
+            if ($this->providers->sellsPackages($subscription->server)) {
+                return $this->renewPackage($order, $subscription, $lease, $complete);
             }
             $package = $order->package() ?? $subscription->plan?->package() ?? throw new \LogicException("Renewal order #{$order->id} has nothing to give.");
             // Ended as the row knew it before the panel is read: a retry after a half-applied try reads counters reset.
@@ -424,7 +449,7 @@ final class ProvisioningService
                 'used_before_bytes' => $terms->restartsTraffic && $terms->resetCounters ? self::countUsed($subscription) : null,
             ];
             $own = ($order->plan_id !== null ? ['plan_id' => $order->plan_id] : []) + ['status' => SubscriptionStatus::Active, 'disabled_at' => null]
-                + self::priorUsed($subscription, $terms, $package->bytes) + self::revived($subscription, $terms, $over);
+                + self::priorUsed($subscription, $terms, $package->bytes) + self::revived($subscription, $terms->restartsTraffic, $over);
             // Renewed, it runs: its client switched on.
             $this->applyTerms($subscription, $terms, $lease, $own + $terms->columns(), enabled: true, complete: static function (Subscription $renewed) use ($order, $given, $complete): void {
                 $order->forceFill($given)->save();
@@ -433,6 +458,95 @@ final class ProvisioningService
 
             return $subscription;
         }));
+    }
+
+    /**
+     * renew() of a service on a panel that sells packages: the package of the order's plan on the service's server — the
+     * same plan's or another's — bought again (PackagePanel::renewClient(): added at once, or queued behind the one in
+     * use), from the panel's numbers read first. The panel keeps the term and the traffic, so the row takes what it
+     * answers, compared with nothing, and the shop queues no period of its own (ServiceTerms::packageRenewal()). A plan
+     * with no package there, or one no longer the plan's (ServerSelector::package()), fails the order before the panel is
+     * asked. The order keeps what it delivered and whether it gave the service its plan, for a prorated refund; a refund
+     * takes nothing back from such a panel. A lost answer is never sent again (bought()).
+     *
+     * @param \Closure(Subscription): void $complete
+     * @throws NotFoundException|NoServerAvailableException|RenewalUnavailableException
+     * @throws ProviderException|ServiceBusyException
+     */
+    private function renewPackage(Order $order, Subscription $subscription, Lease $lease, \Closure $complete): Subscription
+    {
+        $server = $subscription->server;
+        $plan = $order->plan ?? throw new RenewalUnavailableException(self::PACKAGE_NO_PLAN);
+        $key = $this->selector->package($plan, $server)->remote_key;
+        $package = $plan->package();
+        // Ended as the row knew it before the panel is read, as renew() judges it.
+        $over = $subscription->hasEnded();
+        $this->read($subscription, $lease);
+
+        $observed = now();
+        $client = $this->bought($lease, $server, static fn(PackagePanel $panel): ClientInfo => $panel->renewClient($subscription->remote_name, $key), RenewalUnavailableException::class);
+        $own = ['plan_id' => $plan->id, 'status' => SubscriptionStatus::Active, 'disabled_at' => null]
+            + ServiceTerms::packageRenewal($package, $over, $client->expiry->deadline())
+            + self::countersDropped($subscription, $client) + self::revived($subscription, false, $over);
+        $delivered = ['gave_plan' => $subscription->plan_id === null, 'delivered_bytes' => $package->bytes, 'delivered_hours' => $package->hours];
+        $this->db->transaction(function () use ($subscription, $client, $observed, $lease, $own, $order, $delivered, $complete): void {
+            $this->record($subscription, $client, $observed, $lease, $own);
+            $order->forceFill($delivered)->save();
+            $complete($subscription);
+        });
+        $this->logger->info('Subscription {id} bought package {package} again on {server}', ['id' => $subscription->id, 'package' => $key, 'server' => $server->name]);
+
+        return $subscription;
+    }
+
+    /**
+     * Days added to a service on a panel that sells packages, by the panel (PackagePanel::addDays()) — a grant's, support's
+     * extension, extra time bought: what the panel answers after. Refused before the panel is asked on a panel that adds
+     * none (UnsupportedOperationException), and when the days would end the service past the last day the shop keeps. A
+     * lost answer is never sent again (bought(): `$refusal` says it to support; null leaves the panel's failure as it is).
+     *
+     * @param class-string<ExtraUnavailableException>|null $refusal
+     * @throws TermTooLongException|ExtraUnavailableException
+     * @throws ProviderException|ServiceBusyException
+     */
+    private function packageDays(Subscription $subscription, Lease $lease, int $days, ?string $refusal): ClientInfo
+    {
+        $server = $subscription->server;
+        if (!$this->providers->capabilities($server)->addDays) {
+            throw new UnsupportedOperationException("The panel of {$server->name} sells packages but adds no days.");
+        }
+        $left = ServiceTerms::daysLeft($subscription);
+        if ($left !== null && $days > $left) {
+            throw new TermTooLongException();
+        }
+
+        return $this->bought($lease, $server, static fn(PackagePanel $panel): ClientInfo => $panel->addDays($subscription->remote_name, $days), $refusal);
+    }
+
+    /**
+     * One purchase on a panel that sells packages — a package bought again, days added — under the service's hold: the
+     * panel's answer. One whose answer was lost though the panel may have done it (ProviderException::mayHaveBeenDone())
+     * is never sent again, nor looked for as sent — what it bought is the panel's to say: logged, and failed as
+     * `$refusal` with PACKAGE_MAYBE_BOUGHT, the panel's failure behind it, so the order goes to support with that
+     * diagnosis (OrderService); with no `$refusal`, the panel's failure as it came (a grant counts it, never retrying).
+     *
+     * @param \Closure(PackagePanel): ClientInfo $call
+     * @param class-string<RenewalUnavailableException|ExtraUnavailableException>|null $refusal
+     * @throws RenewalUnavailableException|ExtraUnavailableException
+     * @throws ProviderException|ServiceBusyException
+     */
+    private function bought(Lease $lease, Server $server, \Closure $call, ?string $refusal): ClientInfo
+    {
+        try {
+            return $this->held($lease, $server, static fn(ProviderInterface $panel): ClientInfo => $panel instanceof PackagePanel ? $call($panel) : throw new UnsupportedOperationException("The panel of {$server->name} sells no packages."));
+        } catch (ProviderException $e) {
+            if (!$e->mayHaveBeenDone()) {
+                throw $e;
+            }
+            $this->logger->warning('{server} did not answer a purchase it may have made; it is not sent again: {message}', ['server' => $server->name, 'message' => $e->getMessage()]);
+
+            throw $refusal === null ? $e : new $refusal(self::PACKAGE_MAYBE_BOUGHT, 0, $e);
+        }
     }
 
     /**
@@ -733,6 +847,9 @@ final class ProvisioningService
     /**
      * Add days and traffic to a service — its share of a grant, or support's extension — worked out from the row as the
      * panel last reported it (ServiceTerms::grant()). Its client is switched on, unless support switched the service off.
+     * On a panel that sells packages the panel adds the days itself (packageDays()) and takes no traffic
+     * (UnsupportedOperationException, no panel asked); a lost answer comes as the panel's failure, never sent again — the
+     * days may be there (PACKAGE_MAYBE_BOUGHT).
      *
      * @throws TermTooLongException when the days would end it past the last day the shop keeps: no panel asked
      * @throws ProviderException|ServiceBusyException
@@ -741,8 +858,20 @@ final class ProvisioningService
     public function grant(Subscription $subscription, int $days, int $bytes): void
     {
         $this->holding($subscription, function (Lease $lease) use ($subscription, $days, $bytes): void {
+            if ($this->providers->sellsPackages($subscription->server)) {
+                if ($bytes > 0) {
+                    throw new UnsupportedOperationException("The panel of {$subscription->server->name} sells packages: it takes no traffic on top of one.");
+                }
+                if ($days > 0) {
+                    $observed = now();
+                    $client = $this->packageDays($subscription, $lease, $days, null);
+                    $this->record($subscription, $client, $observed, $lease, self::countersDropped($subscription, $client) + self::revived($subscription, false));
+                }
+
+                return;
+            }
             $terms = ServiceTerms::grant($subscription, $days, $bytes);
-            $this->applyTerms($subscription, $terms, $lease, $terms->columns() + self::priorUsed($subscription, $terms) + self::revived($subscription, $terms), enabled: $subscription->status !== SubscriptionStatus::Disabled);
+            $this->applyTerms($subscription, $terms, $lease, $terms->columns() + self::priorUsed($subscription, $terms) + self::revived($subscription, $terms->restartsTraffic), enabled: $subscription->status !== SubscriptionStatus::Disabled);
         });
     }
 
@@ -751,7 +880,10 @@ final class ProvisioningService
      * the panel says right now, its client switched on (an ended service runs again). The service must still be able to
      * take it by the panel's numbers (CustomerExtras::refusal()): switched off by support since, or ended on the other
      * count, the order fails with the reason; handed to another customer since, it gets nothing. `$complete` runs in the
-     * transaction that writes the row — with, for days that started a new term, that restart kept on the order.
+     * transaction that writes the row — with, for days that started a new term, that restart kept on the order. On a
+     * panel that sells packages only days reach it (CustomerExtras::refusal() refuses the rest), added by the panel
+     * (packageDays()): the row takes what it answers; a lost answer is never sent again — the order goes to support
+     * (PACKAGE_MAYBE_BOUGHT).
      *
      * @param \Closure(Subscription): void $complete
      * @throws NotFoundException when the panel no longer has the client
@@ -772,13 +904,28 @@ final class ProvisioningService
                 throw new ExtraUnavailableException($problem);
             }
 
+            if ($this->providers->sellsPackages($subscription->server)) {
+                if ($kind !== ExtraKind::Time) {
+                    throw new \LogicException("Order #{$order->id} buys {$kind->value} for a service on a panel that sells packages.");
+                }
+                $observed = now();
+                $client = $this->packageDays($subscription, $lease, (int) $order->days, ExtraUnavailableException::class);
+                $this->db->transaction(function () use ($subscription, $client, $observed, $lease, $over, $complete): void {
+                    $this->record($subscription, $client, $observed, $lease, self::countersDropped($subscription, $client) + self::revived($subscription, false, $over));
+                    $complete($subscription);
+                });
+                $this->logger->info('Subscription {id} got {extra} from order {order}', ['id' => $subscription->id, 'extra' => $kind->words($kind->quantityOf($order)), 'order' => $order->id]);
+
+                return $subscription;
+            }
+
             $terms = ServiceTerms::extra($subscription, (int) $order->days, (int) $order->traffic_bytes, (int) $order->devices);
             // Days that start a new term are kept on the order as a renewal's restart is: an earlier order's refund
             // takes nothing of that term, and hands its hours on to this one's (undone()). Devices keep the hours of the
             // period they were charged for (CustomerExtras::deviceDays()): a prorated refund measures them over it.
             $given = ($terms->restartsTerm ? ['given_hours' => $terms->givenHours, 'reset_term' => true] : [])
                 + ($kind === ExtraKind::Devices ? ['delivered_hours' => CustomerExtras::deviceDays($subscription) * ServiceTerms::HOURS_A_DAY] : []);
-            $this->applyTerms($subscription, $terms, $lease, $terms->columns() + self::priorUsed($subscription, $terms) + self::revived($subscription, $terms, $over), enabled: true, complete: static function (Subscription $extended) use ($order, $given, $complete): void {
+            $this->applyTerms($subscription, $terms, $lease, $terms->columns() + self::priorUsed($subscription, $terms) + self::revived($subscription, $terms->restartsTraffic, $over), enabled: true, complete: static function (Subscription $extended) use ($order, $given, $complete): void {
                 if ($given !== []) {
                     $order->forceFill($given)->save();
                 }
@@ -1013,17 +1160,18 @@ final class ProvisioningService
      * the row knew it before (a retry of a delivery half applied reads the counters it reset) — brought back by a change
      * (a renewal, extra traffic or time, days or traffic given): from now on only orders delivered since count towards a
      * prorated refund (`counted_from`), and what its traffic count had used is left out of their share
-     * (`counted_used_bytes`; none once the terms start the count afresh). Nothing for one that still ran.
+     * (`counted_used_bytes`; none once the change starts the count afresh, `$restartsTraffic`). Nothing for one that
+     * still ran.
      *
      * @return array{counted_from?: Carbon, counted_used_bytes?: int}
      */
-    private static function revived(Subscription $row, ServiceTerms $terms, bool $over = false): array
+    private static function revived(Subscription $row, bool $restartsTraffic, bool $over = false): array
     {
         if (!$over && !$row->hasEnded()) {
             return [];
         }
 
-        return ['counted_from' => Carbon::now(), 'counted_used_bytes' => $terms->restartsTraffic ? 0 : self::countUsed($row)];
+        return ['counted_from' => Carbon::now(), 'counted_used_bytes' => $restartsTraffic ? 0 : self::countUsed($row)];
     }
 
     /**
@@ -1134,10 +1282,12 @@ final class ProvisioningService
      *
      * What the customer gets there follows the target's delivery («تحویل سرویس»), as a sale's does (create()): a target
      * that hands over the link must give the new client one, one that hands over configs alone must give it some (read
-     * before the old client is touched) — else the new client goes back and nothing moved, a panel's failure kept behind
-     * the reason (a target out of reach holds a batch move: ServerMigrations). One that hands over both moves without
-     * configs it fails to give: the link carries them. The row takes the target's link (none from a panel that serves
-     * none) and its configs (none from a target that delivers none, or gave none).
+     * before the old client is touched), one that hands over the username and password must give them — else the new
+     * client goes back and nothing moved, a panel's failure kept behind the reason (a target out of reach holds a batch
+     * move: ServerMigrations). One that hands over both moves without configs it fails to give: the link carries them.
+     * The row takes the target's link (none from a panel that serves none), its username and password (none from a panel
+     * that gives none: the previous panel's are never kept) and its configs (none from a target that delivers none, or
+     * gave none).
      *
      * A call that may have been done though no answer came (ProviderException::mayHaveBeenDone(): a timeout) is asked
      * about on its panel, so a customer is never left with no service, nor a client made twice: the old client's delete —
@@ -1213,6 +1363,11 @@ final class ProvisioningService
 
                 throw MoveException::targetServer($target, 'برای کلاینت لینک اشتراک نساخت؛ ' . ServerReadiness::noLinks($this->providers->capabilities($target)));
             }
+            if ($delivery->credentials() && ($client->credentials?->isEmpty() ?? true)) {
+                $this->takeBack($target, $client->name, $left);
+
+                throw MoveException::targetServer($target, self::NO_CREDENTIALS);
+            }
             // The configs the target hands over, read while taking the new client back still leaves the customer the old
             // one. One moved switched off has none to read until it runs again (a panel may give a switched-off client
             // notice configs in place of its own): the service's screen reads them then. A target handing over the link
@@ -1270,9 +1425,9 @@ final class ProvisioningService
 
             try {
                 $this->db->transaction(function () use ($subscription, $client, $configs, $observed, $lease, $target, $leftBehind, $left, $source, $previous, $prior): void {
-                    // The target's link, or none (a link of the previous server's is no longer the customer's), and the
-                    // target's configs, or none.
-                    $this->record($subscription, $client, $observed, $lease, ['server_id' => $target->id, 'remote_name' => $client->name, 'prior_used_bytes' => $prior, 'subscription_url' => $client->subscriptionUrl]);
+                    // The target's link, or none (a link of the previous server's is no longer the customer's), its
+                    // username and password, or none, and the target's configs, or none.
+                    $this->record($subscription, $client, $observed, $lease, ['server_id' => $target->id, 'remote_name' => $client->name, 'prior_used_bytes' => $prior, 'subscription_url' => $client->subscriptionUrl, 'credentials' => null]);
                     self::keepConfigs($subscription, $configs);
                     if ($leftBehind) {
                         $left($source, $previous);
@@ -1342,11 +1497,14 @@ final class ProvisioningService
      * name as it was asked — its quota and its switch, nothing used — is the one made, and kept, so no second is made
      * under another name (a delivery's retry draws the next) and none is left on the panel unrecorded; one as asked but
      * for its switch is taken back (takeBack()). One the panel cannot be asked about is left behind (`$left`, else logged
-     * for the admin).
+     * for the admin). On a panel that sells packages the client is made on a package whatever the spec says of its terms:
+     * one there by that name is the one made whatever its numbers; and one the panel cannot be asked about may have been
+     * bought there, so the sale goes to support (PACKAGE_MAYBE_BOUGHT) rather than be tried again unawares.
      *
      * @param list<string> $keys
      * @param (\Closure(Server, string): void)|null $left
      * @throws ProviderException|ServiceBusyException
+     * @throws NoServerAvailableException on a panel that sells packages, when it cannot say whether it made the client
      */
     private function makeOn(Server $server, array $keys, ClientSpec $spec, ?Lease $lease = null, ?\Closure $left = null): ClientInfo
     {
@@ -1357,6 +1515,7 @@ final class ProvisioningService
             if (!$e->mayHaveBeenDone()) {
                 throw $e;
             }
+            $packages = $this->providers->sellsPackages($server);
             try {
                 $made = $this->onPanel($server, static fn(ProviderInterface $panel): ?ClientInfo => $panel->findClient($spec->name));
             } catch (ProviderException) {
@@ -1366,9 +1525,9 @@ final class ProvisioningService
                     $this->logger->warning('{server} did not say whether it made client {name}; delete it there by hand if it is there and unused', ['server' => $server->name, 'name' => $spec->name]);
                 }
 
-                throw $e;
+                throw $packages ? new NoServerAvailableException(self::PACKAGE_MAYBE_BOUGHT, 0, $e) : $e;
             }
-            if ($made === null || $made->totalBytes !== $spec->totalBytes || $made->uploadBytes + $made->downloadBytes > 0) {
+            if ($made === null || (!$packages && ($made->totalBytes !== $spec->totalBytes || $made->uploadBytes + $made->downloadBytes > 0))) {
                 throw $e;
             }
             if ($made->enabled !== $spec->enabled) {
@@ -1558,7 +1717,8 @@ final class ProvisioningService
     /**
      * Send the terms to the held service's client (resetting its counters first when the terms start afresh), switched
      * on or off as `$enabled` says, and record the panel's answer together with what the change decides itself
-     * (`$own`). With `$complete`, the row and the order's completion are written in one transaction.
+     * (`$own`). With `$complete`, the row and the order's completion are written in one transaction. A panel that sells
+     * packages keeps a client's traffic itself: its counters are never reset by the shop.
      *
      * @param array<string, mixed> $own
      * @param (\Closure(Subscription): void)|null $complete
@@ -1567,7 +1727,7 @@ final class ProvisioningService
     private function applyTerms(Subscription $subscription, ServiceTerms $terms, Lease $lease, array $own, bool $enabled, ?\Closure $complete = null): void
     {
         $observed = now();
-        if ($terms->resetCounters) {
+        if ($terms->resetCounters && !$this->providers->sellsPackages($subscription->server)) {
             $this->held($lease, $subscription->server, static fn(ProviderInterface $panel) => $panel->resetClientTraffic($subscription->remote_name));
         }
         $spec = $this->spec($subscription->user, $subscription->remote_name, $terms->totalBytes, $terms->expiry, $terms->ipLimit, $enabled);
@@ -1620,12 +1780,18 @@ final class ProvisioningService
     /**
      * Whether the client has what `$spec` sends it — sent at `$sentAt` —: its quota, term (tookTerm(), as its panel keeps
      * terms: `$panel`), switch — or off though sent on, used up by its own numbers (usedUp()): a panel switches such a
-     * client off by itself (S-UI's minute job), maybe before the read —, and device limit where its panel keeps one.
+     * client off by itself (S-UI's minute job), maybe before the read —, and device limit where its panel keeps one. A
+     * panel that sells packages keeps the terms itself, so only the switch is what was sent there.
      */
     private static function took(ClientInfo $client, ClientSpec $spec, Carbon $sentAt, Capabilities $panel): bool
     {
-        return $client->totalBytes === $spec->totalBytes
-            && ($client->enabled === $spec->enabled || ($spec->enabled && self::usedUp($client)))
+        $switched = $client->enabled === $spec->enabled || ($spec->enabled && self::usedUp($client));
+        if ($panel->packages) {
+            return $switched;
+        }
+
+        return $switched
+            && $client->totalBytes === $spec->totalBytes
             && ($client->ipLimit === null || $client->ipLimit === $spec->ipLimit)
             && self::tookTerm($client->expiry, $spec->expiry, $sentAt, $panel);
     }
@@ -1705,9 +1871,21 @@ final class ProvisioningService
      * start and the period's end out from) and the same last reading (UNCHANGED), nobody holding it, its copy not fresher
      * than this answer — so a sync that read the row before a renewal cannot overwrite what the renewal wrote, nor take
      * the counters it started afresh for a reset on the panel. A client the panel no longer has (`$client` null) marks the
-     * row deleted. True when the row was written.
+     * row deleted. The username and password a read carries are kept with the answer (ServiceCredentials), as last read.
+     * True when the row was written.
      */
     private function apply(Subscription $subscription, ?ClientInfo $client, Carbon $observedAt, ?Lease $lease = null): bool
+    {
+        $written = $this->written($subscription, $client, $observedAt, $lease);
+        if ($written && $client !== null) {
+            ServiceCredentials::keep($subscription, $client->credentials);
+        }
+
+        return $written;
+    }
+
+    /** apply()'s write of the panel's answer onto the row, the username and password aside. */
+    private function written(Subscription $subscription, ?ClientInfo $client, Carbon $observedAt, ?Lease $lease): bool
     {
         $values = self::values($subscription, $client, $observedAt) + self::countersDropped($subscription, $client);
         if ($lease !== null) {
@@ -1754,9 +1932,10 @@ final class ProvisioningService
     }
 
     /**
-     * Write a change's outcome onto the held row: the panel's answer plus what the change decided itself (`$own`). If the
-     * lease was lost since the last panel call, it is written by the row's key anyway and logged: the panel has the
-     * change, so the row must say so — undoing or retrying it would apply it twice.
+     * Write a change's outcome onto the held row: the panel's answer plus what the change decided itself (`$own`), and
+     * the username and password it gives, where it gives them (ServiceCredentials). If the lease was lost since the last
+     * panel call, it is written by the row's key anyway and logged: the panel has the change, so the row must say so —
+     * undoing or retrying it would apply it twice.
      *
      * @param array<string, mixed> $own
      * @throws ModelNotFoundException when the service is gone meanwhile
@@ -1764,18 +1943,17 @@ final class ProvisioningService
     private function record(Subscription $subscription, ClientInfo $client, Carbon $observedAt, Lease $lease, array $own = []): void
     {
         $values = self::values($subscription, $client, $observedAt, $own);
-        if ($lease->write($values)) {
-            return;
+        if (!$lease->write($values)) {
+            if ($subscription->newModelQuery()->whereKey($subscription->id)->update($values) !== 1) {
+                throw (new ModelNotFoundException())->setModel(Subscription::class, [$subscription->id]);
+            }
+            $subscription->forceFill($values)->syncOriginal();
+            $this->logger->warning('Subscription {id} ({name}): the change outlasted its hold on the service, and another change took it meanwhile; what the panel answered was written all the same', [
+                'id' => $subscription->id,
+                'name' => $subscription->remote_name,
+            ]);
         }
-
-        if ($subscription->newModelQuery()->whereKey($subscription->id)->update($values) !== 1) {
-            throw (new ModelNotFoundException())->setModel(Subscription::class, [$subscription->id]);
-        }
-        $subscription->forceFill($values)->syncOriginal();
-        $this->logger->warning('Subscription {id} ({name}): the change outlasted its hold on the service, and another change took it meanwhile; what the panel answered was written all the same', [
-            'id' => $subscription->id,
-            'name' => $subscription->remote_name,
-        ]);
+        ServiceCredentials::keep($subscription, $client->credentials);
     }
 
     /**
@@ -1955,7 +2133,9 @@ final class ProvisioningService
      *   server never asks about links, and keeps whatever link the panel gave (or none). One delivering the link too
      *   hands the link over without them — it carries every config —, the configs read at the next look, and tells
      *   `$complete` so in the owner's words (NO_CONFIGS_YET, then the panel's own): a panel that keeps failing them is
-     *   noticed on the orders it delivers.
+     *   noticed on the orders it delivers;
+     * - the username and password: a panel that answers without them has the client taken back; they are kept with the
+     *   row (ServiceCredentials), as they are on every change recorded (record()).
      * A transaction that fails has the client taken back too.
      *
      * @param Collection<int, ServerInbound> $inbounds
@@ -1976,6 +2156,11 @@ final class ProvisioningService
             $this->takeBack($server, $spec->name);
 
             throw new NoServerAvailableException("پنل «{$server->name}» برای کلاینت لینک اشتراک نساخت؛ سرور را دوباره بررسی کنید.");
+        }
+        if ($delivery->credentials() && ($client->credentials?->isEmpty() ?? true)) {
+            $this->takeBack($server, $spec->name);
+
+            throw new NoServerAvailableException("پنل «{$server->name}» " . self::NO_CREDENTIALS);
         }
 
         try {
@@ -2003,7 +2188,9 @@ final class ProvisioningService
                     'status' => SubscriptionStatus::Active,
                     'ip_limit' => $spec->ipLimit,
                 ]);
-                $subscription->fill(self::mirror($subscription, $client, $observed) + ['configs' => $configs])->save();
+                $subscription->fill(self::mirror($subscription, $client, $observed) + ['configs' => $configs]);
+                ServiceCredentials::keep($subscription, $client->credentials);
+                $subscription->save();
                 $complete($subscription, $shortfall);
 
                 return $subscription;

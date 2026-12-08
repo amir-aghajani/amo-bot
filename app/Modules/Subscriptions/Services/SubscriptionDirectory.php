@@ -7,6 +7,7 @@ namespace App\Modules\Subscriptions\Services;
 use App\Core\Database\Page;
 use App\Core\Database\PageRequest;
 use App\Modules\Providers\DTO\ClientLink;
+use App\Modules\Providers\DTO\Credentials;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Users\Models\User;
@@ -67,8 +68,9 @@ final class SubscriptionDirectory
     }
 
     /**
-     * One row of the screen. Its link and configs are what the shop keeps of them — a gone service's too, for support to
-     * recognise one a customer pastes —, beside what its server delivers now (`delivery`).
+     * One row of the screen. Its link, configs and username and password are what the shop keeps of them — a gone
+     * service's too, for support to recognise one a customer pastes or asks about —, beside what its server delivers now
+     * (`delivery`).
      *
      * @return array<string, mixed>
      */
@@ -83,6 +85,7 @@ final class SubscriptionDirectory
             'name' => $subscription->remote_name,
             'link' => $link === null || $link === '' ? null : $link,
             'configs' => is_array($configs) ? array_values(array_filter($configs, is_string(...))) : null,
+            'credentials' => self::credentials($subscription->credentials),
             'delivery' => $subscription->server->delivery()->value,
             'is_test' => $subscription->is_test,
             'claimed_at' => $subscription->claimed_at?->toIso8601String(),
@@ -111,6 +114,17 @@ final class SubscriptionDirectory
             'created_at' => $subscription->created_at?->toIso8601String(),
             'actions' => $this->actions->allowed($subscription),
         ];
+    }
+
+    /**
+     * A service's username and password as every API presents them (the website's SubscriptionPresenter too); null for
+     * none.
+     *
+     * @return array{username: string|null, password: string|null}|null
+     */
+    public static function credentials(?Credentials $credentials): ?array
+    {
+        return $credentials === null ? null : ['username' => $credentials->username, 'password' => $credentials->password];
     }
 
     /**

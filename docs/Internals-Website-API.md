@@ -213,9 +213,9 @@ services only add the API's shape and limits.
   changes hands —; `qrCard()` draws the bot's QR card (`Telegram\Qr\QrCard`) of the link, or of a config by its index
   (`?config=N`), either only while the service's delivery hands it over (`Subscription::deliverable()`), 30 a minute, a
   503 (`QrCardUnavailableException`, `config()` for a config) when it cannot or there is no such config. A service shows
-  what it hands over as `SubscriptionPresenter` reads `deliverable()` — `link`, `configs`, `delivery` —, so every
-  delivered payload (a checkout, a gift code, an online payment, a test) follows; the refresh reads the configs again
-  through `ProvisioningService::look()`.
+  what it hands over as `SubscriptionPresenter` reads `deliverable()` — `link`, `configs`, `credentials`, `delivery` —,
+  so every delivered payload (a checkout, a gift code, an online payment, a test) follows; the refresh reads the configs
+  again through `ProvisioningService::look()`.
 - **Sales** (`StoreSales`): the timed sales running (`Sale::running()`), for a banner; prices already carry them.
 - **Programs**: `CustomerTestAccounts` gives a free test through `Subscriptions\Services\TestAccounts` under the bot's
   quota; `CustomerWheel` spins `Rewards\Services\LuckyWheel` with `tell: false` and answers where it landed for the

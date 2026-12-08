@@ -20,6 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { api } from '@/lib/api'
 import type { ActivationRequest, PlanRow } from '@/lib/api-types'
 import { formatDevices, formatDuration, formatGb, formatMoney, formatNumber } from '@/lib/format'
+import { packageTerms } from '@/lib/packages'
 import { plansQuery } from '@/lib/queries'
 import { useRows } from '@/lib/use-rows'
 import { cn } from '@/lib/utils'
@@ -296,9 +297,11 @@ function Placement({ plan, problems = false, className }: { plan: PlanRow; probl
             info={
               entry.sold_whole
                 ? 'کل سرور: این پنل اینباند ندارد و هر سرویس همه پروتکل‌های روشن پنل را می‌گیرد.'
-                : entry.all_inbounds
-                  ? 'کل سرور: هر اینباندی که روی این سرور قابل فروش باشد.'
-                  : `${formatNumber(entry.inbounds.length)} اینباند انتخاب‌شده از این سرور.`
+                : entry.sells_packages
+                  ? `پکیج ${entry.inbounds.map((inbound) => (inbound.package ? `«${inbound.package.title}» (${packageTerms(inbound.package)})` : `«${inbound.remark ?? ''}»`)).join('، ')} از این سرور.`
+                  : entry.all_inbounds
+                    ? 'کل سرور: هر اینباندی که روی این سرور قابل فروش باشد.'
+                    : `${formatNumber(entry.inbounds.length)} اینباند انتخاب‌شده از این سرور.`
             }
           >
             {entry.server.name}

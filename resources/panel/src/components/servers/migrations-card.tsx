@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { ArrowLeftRight, CircleSlash, Eraser, ServerOff } from 'lucide-react'
+import { ArrowLeftRight, CircleSlash, Eraser, Info, ServerOff } from 'lucide-react'
 import { toast } from 'sonner'
 import { Callout } from '@/components/callout'
 import { ConfirmModal } from '@/components/confirm-modal'
@@ -45,7 +45,8 @@ const CONFIRMS: Partial<Record<MigrationAction, { title: string; label: string; 
  * its panel answers, «نجات» when it does not —, the latest moves with their progress, pausing, resuming, cancelling and
  * the switch to rescue; and the clients moves left on its panel, removed now or forgotten. A move under way is worked
  * from this card while it is open; the scheduler carries on otherwise. A new move is not started while one is open, nor
- * before the card is read — held, so the focus the dialog gives back stays on the button.
+ * before the card is read — held, so the focus the dialog gives back stays on the button —, nor ever from a server that
+ * sells fixed packages (its services are its panel's packages): the card says so in the button's place.
  */
 export function MigrationsCard({ server }: { server: ServerRow }) {
   const { read, current, put, act, changes } = useMigrations(server.id)
@@ -66,9 +67,15 @@ export function MigrationsCard({ server }: { server: ServerRow }) {
         </CardHeading>
       </CardHeader>
       <CardContent className="grid gap-3">
-        <Button variant="secondary" icon={ArrowLeftRight} className="w-fit" onClick={() => setStarting(true)} aria-disabled={!read.data || current !== null}>
-          انتقال سرویس‌ها
-        </Button>
+        {server.capabilities.packages === true ? (
+          <Callout tone="info" icon={Info} className="text-footnote">
+            این سرور پکیجی است؛ سرویسی از آن منتقل نمی‌شود.
+          </Callout>
+        ) : (
+          <Button variant="secondary" icon={ArrowLeftRight} className="w-fit" onClick={() => setStarting(true)} aria-disabled={!read.data || current !== null}>
+            انتقال سرویس‌ها
+          </Button>
+        )}
         {failure.error && <ErrorState what="انتقال‌های این سرور" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />}
         {read.data && <Leftovers server={server} leftovers={read.data.leftovers} />}
         {read.data

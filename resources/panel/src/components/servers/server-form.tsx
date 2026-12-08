@@ -2,16 +2,17 @@ import { useEffect, useRef, useState } from 'react'
 import { Info, PlugZap } from 'lucide-react'
 import { toast } from 'sonner'
 import { Callout } from '@/components/callout'
-import { driverDraft, driverPayload, isRecipeField, type DriverDraft } from '@/components/driver-form/draft'
+import { driverDraft, driverPayload, isRecipeField, recipeOfDraft, type DriverDraft } from '@/components/driver-form/draft'
 import { DriverFields } from '@/components/driver-form/driver-fields'
 import { ChangedElsewhere, FormActions } from '@/components/form-footer'
 import { useHoldOpen } from '@/components/modal'
-import type { RecipeHost, TryAction } from '@/components/servers/custom-recipe/host'
+import type { RecipeHost, TrialChoice, TryAction } from '@/components/servers/custom-recipe/host'
 import { ProbeResult } from '@/components/servers/probe-result'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
-import type { CustomPanelTryRequest, DriverDescription, Probe, ServerCustomRequest, ServerCustomTestRequest, ServerRequest, ServerRow } from '@/lib/api-types'
-import type { Delivery } from '@/lib/config-links'
+import type { CustomPanelTrialRequest, CustomPanelTryRequest, DriverDescription, Probe, ServerCustomRequest, ServerRequest, ServerRow } from '@/lib/api-types'
+import { DELIVERY_LABELS, deliveryChoices, type Delivery } from '@/lib/config-links'
+import { readsCredentials } from '@/lib/custom-panel/recipe'
 import { trialSubject } from '@/lib/custom-panel/trial'
 import { messageOf } from '@/lib/failure'
 import { queryKeys } from '@/lib/query-keys'
@@ -25,11 +26,9 @@ import { useProbe } from '@/lib/use-probe'
  */
 const TRIAL_MS = 150_000
 
-const DELIVERIES: readonly Delivery[] = ['subscription', 'configs', 'both']
-
 /** The draft's «تحویل سرویس» (a field under «تنظیمات پیشرفته»): the subscription link while it says nothing else. */
 function deliveryOf(draft: DriverDraft): Delivery {
-  return DELIVERIES.find((delivery) => delivery === draft.delivery) ?? 'subscription'
+  return (Object.keys(DELIVERY_LABELS) as Delivery[]).find((delivery) => delivery === draft.delivery) ?? 'subscription'
 }
 
 interface ServerFormProps {
@@ -83,7 +82,9 @@ export function ServerForm({ driver, server, onSaved, onCancel }: ServerFormProp
   const passToken = pass !== null && (pass.subject === subject || (pass.token === savedPass && !dirty)) ? pass.token : null
   // The form of «پنل سفارشی», the one connector with a recipe field: the run's and the tries' request.
   const customRequest = () => draftRequest() as ServerCustomRequest
-  const trialRequest = (): ServerCustomTestRequest => (server ? { ...customRequest(), id: server.id } : customRequest())
+  // A package recipe's run says the package it buys and that the owner agreed to the cost: the choice of the run asked.
+  const trialChoice = useRef<TrialChoice | null>(null)
+  const trialRequest = (): CustomPanelTrialRequest => ({ ...customRequest(), ...(server ? { id: server.id } : {}), ...trialChoice.current })
   const trial = useProbe(() => api.post('/servers/custom/trial', trialRequest(), { timeoutMs: TRIAL_MS }), {
     // A refused run is about the inputs, as a refused probe is: the recipe's problems land on the editor.
     onFailure: (failure) => {
@@ -91,9 +92,10 @@ export function ServerForm({ driver, server, onSaved, onCancel }: ServerFormProp
     },
   })
   useHoldOpen(trial.busy)
-  const runTrial = async () => {
+  const runTrial = async (choice?: TrialChoice) => {
     form.setErrors({})
     form.setFormError(null)
+    trialChoice.current = choice ?? null
     const ranOn = subject ?? ''
     const data = await trial.run()
     if (data !== undefined) setPass(data.pass === null ? null : { token: data.pass, subject: ranOn })
@@ -129,11 +131,21 @@ export function ServerForm({ driver, server, onSaved, onCancel }: ServerFormProp
       result: trial.result,
       failure: trial.failure,
       pass: trial.result?.pass ? (passToken === null ? 'stale' : 'kept') : null,
-      run: () => void runTrial(),
+      run: (choice) => void runTrial(choice),
     },
     tryRequest,
     tryHeld: trial.busy || busy,
   }
+  // «تحویل سرویس» offers the username and password where the server's panel gives them: a custom panel by its draft's
+  // recipe (as CustomDriver::capabilitiesOf() judges it), any other by the form's last test, else the server as saved,
+  // else its connector — a flag the panel does not have is left out of each, never false.
+  const capabilities = probe.result?.probe.capabilities ?? server?.capabilities ?? driver.traits
+  const givesCredentials = recipeField ? readsCredentials(recipeOfDraft(String(values[recipeField.name] ?? ''))) : capabilities.credentials === true
+  const offered: DriverDescription = {
+    ...driver,
+    fields: driver.fields.map((field) => (field.name === 'delivery' ? { ...field, options: deliveryChoices(field.options, givesCredentials, String(values.delivery ?? '')) } : field)),
+  }
+
   // A pass not saved yet is a change to save, though the draft is as it was.
   const passToSave = passToken !== null && passToken !== savedPass
   const request = () => (passToken === null ? draftRequest() : ({ ...draftRequest(), recipe_pass: passToken } as ServerRequest))
@@ -194,9 +206,9 @@ export function ServerForm({ driver, server, onSaved, onCancel }: ServerFormProp
 
       <ChangedElsewhere shown={form.elsewhere} onTake={revert} />
 
-      <DriverFields driver={driver} stored={stored} draft={values} set={set} error={error} idPrefix="server" recipeHost={recipeHost} />
+      <DriverFields driver={offered} stored={stored} draft={values} set={set} error={error} idPrefix="server" recipeHost={recipeHost} />
 
-      {/* Read with the draft's «تحویل سرویس»; whether the draft's panel gives configs is the probe's own word. */}
+      {/* Read with the draft's «تحویل سرویس»; whether the draft's panel gives configs, or a username and password, is the probe's own word. */}
       {probe.result && <ProbeResult probe={probe.result.probe} driver={driver} delivery={deliveryOf(values)} />}
 
       <FormActions

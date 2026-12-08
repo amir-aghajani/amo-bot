@@ -192,8 +192,10 @@ What every screen keeps to:
   «اتصال سریع») only with a `link`, the configs' (`screens/services/parts/configs`: each config under its name and
   protocol, its card by `GET …/qr?config=N` drawn at its first tap and kept while its row is on screen (one that failed
   is asked for again at the next), with «دانلود تصویر» on a computer, as the link's card, «کپی همه») while the delivery
-  has configs — `null` said as not available now, never as none. `lib/config-links.ts` (shared with the panels, with its
-  tests) reads a config's name and protocol as `ConfigLinks::name()` does, and holds the delivery's words.
+  has configs — `null` said as not available now, never as none —, and the username and password's
+  (`screens/services/parts/credentials`: each with its copy button; due but none read, said as not available now).
+  `lib/config-links.ts` (shared with the panels, with its tests) reads a config's name and protocol as
+  `ConfigLinks::name()` does, and holds the delivery's words.
 - **No raw HTML.** The shop's tutorial — its text, a device's note, a guide's steps, a media item's caption —, in
   Telegram's HTML, is parsed into an inert document and only Telegram's own
   tags are built again as React elements (`screens/support/parts/telegram-html`); nothing is put into the page as HTML.

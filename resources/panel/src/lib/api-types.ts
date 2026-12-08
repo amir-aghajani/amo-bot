@@ -141,7 +141,7 @@ export interface DriverDescription {
   /** Short notes under the description, such as required versions and caveats. */
   notes: string[]
   fields: FieldDescription[]
-  /** Extra facts specific to the driver's family. A database driver: `installable` (the installer offers it). A mail driver: `sender` (which address it can send from, as text). A payment gateway: `kind` (`instant`, settling at once like the wallet; `manual`, a card transfer whose receipt a person approves; or `online`, paid on the gateway's own page and confirmed by the gateway) and `builtin` (part of every shop; never added or deleted). A panel connector: `mark` (the two letters on its card), `vendor`, `docs_url` (its project's address), `inbounds` (services are sold on inbounds the owner picks; without it a server is sold whole), `link_rotation` («تغییر لینک»), `configs` (it gives a client's config links, so a server may deliver configs) and, only on a connector whose panels can serve no subscription links, `no_links` (why, and what the owner does then, as one sentence). A migrator (another bot an import reads): `mark` and `vendor` (its project's address). A captcha driver has none. */
+  /** Extra facts specific to the driver's family. A database driver: `installable` (the installer offers it). A mail driver: `sender` (which address it can send from, as text). A payment gateway: `kind` (`instant`, settling at once like the wallet; `manual`, a card transfer whose receipt a person approves; or `online`, paid on the gateway's own page and confirmed by the gateway) and `builtin` (part of every shop; never added or deleted). A panel connector: `mark` (the two letters on its card), `vendor`, `docs_url` (its project's address), `inbounds` (services are sold on inbounds the owner picks; without it a server is sold whole), `link_rotation` («تغییر لینک»), `configs` (it gives a client's config links, so a server may deliver configs), only on a connector whose panels can serve no subscription links `no_links` (why, and what the owner does then, as one sentence), and only on one that can, true: `packages` (its panels sell fixed packages: plans pair with them, renewals buy them again), `add_days` (it adds days to a client on such a panel) and `credentials` (it gives a client's username and password, so a server may deliver them) (a server's own, as its settings shape them, are its `capabilities`). A migrator (another bot an import reads): `mark` and `vendor` (its project's address). A captcha driver has none. */
   traits: Record<string, string | number | boolean | (string | number | boolean)[] | null>
 }
 
@@ -920,6 +920,7 @@ export interface PaymentRow {
     cancel: boolean
     remind: boolean
     retry: boolean
+    /** Refund it (`POST …/refund`): a paid payment whose order's delivery is not under way and not counted by a prorated refund — one delivered while what it gave can be taken back. False for a delivered renewal or extra of a service on a server that sells fixed packages (a package panel's), whose take-back is refused: a refund there is a 422 «این سرور پکیجی است؛ تمدید یا افزودنی روی آن پس گرفته نمی‌شود و چیزی بازپرداخت نشد. …» — delete the service and refund its purchase, or credit the wallet by hand. */
     refund: boolean
     /** Ask its online gateway what came of it (`POST …/check`): an online payment opened on its gateway and not paid — pending, its page closed, or cancelled. */
     check: boolean
@@ -1153,8 +1154,10 @@ export interface SubscriptionRow {
   link: string | null
   /** The client's config links (vless://, vmess:// …, as its panel gives them), as last read: on creation, support's «به‌روزرسانی از پنل» (`POST …/sync`; never the 15-minute sync), a move, a new link, or the customer's own read. Null until read — a server delivering the link alone never reads them, and one delivering the link and configs may hand a service over with none read yet —; empty when its panel gave none. */
   configs: string[] | null
-  /** What its server hands its customer now («تحویل سرویس», the server's `delivery`): the link, the configs, or both. */
-  delivery: 'subscription' | 'configs' | 'both'
+  /** The username and password its customer signs in with (a server delivering `credentials` or `subscription_credentials`), as last read from its panel — on creation and whenever a change or support's «به‌روزرسانی از پنل» reads it — and kept encrypted: a gone service's too, and those kept on a server whose delivery no longer hands them over. Null while none were read (a connector that gives none, `credentials` not among its traits). */
+  credentials: ServiceCredentials | null
+  /** What its server hands its customer now («تحویل سرویس», the server's `delivery`): the link, the configs, both, the username and password, or the link and the username and password. */
+  delivery: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** A free test account («اکانت تست»): no plan, never renewed, never counted as ending soon (`expiring_soon`); removed by the tests' own rule (`removes_at`). */
   is_test: boolean
   /** When the customer added it by sending its link («افزودن سرویس با لینک», `claim_enabled`): a client made by hand on its panel. Null for any other service. Such a service has no plan until a renewal on one the customer picks, sold on its server (a renewal with a package built leaves it without). */
@@ -1209,6 +1212,12 @@ export interface SubscriptionRow {
     /** Adding days and traffic: for an active service with an end date or a quota. */
     extend: boolean
   }
+}
+
+/** The username and password a customer signs in with on a panel that hands them over (an SSH or OpenVPN account, an app login): as the panel gave them, or as the shop made them (a «پنل سفارشی» recipe's `secret`, the one sent kept). A part the panel never gave is null; a read that leaves one out keeps the one kept. */
+export interface ServiceCredentials {
+  username: string | null
+  password: string | null
 }
 
 /** Days and traffic to add to one service («افزایش زمان و حجم»), as a grant adds them. At least one amount must be above zero; days only for a service with an end date, traffic only for one with a quota. In an agent's shop the traffic is taken from the agent's bot (refused on `traffic_gb` when it is short); days cost nothing. */
@@ -1466,7 +1475,7 @@ export interface ReviewResponse {
   review: ReviewRow
 }
 
-/** The panel connectors a server can use, in order. Each has its description and required versions (`notes`), what the add-server picker shows (`traits`: `mark`, two letters; `vendor`; `docs_url`), what its panels support (`inbounds`, `link_rotation`, `configs`: it gives a client's config links, so a server may deliver configs), what to do when one serves no subscription links (`no_links`, on 3X-UI and Hiddify Manager alone), and the whole server form for it: the name, the connector's connection fields, then the server's own fields (`delivery` among them). */
+/** The panel connectors a server can use, in order. Each has its description and required versions (`notes`), what the add-server picker shows (`traits`: `mark`, two letters; `vendor`; `docs_url`), what its panels support (`inbounds`, `link_rotation`, `configs`: it gives a client's config links, so a server may deliver configs; and, only where it can, `packages`, `add_days` and `credentials`), what to do when one serves no subscription links (`no_links`, on 3X-UI and Hiddify Manager alone), and the whole server form for it: the name, the connector's connection fields, then the server's own fields (`delivery` among them). */
 export interface ServerDriversResponse {
   drivers: DriverDescription[]
 }
@@ -1490,17 +1499,29 @@ export interface ServerRow {
   last_error_detail: string | null
   /** Whether the panel served subscription links at the last check; null if never checked («پنل سفارشی»: whether its recipe reads a link, kept as it is saved). A server delivering the link cannot be sold without them. */
   serves_subscriptions: boolean | null
-  /** What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, or both. */
-  delivery: 'subscription' | 'configs' | 'both'
-  /** What this server's panel can do — its connector's, as this server's settings shape it: «پنل سفارشی» by what its recipe's requests allow, Hiddify Manager's configs once the start of its links is known, Guard's `link_rotation` false on a server whose delivery hands configs: clients on inbounds the owner picks (`inbounds`), a new link («تغییر لینک», `link_rotation`), config links (`configs`), and what to do when it serves no subscription links (`no_links`). */
+  /** What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, both, the username and password they sign in with, or the link and the username and password. */
+  delivery: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** What this server's panel can do — its connector's, as this server's settings shape it: «پنل سفارشی» by what its recipe's requests allow, Hiddify Manager's configs once the start of its links is known, Guard's `link_rotation` false on a server whose delivery hands configs: clients on inbounds the owner picks (`inbounds`), a new link («تغییر لینک», `link_rotation`), config links (`configs`), and what to do when it serves no subscription links (`no_links`). Only where the panel can (sent `true`, left out otherwise): it sells fixed packages (`packages`: its inbounds are the panel's packages, each plan paired with one whose terms it equals; a renewal buys the package again, and nothing sets a service's traffic or end there), it adds days to a client (`add_days`: extra days and grants of days on a package panel), it gives a client's username and password (`credentials`: the server may deliver them). */
   capabilities: {
     inbounds: boolean
     link_rotation: boolean
     configs: boolean
     no_links?: string
+    packages?: true
+    add_days?: true
+    credentials?: true
   }
-  /** Why nothing can be sold on or moved to the server now (switched off, no subscription links for a server delivering them, configs on a connector that gives none, full, connector missing…); null when it can. */
+  /** Why nothing can be sold on or moved to the server now (switched off, no subscription links for a server delivering them, configs or a username and password on a connector that gives none, its account on a package panel blocked for an unpaid invoice, full, connector missing…); null when it can. */
   unsellable_reason: string | null
+  /** The shop's credit on a package panel («اعتبار پنل»: every sale and renewal there buys a package with it), as the 15-minute sync last read it — on a «پنل سفارشی» whose recipe has the `balance` request; null on every other server, and until first read. */
+  panel_balance: {
+    /** The credit left, as the panel writes it, in the panel's own currency (shown, never compared); null when the recipe does not map it. */
+    available: string | null
+    /** The panel blocks the shop's account (an unpaid invoice): nothing is sold on the server meanwhile (`unsellable_reason`). False when the recipe does not map it. */
+    blocked: boolean
+    /** When it was read. */
+    read_at: string
+  } | null
   counts: {
     inbounds: number
     selectable_inbounds: number
@@ -1515,33 +1536,53 @@ export interface ServerRow {
 
 /** An inbound as the panel reports it, from a probe or from the stored copy. */
 export interface ProbeInbound {
-  /** The panel's own identifier (opaque). */
+  /** The panel's own identifier (opaque); a package's key on a package panel. */
   remote_key: string
   tag: string
   /** Null when it is not a single protocol (a PasarGuard group). */
   protocol: string | null
   /** Null when it has no port of its own (a PasarGuard group). */
   port: number | null
+  /** Its name on the panel; a package's title on a package panel. */
   remark: string
   enabled: boolean
   network: string | null
   security: string | null
   client_count: number
+  /** On a panel that sells fixed packages (`packages` among the server's capabilities) each inbound is one of its packages, with its terms; null on every other panel. */
+  package: InboundPackage | null
+}
+
+/** A package a panel sells as it is (a reseller's plan, «پکیج»): its terms are the panel's, and a plan paired with it must have the same traffic, duration (`days` × 24 hours; an hourly plan never matches) and device limit, or the plan is refused as it is saved. */
+export interface InboundPackage {
+  /** What the panel calls it. */
+  title: string
+  /** Its traffic in bytes; 0 for unlimited. */
+  total_bytes: number
+  /** Its term in whole days; 0 for one that never ends. */
+  days: number
+  /** Its devices; 0 for none kept. */
+  ip_limit: number
+  /** Its price as the panel writes it, in the panel's own currency: shown to the owner, never compared with the shop's prices. Null when the recipe does not map it. */
+  price: string | null
 }
 
 export interface ServerInboundRow {
-  /** The panel's own identifier (opaque). */
+  /** The panel's own identifier (opaque); a package's key on a package panel. */
   remote_key: string
   tag: string
   /** Null when it is not a single protocol (a PasarGuard group). */
   protocol: string | null
   /** Null when it has no port of its own (a PasarGuard group). */
   port: number | null
+  /** Its name on the panel; a package's title on a package panel. */
   remark: string
   enabled: boolean
   network: string | null
   security: string | null
   client_count: number
+  /** On a panel that sells fixed packages (`packages` among the server's capabilities) each inbound is one of its packages, with its terms; null on every other panel. */
+  package: InboundPackage | null
   id: number
   is_selectable: boolean
   synced_at: string | null
@@ -1584,6 +1625,9 @@ export interface Probe {
     link_rotation: boolean
     configs: boolean
     no_links?: string
+    packages?: true
+    add_days?: true
+    credentials?: true
   }
 }
 
@@ -1662,8 +1706,8 @@ export interface ServerThreeXuiRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1719,8 +1763,8 @@ export interface ServerPasarGuardRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1772,8 +1816,8 @@ export interface ServerHmPanelRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1819,8 +1863,8 @@ export interface ServerRebeccaRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1866,8 +1910,8 @@ export interface ServerRemnawaveRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1917,8 +1961,8 @@ export interface ServerNxPanelRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1964,8 +2008,8 @@ export interface ServerHiddifyRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2013,8 +2057,8 @@ export interface ServerSuiRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2066,8 +2110,8 @@ export interface ServerGuardRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2086,7 +2130,7 @@ export interface ServerGuardRequest {
   clear_password?: boolean
 }
 
-/** A server on «پنل سفارشی»: a panel none of the connectors speaks, whose HTTP API the owner describes in `recipe` (CustomPanelRecipe). Its credentials are those the recipe's sign-in uses — the API token for `auth.mode` token, an admin's username and password for login, none for none —, each optional here and kept encrypted: the recipe is refused when its mode needs one the form does not keep. It sells only once a full test run (`POST /servers/custom/trial`) passed for the recipe, address and delivery it is saved with: send the run's `pass` as `recipe_pass` with the save. */
+/** A server on «پنل سفارشی»: a panel none of the connectors speaks, whose HTTP API the owner describes in `recipe` (CustomPanelRecipe). Its credentials are those the recipe's sign-in uses — the API token for `auth.mode` token, an admin's username and password for login and basic, none for none —, each optional here and kept encrypted: the recipe is refused when its mode needs one the form does not keep. It sells only once a full test run (`POST /servers/custom/trial`) passed for the recipe, address and delivery it is saved with: send the run's `pass` as `recipe_pass` with the save. */
 export interface ServerCustomRequest {
   driver: 'custom'
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
@@ -2099,9 +2143,9 @@ export interface ServerCustomRequest {
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
-  /** For a recipe signing in with a username and password (`auth.mode` login): a panel admin's username, what the sign-in request's `{{username}}` stands for; at most 128 characters. */
+  /** For a recipe signing in with a username and password (`auth.mode` login or basic): a panel admin's username, what the sign-in request's `{{username}}` stands for (or what HTTP Basic sends); at most 128 characters. */
   username?: string
-  /** For `auth.mode` login: the admin's password, what `{{password}}` stands for. Left out or blank: the stored password stays while the panel's address stays on the same host. */
+  /** For `auth.mode` login or basic: the admin's password, what `{{password}}` stands for (or what HTTP Basic sends). Left out or blank: the stored password stays while the panel's address stays on the same host. */
   password?: string
   /** True empties the stored password. */
   clear_password?: boolean
@@ -2125,8 +2169,8 @@ export interface ServerCustomRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, or both. Left out: the subscription link. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, both, the username and password they sign in with (`credentials`: the recipe reads them, `user.credentials` mapped — a password from the panel, or the `secret` the shop sent), or the link and the username and password (`subscription_credentials`). Left out: the subscription link. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2176,8 +2220,8 @@ export interface ServerMarzbanRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2239,8 +2283,8 @@ export interface ServerThreeXuiTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2298,8 +2342,8 @@ export interface ServerPasarGuardTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2353,8 +2397,8 @@ export interface ServerHmPanelTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2402,8 +2446,8 @@ export interface ServerNxPanelTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2451,8 +2495,8 @@ export interface ServerHiddifyTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2502,8 +2546,8 @@ export interface ServerSuiTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2557,8 +2601,8 @@ export interface ServerGuardTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2614,8 +2658,8 @@ export interface ServerMarzbanTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2663,8 +2707,8 @@ export interface ServerRebeccaTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2712,8 +2756,8 @@ export interface ServerRemnawaveTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it. Left out: `subscription`. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2745,9 +2789,9 @@ export interface ServerCustomTestRequest {
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
-  /** For a recipe signing in with a username and password (`auth.mode` login): a panel admin's username, what the sign-in request's `{{username}}` stands for; at most 128 characters. */
+  /** For a recipe signing in with a username and password (`auth.mode` login or basic): a panel admin's username, what the sign-in request's `{{username}}` stands for (or what HTTP Basic sends); at most 128 characters. */
   username?: string
-  /** For `auth.mode` login: the admin's password, what `{{password}}` stands for. Left out or blank: the stored password stays while the panel's address stays on the same host. */
+  /** For `auth.mode` login or basic: the admin's password, what `{{password}}` stands for (or what HTTP Basic sends). Left out or blank: the stored password stays while the panel's address stays on the same host. */
   password?: string
   /** True empties the stored password. */
   clear_password?: boolean
@@ -2771,8 +2815,8 @@ export interface ServerCustomTestRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, or both. Left out: the subscription link. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, both, the username and password they sign in with (`credentials`: the recipe reads them, `user.credentials` mapped — a password from the panel, or the `secret` the shop sent), or the link and the username and password (`subscription_credentials`). Left out: the subscription link. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2807,6 +2851,17 @@ export interface ServerCustomTestRequest {
  * server limits devices (and sells «کاربر اضافه») only when `user.ip_limit` is mapped and create and update — and
  * their `_on_hold` forms, when the recipe has them — all send `{{ip_limit}}`.
  *
+ * Beside those: renew and add_days may use what delete does, packages and balance what list does; `second_id`
+ * (what `user.second_id` read — a package panel's current plan, say; read by get first, as `id` is) in update,
+ * delete, enable, disable, reset, rotate, configs, renew and add_days; `secret` (a new
+ * random secret by the recipe's `secret` rule for every request that sends it — the one sent is kept as the
+ * user's password) in create, create_on_hold and rotate, and only with `secret`; `page`, `offset` (from 1 and
+ * from 0) and `page_size` in list and packages (`page_size` only beside one of the other two): a request holding
+ * `page` or `offset` is asked page after page — `list.page_size` or `packages.page_size` items each, which it then
+ * needs — until a page gives fewer items than
+ * that, none, the total (`list.total`) is reached, or 100 pages were asked — past them a list is read client by
+ * client by the sync, and a catalogue fails whole, never taken in part; without them it is asked once, as before.
+ *
  * In a JSON body (`body.json`, text: placeholders inside its strings, never in a key) a string that is one
  * placeholder alone becomes the typed value — a number, true/false, null, text; `status` true/false when its word
  * is "true"/"false", a number when it is digits — and inside a longer string it is written as text. A quota of
@@ -2825,24 +2880,42 @@ export interface ServerCustomTestRequest {
  * `list` the sync reads client by client; without `test` the connection test reads a name that cannot exist and
  * expects `errors.not_found`.
  *
- * Paths into answers (`user.*`, `list.*`, `errors.message`, `ok.path`, a match's `path`): dot segments, a segment
- * of digits an item of a list (`data.users.0.name`), "" the whole answer. No wildcards, no expressions.
+ * Paths into answers (`user.*`, `list.*`, `packages.*`, `balance.*`, `errors.message`, `ok.path`, a match's
+ * `path`): dot segments, a segment of digits an item of a list (`data.users.0.name`), "" the whole answer. No
+ * wildcards, no expressions.
+ *
+ * A package panel's recipe (`packages` given: a reseller selling its own fixed packages) sells each plan as the
+ * package it is paired with and never sets a user's traffic or term: its create says `package` (the package's
+ * key, `packages.key`) and none of the terms (`traffic_*`, `expire_*`, `on_hold_*`, `ip_limit`), its update
+ * («ویرایش مشخصات», optional) the details alone (the comment, Telegram id, switch); it needs `enable`, `disable`,
+ * `packages` and `renew` (which says `package` too), may have `add_days` (with `add_days`, the whole days to add,
+ * 1 or more) and `balance`, and never has `reset`, `create_on_hold` or `update_on_hold`. A terms panel's recipe
+ * has none of `packages`, `renew` and `add_days`. A create, renewal or days added whose answer may have been lost
+ * is never sent again.
+ *
+ * Every part added since the first recipes (`secret`, `packages`, `balance`, a request's new kinds, `auth.mode`
+ * basic, a multipart body, `user.total`, `user.second_id`, `user.ended`, `user.credentials`, `list.page_size`,
+ * `errors.no_credit`) is left out of the kept recipe while unused, so a recipe saved before them is kept as it
+ * was, and the pass of its test run (`recipe_pass`) still counts.
  */
 export interface CustomPanelRecipe {
   version: 1
   auth: CustomPanelAuth
   names: CustomPanelNames
   values: CustomPanelValues
+  secret?: CustomPanelSecret
   requests: CustomPanelRequests
   user: CustomPanelUser
   list?: CustomPanelList
   configs_answer?: CustomPanelConfigsAnswer
+  packages?: CustomPanelPackages
+  balance?: CustomPanelBalance
   errors: CustomPanelErrors
 }
 
-/** How the shop signs in: `none`; `token` — the form's `api_token`, sent as `token` says; `login` — the form's username and password traded by `login.request` for a token at `login.token_path` in its answer, sent with every request as `login.send` says, or (`token_path` "") for the session cookies its answer sets, sent back with every request. Only the part of the mode chosen is read and kept. A sign-in is kept `login.minutes` long; an answer of 401 or 403 — or, to a kept session of cookies, a redirect — forgets it and signs in once more. The sign-in's own `ok` test is applied to its 2xx answer; a 404, a 5xx or a web page answering the sign-in is reported as a wrong address or path, not a wrong password. */
+/** How the shop signs in: `none`; `token` — the form's `api_token`, sent as `token` says; `basic` — the form's username and password sent with every request as HTTP Basic (`Authorization: Basic …`), no sign-in request (a 401 is a refused username or password; never a blank one, refused before anything is sent); `login` — the form's username and password traded by `login.request` for a token at `login.token_path` in its answer, sent with every request as `login.send` says, or (`token_path` "") for the session cookies its answer sets, sent back with every request. Only the part of the mode chosen is read and kept. A sign-in is kept `login.minutes` long; an answer of 401 or 403 — or, to a kept session of cookies, a redirect — forgets it and signs in once more. The sign-in's own `ok` test is applied to its 2xx answer; a 404, a 5xx or a web page answering the sign-in is reported as a wrong address or path, not a wrong password. */
 export interface CustomPanelAuth {
-  mode: 'none' | 'token' | 'login'
+  mode: 'none' | 'token' | 'login' | 'basic'
   token?: CustomPanelTokenAttach
   login?: CustomPanelLogin
 }
@@ -2899,11 +2972,11 @@ export interface CustomPanelValues {
   off: string
 }
 
-/** The request for each action: `create`, `get`, `update`, `delete` always; the others when the panel has them (CustomPanelRecipe says what the shop does without each). The answer of create, update and rotate is not read: the client is read again with get. */
+/** The request for each action: `create`, `get`, `delete` always, and `update` in a terms panel's recipe; the others when the panel has them (CustomPanelRecipe says what the shop does without each) — a package panel's recipe (`packages`) needs `enable`, `disable`, `packages` and `renew` too, its `update` («ویرایش مشخصات») optional. The answer of create, update, rotate, renew and add_days is not read: the client is read again with get. */
 export interface CustomPanelRequests {
   create: CustomPanelRequest
   get: CustomPanelRequest
-  update: CustomPanelRequest
+  update?: CustomPanelRequest
   delete: CustomPanelRequest
   enable?: CustomPanelRequest
   disable?: CustomPanelRequest
@@ -2914,11 +2987,19 @@ export interface CustomPanelRequests {
   test?: CustomPanelRequest
   create_on_hold?: CustomPanelRequest
   update_on_hold?: CustomPanelRequest
+  /** «خواندن پکیج‌ها»: the packages the panel sells the shop now (read with `packages`), its catalogue: the server's inbounds. A package panel's recipe only, and required there. */
+  packages?: CustomPanelRequest
+  /** «تمدید با پکیج»: the package `{{package}}` bought again for the user — the panel adds it at once or queues it behind the one in use. A package panel's recipe only, and required there. */
+  renew?: CustomPanelRequest
+  /** «افزودن روز»: `{{add_days}}` whole days added to the user's term — extra days and grants of days on a package panel. A package panel's recipe only; without it neither is offered there. */
+  add_days?: CustomPanelRequest
+  /** «اعتبار پنل»: the shop's credit on the panel (read with `balance`), read by the 15-minute sync and shown on the server (`panel_balance`); an account blocked stops its sales. */
+  balance?: CustomPanelRequest
 }
 
 /** One HTTP request to the panel. Kept with every part present (a body's other kinds empty). */
 export interface CustomPanelRequest {
-  /** get, list, configs and test only read: GET or POST, never PUT, PATCH or DELETE. */
+  /** get, list, configs, test, packages and balance only read: GET or POST, never PUT, PATCH or DELETE. */
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   /** A template from `/`, joined to the server's address (`/api/user/{{username}}`): never a scheme, a host, a `.` or `..` segment (written `%2e` or not), `//`, a space, `?` or `#`; at most 1000 characters. A value put into it is URL-encoded, and one that comes out empty or only dots (an `{{id}}` not read) fails the request before it is sent. */
   path: string
@@ -2933,9 +3014,9 @@ export interface CustomPanelRequest {
 /** A row of a query, the headers or a form: its name (at most 200 characters, no placeholder) and its value's template. */
 export type CustomPanelPair = string[]
 
-/** `none`; `json` — `json`, a JSON object's or list's text (at most 20000 characters) with placeholders inside its strings; `form` — `form` rows, sent form-encoded. The other kinds' parts are kept empty. */
+/** `none`; `json` — `json`, a JSON object's or list's text (at most 20000 characters) with placeholders inside its strings; `form` — `form` rows, sent form-encoded; `multipart` — `form` rows, sent as multipart/form-data (text fields, no files). The other kinds' parts are kept empty. */
 export interface CustomPanelBody {
-  type: 'none' | 'json' | 'form'
+  type: 'none' | 'json' | 'form' | 'multipart'
   json: string
   form: CustomPanelPair[]
 }
@@ -2982,10 +3063,14 @@ export interface CustomPanelCount {
 export interface CustomPanelUser {
   root: string
   many: boolean
+  /** With `many` only: where the answer says how many users match in all (a search's total): a list cut short that does not hold the user then reads as a failure, never as no such user. */
+  total?: string
   /** Where the user's name is (required). */
   name: string
   /** Where its id on the panel is: what `{{id}}` stands for. */
   id?: string
+  /** Where a second id of its is (a package panel's current plan, `active_plan.id`): what `{{second_id}}` stands for; a request using it is never sent when get read none. */
+  second_id?: string
   used?: CustomPanelTraffic
   upload?: CustomPanelTraffic
   download?: CustomPanelTraffic
@@ -3008,12 +3093,21 @@ export interface CustomPanelUser {
   }
   online?: CustomPanelPresence
   ip_limit?: CustomPanelCount
+  /** Where the panel says the user has ended (`is_expired`, `[true]`): matched, it reads as ended now — a deadline already past kept as it is. */
+  ended?: CustomPanelFlag
+  /** Where its username and password are, for a server that hands them over (delivery `credentials` or `subscription_credentials`: the connector then gives them). Each a path, or blank ("", or left out): the username then the shop's own name for the user, the password the `secret` the shop last sent it (none without `secret`). Kept with both, blank as "". */
+  credentials?: {
+    username?: string
+    password?: string
+  }
 }
 
 /** Where the users are in the list request's answer (required with `requests.list`), and how many there are in all when the panel says it: a total above the users given is a list not read at once (the sync then reads client by client). */
 export interface CustomPanelList {
   items: string
   total?: string
+  /** How many users a page holds, 1 to 500: required when the list request holds `{{page}}` or `{{offset}}`, and not kept without them. */
+  page_size?: number
 }
 
 /** Where a client's config links are in the configs request's answer (required with `requests.configs`): `json` — the value at `path`, a list of links or a text of lines; `text` — the whole body, its lines or base64 of them (`path` ""). */
@@ -3022,10 +3116,11 @@ export interface CustomPanelConfigsAnswer {
   format: 'json' | 'text'
 }
 
-/** How the panel says what went wrong: how get says there is no such user (required), how create says the name is taken (the shop then tries its next name), and where its own words of a refusal are. */
+/** How the panel says what went wrong: how get says there is no such user (required), how create says the name is taken (the shop then tries its next name), how a create or a renewal — what buys — says the shop's account has not credit enough (`no_credit`, «اعتبار کافی نیست»: the change fails as «اعتبار حساب فروشگاه در پنل برای این کار کافی نیست.», the panel's words after it, and nothing was bought; days added buy nothing, so their refusals are the panel's own, whatever this says), and where its own words of a refusal are. */
 export interface CustomPanelErrors {
   not_found: CustomPanelMatch
   taken?: CustomPanelMatch
+  no_credit?: CustomPanelMatch
   /** Where the panel's words of a refusal are (shown, cut to 200 characters). */
   message?: string
 }
@@ -3037,7 +3132,109 @@ export interface CustomPanelMatch {
   contains?: string
 }
 
-/** One read-only request to try on a «پنل سفارشی» draft, to see a real answer to map fields from: the server form as for `POST /servers/custom/trial` (`recipe` as far as it is written: only the sign-in and the request tried are read), and which request — `login` (the sign-in itself), `get` and `configs` (of the user `user` names; one using `{{id}}` reads it by get first, unseen), `list`, `test`. None of the recipe's writes is sent, and get, list, configs and test are a GET or a POST. */
+/** A yes or no an answer says by a value: yes while the value at `path` is one of `values` (JSON scalars, 1 to 20; 1 and "1", true and "true" the same). */
+export interface CustomPanelFlag {
+  path: string
+  values: CustomPanelScalar[]
+}
+
+/** How the shop makes a user's secret, what `{{secret}}` stands for (required by a recipe that uses it): `length` random characters of `chars` — digits; lower-case English letters and digits; or letters of both cases and digits. A new one for every request that sends it (a create, a rotate); the one sent is kept as the user's password unless get reads the panel's own (`user.credentials.password`). */
+export interface CustomPanelSecret {
+  /** 4 to 64 characters. */
+  length: number
+  chars: '0-9' | 'a-z0-9' | 'a-zA-Z0-9'
+}
+
+/** Where the packages are in the answer of the «خواندن پکیج‌ها» request (`requests.packages`), and each one's values — given, the recipe is a package panel's (CustomPanelRecipe). Each package becomes one of the server's inbounds: its key the inbound's key and `{{package}}`, its title the inbound's name, its terms its `package` (traffic, whole days, devices, price), which a plan paired with it must equal. */
+export interface CustomPanelPackages {
+  /** Where the list of packages is ("" or left out: the answer itself). */
+  items?: string
+  /** Where a package's key is: what `{{package}}` stands for. */
+  key: string
+  /** Where its title is. */
+  title: string
+  /** Where its traffic is; 0, null, missing, or one of `unlimited` is unlimited. */
+  traffic: CustomPanelTraffic
+  /** Words the panel writes at the traffic's path for unlimited traffic (`Unlimited`); each at most 100 characters. */
+  unlimited?: string[]
+  /** Where its whole days are (`full_period_days`); 0 or missing is a term without end. */
+  days: string
+  /** Where its device limit is; 0 or missing is none kept. */
+  devices?: string
+  /** Where its price is, in the panel's own currency: shown to the owner, never compared with the shop's prices. */
+  price?: string
+  /** How many packages a page holds, 1 to 500: required when the packages request holds `{{page}}` or `{{offset}}`, and not kept without them. */
+  page_size?: number
+}
+
+/** Where the shop's credit is in the answer of the «اعتبار پنل» request (required with `requests.balance`): what is left to spend (`available`, the panel's own number, shown as it is) and whether the panel blocks the shop's account (`blocked`, an unpaid invoice: the server then sells nothing) — one of the two at least. Read by the 15-minute sync into the server's `panel_balance`. */
+export interface CustomPanelBalance {
+  available?: string
+  blocked?: CustomPanelFlag
+}
+
+/** A «پنل سفارشی» draft to run in full (`POST /servers/custom/trial`): the server form as for a test of it (ServerCustomTestRequest), and for a package panel's recipe the package to buy and the cost confirmed. */
+export interface CustomPanelTrialRequest {
+  /** The saved server this form belongs to. */
+  id?: number
+  driver: 'custom'
+  /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
+  name: string
+  /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
+  emoji_id?: string
+  /** The panel's address its recipe's paths are joined to (`https://panel.example.com`, a path prefix kept): http(s), without credentials, query or fragment. Every request goes to it alone. */
+  base_url: string
+  /** For a recipe signing in with a token (`auth.mode` token): the panel's API token or key, what `{{token}}` stands for; printable, without a line break. Left out or blank: the stored token stays while the panel's address stays on the same host (after a host change it must be typed again). */
+  api_token?: string
+  /** True empties the stored token. */
+  clear_api_token?: boolean
+  /** For a recipe signing in with a username and password (`auth.mode` login or basic): a panel admin's username, what the sign-in request's `{{username}}` stands for (or what HTTP Basic sends); at most 128 characters. */
+  username?: string
+  /** For `auth.mode` login or basic: the admin's password, what `{{password}}` stands for (or what HTTP Basic sends). Left out or blank: the stored password stays while the panel's address stays on the same host. */
+  password?: string
+  /** True empties the stored password. */
+  clear_password?: boolean
+  /** How to work the panel (CustomPanelRecipe), checked whole as it is saved — every problem at once under `recipe`, in the owner's words naming the request and field —, and kept as the check writes it. Left out: the stored recipe stays (a new server must have one). */
+  recipe?: CustomPanelRecipe
+  /** Whether to verify the panel's TLS certificate; off for a self-signed one. */
+  verify_tls: boolean
+  /** Request timeout in seconds, 5 to 120. */
+  timeout: WholeNumberInput
+  /** A base address to use before the last part of a client's subscription link (as the recipe reads it) instead of the panel's own: a full address without credentials, query or fragment. Blank: the link as read. */
+  subscription_url?: string
+  /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
+  proxy_enabled: boolean
+  /** With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. */
+  proxy_host?: string
+  /** With `proxy_enabled`: the proxy's port, 1 to 65535. */
+  proxy_port?: WholeNumberInput
+  /** With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. */
+  proxy_username?: string
+  /** With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). */
+  proxy_password?: string
+  /** True empties the stored proxy password. */
+  clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, both, the username and password they sign in with (`credentials`: the recipe reads them, `user.credentials` mapped — a password from the panel, or the `secret` the shop sent), or the link and the username and password (`subscription_credentials`). Left out: the subscription link. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** How many active services it takes. Blank for no limit; 0 for full. */
+  capacity?: WholeNumberInput
+  /** The owner's notes, at most 1000 characters. */
+  notes?: string
+  /** Off: no new service is placed on it. */
+  is_active: boolean
+  /** The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. */
+  button_style?: '' | 'primary' | 'success' | 'danger'
+  /** How many location buttons share its row in the bot. Left out: a row of its own. */
+  button_row?: '1' | '2' | '3'
+  /** The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed. */
+  recipe_pass?: string
+  /** For a package panel's recipe (required there): the key of the package the test user is made on and renewed with, one the packages request lists. Not read for any other recipe. */
+  package?: string
+  /** For a package panel's recipe (true required there): the owner agrees the run buys that package and renews it once, on the shop's credit on the panel. Not read for any other recipe. */
+  confirm_cost?: boolean
+}
+
+/** One read-only request to try on a «پنل سفارشی» draft, to see a real answer to map fields from: the server form as for `POST /servers/custom/trial` (`recipe` as far as it is written: only the sign-in and the request tried are read), and which request — `login` (the sign-in itself), `get` and `configs` (of the user `user` names; one using `{{id}}` or `{{second_id}}` reads it by get first, unseen), `list`, `test`, `packages` (the catalogue), `balance` (the shop's credit) — a list or a catalogue that pages asked its first page, of its answer part's `page_size` (required then). None of the recipe's writes is sent, and get, list, configs, test, packages and balance are a GET or a POST. */
 export interface CustomPanelTryRequest {
   driver: 'custom'
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
@@ -3050,13 +3247,13 @@ export interface CustomPanelTryRequest {
   api_token?: string
   /** True empties the stored token. */
   clear_api_token?: boolean
-  /** For a recipe signing in with a username and password (`auth.mode` login): a panel admin's username, what the sign-in request's `{{username}}` stands for; at most 128 characters. */
+  /** For a recipe signing in with a username and password (`auth.mode` login or basic): a panel admin's username, what the sign-in request's `{{username}}` stands for (or what HTTP Basic sends); at most 128 characters. */
   username?: string
-  /** For `auth.mode` login: the admin's password, what `{{password}}` stands for. Left out or blank: the stored password stays while the panel's address stays on the same host. */
+  /** For `auth.mode` login or basic: the admin's password, what `{{password}}` stands for (or what HTTP Basic sends). Left out or blank: the stored password stays while the panel's address stays on the same host. */
   password?: string
   /** True empties the stored password. */
   clear_password?: boolean
-  /** The recipe as far as it is written (CustomPanelRecipe, parts of it left out or unfinished): its sign-in and the request tried are checked as a save checks them; the user, list, configs and errors parts are read when they are whole (the step's `read`), else left. */
+  /** The recipe as far as it is written (CustomPanelRecipe, parts of it left out or unfinished): its sign-in and the request tried are checked as a save checks them; the user, list, configs, packages, balance and errors parts are read when they are whole (the step's `read`), else left. */
   recipe: Record<string, unknown>
   /** Whether to verify the panel's TLS certificate; off for a self-signed one. */
   verify_tls: boolean
@@ -3076,8 +3273,8 @@ export interface CustomPanelTryRequest {
   proxy_password?: string
   /** True empties the stored proxy password. */
   clear_proxy_password?: boolean
-  /** What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, or both. Left out: the subscription link. */
-  delivery?: 'subscription' | 'configs' | 'both'
+  /** What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, both, the username and password they sign in with (`credentials`: the recipe reads them, `user.credentials` mapped — a password from the panel, or the `secret` the shop sent), or the link and the username and password (`subscription_credentials`). Left out: the subscription link. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -3092,7 +3289,7 @@ export interface CustomPanelTryRequest {
   recipe_pass?: string
   /** The saved server this form belongs to: its kept secrets fill in blank ones while the address stays on the same host. */
   id?: number
-  request: 'login' | 'get' | 'list' | 'configs' | 'test'
+  request: 'login' | 'get' | 'list' | 'configs' | 'test' | 'packages' | 'balance'
   /** For `get` and `configs`: the name of the user to read, as it is on the panel. */
   user?: string
 }
@@ -3113,14 +3310,24 @@ export interface CustomPanelTryResponse {
  * One step of a test run, or a request tried. `step`: `login` (the sign-in), `create` (the test user: a name that
  * fits the recipe's rule, `amotest` and random characters, the random part kept under a short longest name; 1 GB,
  * a deadline a day ahead, an IP limit of 1 when the recipe keeps a device limit — `user.ip_limit` mapped, and every create and update sending `{{ip_limit}}`), `get` (every mapped value read —
- * the id too when `user.id` is mapped; the quota and deadline as sent, the deadline within a day's rounding;
- * switched on; that IP limit; a link when the delivery has one, configs when it has them), `configs` (the configs
+ * the id too when `user.id` is mapped, the second id when `user.second_id` is; not read as ended; the quota and
+ * deadline as sent, the deadline within a day's rounding; switched on; that IP limit; a link when the delivery has
+ * one, configs when it has them, a username and password when it hands them over), `configs` (the configs
  * request, for a delivery of configs whose configs get does not read), `update` (2 GB, two days ahead, an IP limit
  * of 2 when sent) and `get_updated` (those read back, still switched on), `disable` and `get_disabled` (switched
- * off), `enable` and `get_enabled`, `reset`, `rotate` and `get_rotated` (the link changed, or else the configs'
- * credentials — those of the configs request read again when they come from it), `list` (holds the test user,
+ * off), `enable` and `get_enabled`, `reset`, `rotate` and `get_rotated` (what the customer is handed changed: the
+ * link where `user.link` is mapped, else the configs' credentials — those of the configs request read again when
+ * they come from it —; for a delivery of the username and password, that or the username and password: either
+ * changed passes, and where neither a link nor configs are read the username and password must have changed),
+ * `list` (holds the test user, read page by page when its request pages,
  * unless its total says more users than it gave: then the sync reads the rest one by one, `one_by_one`), `delete`
- * and `get_deleted` (not found); `test` for a tried connection test. `ok` it ran and passed; `skipped` it did not
+ * and `get_deleted` (not found); `test` for a tried connection test, `balance` for a tried «اعتبار پنل». A package panel's run (CustomPanelRecipe:
+ * `packages`) has `packages` first after the sign-in (the catalogue read, every item, the chosen package among
+ * them), its `create` on that package with a new `secret` when the recipe has one, its `get` reading the package's
+ * traffic, an end within a day of its days from now, switched on, what the delivery hands over and `second_id`
+ * when mapped, its `update` and `get_updated` only with «ویرایش مشخصات» (the details read back), then `add_days`
+ * (one day) and `get_extended` (the end a day later, give or take a day) when the recipe has `add_days`, `renew`
+ * and `get_renewed` (found and switched on — the panel may queue the package), and no `reset`. `ok` it ran and passed; `skipped` it did not
  * run (the recipe has no such request, or a step before it failed — a failure stops the run but for the test
  * user's delete: a create answered by a 2xx its `ok` test fails, by a 2xx that is no JSON or by a redirect may
  * have made the user, which is then looked for and deleted, and an error no step expects deletes it too before it
@@ -3130,20 +3337,29 @@ export interface CustomPanelTryResponse {
  * past 16 KB shortened and still JSON (lists keep their first items, long strings their start: `cut`). `read` is
  * what the shop read from it (a user's `name`, `id`, `used`, `upload`, `download`, `limit` in bytes, `expire` an
  * ISO moment or null for never, `on_hold` seconds, `enabled`, `link`, `configs`, `online`, `last_online`,
- * `ip_limit` — a number too large for its column read as no limit or never; a sign-in's `session`, what it
+ * `ip_limit`, `second_id`, `ended`, `credentials` (the password masked) — a number too large for its column read
+ * as no limit or never; the catalogue's `count` and `packages`, each as read — its `key`, `title`, `total_bytes`
+ * (0 unlimited), `days` (0 never ends), `ip_limit` (0 none) and `price` (null when not mapped), as an inbound's
+ * `package` names them —; the credit's `available` and `blocked`; a sign-in's `session`, what it
  * kept: `token` or `cookie`; a list's `count`, `total`, `holds_test_user` and `one_by_one`; for a tried get or
  * configs that found no such user, `found` false; for a tried list, `first`, its first item read as a user; null
- * when nothing). `problem` says why it failed, in the owner's words, with the panel's own after it — anything
+ * when nothing) — a step that failed may carry it too, what it read all the same (a catalogue without the package
+ * chosen, one with an untitled package). `problem` says why it failed, in the owner's words, with the panel's own after it — anything
  * secret in them shown as •••• —; null when it did not.
  */
 export interface CustomPanelStep {
   step:
     | 'login'
+    | 'packages'
     | 'create'
     | 'get'
     | 'configs'
     | 'update'
     | 'get_updated'
+    | 'add_days'
+    | 'get_extended'
+    | 'renew'
+    | 'get_renewed'
     | 'disable'
     | 'get_disabled'
     | 'enable'
@@ -3155,6 +3371,7 @@ export interface CustomPanelStep {
     | 'delete'
     | 'get_deleted'
     | 'test'
+    | 'balance'
   ok: boolean
   skipped: boolean
   request: {
@@ -3893,6 +4110,8 @@ export interface PlanInboundRef {
   port: number | null
   enabled: boolean
   is_selectable: boolean
+  /** On a server that sells fixed packages (`sells_packages`) the inbound is one of its packages, with its terms; null on every other server. */
+  package: InboundPackage | null
 }
 
 /** A server a plan is sold on. `inbounds` is what a purchase gets today (resolved for whole-server entries). */
@@ -3901,6 +4120,8 @@ export interface PlanServerEntry {
   all_inbounds: boolean
   /** The server's panel has no inbounds (its connector's `inbounds` trait false): a purchase gets everything it serves, `inbounds` is empty and the entry is the whole server. False for a connector this install lacks. */
   sold_whole: boolean
+  /** The server's panel sells fixed packages (`packages` among its capabilities): the entry is the one package a purchase is made on and a renewal buys again (`inbounds`, its `package`), whose traffic, duration and devices are the plan's. False for a connector this install lacks. */
+  sells_packages: boolean
   inbounds: PlanInboundRef[]
   /** Why customers are not offered this entry now (the server is switched off, serves no subscription links while it hands customers the link, delivers configs on a connector that gives none, is full, has no sellable inbound…); null when they are. */
   unsellable_reason: string | null
@@ -3989,6 +4210,8 @@ export interface PlanOptionServer {
   driver_label: string
   /** The server's panel has no inbounds (its connector's `inbounds` trait false): a sale gets everything it serves, and an entry on it takes `all_inbounds: true`. False for a connector this install lacks. */
   sold_whole: boolean
+  /** The server's panel sells fixed packages (`packages` among its capabilities): its inbounds are those packages (each with its `package`), and an entry on it picks exactly one — on sale, its traffic, duration (days × 24 hours) and devices the plan's —, never `all_inbounds`. False for a connector this install lacks. */
+  sells_packages: boolean
   inbounds: PlanInboundRef[]
   /** Why nothing can be sold on the server now (switched off, no subscription links for a server delivering them, configs on a connector that gives none, full…); null when it can. */
   unsellable_reason: string | null
@@ -4108,7 +4331,7 @@ export interface PlanPricesPreviewResponse {
   }[]
 }
 
-/** A server the plan is sold on: the whole server (every inbound marked sellable at purchase time) or the picked inbounds. On a server whose `sold_whole` is true (its connector has no inbounds) an entry takes `all_inbounds: true`. */
+/** A server the plan is sold on: the whole server (every inbound marked sellable at purchase time) or the picked inbounds. On a server whose `sold_whole` is true (its connector has no inbounds) an entry takes `all_inbounds: true`; on one whose `sells_packages` is true, exactly one package in `inbound_ids` (never `all_inbounds`), whose traffic, duration and devices must be the plan's — else a 422 «پکیج «…» روی سرور «…» با حجم، زمان یا تعداد کاربر این پلن یکی نیست.» */
 export interface PlanServerEntryInput {
   server_id: number
   /** Left out: only the picked inbounds. */
@@ -9747,7 +9970,7 @@ export interface StoreStatusResponse {
   servers: {
     id: number
     name: string
-    /** It takes new customers now: switched on, able to deliver what it hands customers (its subscription links, or its configs), and not full. */
+    /** It takes new customers now: switched on, able to deliver what it hands customers (its subscription links, its configs, or a username and password), not blocked by its panel, and not full. */
     available: boolean
     /** When the shop last reached it; null if never. */
     checked_at: string | null
@@ -9774,8 +9997,10 @@ export interface StoreSubscription {
   link: string | null
   /** The client's config links (vless://, vmess://, trojan://, ss://, hysteria2:// …, as its panel gives them, at most 30), each to add on its own (`GET …/qr?config=N` draws the N-th one's card, from 0); a config's name is its `#…` part decoded, or a vmess config's `ps`. Null when its server delivers the link alone, once the panel no longer has the service, and when they could not be read yet (`POST …/refresh` reads them again: say they are not available now); empty when its panel gave none. */
   configs: string[] | null
-  /** What its server hands the customer for it («تحویل سرویس»): the subscription link (`link`), the client's configs each on its own (`configs`), or both. */
-  delivery: 'subscription' | 'configs' | 'both'
+  /** The username and password to sign in with, while its server hands them over (`delivery` `credentials` or `subscription_credentials`: an SSH or OpenVPN account, an app login), as its panel was last read — show each to copy. Null when its server does not hand them over, once the panel no longer has the service, and while none were read (`POST …/refresh` reads its panel again). */
+  credentials: ServiceCredentials | null
+  /** What its server hands the customer for it («تحویل سرویس»): the subscription link (`link`), the client's configs each on its own (`configs`), both, the username and password they sign in with (`credentials`), or the link and the username and password. */
+  delivery: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
   traffic: StoreServiceTraffic
   term: StoreServiceTerm
   /** When it ended: its end date passed, its traffic ran out, or its panel no longer has it. Null while it runs, and after its end date until the shop next reads its panel (`term.expires_at` says when). */
@@ -9791,7 +10016,7 @@ export interface StoreSubscription {
     /** How many days before its end it is renewed when the switch is on — or, where the shop renews automatically by «ریست زمان» (which throws away the term left), how many days before its end a wallet short of the price is told, the renewal itself made shortly before the end. A shop-wide setting, 1 to 30. */
     days_before: number
   }
-  /** The customer can renew it now on its own plan: it is active or ended, its plan still exists and the renewal adds something (in an agent's shop, covered by the agent's traffic). False for a service without a plan, which `picks_plan` covers. Whether the shop lets it be renewed yet is `renewal_window`. */
+  /** The customer can renew it now on its own plan: it is active or ended, its plan still exists and the renewal adds something (in an agent's shop, covered by the agent's traffic) — on a server that sells fixed packages, only while the plan's package there is still sold as the plan's (the renewal buys it again; a package changed or gone on the panel renews nothing). False for a service without a plan, which `picks_plan` covers (on a package server, a plan whose package renews it; never a package built). Whether the shop lets it be renewed yet is `renewal_window`. */
   renewable: boolean
   /** The customer can renew it now on what they pick: it has no plan and is no test account (added by its link, `claimed_at`, or built), it is active or ended, and a plan on sale is sold on its server or the shop's builder is offered. List the choices with `GET …/renewal-plans` and send the plan picked as `plan_id` to `…/renewal` — that renewal makes it the service's plan, after which `renewable` is what holds —, or a package built as `gb` and `days`, after which it still picks. */
   picks_plan: boolean
@@ -9808,7 +10033,7 @@ export interface StoreSubscription {
   }
   /** How many devices may use it at once (its IP limit, raised by extra devices); 0 for no limit. */
   devices: number
-  /** Whether extra traffic, extra time and extra devices («کاربر اضافه») can be bought for it now (`GET …/extras` gives the amounts and prices). All need the shop to sell them (at its prices or the plan's) and the service to be active or ended (not switched off by support, nor gone from its panel) and not a free test account. Traffic needs a quota and time not run out (a service whose traffic ran out runs again with it). Time needs a term and traffic not run out (a service whose time ran out starts again from its next connection). Devices need a device limit (an unlimited one takes none), neither time nor traffic run out (a renewal then would replace the period they are for at once), and a server whose panel enforces the limit. In an agent's shop, traffic also needs the agent's bot to have traffic left to sell. */
+  /** Whether extra traffic, extra time and extra devices («کاربر اضافه») can be bought for it now (`GET …/extras` gives the amounts and prices). All need the shop to sell them (at its prices or the plan's) and the service to be active or ended (not switched off by support, nor gone from its panel) and not a free test account. Traffic needs a quota and time not run out (a service whose traffic ran out runs again with it). Time needs a term and traffic not run out (a service whose time ran out starts again from its next connection). Devices need a device limit (an unlimited one takes none), neither time nor traffic run out (a renewal then would replace the period they are for at once), and a server whose panel enforces the limit. On a server that sells fixed packages traffic and devices are never sold, and time only where its panel adds days. In an agent's shop, traffic also needs the agent's bot to have traffic left to sell. */
   extras: {
     traffic: boolean
     time: boolean
@@ -10322,7 +10547,7 @@ export interface StorePaymentCheckResponse {
 export interface StoreRenewal {
   /** The method this preview — and `after` — is by: the one asked for (`method`), else the first the shop offers. */
   method: RenewalMethod
-  /** The methods the shop offers, in this order; the price is the same by each. With more than one, let the customer pick and send it as `method` to the preview and the renewal; with one, there is nothing to pick. */
+  /** The methods the shop offers, in this order; the price is the same by each. With more than one, let the customer pick and send it as `method` to the preview and the renewal; with one, there is nothing to pick. On a server that sells fixed packages it is `method` alone: the package is bought again whatever the method. */
   methods: RenewalMethod[]
   /** The service's own plan, or the one picked (`plan_id`) for a service without one, which the renewal uses: what a renewal gives, as the catalogue says it (`StoreRenewalPlan` without the prices and the category). Null for a package built (`custom`). */
   plan: {
@@ -10357,7 +10582,7 @@ export interface StoreRenewal {
   price: string
   /** The automatic discount in `price`: none, or one. */
   discounts: DiscountLine[]
-  /** The service as the renewal would leave it by `method`, in StoreSubscription's shapes. By `extend` remaining days carry over, and a period's unused traffic expires when the period ends unless the shop carries it over (see `next_period`); by `reset_traffic` remaining days carry over and the traffic starts afresh; by `reset_time` the term starts afresh and the traffic left carries over. */
+  /** The service as the renewal would leave it by `method`, in StoreSubscription's shapes. By `extend` remaining days carry over, and a period's unused traffic expires when the period ends unless the shop carries it over (see `next_period`); by `reset_traffic` remaining days carry over and the traffic starts afresh; by `reset_time` the term starts afresh and the traffic left carries over. On a server that sells fixed packages the shop works none of it out, whatever the method: a service that ended starts the package at once (its traffic from nothing, its days from now); a running one keeps the package in use and ends the package's days later — the panel adds the new one at once or queues it. */
   after: {
     term: StoreServiceTerm
     traffic: StoreServiceTraffic
@@ -10821,8 +11046,8 @@ export type PanelWrite =
   /** Test a connection before saving it. With `id`, blank secrets are taken from that saved server. */
   | { method: 'POST'; path: '/servers/test'; body: ServerTestRequest; answer: ProbeResponse }
   /** Run «آزمایش کامل» of a «پنل سفارشی» draft on its panel: sign in, make a test user, read it, change it, switch it off and on, reset, rotate and list it when the recipe can, delete it and read it gone — every step's request and answer shown, secrets masked. All passed: `pass`, which the save takes as `recipe_pass` to let the server sell. */
-  | { method: 'POST'; path: '/servers/custom/trial'; body: ServerCustomTestRequest; answer: CustomPanelTrialResponse }
-  /** Send one read-only request of a «پنل سفارشی» draft to its panel — the sign-in, get or configs of a user, the list, the connection test — and answer what came back as a test run's step: the editor maps fields from a real answer. None of the recipe's writes is sent; get, list, configs and test are a GET or a POST. */
+  | { method: 'POST'; path: '/servers/custom/trial'; body: CustomPanelTrialRequest; answer: CustomPanelTrialResponse }
+  /** Send one read-only request of a «پنل سفارشی» draft to its panel — the sign-in, get or configs of a user, the list, the connection test, a package panel's packages, the shop's credit — and answer what came back as a test run's step: the editor maps fields from a real answer. None of the recipe's writes is sent; get, list, configs, test, packages and balance are a GET or a POST. */
   | { method: 'POST'; path: '/servers/custom/try'; body: CustomPanelTryRequest; answer: CustomPanelTryResponse }
   /** Update a server. */
   | { method: 'PUT'; path: `/servers/${number}`; body: ServerRequest; answer: ServerResponse }
@@ -10952,7 +11177,7 @@ export type PanelWrite =
   | { method: 'POST'; path: `/payments/${number}/transaction`; body: PaymentTransactionRequest; answer: PaymentCheckResponse }
   /** Retry the delivery of what a paid payment bought. */
   | { method: 'POST'; path: `/payments/${number}/retry`; body: undefined; answer: PaymentResponse }
-  /** Refund a paid payment. For a purchase, a renewal or an agent's traffic, the amount goes to the customer's wallet; a wallet top-up is taken back out of the wallet, and the commission it earned the customer's referrer out of theirs (any other refund's commission stands: its money stays in the shop). What the order gave a service is taken back first: a purchase's service removed (its client off its panel, the service off the shop), a renewal's or an extra's term and traffic taken off the service and its device limit put back (an extra's devices while their period lasts), once; in an agent's shop the traffic it drew goes back to the agent. A 422 on `note` over 190 characters (it becomes the wallet line's description) or on `status`, and also when what the order added is gone or cannot be taken back (a top-up already spent, or its commission by the referrer, an agent's traffic already sold, a service whose panel fails, a purchase's service another paid or open order holds, a service handed to another customer since): then nothing is refunded. Refused (422 on `status`) for an order of a service support deleted giving money back (`SubscriptionDeleteRequest.refund_amount`): part of it went back then («بخشی از این سفارش با حذف سرویسش برگردانده شده است.»), or — an order that delete did not count — it was closed with the service («این سفارش با حذف سرویسش بسته شده است؛ بازپرداخت کامل آن ممکن نیست.»). A service switched off stays off. The service's own refusals (busy, too many panel operations) come as they are. */
+  /** Refund a paid payment. For a purchase, a renewal or an agent's traffic, the amount goes to the customer's wallet; a wallet top-up is taken back out of the wallet, and the commission it earned the customer's referrer out of theirs (any other refund's commission stands: its money stays in the shop). What the order gave a service is taken back first: a purchase's service removed (its client off its panel, the service off the shop), a renewal's or an extra's term and traffic taken off the service and its device limit put back (an extra's devices while their period lasts), once; in an agent's shop the traffic it drew goes back to the agent. A 422 on `note` over 190 characters (it becomes the wallet line's description) or on `status`, and also when what the order added is gone or cannot be taken back (a top-up already spent, or its commission by the referrer, an agent's traffic already sold, a service whose panel fails, a purchase's service another paid or open order holds, a service handed to another customer since): then nothing is refunded. Refused (422 on `status`) for an order of a service support deleted giving money back (`SubscriptionDeleteRequest.refund_amount`): part of it went back then («بخشی از این سفارش با حذف سرویسش برگردانده شده است.»), or — an order that delete did not count — it was closed with the service («این سفارش با حذف سرویسش بسته شده است؛ بازپرداخت کامل آن ممکن نیست.»). Refused too, nothing refunded, for a delivered renewal or extra of a service on a server that sells fixed packages, whose package is never taken back («این سرور پکیجی است؛ تمدید یا افزودنی روی آن پس گرفته نمی‌شود و چیزی بازپرداخت نشد. …»: delete the service and refund its purchase, or credit the wallet by hand; `actions.refund` false). A service switched off stays off. The service's own refusals (busy, too many panel operations) come as they are. */
   | { method: 'POST'; path: `/payments/${number}/refund`; body: RefundRequest; answer: PaymentResponse }
   /** Refresh a service from its panel: its usage, term and link, and — on a server that hands configs — its configs read again (one that could not be read keeps the configs read last). */
   | { method: 'POST'; path: `/subscriptions/${number}/sync`; body: undefined; answer: SubscriptionResponse }
@@ -11292,7 +11517,7 @@ export type StoreWrite =
   | { method: 'PATCH'; path: `/subscriptions/${number}`; body: StoreSubscriptionRequest; answer: StoreSubscriptionResponse }
   /** Read the service from its panel now, with whether it is connected (`presence`) — and, on a server that delivers configs, its configs read again (`configs`; a panel that fails that leaves the ones last read). A client the panel no longer has comes back as deleted. A 502 when the panel cannot be read now (unreachable, or skipped for a while after a failure); the shop's stored copy is not returned instead. At most 10 reads a minute per customer, then a 429 with `Retry-After`. */
   | { method: 'POST'; path: `/subscriptions/${number}/refresh`; body: undefined; answer: StoreSubscriptionResponse }
-  /** Change the service's subscription link (`link_rotation`) — and with it its configs, on a server that delivers them (`configs` read anew; null when its panel did not give them now: `POST …/refresh` reads them again). Every device on the old link or configs is disconnected; the bot sends no message about it. A 422 on `status` when the service is not active or its server cannot rotate links; a 409 while another change to it is running; a 502 when the server failed. At most 5 an hour per customer, then a 429 with `Retry-After`. */
+  /** Change the service's subscription link (`link_rotation`) — and with it its configs, on a server that delivers them (`configs` read anew; null when its panel did not give them now: `POST …/refresh` reads them again) —, and on a server handing over a username and password, its `credentials` as they are after it: a new password where its panel makes one at the change (a «پنل سفارشی» whose rotate request sends the shop's secret), else the kept ones. Every device on the old link, configs or password is disconnected; the bot sends no message about it. A 422 on `status` when the service is not active or its server cannot rotate links; a 409 while another change to it is running; a 502 when the server failed. At most 5 an hour per customer, then a 429 with `Retry-After`. */
   | { method: 'POST'; path: `/subscriptions/${number}/rotate-link`; body: undefined; answer: StoreSubscriptionResponse }
   /** «انتقال سرویس»: hand the service to another customer of the shop, found by their numeric Telegram id, for free — as the bot does it. Only while the shop lets customers (`shop.service_transfers` of `GET /`, off by default). The service keeps its link, term and traffic and is the recipient's from now on (this customer's `GET /subscriptions/{id}` is a 404 after it); its «تمدید خودکار» goes off; the link goes with it, so this customer's devices stay connected until the recipient changes it (`POST /subscriptions/{id}/rotate-link`); the recipient is told in the bot and among their notices (`service_received`, which says so where the link can change) — this customer is not: the answer is theirs; the report group hears of it. A 403 when the session's sign-in is not recent (call `POST /me/reauthenticate` first): a bearer token alone gives no service away. A 422 on `status` while the shop does not offer it, for a free test account, a service gone from its panel or being changed on it right then (try again in a moment), or one with an order this customer made not finished with (a renewal or an extra awaiting its payment or receipt, or being delivered; an unpaid one is dropped by itself after 48 hours, unless its card transfer went to support's private chat, which support approves or cancels; one whose delivery failed waits for support, and its message says to ask them); on `telegram_id` for an id that is no number, that names no customer of this shop (they must have started the bot once), the customer themselves, or a banned account. It looks the recipient up as `GET` does (one of its 10 in 10 minutes); at most 5 services handed on an hour per customer, then a 429 with `Retry-After`. */
   | { method: 'POST'; path: `/subscriptions/${number}/transfer`; body: SubscriptionTransferRequest; answer: StoreTransferRecipientResponse }

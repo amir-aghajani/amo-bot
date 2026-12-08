@@ -179,6 +179,8 @@ final class PlanScreen extends BaseScreen
                 ? '⚠️ ' . $name . ': ' . Fmt::e($entry['unsellable_reason'] . ' تا درست نشود، مشتری این پلن را روی «' . $entry['server']['name'] . '» نمی‌بیند.')
                 : '• ' . $name . ' · ' . match (true) {
                     (bool) ($entry['sold_whole'] ?? false) => 'کل سرور',
+                    // A package server's entry is its one package: by its title.
+                    (bool) ($entry['sells_packages'] ?? false) => 'پکیج «' . Fmt::e((string) (Json::part($entry, 'inbounds')[0]['remark'] ?? '')) . '»',
                     (bool) ($entry['all_inbounds'] ?? false) => 'کل سرور (الان ' . Persian::number($inbounds) . ' اینباند)',
                     default => Persian::number($inbounds) . ' اینباند انتخاب‌شده',
                 });

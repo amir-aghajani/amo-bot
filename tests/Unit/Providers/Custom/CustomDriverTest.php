@@ -40,7 +40,7 @@ final class CustomDriverTest extends TestCase
 
         self::assertSame('custom', $about->key);
         self::assertSame('پنل سفارشی', $about->label);
-        self::assertSame(['mark' => 'CP', 'vendor' => 'تعریف‌شده توسط شما', 'inbounds' => false, 'link_rotation' => true, 'configs' => true], $about->traits);
+        self::assertSame(['mark' => 'CP', 'vendor' => 'تعریف‌شده توسط شما', 'inbounds' => false, 'link_rotation' => true, 'configs' => true, 'packages' => true, 'add_days' => true, 'credentials' => true], $about->traits, 'inbounds none on the card: a terms panel\'s server is sold whole');
         self::assertSame(['base_url', 'api_token', 'username', 'password', 'recipe', 'verify_tls', 'timeout', 'subscription_url', 'proxy_enabled', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'], array_map(static fn(Field $field): string => $field->name, $about->form->fields));
         $recipe = $about->form->describe()[4];
         self::assertSame(['type' => FieldType::Recipe->value, 'required' => true, 'secret' => false, 'default' => null], ['type' => $recipe['type'], 'required' => $recipe['required'], 'secret' => $recipe['secret'], 'default' => $recipe['default']]);
@@ -110,6 +110,30 @@ final class CustomDriverTest extends TestCase
         self::assertInstanceOf(UnreadyProvider::class, $driver->connect(self::server(['broken' => true]), new PanelHttp((new FakePanel())->client(), new NullLogger())));
         self::assertInstanceOf(ProviderException::class, self::thrown(static fn() => (new UnreadyProvider())->findClient('a')));
         self::assertNull((new UnreadyProvider())->findClientByLink(ClientLink::find('https://sub.example/x/abcdefghijklmnop') ?? self::fail()), 'a link finds no client on it either');
+    }
+
+    public function testAPackagePanelsServerSellsItsPackagesAndCredentialsAreWhereTheRecipeGivesThem(): void
+    {
+        $driver = $this->driver();
+        $terms = $driver->capabilitiesOf(self::server(RecipeTest::marzban()));
+        self::assertFalse($terms->packages || $terms->addDays || $terms->credentials || $terms->inbounds);
+
+        $connectix = json_decode((string) file_get_contents(dirname(__DIR__, 3) . '/Fixtures/custom-panel-connectix.json'), true);
+        self::assertIsArray($connectix);
+        $packages = $driver->capabilitiesOf(self::server($connectix));
+        self::assertTrue($packages->packages);
+        self::assertTrue($packages->inbounds, 'its packages');
+        self::assertFalse($packages->oneInbound, 'many on sale at once');
+        self::assertTrue($packages->addDays);
+        self::assertTrue($packages->credentials, 'read from its answer');
+        self::assertFalse($packages->ipLimit, 'the package keeps the devices: none sent');
+        self::assertSame(['inbounds' => true, 'link_rotation' => false, 'configs' => false, 'packages' => true, 'add_days' => true, 'credentials' => true], $packages->traits());
+        unset($connectix['requests']['add_days']);
+        self::assertFalse($driver->capabilitiesOf(self::server($connectix))->addDays);
+
+        $secret = RecipeTest::marzban();
+        $secret['secret'] = ['length' => 8, 'chars' => 'a-z0-9'];
+        self::assertTrue($driver->capabilitiesOf(self::server($secret))->credentials, 'a secret the shop makes: the shop\'s name and that secret');
     }
 
     public function testAServerSellsOnlyWithAPassOfItsRecipeAddressAndDelivery(): void

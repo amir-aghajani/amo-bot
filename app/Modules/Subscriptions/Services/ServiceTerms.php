@@ -234,6 +234,58 @@ final class ServiceTerms
     }
 
     /**
+     * What a renewal on a panel that sells packages (Capabilities::$packages) decides on the row beside the panel's
+     * answer. The panel buys the package again and keeps the term and the traffic itself — added at once, or queued behind
+     * the package in use —, so nothing is queued here and nothing is worked out of the row: only a service that had ended
+     * (`$over`) starts a new term, the package's, its clock started that term before the deadline the panel gives
+     * (`$deadline`; none while the term waits for the first connection, which the panel's answer says itself).
+     *
+     * @return array{duration_hours?: int, starts_at?: Carbon}
+     */
+    public static function packageRenewal(Package $package, bool $over, ?\DateTimeImmutable $deadline): array
+    {
+        if (!$over || $deadline === null || $package->hours <= 0) {
+            return [];
+        }
+
+        return ['duration_hours' => $package->hours, 'starts_at' => Carbon::instance($deadline)->subHours($package->hours)];
+    }
+
+    /**
+     * The service as a renewal on a panel that sells packages would leave it, active — what its checkout shows (a copy of
+     * the row, nothing saved): the shop works out none of it, so only what `$package` itself gives. A service that ended
+     * starts the package at once: its traffic, counted from nothing, its days from now. A running one keeps the package
+     * in use as it is — the panel adds the new one at once or queues it, as it decides — and ends the package's days
+     * later; one still waiting for its first connection waits for the term with them. Never past the last day the shop
+     * keeps, as the panel's answer is kept (ProvisioningService::mirror()).
+     */
+    public static function packagePreview(Subscription $subscription, Package $package): Subscription
+    {
+        $now = Carbon::now();
+        $deadline = $subscription->expires_at;
+        $hours = $package->hours;
+        $ended = $subscription->hasEnded();
+        $endsAt = match (true) {
+            $hours <= 0 => null,
+            $ended => $now->copy()->addHours($hours),
+            $deadline !== null => $deadline->copy()->addHours($hours),
+            default => null,
+        };
+
+        return $subscription->replicateQuietly()->forceFill([
+            'status' => SubscriptionStatus::Active,
+            'traffic_limit_bytes' => $ended ? $package->bytes : $subscription->traffic_limit_bytes,
+            'duration_hours' => $ended ? $hours : $subscription->duration_hours + max(0, $hours),
+            'expires_at' => $endsAt !== null && LocalTime::tooLate($endsAt) ? LocalTime::last() : $endsAt,
+            'starts_at' => $ended ? ($endsAt !== null ? $now : null) : $subscription->starts_at,
+            'period_ends_at' => null,
+            'next_period_bytes' => null,
+            'next_period_ip_limit' => null,
+            'ip_limit' => $ended ? $package->ipLimit : $subscription->ip_limit,
+        ] + ($ended ? ['upload_bytes' => 0, 'download_bytes' => 0] : []));
+    }
+
+    /**
      * What a renewal by these terms gives `$subscription` (its row before them), kept on the renewal's order for its
      * refund and the refunds of the orders before it (ProvisioningService::undo()): the hours and traffic it adds (less
      * than nothing for a reset that replaced more); a term it gives a service that never ended, a quota an unlimited one

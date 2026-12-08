@@ -13,14 +13,17 @@ use App\Modules\Providers\Drivers\Custom\CustomDriver;
 use App\Modules\Providers\Drivers\Custom\Paths;
 use App\Modules\Providers\Drivers\Custom\Reader;
 use App\Modules\Providers\Drivers\Custom\Recipe\Auth;
+use App\Modules\Providers\Drivers\Custom\Recipe\BalanceMap;
 use App\Modules\Providers\Drivers\Custom\Recipe\ConfigsAnswer;
 use App\Modules\Providers\Drivers\Custom\Recipe\Errors;
 use App\Modules\Providers\Drivers\Custom\Recipe\ListMap;
+use App\Modules\Providers\Drivers\Custom\Recipe\PackagesMap;
 use App\Modules\Providers\Drivers\Custom\Recipe\Problems;
 use App\Modules\Providers\Drivers\Custom\Recipe\RecipeRefused;
 use App\Modules\Providers\Drivers\Custom\Recipe\Request;
 use App\Modules\Providers\Drivers\Custom\Recipe\UserMap;
 use App\Modules\Providers\Drivers\Custom\RecipeField;
+use App\Modules\Providers\Drivers\Custom\Templates;
 use App\Modules\Providers\Drivers\Custom\UserReading;
 use App\Modules\Providers\Drivers\Custom\Vars;
 use App\Modules\Providers\Drivers\Custom\Words;
@@ -33,16 +36,18 @@ use App\Support\Input;
 
 /**
  * One read-only request of a «پنل سفارشی» draft tried on its panel — the sign-in, get or configs of a user, the list, the
- * connection test —, answered as a test run's step (Steps): what the editor maps fields from. The draft need not be
- * whole: its connection is checked, its sign-in and the request tried; the user, list, configs and errors parts are read
- * when they are whole (for the step's `read`), else left. None of the requests it tries is one of the recipe's writes,
- * and get, list, configs and test are a GET or a POST (Request::READS), never a PUT, a PATCH or a DELETE. TRIES a
- * minute per admin; a try ends within SECONDS, its sign-in and a get for an id included.
+ * connection test, a package panel's packages, the shop's credit there —, answered as a test run's step (Steps): what
+ * the editor maps fields from. The draft need not be whole: its connection is checked, its sign-in and the request
+ * tried; the user, list, configs, packages, balance and errors parts are read when they are whole (for the step's
+ * `read`), else left. A list or a catalogue that pages is asked its first page. None of the requests it tries is one of
+ * the recipe's writes, and get, list, configs, test, packages and balance are a GET or a POST (Request::READS), never a
+ * PUT, a PATCH or a DELETE. TRIES a minute per admin; a try ends within SECONDS, its sign-in and a get for an id
+ * included.
  */
 final class CustomTry
 {
     /** The requests that may be tried: none of them one of the recipe's writes. */
-    public const REQUESTS = ['login', 'get', 'list', 'configs', 'test'];
+    public const REQUESTS = ['login', 'get', 'list', 'configs', 'test', 'packages', 'balance'];
 
     /** The most tries an admin makes in a minute. */
     public const TRIES = 30;
@@ -73,7 +78,7 @@ final class CustomTry
         }
         $tried = Input::text($input, 'request');
         if (!in_array($tried, self::REQUESTS, true)) {
-            throw ValidationException::on('request', 'درخواست آزمایشی یکی از ورود، خواندن کاربر، لیست کاربرها، خواندن کانفیگ‌ها یا تست اتصال است.');
+            throw ValidationException::on('request', 'درخواست آزمایشی یکی از ورود، خواندن کاربر، لیست کاربرها، خواندن کانفیگ‌ها، تست اتصال، خواندن پکیج‌ها یا اعتبار پنل است.');
         }
         $name = Input::text($input, 'user');
         if ($name === '' && in_array($tried, ['get', 'configs'], true)) {
@@ -93,9 +98,27 @@ final class CustomTry
             $problems->add('ورود به پنل', 'دستورها ورود با نام کاربری و رمز ندارند.');
         }
         $user = self::whole(static fn(Problems $own): ?UserMap => UserMap::read($raw['user'] ?? null, $own));
-        $get = $tried === 'configs' && $request?->uses('id') ? self::request($requests, 'get', $problems) : null;
-        if ($get !== null && $user?->id === null) {
+        $get = $tried === 'configs' && ($request?->uses('id') || $request?->uses('second_id')) ? self::request($requests, 'get', $problems) : null;
+        if ($get !== null && $request?->uses('id') && $user?->id === null) {
             $problems->add('درخواست ' . Request::LABELS['configs'], sprintf('جای‌نمای %s به کار رفته، اما جای «شناسه کاربر» در جواب (user.id) کامل نیست.', Problems::latin('{{id}}')));
+        }
+        if ($get !== null && $request?->uses('second_id') && $user?->secondId === null) {
+            $problems->add('درخواست ' . Request::LABELS['configs'], sprintf('جای‌نمای %s به کار رفته، اما جای «شناسه دوم» در جواب (user.second_id) کامل نیست.', Problems::latin('{{second_id}}')));
+        }
+        // A list or a catalogue that pages is asked its first page, of the size its answer part gives.
+        $vars = Vars::panel();
+        if ($request !== null && $request->paged()) {
+            $size = self::pageSize($raw[$tried] ?? null);
+            if ($size !== null) {
+                $vars = Vars::page(1, $size);
+            } else {
+                $problems->add('درخواست ' . $request->label(), sprintf(
+                    'جای‌نمای %s به کار رفته، اما «%s» (%s.page_size) داده نشده است.',
+                    implode('، ', array_map(static fn(string $name): string => Problems::latin("{{{$name}}}"), array_values(array_intersect(Templates::PAGING, $request->placeholders())))),
+                    $tried === 'packages' ? PackagesMap::PAGE_SIZE : ListMap::PAGE_SIZE,
+                    $tried,
+                ));
+            }
         }
         if ($problems->any()) {
             throw ValidationException::on('recipe', (new RecipeRefused($problems->all()))->getMessage());
@@ -115,24 +138,43 @@ final class CustomTry
             'get' => static function () use ($client, $request, $name, $user, $errors, $connection): ?array {
                 \assert($request !== null);
                 $answer = self::answered($client, $client->send($request, Vars::named($name)), $errors);
+                if ($answer === null) {
+                    return ['found' => false];
+                }
+                $found = self::userOf($answer, $user, $name, $connection);
 
-                return $answer === null ? ['found' => false] : self::userOf($answer, $user, $name, $connection)?->read;
+                return $found === null ? null : Steps::user($found);
             },
-            'list' => static function () use ($client, $request, $raw, $user, $connection): ?array {
+            'list' => static function () use ($client, $request, $vars, $raw, $user, $connection): ?array {
                 \assert($request !== null);
-                $answer = self::answered($client, $client->send($request, Vars::panel()), null);
+                $answer = self::answered($client, $client->send($request, $vars), null);
                 $map = self::whole(static fn(Problems $own): ?ListMap => ListMap::read($raw['list'] ?? null, $own));
 
                 return $answer === null || $map === null ? null : self::listed($answer, $map, $user, $connection);
             },
+            'packages' => static function () use ($client, $request, $vars, $raw): ?array {
+                \assert($request !== null);
+                $answer = self::answered($client, $client->send($request, $vars), null);
+                $map = self::whole(static fn(Problems $own): ?PackagesMap => PackagesMap::read($raw['packages'] ?? null, $own));
+
+                return $answer === null || $map === null ? null : self::catalogue($answer, $map);
+            },
+            'balance' => static function () use ($client, $request, $raw): ?array {
+                \assert($request !== null);
+                $answer = self::answered($client, $client->send($request, Vars::panel()), null);
+                $map = self::whole(static fn(Problems $own): ?BalanceMap => BalanceMap::read($raw['balance'] ?? null, $own));
+
+                return $answer === null || $map === null || !$answer->isJson ? null : Reader::balance($map, $answer->json);
+            },
             'configs' => static function () use ($client, $request, $get, $raw, $name, $user, $errors, $connection): ?array {
                 \assert($request !== null);
-                $id = null;
+                $id = $secondId = null;
                 if ($get !== null) {
-                    $found = self::answered($client, $client->send($get, Vars::named($name)), $errors);
-                    $id = $found === null ? throw new StepFailed('کاربر برای خواندن شناسه‌اش پیدا نشد.') : self::userOf($found, $user, $name, $connection)?->id;
+                    $answered = self::answered($client, $client->send($get, Vars::named($name)), $errors);
+                    $found = $answered === null ? throw new StepFailed('کاربر برای خواندن شناسه‌اش پیدا نشد.') : self::userOf($answered, $user, $name, $connection);
+                    [$id, $secondId] = [$found?->id, $found?->secondId];
                 }
-                $answer = self::answered($client, $client->send($request, Vars::named($name, $id)), $errors);
+                $answer = self::answered($client, $client->send($request, Vars::named($name, $id)->withSecondId($secondId)), $errors);
                 $format = self::whole(static fn(Problems $own): ?ConfigsAnswer => ConfigsAnswer::read($raw['configs_answer'] ?? null, $own));
                 if ($answer === null) {
                     return ['found' => false];
@@ -264,7 +306,41 @@ final class CustomTry
         return array_filter([
             'count' => count($items),
             'total' => Reader::count($total),
-            'first' => $user !== null && is_array($first) ? Reader::user($user, $first, $connection)->read : null,
+            'first' => $user !== null && is_array($first) ? Steps::user(Reader::user($user, $first, $connection)) : null,
         ], static fn(mixed $value): bool => $value !== null);
+    }
+
+    /**
+     * What the catalogue's answer holds by the draft's packages part: how many packages, and each as read (once by its
+     * key; one without a key left out).
+     *
+     * @return array{count: int, packages: list<array{key: string, title: string, total_bytes: int, days: int, ip_limit: int, price: string|null}>}|null
+     */
+    private static function catalogue(Answer $answer, PackagesMap $map): ?array
+    {
+        if (!$answer->isJson) {
+            return null;
+        }
+        [$found, $items] = Paths::get($answer->json, $map->items);
+        if (!$found || !is_array($items) || !array_is_list($items)) {
+            return null;
+        }
+        $packages = [];
+        foreach ($items as $item) {
+            $package = is_array($item) ? Reader::package($map, $item) : null;
+            if ($package !== null && !isset($packages[$package->key])) {
+                $packages[$package->key] = Steps::package($package);
+            }
+        }
+
+        return ['count' => count($packages), 'packages' => array_values($packages)];
+    }
+
+    /** The page size of a list's or a catalogue's answer part (`page_size`, 1 to ListMap::PAGE_MOST); null for none. */
+    private static function pageSize(mixed $part): ?int
+    {
+        $size = is_array($part) ? $part['page_size'] ?? null : null;
+
+        return is_int($size) && $size >= 1 && $size <= ListMap::PAGE_MOST ? $size : null;
     }
 }

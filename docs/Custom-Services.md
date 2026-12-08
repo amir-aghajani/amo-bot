@@ -23,7 +23,10 @@ with the number of devices you set. The main shop's alone, and off until you swi
     within the bounds. A button outside the bounds is not shown.
 - **سرور و کاربر** — «تعداد کاربر هم‌زمان», the devices at once on a built service (0 for unlimited), and the servers
   it is built on. A server switched off, full, or without the subscription links or configs it hands over
-  ([what customers get](Servers.md#what-customers-get)) is not offered until it can take a client again.
+  ([what customers get](Servers.md#what-customers-get)) is not offered until it can take a client again. A server that
+  sells packages is refused here («این سرور پکیجی است؛ سرویس دلخواه روی آن ساخته نمی‌شود.»): a built service's terms
+  are the customer's, never a panel's package ([Servers](Servers.md#a-server-that-sells-packages)). One ticked before it
+  took to selling packages stays ticked, and the builder leaves it out.
 - **ماشین حساب قیمت** — type a GB and a number of days: the price a customer sees for them, before their discounts, from
   the tiers as typed — before you save, too.
 

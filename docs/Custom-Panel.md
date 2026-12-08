@@ -7,11 +7,21 @@ that API in the owner's web panel — how the shop signs in, the request for eac
 user's values in the panel's answers —, and the shop then sells on it as it does on any server. A full test run on the
 real panel must pass before the server sells.
 
+It reaches three kinds of panel:
+
+- **Terms panels** — the shop sets each user's traffic, end and device limit, and hands over a subscription link,
+  configs or both: most VPN panels.
+- **Account panels** — SSH, OpenVPN, Cisco-style, an app's own login: a terms panel whose customers get a **username
+  and password**, which the panel shows or the shop makes ([usernames and passwords](#usernames-and-passwords)).
+- **Package panels** — resellers such as Connectix, which sell **fixed packages** of their own: a plan sells one
+  package, a sale buys it, a renewal buys it again, days may be added, and the shop never sets a user's traffic or end;
+  each purchase is paid from the shop's credit on the panel ([package panels](#package-panels)).
+
 ## When to use it
 
-- **A panel with an HTTP API that answers JSON**: its users made, read, changed and deleted over HTTP or HTTPS, each
-  by its name, and a way in the shop can follow — none, an API token, or an admin's username and password traded for a
-  token or a session cookie.
+- **A panel with an HTTP API that answers JSON**: its users made, read and deleted over HTTP or HTTPS, each by its
+  name, and a way in the shop can follow — none, an API token, or an admin's username and password sent with every
+  request (HTTP Basic) or traded for a token or a session cookie.
 - **Only when no connector speaks it.** A connector made for a panel knows what a recipe cannot say — its inbounds, its
   status, its links when a customer adds a service by one, its quirks — and was built against that panel: the panels on
   [Servers](Servers.md#the-connectors) belong on their own connectors, even where a recipe could reach them. For a panel
@@ -30,7 +40,7 @@ connection is:
 |---|---|
 | «آدرس پنل» | The address every request's path is joined to — `https://panel.example.com`, or with a path when the API sits under one (`https://panel.example.com/api`). No request goes anywhere else |
 | «توکن API» | When the recipe signs in with a token: the panel's token or API key, which `{{token}}` stands for. One line; kept encrypted |
-| «نام کاربری» / «رمز عبور» | When the recipe signs in with a username and password: a panel admin's, which `{{username}}` and `{{password}}` stand for in the sign-in request. The password is kept encrypted |
+| «نام کاربری» / «رمز عبور» | When the recipe signs in with a username and password, or sends them with every request as HTTP Basic: a panel admin's — a reseller's account, on a package panel —, which `{{username}}` and `{{password}}` stand for in the sign-in request. The password is kept encrypted |
 | «دستورهای پنل» | The recipe, in its editor ([below](#the-recipe-editor)) |
 
 Under «تنظیمات پیشرفته», as on every server: «بررسی گواهی TLS», «تایم‌اوت اتصال (ثانیه)», the SOCKS5 proxy, and «آدرس
@@ -39,15 +49,20 @@ must come from another address.
 
 Each credential is optional, but a recipe whose sign-in needs one the form does not keep is refused: «دستورها ورود با
 توکن دارند، اما توکن API داده نشده است.», «دستورها ورود با نام کاربری و رمز دارند، اما نام کاربری یا رمز داده نشده
-است.». As on every server, a kept secret stays only while the way to the panel stays
+است.» — the second for HTTP Basic too. As on every server, a kept secret stays only while the way to the panel stays
 ([the secrets](Servers.md#adding-a-server)).
+
+«تحویل سرویس» offers «نام کاربری و رمز» and «لینک اشتراک و نام کاربری و رمز» only while the recipe in the editor gives
+a username and password ([usernames and passwords](#usernames-and-passwords)); one saved before stays shown.
 
 **«تست اتصال»** sends the recipe's «تست اتصال» request, or without one reads a user that cannot exist and expects the
 recipe's «کاربر پیدا نشد» — or, where «خواندن کاربر» answers a list, a list without that name: it proves the address,
-the sign-in and the read request. It shows no status — the shop reads none from a custom panel — and no inbounds. It
-holds the «تحویل سرویس» being set to the recipe as the form holds it: handing over the link, a recipe that reads no
-link is said to leave the server unsellable, and handing over configs, so is one that reads none — no «کانفیگ‌ها»
-place, no «خواندن کانفیگ‌ها» request —; «کانفیگ» is suggested in the link's place only where the recipe reads configs.
+the sign-in and the read request. It shows no status — the shop reads none from a custom panel. A package panel's
+recipe also reads its packages with «خواندن پکیج‌ها» and lists them with their traffic, days and devices; a terms
+panel's shows no inbounds. It holds the «تحویل سرویس» being set to the recipe as the form holds it: handing over the
+link, a recipe that reads no link is said to leave the server unsellable; handing over configs, so is one that reads
+none — no «کانفیگ‌ها» place, no «خواندن کانفیگ‌ها» request —; and handing over the username and password, so is one
+that gives none. In the link's place, «کانفیگ» or «نام کاربری و رمز» is suggested only where the recipe gives it.
 
 **«افزودن سرور»** saves it whether or not a test run passed; without one it is kept but cannot sell, and the form says
 so: «سرور اضافه شد، ولی هنوز قابل فروش نیست», with the reason ([when it can sell](#when-it-can-sell)). Its page is then
@@ -58,13 +73,15 @@ any server's, and its «تنظیمات اتصال» hold the same form and edito
 «دستورهای پنل» is edited in seven tabs, in this order — on a phone, a «بخش» pick of the same seven. Each tab counts the problems it sees in its part — a hint: the
 server's own check, when the form is saved or a test run starts, is the one that counts, and its refusal stands over the
 tabs, every problem at once, naming the request and the field. Beside the problems stand notes, which no tab counts:
-what the shop will not do with the recipe as it is — no link or configs to hand over, no device limit kept, an update
+what the shop will not do with the recipe as it is — no link, configs or username and password to hand over, a
+password read from nowhere (no place for it, and no request sending `{{secret}}`), no device limit kept, an update
 that leaves a key out ([values](#values)) —, and a credential written into the recipe itself, which would travel with
 its file: a literal value of a header such as `Authorization`, or of a parameter, a form field or a JSON key named
 `key`, `token`, `api_key`, `secret`, `password` and the like, and a sign-in request that does not send `{{password}}`.
 Beside the tabs, «خواندن از فایل» and «ذخیره در فایل» ([the recipe as a file](#the-recipe-as-a-file)). A new recipe
 starts as a common REST panel's — a bearer token, a user at `/api/user/{{username}}`, its values at the answer's top, no
-such user a 404 whose `detail` holds `user not found` — for you to change to your panel's own.
+such user a 404 whose `detail` holds `user not found` — for you to change to your panel's own. A package panel's recipe
+starts from the same, turned by «پنل پکیج می‌فروشد» ([requests](#requests)).
 
 ### Signing in
 
@@ -74,6 +91,9 @@ such user a 404 whose `detail` holds `user not found` — for you to change to y
 - **«توکن API»** — the form's «توکن API» goes with every request: «هدر», a header's name and a value that holds
   `{{token}}` (`Authorization` and `Bearer {{token}}`), or «پارامتر query», a query parameter whose value is the token
   itself — kept as `{{token}}`, whatever a recipe's file says.
+- **«نام کاربری و رمز (Basic)»** — the form's «نام کاربری» and «رمز عبور» go with every request as HTTP Basic
+  (`Authorization: Basic …`, the two in base64), with no sign-in request: an answer of 401 is the username and password
+  refused. A blank one fails before anything is sent, and a test run or a fetch shows the header as `Basic ••••`.
 - **«نام کاربری و رمز»** — a sign-in request, edited as the requests are, sends the form's username and password as
   `{{username}}` and `{{password}}`. «جای توکن در جواب» is where the token is in its answer (`access_token`); blank, the
   panel signs in with a session cookie, and its cookies are kept and sent. «توکن کجا فرستاده شود» says how later
@@ -114,6 +134,13 @@ panel never turns one down for its form.
   there —, and the editor notes it under «مقدارها».
 - **«وضعیت روشن»** and **«وضعیت خاموش»** — the words `{{status}}` becomes for a user switched on and off (`active`,
   `disabled`). `true`, `false` and digits go typed in a JSON body.
+- **«رمز کاربرها»** — switched on, the shop makes each user's secret, what `{{secret}}` stands for: «طول رمز (حرف)»
+  random characters, 4 to 64, of «حرف‌های مجاز» — «فقط عدد», «حروف کوچک انگلیسی و عدد» or «حروف کوچک و بزرگ انگلیسی و
+  عدد» (8 of the last, as it starts). A new one for every request that sends it — «ساخت کاربر», «تغییر لینک» —, and the
+  one sent is kept as the user's password ([usernames and passwords](#usernames-and-passwords)). A recipe that uses
+  `{{secret}}` without it is refused.
+
+A package panel's recipe sends no terms: its «مقدارها» holds the two words of the switch and «رمز کاربرها» alone.
 
 In answers, a limit of 0, `null` or none at all reads as no limit, and an end of 0, `null` or empty as never, whatever
 these say — and so does a number too large to keep (traffic of 2^62 bytes or more, a device limit past 2^31 − 1, an end
@@ -122,27 +149,42 @@ switched on is read by «روشن بودن» ([reading the answers](#reading-the
 
 ### Requests
 
-«درخواست‌ها» — a card a request: the four required first, «ساخت کاربر», «خواندن کاربر», «ویرایش کاربر» and «حذف کاربر»;
-then the optional ones you add from «افزودن درخواست اختیاری», each removed again from its card:
+«درخواست‌ها» — a card a request: the required ones first — for a terms panel «ساخت کاربر», «خواندن کاربر», «ویرایش
+کاربر» and «حذف کاربر» —, then the optional ones you add from «افزودن درخواست اختیاری», each removed again from its
+card.
+
+Above them, **«پنل پکیج می‌فروشد»** makes the recipe a package panel's ([package panels](#package-panels)). Its required
+requests are then «ساخت کاربر», «خواندن کاربر», «حذف کاربر», «روشن کردن کاربر», «خاموش کردن کاربر», «خواندن پکیج‌ها» and
+«تمدید با پکیج»; its «ویرایش کاربر» is the optional «ویرایش مشخصات», which changes a user's details alone — the note,
+the Telegram id, the switch —, never its terms; «صفر کردن مصرف» and the two on-hold requests are refused there, as are
+the package panel's own requests in a terms panel's recipe. Switched on, it adds the requests a package panel needs as
+they start, and the «پکیج‌ها» answer of «خواندن جواب», and drops the ones refused; switched off, it takes the package
+panel's away again.
 
 | Request | What it is for | Without it |
 |---|---|---|
-| «روشن کردن کاربر» / «خاموش کردن کاربر» | Switching a service on and off | «ویرایش کاربر» is sent with the user's terms as «خواندن کاربر» read them and the switch changed. The comment and the Telegram id are not read from the panel, so `{{comment}}` and `{{telegram_id}}` are left out then — a JSON key holding one alone, a query or form row that is one alone —, never sent blank; so is `{{ip_limit}}` while the device limit is not read |
-| «صفر کردن مصرف» | A user's traffic counted afresh | A renewal that counts the traffic afresh — of a service that ended, by «ریست حجم + افزایش روز», or a renewed period beginning ([renewal](Bot-Settings.md#renewal)) — fails on this server |
-| «لیست کاربرها» | The 15-minute sync reads every user at once | The sync asks for each service on its own |
-| «تغییر لینک» | «تغییر لینک»: the user's link or configs renewed | No «تغییر لینک» on this server |
+| «روشن کردن کاربر» / «خاموش کردن کاربر» | Switching a service on and off. Required in a package panel's recipe | «ویرایش کاربر» is sent with the user's terms as «خواندن کاربر» read them and the switch changed. The comment and the Telegram id are not read from the panel, so `{{comment}}` and `{{telegram_id}}` are left out then — a JSON key holding one alone, a query or form row that is one alone —, never sent blank; so is `{{ip_limit}}` while the device limit is not read |
+| «صفر کردن مصرف» | A user's traffic counted afresh. A terms panel's alone | A renewal that counts the traffic afresh — of a service that ended, by «ریست حجم + افزایش روز», or a renewed period beginning ([renewal](Bot-Settings.md#renewal)) — fails on this server |
+| «لیست کاربرها» | The 15-minute sync reads every user at once — page after page when it pages ([paging](#paging)) | The sync asks for each service on its own |
+| «تغییر لینک» | «تغییر لینک»: the user's link, configs or password renewed | No «تغییر لینک» on this server |
 | «خواندن کانفیگ‌ها» | Configs, for a panel whose «خواندن کاربر» answer has none | Configs only from «خواندن کاربر»'s answer |
 | «تست اتصال» | «تست اتصال» and «بررسی اتصال» | They read a user that cannot exist and expect «کاربر پیدا نشد» |
-| «ساخت کاربر با شروع از اولین اتصال» / «ویرایش کاربر با شروع از اولین اتصال» | A service whose term starts at its first connection, sent as the panel takes such a term | Such a term is sent as an end that far from now |
+| «ساخت کاربر با شروع از اولین اتصال» / «ویرایش کاربر با شروع از اولین اتصال» | A service whose term starts at its first connection, sent as the panel takes such a term. A terms panel's alone | Such a term is sent as an end that far from now |
+| «خواندن پکیج‌ها» | A package panel's: the packages it sells the shop — the server's inbounds, each one a plan may sell. Required there | — |
+| «تمدید با پکیج» | A package panel's: a user's package bought again — the panel adds it at once or queues it behind the one in use. Required there | — |
+| «افزودن روز» | A package panel's: `{{add_days}}` whole days added to a user — extra days, and grants of days | No days are added on this server: neither is offered |
+| «اعتبار پنل» | The shop's credit on the panel, read every 15 minutes and shown on the server's page; an account the panel says is blocked stops the server's sales ([package panels](#package-panels)) | No credit is shown or held |
 
 Each request has:
 
-- **«متد»** — GET, POST, PUT, PATCH or DELETE; «خواندن کاربر», «لیست کاربرها», «خواندن کانفیگ‌ها» and «تست اتصال» only
-  read, so they are GET or POST alone. **«مسیر»** — from `/`, joined to «آدرس پنل» ([paths](#paths)).
+- **«متد»** — GET, POST, PUT, PATCH or DELETE; «خواندن کاربر», «لیست کاربرها», «خواندن کانفیگ‌ها», «تست اتصال»,
+  «خواندن پکیج‌ها» and «اعتبار پنل» only read, so they are GET or POST alone. **«مسیر»** — from `/`, joined to «آدرس
+  پنل» ([paths](#paths)).
 - **«پارامترهای query»** and **«هدرها»** — rows of a name and a value, 30 at most; a value may hold placeholders, a name
   never. `Host`, `Content-Length`, `Transfer-Encoding` and `Connection` are the shop's to send.
-- **«بدنه درخواست»** — «بدون بدنه», «JSON» or «فرم» (rows). A JSON body is checked as it is typed — 20,000 characters
-  at most —, and «مرتب کردن» lays it out.
+- **«بدنه درخواست»** — «بدون بدنه», «JSON», «فرم» (rows, sent URL-encoded) or «فرم چندبخشی» (rows sent as
+  `multipart/form-data`: text fields, no files; its boundary the shop's, over any `Content-Type` the recipe gives). A
+  JSON body is checked as it is typed — 20,000 characters at most —, and «مرتب کردن» lays it out.
 - **«آزمون موفقیت روی جواب ۲xx»** — for a panel that answers a refusal with 200 and says so in its body: a path in the
   answer and the value it must equal there (`success` and `true`; `1` and `"1"`, `true` and `"true"` count as the
   same). «برابر با», the value, is required: one a recipe file lacks is read in blank, never guessed, and the editor
@@ -158,61 +200,81 @@ Around the requests, the shop:
   no word of the panel's: it reads as the panel out of reach, and the server backs off a while — but a 2xx one passes a
   request whose answer is not read, a write or «تست اتصال», when it has no success test, since a panel of pages may
   answer a write so; a redirect is followed nowhere;
-- **reads a user before it changes it**, with «خواندن کاربر» — which is how `{{id}}` is known —, and back after
-  «ساخت کاربر», «ویرایش کاربر» and «تغییر لینک», whose own answers it does not read: «خواندن کاربر» must find a user
-  right after it is made;
-- **never sends a request it cannot write**: one that holds `{{id}}` while «شناسه کاربر» read none, or one a value
-  would break — a path part left empty or only dots, a header with a line break —; the failure names the request and
-  its part, and nothing went to the panel;
-- **checks a change whose answer never came** by reading the user back, as on every server;
+- **reads a user before it changes it**, with «خواندن کاربر» — which is how `{{id}}` and `{{second_id}}` are known —,
+  and back after «ساخت کاربر», «ویرایش کاربر», «تغییر لینک», «تمدید با پکیج» and «افزودن روز», whose own answers it
+  does not read: «خواندن کاربر» must find a user right after it is made;
+- **never sends a request it cannot write**: one that holds `{{id}}` while «شناسه کاربر» read none, or `{{second_id}}`
+  while «شناسه دوم» read none, or one a value would break — a path part left empty or only dots, a header with a line
+  break —; the failure names the request and its part, and nothing went to the panel;
+- **checks a change whose answer never came** by reading the user back, as on every server — but never sends again a
+  «تمدید با پکیج» or «افزودن روز» whose answer never came, or came as an error of the panel's own (a 5xx): it may have
+  been done, so it goes to support to check on the panel first ([package panels](#package-panels));
+- **reads a refusal as no credit** where «خطاها» › «اعتبار کافی نیست» says so — of «ساخت کاربر» and «تمدید با پکیج»
+  alone, the requests that buy ([errors](#errors));
 - **switches at once** a user the panel left otherwise than asked after «ساخت کاربر» or «ویرایش کاربر» — on when it was
   to be off, or off when it was to be on —, and reads it again.
 
 ### Reading the answers
 
 «خواندن جواب» — where the shop finds things in the panel's answers. «جواب کدام درخواست» picks the answer you map:
-«خواندن کاربر», and «لیست کاربرها», «کانفیگ‌ها» or «ورود» when the recipe has those requests.
+«خواندن کاربر», and «لیست کاربرها», «کانفیگ‌ها», «پکیج‌ها», «اعتبار پنل» or «ورود» when the recipe has those requests.
 
 - **A sample** — paste one into «جواب نمونه», or fetch a real one: «گرفتن جواب از پنل» sends one read-only request
   with the form's recipe and connection as they are — «خواندن کاربر» or «خواندن کانفیگ‌ها» of the user you name in «نام
-  یک کاربر موجود در پنل», «لیست کاربرها», or the sign-in —, never one of the recipe's writes; the reads are GET or POST
-  alone. The request and the answer are shown, the secrets masked; a fetch ends within 60 seconds, its sign-in
-  included, and an admin fetches 30 a minute at most.
+  یک کاربر موجود در پنل», «لیست کاربرها», «خواندن پکیج‌ها», «اعتبار پنل», or the sign-in —, never one of the recipe's
+  writes; the reads are GET or POST alone. A list or a catalogue that pages is fetched at its first page, of the page
+  size its answer gives — without one, the fetch is refused ([paging](#paging)). The request and the answer are shown,
+  the secrets masked; a fetch ends within 60 seconds, its sign-in included, and an admin fetches 30 a minute at most.
 - **The tree** — a JSON sample is drawn as a tree. Pressing a node offers the places it can fill — «خود کاربر
-  اینجاست», «نام کاربر», «مصرف», «حجم», «انقضا», «لینک اشتراک», «کانفیگ‌ها» … — and writes its path into the one you
-  pick.
+  اینجاست», «نام کاربر», «مصرف», «حجم», «انقضا», «لینک اشتراک», «کانفیگ‌ها», «شناسه دوم» …, and a package's or the
+  credit's places on those answers — and writes its path into the one you pick.
 - **The places** — each a path ([paths](#paths)) with its unit beside it, typed in or filled from the tree:
 
 | Place | Its unit, and how it reads |
 |---|---|
-| «جای کاربر در جواب» | Blank: the whole answer is the user. With «در این جا لیستی از کاربرهاست؛ کاربر با نامش پیدا می‌شود», a list in which the user is the item of its name — two by one name fail that action, without marking the server down |
+| «جای کاربر در جواب» | Blank: the whole answer is the user. With «در این جا لیستی از کاربرهاست؛ کاربر با نامش پیدا می‌شود», a list in which the user is the item of its name — as written, else in any case; two by one name fail that action, without marking the server down |
+| «تعداد کل در جواب» | With the list option alone: where the answer says how many users match in all, for a panel whose answer to a search is cut short. A user missing from a list shorter than that is no user gone: the action fails, without marking the server down |
 | «نام کاربر» | Required. A user read must be the one asked for |
 | «شناسه کاربر» | What `{{id}}` stands for |
+| «شناسه دوم» | What `{{second_id}}` stands for — a package panel's plan in use, say (`active_plan.id`) |
 | «مصرف», or «آپلود» and «دانلود» | One of the two ways is required: «بایت», «کیلوبایت», «مگابایت» or «گیگابایت» (1024 to the next) |
 | «حجم» | Required, in the same units |
 | «انقضا» | Required: «ثانیه یونیکس», «میلی‌ثانیه یونیکس», «تاریخ ISO» or «روز باقی‌مانده». In days left, 0 is never, as `null` and empty are, and a count below 0 an end gone by — which a switch through «ویرایش کاربر» sends back as a whole day, `{{expire_days}}` being never 0. A panel that counts a user down to 0 as it ends has its ended users read as never ending: on such a panel, read the end as a moment where its answer has one; one that can say "never" as `null` or empty should |
 | «مدت در انتظار اولین اتصال» | «ثانیه» or «روز»: a term waiting for the first connection, read while there is no end. Required with the on-hold requests — a waiting user would read as one that never ends —: a recipe with one and without this is refused |
 | «روشن بودن» | Required, with «مقدارهای روشن»: the values that mean switched on, separated by commas (`active, on_hold`), 20 at most |
+| «تمام شده» | With «مقدارهای تمام شده», as «روشن بودن» has its values: matched, the user reads as ended now — an end already gone by kept as it is —, for a panel that says so beside an end it may not show |
 | «لینک اشتراک» | With «پیشوند لینک نسبی» for a relative link — without it, a relative link goes after «آدرس پنل»'s scheme, host and port |
 | «کانفیگ‌ها» | A list of links, or one text of lines (or base64 of them) |
 | «آنلاین بودن» | «true یا false», or the last connection in unix seconds, milliseconds or ISO — online when seen in the last two minutes |
 | «تعداد کاربر هم‌زمان» | 0 is no limit |
+| «نام کاربری و رمز» | Ticked, the username and password a customer signs in with: «نام کاربری» and «رمز», each a path, or blank — the username then the shop's own name for the user, the password the secret the shop last sent ([usernames and passwords](#usernames-and-passwords)) |
 
 - **«لیست کاربرها»'s answer** — «جای کاربرها», the list — blank, the answer is the list itself —, each item read by the
-  places above; and «تعداد کل کاربرها»: larger than the users given — a number too large to count is more than any list
-  gives —, and the sync asks for each service on its own. An
-  [import from another bot](Importing.md) onto a custom server reads on its own any user its list does not show, never
-  taking it for one not on the panel.
+  places above; «تعداد کل کاربرها»: larger than the users given — a number too large to count is more than any list
+  gives —, and the sync asks for each service on its own; and «کاربرهای هر صفحه», when the request pages
+  ([paging](#paging)). An [import from another bot](Importing.md) onto a custom server reads on its own any user its
+  list does not show, never taking it for one not on the panel.
+- **«پکیج‌ها»' answer** (of «خواندن پکیج‌ها») — «جای پکیج‌ها», the list — blank, the answer is the list itself —, and in
+  each item: «شناسه پکیج» (required: what `{{package}}` stands for; an item without one is left out, a key given twice
+  read once), «نام پکیج» (required), «حجم پکیج» (required, in a unit as «حجم»: 0, `null` or none is unlimited, and so
+  are the words of «مقدارهای حجم نامحدود», `Unlimited` say, in any case), «روزهای پکیج» (required: its whole days; 0 or
+  none, a package that never ends), «تعداد کاربر پکیج» (0 or none, no limit) and «قیمت پکیج» (shown to you alone, in
+  the panel's own money, never compared with the shop's prices); «پکیج‌های هر صفحه» when the request pages.
+- **«اعتبار پنل»'s answer** — «اعتبار مانده», what the shop has left to spend there, shown as the panel writes it (64
+  characters at most), and «مسدود بودن» with «مقدارهای مسدود»: matched, the panel blocks the shop's account. One of
+  the two at least.
 - **«کانفیگ‌ها»' answer** (of «خواندن کانفیگ‌ها») — «جای کانفیگ‌ها در جواب», and «نوع جواب»: «JSON», or «متن خط‌به‌خط یا
   base64» — the whole body: choosing it empties the path.
 - **The sign-in's answer** — pressing the token writes «جای توکن در جواب».
 
 Under a «خواندن کاربر» or «لیست کاربرها» sample, **«آنچه فروشگاه از این جواب می‌خواند»** shows what the shop reads of
-the user — of the list, its first —: the name, usage, limit, end, state, link, configs and the rest, or why one is not
-read. It reads them as the shop does: the link after «آدرس اشتراک» when the form has one, a term waiting for the first
-connection only while there is no end, a number too large to keep as no limit or never ([values](#values)), and the
-configs as the shop keeps them — the spaces of a name after `#` as `%20`, a link that only installs a subscription in
-an app left out.
+the user — of the list, its first —: the name, usage, limit, end, state, link, configs, second id, whether it ended, its
+username (the shop's own name where no path is given) and whether a password is read — never the password itself —, or
+why one is not read. Under a «پکیج‌ها» sample it lists the packages as the shop reads them, and under an «اعتبار پنل»
+sample the credit and whether the account is blocked. It reads them as the shop does: the link after «آدرس اشتراک» when
+the form has one, a term waiting for the first connection only while there is no end, a number too large to keep as no
+limit or never ([values](#values)), and the configs as the shop keeps them — the spaces of a name after `#` as `%20`, a
+link that only installs a subscription in an app left out.
 
 ### Errors
 
@@ -228,6 +290,10 @@ passes ([requests](#requests)), reads as the panel out of reach — never as a u
   is gone, and a delete answered so is a user gone already.
 - **«نام تکراری است»** — how «ساخت کاربر» says the name is taken: the shop then tries its next name, as on every server.
   Without it, such an answer is a failure.
+- **«اعتبار کافی نیست»** (403, as it starts) — how «ساخت کاربر» or «تمدید با پکیج» says the shop's credit on the panel
+  does not cover it: the sale or renewal then fails as «اعتبار حساب فروشگاه در پنل برای این کار کافی نیست.», the
+  panel's words after it, and nothing was bought — never a failure that may have been done. «افزودن روز» buys nothing:
+  its refusals are the panel's own, in its words, whatever this says.
 - **«جای متن خطای پنل»** — where the panel's own words of a refusal are, shown cut short in the failure.
 
 ### The full test run
@@ -239,28 +305,60 @@ never the random part —, one request a step:
 1. «ورود به پنل», for a username-and-password sign-in.
 2. «ساخت کاربر آزمایشی»: 1 GB, ending a day from now, a device limit of 1 when the recipe keeps one
    ([what a custom server offers](#what-a-custom-server-offers)).
-3. «خواندن کاربر»: every value mapped is read — «شناسه کاربر» too, when it is mapped; the limit and the end as sent
-   (the end within a day, for a panel that keeps whole days); switched on; the link when «تحویل سرویس» gives the link,
-   configs when it gives configs; the device limit 1, when it was sent.
+3. «خواندن کاربر»: every value mapped is read — «شناسه کاربر» and «شناسه دوم» too, when they are mapped; not ended;
+   the limit and the end as sent (the end within a day, for a panel that keeps whole days); switched on; the link when
+   «تحویل سرویس» gives the link, configs when it gives configs, a username and password when it gives them; the device
+   limit 1, when it was sent.
 4. «خواندن کانفیگ‌ها», when the server delivers configs and they come from that request.
 5. «ویرایش کاربر» (2 GB, two days, a device limit of 2 when the recipe keeps one) and «خواندن بعد از ویرایش», which reads
    them back, switched on.
 6. «خاموش کردن» and «خواندن بعد از خاموش کردن», «روشن کردن» and «خواندن بعد از روشن کردن».
 7. «صفر کردن مصرف»; «تغییر لینک» and «خواندن بعد از تغییر لینک» — the link, or without one the configs, must have
    changed: configs by the ids and passwords in them, since a panel may draw their other parts afresh at every read, and
-   those of «خواندن کانفیگ‌ها» read again —; «لیست کاربرها», the test user among them — unless «تعداد کل کاربرها» says
-   more users than it gave, when the sync asks one by one —: each when the recipe has the request.
+   those of «خواندن کانفیگ‌ها» read again; where «تحویل سرویس» gives the username and password, that or the username
+   and password — one of the two changed is enough, and with neither a link nor configs read, the username and password
+   must have —; «لیست کاربرها», read page by page when it pages, the test user among them — unless «تعداد کل کاربرها»
+   says more users than it gave, when the sync asks one by one —: each when the recipe has the request.
 8. «حذف کاربر آزمایشی» and «خواندن بعد از حذف (نباید پیدا شود)».
 
-Each step is listed «موفق», «ناموفق» or «انجام نشد», its request and answer behind «درخواست و جواب» — every secret, and
-what a sign-in gave, as `••••`; an answer cut to 16 KB, a JSON one still JSON (its lists cut to their first items, its
-objects to their first keys, its long strings to their start), and no part of a secret shown. A failed step stops the
-run and says why, naming the place to check. The test user, once made, is deleted whatever happened — so is one a create
-may have made though it failed: answered with a 2xx that fails its success test or is no JSON to hold to it, with a
-redirect, or not at all; that one is looked for first and deleted only when it is there —, and it is deleted too when
-something unexpected breaks the run. A create that failed because signing in again on the way failed made none: the
-panel had refused it for its sign-in, and it was not sent again. A delete that failed says to remove it on the panel by
-hand.
+**A package panel's run buys**: its test user is made on a real package and renewed once, both paid from the shop's
+credit on the panel. Above «اجرای آزمایش کامل», «گرفتن پکیج‌ها از پنل» reads the catalogue with «خواندن پکیج‌ها» —
+nothing bought; its first page alone, when it pages —, «پکیج آزمایش» picks the package — where the recipe adds days,
+the first of limited traffic is picked for you, since a panel such as Connectix adds no days to an unlimited one —, and
+a box agrees to the cost: «این آزمایش یک بار پکیج «…» را می‌خرد و یک بار تمدیدش می‌کند؛ هزینه هر دو از اعتبار فروشگاه در
+پنل کم می‌شود.» The run waits for both («پکیج را انتخاب و هزینه را تایید کنید.»), and the box clears after each run and
+each new pick; a run sent without them is refused, «آزمایش کامل یک پکیج واقعی می‌خرد و یک بار تمدیدش می‌کند؛ پکیج را
+انتخاب و هزینه را تایید کنید.», before anything is sent. Its steps:
+
+1. «ورود به پنل», for a username-and-password sign-in.
+2. «خواندن پکیج‌ها»: every package read, each with its title, the one picked among them.
+3. «ساخت کاربر آزمایشی» on that package: only the name and the note go — the terms are the package's —, and a new
+   secret where the request sends `{{secret}}`.
+4. «خواندن کاربر»: as above, but the limit is the package's traffic and the end its days from now, within a day — none,
+   for a package that never ends.
+5. «خواندن کانفیگ‌ها», when the server delivers configs from that request.
+6. «ویرایش مشخصات» and «خواندن بعد از ویرایش» — the user there, switched on —, when the recipe has the request.
+7. «افزودن روز», one day, and «خواندن بعد از افزودن روز» — the end a day later, give or take a day —, when the recipe
+   has the request.
+8. «تمدید با پکیج» and «خواندن بعد از تمدید»: the user there and switched on — its terms are not held, since the panel
+   may queue the package behind the one in use.
+9. «خاموش کردن» and «خواندن بعد از خاموش کردن», «روشن کردن» and «خواندن بعد از روشن کردن».
+10. «تغییر لینک», «خواندن بعد از تغییر لینک» and «لیست کاربرها», as above — no «صفر کردن مصرف».
+11. «حذف کاربر آزمایشی» and «خواندن بعد از حذف (نباید پیدا شود)».
+
+One create and one renewal are bought, never more: a create whose answer never came is looked for before it is
+deleted, and a renewal is never sent again.
+
+Each step is listed «موفق», «ناموفق» or «انجام نشد», its request and answer behind «درخواست و جواب» — every secret, what
+a sign-in gave and a password the shop made, as `••••`, and so a password among what a step read; an answer cut to
+16 KB, a JSON one still JSON (its lists cut to their first items, its objects to their first keys, its long strings to
+their start), and no part of a secret shown. A failed step stops the run and says why, naming the place to check — with
+what it read all the same, where it read something (a catalogue without the package picked). The test user, once made,
+is deleted whatever happened — so is one a create may have made though it failed: answered with a 2xx that fails its
+success test or is no JSON to hold to it, with a redirect, or not at all; that one is looked for first and deleted only
+when it is there —, and it is deleted too when something unexpected breaks the run. A create that failed because
+signing in again on the way failed made none: the panel had refused it for its sign-in, and it was not sent again. A
+delete that failed says to remove it on the panel by hand.
 
 A run's steps share 60 seconds, and the test user's delete has another 25 of its own: a run ends within about 85
 seconds, however slow the panel — under the cut of about 100 seconds a proxy in front of the shop may make, so the
@@ -279,25 +377,32 @@ it is allowed — an unknown or misplaced one is refused as the recipe is saved,
 
 | Placeholder | It is | Allowed in |
 |---|---|---|
-| `{{username}}` | The user's name on the panel; in the sign-in request, the form's «نام کاربری» | Every request but the list and the test |
-| `{{id}}` | The user's id on the panel, as «شناسه کاربر» reads it from «خواندن کاربر»: a request that holds it is never sent while none was read | Update, delete, enable, disable, reset, rotate, configs — not create or get |
-| `{{traffic_bytes}}`, `{{traffic_kb}}`, `{{traffic_mb}}`, `{{traffic_gb}}` | The traffic limit, 1024 to the next unit: whole where it divides, else to six places | Create and update |
-| `{{expire_unix}}`, `{{expire_unix_ms}}`, `{{expire_iso}}`, `{{expire_date}}` | The end: unix seconds, unix milliseconds, ISO 8601 in UTC, `Y-m-d` | Create and update |
-| `{{expire_days}}` | Whole days left, rounded up — never 0 | Create and update |
-| `{{on_hold_seconds}}`, `{{on_hold_days}}` | A term waiting for the first connection (days rounded up) in the on-hold requests; 0 elsewhere | Create and update |
-| `{{ip_limit}}` | The device limit, 0 for none | Create and update |
+| `{{username}}` | The user's name on the panel; in the sign-in request, the form's «نام کاربری» | Every request but the list, the test, the packages and the credit |
+| `{{id}}` | The user's id on the panel, as «شناسه کاربر» reads it from «خواندن کاربر»: a request that holds it is never sent while none was read | Update, delete, enable, disable, reset, rotate, configs, renewal, days added — not create or get |
+| `{{second_id}}` | The user's second id, as «شناسه دوم» reads it from «خواندن کاربر»: a request that holds it is never sent while none was read | Update, delete, enable, disable, reset, rotate, configs, renewal, days added — not create or get |
+| `{{traffic_bytes}}`, `{{traffic_kb}}`, `{{traffic_mb}}`, `{{traffic_gb}}` | The traffic limit, 1024 to the next unit: whole where it divides, else to six places | A terms panel's create and update |
+| `{{expire_unix}}`, `{{expire_unix_ms}}`, `{{expire_iso}}`, `{{expire_date}}` | The end: unix seconds, unix milliseconds, ISO 8601 in UTC, `Y-m-d` | A terms panel's create and update |
+| `{{expire_days}}` | Whole days left, rounded up — never 0 | A terms panel's create and update |
+| `{{on_hold_seconds}}`, `{{on_hold_days}}` | A term waiting for the first connection (days rounded up) in the on-hold requests; 0 elsewhere | A terms panel's create and update |
+| `{{ip_limit}}` | The device limit, 0 for none | A terms panel's create and update |
 | `{{telegram_id}}` | The customer's Telegram id; for one without, empty (`null` alone in a JSON body) | Create and update |
 | `{{comment}}` | The note the shop gives every client: whose it is (the customer's Telegram id and username) | Create and update |
 | `{{enabled}}` | `true` or `false` | Create and update |
 | `{{status}}` | «وضعیت روشن» or «وضعیت خاموش» | Create and update |
-| `{{uuid}}` | A new random UUID, every request | Every request but the list and the test |
+| `{{secret}}` | A new random secret by «رمز کاربرها», every request; the one sent is kept as the user's password | Create and rotate — only with «رمز کاربرها» |
+| `{{package}}` | The package's key, as «شناسه پکیج» reads it from «خواندن پکیج‌ها»: the package the plan sells | A package panel's create and renewal — required in both |
+| `{{add_days}}` | The whole days to add, 1 or more | Days added |
+| `{{page}}`, `{{offset}}`, `{{page_size}}` | The page from 1, its first item from 0, the items a page ([paging](#paging)) | The list and the packages — `{{page_size}}` only beside one of the other two |
+| `{{uuid}}` | A new random UUID, every request | Every request but the list, the test, the packages and the credit |
 | `{{random}}` | 16 random hex letters | Every request |
 | `{{now_unix}}` | Now, in unix seconds | Every request |
 | `{{password}}` | The form's «رمز عبور» | The sign-in request alone |
 | `{{token}}` | The token | The way the token is sent («ورود به پنل») alone |
 
 "Create and update" includes their on-hold forms. A service without a traffic limit or an end has these as
-«مقدارها» says.
+«مقدارها» says. A package panel's create and «ویرایش مشخصات» say nothing of a user's terms — its package sets them —:
+a traffic, end, on-hold or device placeholder there is refused, «… در دستورهای پنل پکیجی به کار نمی‌رود: حجم، زمان و
+تعداد کاربر را پکیج تعیین می‌کند.»
 
 - **In a JSON body**, a string that is one placeholder alone goes as its value's type — a number, `true` or `false`,
   `null`, or text: `"data_limit": "{{traffic_bytes}}"` is sent as `"data_limit": 1073741824`. Inside a longer string
@@ -318,19 +423,89 @@ it is allowed — an unknown or misplaced one is refused as the recipe is saved,
   (`data.users.0.username`); blank is the whole answer. Nothing else: no wildcards, no expressions — a recipe holds no
   code.
 
+## Paging
+
+For a panel that gives its users, or its packages, a page at a time: «لیست کاربرها» or «خواندن پکیج‌ها» holds `{{page}}`
+(from 1) or `{{offset}}` (from 0) — with `{{page_size}}` where the panel takes the page's size, never `{{page_size}}`
+alone —, and its answer gives the page's size, «کاربرهای هر صفحه» or «پکیج‌های هر صفحه», 1 to 500. A request that pages
+without a size is refused; a size given to one that does not page is dropped. The shop then asks page after page until
+a page gives fewer items than that size, or none, the total «تعداد کل کاربرها» says is reached, or 100 pages were asked.
+Past 100 pages a list is more than the shop reads at once — the sync asks for each service on its own —, while a
+catalogue fails whole, never taken in part: «پنل بیش از 100 صفحه پکیج نشان داد؛ «پکیج‌های هر صفحه» را در دستورها
+بزرگ‌تر کنید.» Keep the size within what the panel gives a page: a page shorter than the size is taken for the last.
+Without a paging placeholder the request is sent once. A fetch of an answer, and «گرفتن پکیج‌ها از پنل», ask the first
+page alone.
+
+## Usernames and passwords
+
+On an account panel — SSH, OpenVPN, Cisco-style, an app's own login — the customer gets a username and password: alone,
+with «تحویل سرویس» «نام کاربری و رمز», or beside the subscription link, with «لینک اشتراک و نام کاربری و رمز». A recipe
+gives them one way or both:
+
+- **The panel shows them**: «خواندن جواب» › «نام کاربری و رمز» says where they are in «خواندن کاربر»'s answer. A
+  username without a path is the shop's own name for the user.
+- **The shop makes the password**: with «مقدارها» › «رمز کاربرها», «ساخت کاربر» sends `{{secret}}` — a new random
+  secret, the user's password from then on —, and «تغییر لینک» may send a new one, which replaces it. A password the
+  panel shows stands over the one the shop sent.
+
+The shop keeps on the service, encrypted, the last it read of them: a read without a password keeps the one kept, and a
+create or rotation that sent `{{secret}}` keeps that one. The customer finds them on the service in the bot, the mini
+app and a website's own pages, and support on the service in the panels and the bot; they never go into the report
+group's posts or the logs ([Services](Services.md)). «تحویل سرویس» with them needs a recipe that gives them: the form
+offers them only then, a save without one is refused — «این اتصال نام کاربری و رمز مشتری را نمی‌دهد؛ «تحویل سرویس» را
+«لینک اشتراک» یا «کانفیگ» انتخاب کنید.» —, and a server whose recipe no longer gives them does not sell. «تغییر لینک» is
+a new password where the rotate request sends `{{secret}}`; the test run's rotation passes when the link, the configs or
+the username and password changed ([the full test run](#the-full-test-run)).
+
+## Package panels
+
+A reseller panel such as Connectix sells the shop **fixed packages** — so much traffic, so many days and devices, at
+its own price —, which the shop sells on: «پنل پکیج می‌فروشد» in «درخواست‌ها» ([requests](#requests)). Then:
+
+- **Its packages are the server's inbounds.** «خواندن پکیج‌ها» reads them — at «تست اتصال» and «به‌روزرسانی از پنل», as
+  any server's inbounds are read —, and the server's page lists them as «پکیج‌ها», each with its traffic, days, devices
+  and price, ticked for sale as inbounds are ([Servers](Servers.md)).
+- **A plan sells one package.** Its entry on such a server is exactly one package on sale, and the plan's traffic, days
+  and device limit must be the package's, or the plan is refused as it is saved; a package changed on the panel stops
+  the plan's sale there until they match again. Many packages of one server may be on sale at once, each on plans of
+  its own ([Plans](Plans.md)).
+- **A sale buys the package**: «ساخت کاربر» with `{{package}}`, paid from the shop's credit on the panel. The service's
+  traffic and end are what the panel then shows.
+- **A renewal buys it again**: «تمدید با پکیج», with the package of the plan renewing on the service's server. The panel
+  adds it at once or queues it behind the one in use, and the service takes what the panel shows after.
+- **Days only as the panel adds them**: extra days and grants of days go by «افزودن روز» where the recipe has it, and
+  are not offered where it has not. Extra traffic, extra devices, grants of traffic, a custom-built service, free test
+  accounts, moves to or from such a server and imports onto it are never offered there.
+- **A purchase is never sent twice.** A create whose answer never came is looked for by its name before anything else;
+  a renewal or days added whose answer never came, or came as an error of the panel's own (a 5xx), go to support — «ممکن
+  است پکیج روی پنل خریده شده باشد؛ پیش از تلاش دوباره، پنل را بررسی کنید.» —, never sent again. A refusal «خطاها» ›
+  «اعتبار کافی نیست» matches says the shop's credit does not cover it ([errors](#errors)).
+- **The credit**: with the «اعتبار پنل» request, the 15-minute sync reads what the shop has left on the panel and
+  whether the panel blocks its account (a panel in backoff is skipped). The server's page shows it as «اعتبار پنل», with
+  when it was read, and a blocked account stops the server's sales — «حساب فروشگاه در پنل مسدود است (صورتحساب
+  پرداخت‌نشده).» — until a read says otherwise; a read that fails keeps the last one.
+
+Deleting a service, switching it off and on, «تغییر لینک» (with the request), the sync and the clean-up of ended
+services go as on any server.
+
 ## What a custom server offers
 
-**It is sold whole**: no inbounds to pick, and a plan's entry on it is «کل سرور». The rest follows the recipe:
+**A terms panel's is sold whole**: no inbounds to pick, and a plan's entry on it is «کل سرور». **A package panel's sells
+its packages** ([package panels](#package-panels)). The rest follows the recipe:
 
 | The shop offers | When the recipe has |
 |---|---|
 | «تغییر لینک» | The «تغییر لینک» request |
-| A device limit kept on the panel, and «کاربر اضافه» | «تعداد کاربر هم‌زمان» read, and `{{ip_limit}}` sent by «ساخت کاربر» and «ویرایش کاربر» — and by their on-hold forms when the recipe has them —, since «کاربر اضافه» goes by an update |
+| A device limit kept on the panel, and «کاربر اضافه» | A terms panel's: «تعداد کاربر هم‌زمان» read, and `{{ip_limit}}` sent by «ساخت کاربر» and «ویرایش کاربر» — and by their on-hold forms when the recipe has them —, since «کاربر اضافه» goes by an update |
 | «تحویل سرویس» with configs | «کانفیگ‌ها» read from «خواندن کاربر», or the «خواندن کانفیگ‌ها» request |
 | «تحویل سرویس» with the subscription link | «لینک اشتراک» read |
-| A term waiting on the panel for the first connection | The on-hold requests — without them, an end that far from now |
-| Renewals that count the traffic afresh | The «صفر کردن مصرف» request |
-| Switching on and off | Always: through «ویرایش کاربر» without the enable and disable requests |
+| «تحویل سرویس» with the username and password | «نام کاربری و رمز» read, or «رمز کاربرها» ([usernames and passwords](#usernames-and-passwords)) |
+| A term waiting on the panel for the first connection | A terms panel's on-hold requests — without them, an end that far from now |
+| Renewals that count the traffic afresh | A terms panel's «صفر کردن مصرف» request |
+| Its packages, a plan selling one, renewals that buy it again | «پنل پکیج می‌فروشد» |
+| Extra days and grants of days on a package panel | The «افزودن روز» request |
+| The credit shown, and no sales while the account is blocked | The «اعتبار پنل» request |
+| Switching on and off | Always: through «ویرایش کاربر» without the enable and disable requests, which a package panel's recipe has |
 | The sync reading every user at once | The «لیست کاربرها» request |
 | Who is online | «آنلاین بودن» read |
 
@@ -351,23 +526,28 @@ TLS check, timeout, proxy, «آدرس اشتراک», capacity and the rest chan
 
 Then the rules of every server hold: switched on, room left, and — handing over the link — known to serve links. On
 this connector that is whether the recipe reads a link, and a save keeps it at once: no «بررسی اتصال» is needed for it.
+Handing over the username and password, the recipe must give them («این اتصال نام کاربری و رمز مشتری را نمی‌دهد؛ …»);
+and the shop's account on the panel must not be blocked, as the last read of «اعتبار پنل» says («حساب فروشگاه در پنل
+مسدود است (صورتحساب پرداخت‌نشده).»).
 
 ## The recipe as a file
 
-«ذخیره در فایل» saves the recipe as a JSON file, as it is sent (`custom-panel.json`, with the server's name in it when the
-name has English letters); «خواندن از فایل» reads one into the editor — to keep a recipe, take it to another server or
-shop, or share one for a panel. **The file never holds a secret**: the token, username and password stay in the form's
-fields, the recipe holding only `{{token}}`, `{{username}}` and `{{password}}` in their places. A file that is no JSON,
-no recipe, or of a version this shop does not read is refused. What is read stands only once a test run passes and the
-form is saved: «برای ماندن، آزمایش کامل را اجرا و فرم را ذخیره کنید.» A recipe is 64 KB at most.
+«ذخیره در فایل» saves the recipe as a JSON file, as it is sent — its parts in the order the server keeps them, a part
+not used left out — (`custom-panel.json`, with the server's name in it when the name has English letters); «خواندن از
+فایل» reads one into the editor — to keep a recipe, take it to another server or shop, or share one for a panel. **The
+file never holds a secret**: the token, username and password stay in the form's fields, the recipe holding only
+`{{token}}`, `{{username}}` and `{{password}}` in their places. A file that is no JSON, no recipe, or of a version this
+shop does not read is refused. What is read stands only once a test run passes and the form is saved: «برای ماندن،
+آزمایش کامل را اجرا و فرم را ذخیره کنید.» A recipe is 64 KB at most.
 
 ## In the bot
 
-The bot's «⚙️ مدیریت» › «🖥 سرورها» lists custom servers with the others, sold whole («کل سرور»). «➕ افزودن سرور» lists
-«پنل سفارشی» as «از پنل وب اضافه می‌شود»: its recipe is written and tested in the web panel alone, so a custom server is
-added there. Once it is, its «✏️ تنظیمات اتصال» in the bot edit everything but the recipe, which stays as it is, and its
-card says so; a changed address or «تحویل سرویس» needs a new run in the web panel, and a save, before the server sells
-again ([Managing the shop from the bot](Bot-Management.md#servers-and-agents)).
+The bot's «⚙️ مدیریت» › «🖥 سرورها» lists custom servers with the others: a terms panel's sold whole («کل سرور»), a
+package panel's with «پکیج‌های فروش» — «🔄 خواندن پکیج‌ها از پنل» reads them again — and «اعتبار پنل». «➕ افزودن سرور»
+lists «پنل سفارشی» as «از پنل وب اضافه می‌شود»: its recipe is written and tested in the web panel alone, so a custom
+server is added there. Once it is, its «✏️ تنظیمات اتصال» in the bot edit everything but the recipe, which stays as it
+is, and its card says so; a changed address or «تحویل سرویس» needs a new run in the web panel, and a save, before the
+server sells again ([Managing the shop from the bot](Bot-Management.md#servers-and-agents)).
 
 ## Security
 
@@ -379,24 +559,42 @@ again ([Managing the shop from the bot](Bot-Management.md#servers-and-agents)).
 - **Secrets stay secret.** The token, username and password are the form's encrypted fields — never in the recipe or its
   file — and go only to the panel they were given for; a test run and a fetched answer show them, and what a sign-in
   gave — in the sign-in's own step, a refresh token or a session id beside the token too —, as `••••`, and a failure
-  quoting the panel's words masks the token, the password and the sign-in held. A kept sign-in is encrypted too.
+  quoting the panel's words masks the token, the password and the sign-in held. A kept sign-in is encrypted too. A
+  password the shop makes for a user (`{{secret}}`) is masked as the form's are from the moment it is sent, in every
+  request and answer shown and every failure; the usernames and passwords customers get are kept encrypted, and never
+  go into the report group's posts or the logs.
 - **The owner's alone**: only the owner adds a custom server, runs its test or fetches an answer.
 
 ## Limits
 
 - **One request an action.** Each thing the shop does is one request, around the reads that find the user: a panel that
   needs two calls to make a user — one to make it, another to give it traffic — cannot be described.
-- **Sold whole**: no inbounds, groups or services of the panel to pick from.
+- **Whole terms, no deltas**: a terms panel is sent a user's whole limit and end with every create and update; a panel
+  that only adds traffic or days to what a user has cannot be described as one. Days added by a request of their own
+  are a package panel's alone («افزودن روز»).
+- **No signed requests**: a request carries the form's token, a sign-in's token or cookies, or HTTP Basic — a panel that
+  wants each request signed (an HMAC of its body or its time) cannot be described.
+- **A terms panel's is sold whole**: no inbounds, groups or services of the panel to pick from; a package panel offers
+  its packages alone.
 - **No services added by their link**: a link of a custom server's user claims nothing, and its panel is never asked —
   one out of reach never has the bot say to try again later ([Services added by their link](Service-Claims.md)).
 - **No status**: no CPU, RAM, disk or uptime, on its page or in «تست اتصال».
-- **JSON answers**: «خواندن کاربر»'s, «لیست کاربرها»' and the sign-in's (or its cookies) must be JSON; «خواندن
-  کانفیگ‌ها»' may be text.
-- **What the test run does not send**: the on-hold requests and «تست اتصال» are no steps of it, and «خواندن کانفیگ‌ها» is
-  one only when the server delivers configs from it. After a pass, press «تست اتصال», and where the recipe has on-hold
-  requests, take a free test whose hours count from the first connection ([Test accounts](Test-Accounts.md)).
-- **Tried on no third-party panel yet**: the connector is checked by its tests and a local fake panel. Run the whole round
-  on yours — a sale, a renewal, «تغییر لینک», a switch off and on — before customers buy on it.
+- **JSON answers**: «خواندن کاربر»'s, «لیست کاربرها»', «خواندن پکیج‌ها»', «اعتبار پنل»'s and the sign-in's (or its
+  cookies) must be JSON; «خواندن کانفیگ‌ها»' may be text.
+- **What the test run does not send**: the on-hold requests, «تست اتصال» and «اعتبار پنل» are no steps of it, and
+  «خواندن کانفیگ‌ها» is one only when the server delivers configs from it. After a pass, press «تست اتصال», fetch
+  «اعتبار پنل»'s answer in «خواندن جواب» to see the credit read, and where the recipe has on-hold requests, take a free
+  test whose hours count from the first connection ([Test accounts](Test-Accounts.md)).
+- **Tried on no third-party panel yet**: the connector is checked by its tests and local fake panels — a Marzban-like
+  one, and one built from Connectix's published API description (Seller External API 1.2.0) —; no account panel or
+  package panel has been tried on a live account. Run the whole round on yours — a sale, a renewal, «تغییر لینک», a
+  switch off and on, a delete — before customers buy on it.
+- **What only a real Connectix account tells**: whether the `subscription_link` it shows works in the usual VPN apps;
+  what it shows of a user right after a renewal it queued behind the package in use; whether a create past the credit is
+  refused with a 403, as a renewal is; and what deleting a user gives back — its description says a user's packages, in
+  use and queued, are refunded by the panel's own rules, which it does not spell out (the fake gives back the queued
+  ones). Until one has, renew and delete one service of your own before selling ([a package panel
+  example](#a-worked-example-a-package-panel)).
 
 ## A worked example
 
@@ -502,3 +700,184 @@ Tab by tab:
    and «لیست کاربرها» are «انجام نشد», since its configs come with «خواندن کاربر» and it has no list request. Pass,
    save, and the server sells — its customers getting the link, the configs or both, as «تحویل سرویس» says: this
    recipe reads both.
+
+## A worked example: a package panel
+
+The recipe of Connectix's seller API (Seller External API 1.2.0), as the shop's tests use it: it passes a full test run
+against a local fake built from that API's description, and no live Connectix account has run it yet
+([limits](#limits)). Saved as a file, «خواندن از فایل» takes it as it is. «آدرس پنل» is the seller API's address as
+Connectix gives it, its path `/externel/v1` included — spelled so —, and «توکن API» the seller's token.
+
+```json
+{
+  "version": 1,
+  "auth": { "mode": "token", "token": { "in": "header", "name": "Authorization", "value": "Bearer {{token}}" } },
+  "names": { "min": 3, "max": 32, "chars": "a-z0-9_", "lowercase": true },
+  "values": { "unlimited_traffic": "zero", "never_expires": "zero", "on": "active", "off": "disabled" },
+  "secret": { "length": 8, "chars": "a-z0-9" },
+  "requests": {
+    "create": {
+      "method": "POST",
+      "path": "/clients/store",
+      "query": [],
+      "headers": [],
+      "body": { "type": "multipart", "json": "", "form": [["password", "{{secret}}"], ["plan_id", "{{package}}"], ["name", "{{username}}"]] }
+    },
+    "get": {
+      "method": "GET",
+      "path": "/clients",
+      "query": [["name", "{{username}}"], ["recordPerPage", "100"]],
+      "headers": [],
+      "body": { "type": "none", "json": "", "form": [] }
+    },
+    "update": {
+      "method": "POST",
+      "path": "/clients/update",
+      "query": [],
+      "headers": [],
+      "body": { "type": "json", "json": "{\"id\": \"{{id}}\", \"notes\": \"{{comment}}\"}", "form": [] }
+    },
+    "delete": {
+      "method": "POST",
+      "path": "/clients/delete",
+      "query": [],
+      "headers": [],
+      "body": { "type": "json", "json": "{\"id\": \"{{id}}\"}", "form": [] }
+    },
+    "enable": {
+      "method": "POST",
+      "path": "/clients/update-is-active",
+      "query": [],
+      "headers": [],
+      "body": { "type": "json", "json": "{\"id\": \"{{id}}\", \"is_active\": true}", "form": [] }
+    },
+    "disable": {
+      "method": "POST",
+      "path": "/clients/update-is-active",
+      "query": [],
+      "headers": [],
+      "body": { "type": "json", "json": "{\"id\": \"{{id}}\", \"is_active\": false}", "form": [] }
+    },
+    "list": {
+      "method": "GET",
+      "path": "/clients",
+      "query": [["page", "{{page}}"], ["recordPerPage", "{{page_size}}"]],
+      "headers": [],
+      "body": { "type": "none", "json": "", "form": [] }
+    },
+    "packages": {
+      "method": "GET",
+      "path": "/clients/get-enabled-plans",
+      "query": [],
+      "headers": [],
+      "body": { "type": "none", "json": "", "form": [] }
+    },
+    "renew": {
+      "method": "POST",
+      "path": "/clients/add-plan",
+      "query": [],
+      "headers": [],
+      "body": { "type": "json", "json": "{\"id\": \"{{id}}\", \"plan_id\": \"{{package}}\"}", "form": [] }
+    },
+    "add_days": {
+      "method": "POST",
+      "path": "/clients/extend-plan",
+      "query": [],
+      "headers": [],
+      "body": { "type": "json", "json": "{\"id\": \"{{id}}\", \"client_plan_id\": \"{{second_id}}\", \"extend_days\": \"{{add_days}}\"}", "form": [] }
+    },
+    "balance": {
+      "method": "GET",
+      "path": "/seller/balance",
+      "query": [],
+      "headers": [],
+      "body": { "type": "none", "json": "", "form": [] }
+    }
+  },
+  "user": {
+    "root": "clients.data",
+    "many": true,
+    "total": "clients.total",
+    "name": "name",
+    "id": "id",
+    "second_id": "active_plan.id",
+    "used": { "path": "active_plan.used_traffic", "unit": "gb" },
+    "limit": { "path": "active_plan.traffic_amount", "unit": "gb" },
+    "expire": { "path": "expire_date", "unit": "iso" },
+    "enabled": { "path": "is_active", "on": [true] },
+    "ended": { "path": "is_expired", "values": [true] },
+    "link": { "path": "subscription_link" },
+    "credentials": { "username": "username", "password": "password" }
+  },
+  "list": { "items": "clients.data", "total": "total_clients", "page_size": 100 },
+  "packages": {
+    "items": "plans",
+    "key": "id",
+    "title": "title",
+    "traffic": { "path": "traffic_amount", "unit": "gb" },
+    "unlimited": ["Unlimited"],
+    "days": "full_period_days",
+    "devices": "count_of_devices",
+    "price": "sell_price"
+  },
+  "balance": {
+    "available": "available_credit",
+    "blocked": { "path": "is_blocked_by_unpaid_invoice", "values": [true] }
+  },
+  "errors": {
+    "not_found": { "status": [404] },
+    "no_credit": { "status": [403] },
+    "message": "message"
+  }
+}
+```
+
+Tab by tab:
+
+1. **«ورود به پنل»** — «توکن API»: the form's token goes with every request as the header `Authorization`, with
+   `Bearer {{token}}`.
+2. **«نام کاربرها»** — 3 to 32 lowercase letters, digits and `_`: the shop's names for its users, which go to
+   Connectix's `name`. The username a customer signs in with is Connectix's own — it makes one for every user, the
+   seller's prefix and random letters.
+3. **«مقدارها»** — the switch's words are kept, though no request here sends `{{status}}`; «رمز کاربرها» makes 8
+   lowercase letters and digits, within the 5 to 8 characters Connectix takes as a password.
+4. **«درخواست‌ها»** — «پنل پکیج می‌فروشد» on:
+   - «ساخت کاربر» — `POST /clients/store` with a «فرم چندبخشی»: `password` the new `{{secret}}`, `plan_id` the package,
+     `{{package}}`, and `name` the shop's name for the user. No traffic, end or devices: the package sets them.
+   - «خواندن کاربر» — `GET /clients` with `name` and `recordPerPage` 100: Connectix reads no user by its name, so this
+     is a search — in part, newest first, 100 at most ([«خواندن جواب»](#reading-the-answers) picks the user out).
+   - «ویرایش مشخصات» — `POST /clients/update` with the user's `id` and the shop's note as `notes`; «حذف کاربر» — `POST
+     /clients/delete` with the `id`; «روشن کردن کاربر» and «خاموش کردن کاربر» — `POST /clients/update-is-active` with
+     `is_active` `true` or `false`. Each holds `{{id}}`, which «خواندن کاربر» reads first.
+   - «لیست کاربرها» — `GET /clients` with `page` and `recordPerPage`, 100 users a page ([paging](#paging)).
+   - «خواندن پکیج‌ها» — `GET /clients/get-enabled-plans`: the plans Connectix lists as enabled for the seller.
+   - «تمدید با پکیج» — `POST /clients/add-plan` with the `id` and the `plan_id`: the package bought again. Connectix
+     starts it at once on a user with no package in use, else queues it behind the one in use, which stays as it is
+     until it ends.
+   - «افزودن روز» — `POST /clients/extend-plan` with the `id`, the package in use as `client_plan_id`
+     (`{{second_id}}`) and `extend_days` (`{{add_days}}`; Connectix takes 1 to 100).
+   - «اعتبار پنل» — `GET /seller/balance`.
+5. **«خواندن جواب»**:
+   - «خواندن کاربر» — the users at `clients.data`, a list in which the user is the one whose `name` is the shop's name
+     exactly, since Connectix matches in part; «تعداد کل در جواب» at `clients.total` says how many match, so a user left
+     out of a list cut at 100 is never taken for one gone. Its id at `id`; «شناسه دوم» the package in use,
+     `active_plan.id`; its usage and limit at `active_plan.used_traffic` and `active_plan.traffic_amount`, in
+     gigabytes; its end at `expire_date`, ISO; switched on while `is_active` is `true`; ended while `is_expired` is
+     `true`; its link at `subscription_link`; «نام کاربری و رمز» its `username` and `password`, as Connectix shows them.
+   - «لیست کاربرها» — the same items at `clients.data`, «تعداد کل کاربرها» at `total_clients`, 100 a page.
+   - «پکیج‌ها» — the list at `plans`: each one's key at `id`, its title at `title`, its traffic at `traffic_amount` in
+     gigabytes — or the word `Unlimited` —, its whole days at `full_period_days`, its devices at `count_of_devices` and
+     its price at `sell_price`, in Connectix's own money.
+   - «اعتبار پنل» — what is left at `available_credit`; blocked while `is_blocked_by_unpaid_invoice` is `true`.
+6. **«خطاها»** — no such user is a 404 alone, as Connectix answers an id it does not know (a search that finds no one is
+   a list without the name); «اعتبار کافی نیست» is a 403 — the description names it for a package bought again ("not
+   allowed by billing or eligibility rules") and no 403 for a create: that a create past the credit is refused the same
+   way is assumed —; the panel's own words are at `message`. A 403 to «افزودن روز» — a package queued, unlimited or used
+   up — is Connectix's own refusal, shown in its words: days buy nothing.
+7. **«آزمایش کامل»** — «گرفتن پکیج‌ها از پنل», then a package of limited traffic — Connectix adds no days to an
+   unlimited one —, and the cost agreed: the run buys it once and renews it once. «ویرایش مشخصات», «افزودن روز» and
+   «لیست کاربرها» run; «ورود به پنل», «خواندن کانفیگ‌ها» and «تغییر لینک» are «انجام نشد». Pass, save, and the server
+   sells, its customers getting the link, the username and password, or both, as «تحویل سرویس» says.
+
+By its description, a Connectix user whose package ended has none in use: the shop reads it as ended, its limit as none
+and its package in use as gone — no days can be added to it then, and a renewal buys the package again.

@@ -9,6 +9,7 @@ import { Fact, Section } from '@/apps/app/ui/section'
 import { Notice } from '@/apps/app/ui/states'
 import { ACCENT_FILL, IconTile } from '@/apps/app/ui/visuals'
 import type { OrderType, StoreOrder, StoreSubscription } from '@/lib/api-types'
+import { HANDED_WORDS, handsCredentials } from '@/lib/config-links'
 import { formatBalance, formatMoney } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -93,17 +94,20 @@ const DELIVERED: Record<OrderType, { title: string; text?: string }> = {
 }
 
 /**
- * A delivered order: its service to open (and what it hands over — its link, its configs —, when the checkout answered
- * the service: `delivered`), or the wallet's balance now.
+ * A delivered order: its service to open (and what it hands over — its link, its configs, its username and password —,
+ * when the checkout answered the service: `delivered`), or the wallet's balance now.
  */
 export function Delivered({ order, delivered }: { order: StoreOrder; delivered: StoreSubscription | null }) {
   const navigate = useNavigate()
   const words = DELIVERED[order.type]
   const service = order.subscription
+  // A purchase whose server hands a username and password names them, not a link or configs it has not.
+  const text =
+    order.type === 'purchase' && delivered !== null && handsCredentials(delivered.delivery) ? `${HANDED_WORDS[delivered.delivery]} در صفحه سرویس است؛ آن را در برنامه خود وارد کنید.` : words.text
 
   return (
     <>
-      <Outcome tone="success" icon={CircleCheckBig} title={words.title} text={order.type === 'wallet_topup' ? <Balance /> : words.text} />
+      <Outcome tone="success" icon={CircleCheckBig} title={words.title} text={order.type === 'wallet_topup' ? <Balance /> : text} />
       <OrderFacts order={order} />
       {delivered !== null && <HandedOver service={delivered} />}
       {service !== null ? (

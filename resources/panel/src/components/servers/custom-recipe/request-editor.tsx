@@ -11,7 +11,7 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { jsonProblem, type Hint } from '@/lib/custom-panel/check'
-import { METHODS, type BodyType, type HttpMethod, type RecipeRequest, type RequestSlot, type Scalar } from '@/lib/custom-panel/recipe'
+import { hasRows, METHODS, type BodyType, type HttpMethod, type RecipeRequest, type RequestSlot, type Scalar } from '@/lib/custom-panel/recipe'
 import { readScalar, scalarText } from '@/lib/custom-panel/scalars'
 import { cn } from '@/lib/utils'
 
@@ -19,11 +19,14 @@ const BODY_TYPES: { value: BodyType; label: string }[] = [
   { value: 'none', label: 'بدون بدنه' },
   { value: 'json', label: 'JSON' },
   { value: 'form', label: 'فرم' },
+  { value: 'multipart', label: 'فرم چندبخشی' },
 ]
 
 interface RequestEditorProps {
   /** Which request it is: the placeholders it may hold. */
   slot: RequestSlot
+  /** Of a package panel's recipe: its create and update hold no terms, its create the package. */
+  packages?: boolean
   request: RecipeRequest
   onChange: (request: RecipeRequest) => void
   /** The recipe's path to it (`requests.create`): its hints are found by it. */
@@ -35,10 +38,10 @@ interface RequestEditorProps {
 
 /**
  * One request to the panel: its method and path, its query and header rows, its body — none, a JSON text checked as it
- * is typed, or a form's rows —, and an optional success test on a 2xx answer. «جای‌نما» puts in the placeholders the
- * request may hold; each part's hints stand under it.
+ * is typed, or a form's rows sent URL-encoded or as multipart —, and an optional success test on a 2xx answer.
+ * «جای‌نما» puts in the placeholders the request may hold; each part's hints stand under it.
  */
-export function RequestEditor({ slot, request, onChange, at, hints, id }: RequestEditorProps) {
+export function RequestEditor({ slot, packages = false, request, onChange, at, hints, id }: RequestEditorProps) {
   const path = useRef<HTMLInputElement>(null)
   const json = useRef<HTMLTextAreaElement>(null)
   const set = (changes: Partial<RecipeRequest>) => onChange({ ...request, ...changes })
@@ -70,7 +73,7 @@ export function RequestEditor({ slot, request, onChange, at, hints, id }: Reques
           <Field id={`${id}-path`} label="مسیر" className="min-w-48 flex-1">
             <CodeInput ref={path} value={request.path} onChange={(event) => set({ path: event.target.value })} placeholder="/api/user/{{username}}" />
           </Field>
-          <PlaceholderMenu slot={slot} target={path} value={request.path} onChange={(value) => set({ path: value })} label="جای‌نما برای مسیر" />
+          <PlaceholderMenu slot={slot} packages={packages} target={path} value={request.path} onChange={(value) => set({ path: value })} label="جای‌نما برای مسیر" />
         </div>
         <Hints hints={[...hintsOf('method'), ...hintsOf('path')]} />
       </div>
@@ -86,7 +89,7 @@ export function RequestEditor({ slot, request, onChange, at, hints, id }: Reques
       </div>
 
       <FieldGroup label="بدنه درخواست" className="gap-2">
-        <PageTabs as="choice" size="sm" className="w-fit" aria-label="نوع بدنه درخواست" value={request.body.type} tabs={BODY_TYPES} onChange={(type) => setBody({ type })} />
+        <PageTabs as="choice" size="sm" className="w-fit max-w-full" aria-label="نوع بدنه درخواست" value={request.body.type} tabs={BODY_TYPES} onChange={(type) => setBody({ type })} />
         {request.body.type === 'json' && (
           <div className="grid gap-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -99,7 +102,7 @@ export function RequestEditor({ slot, request, onChange, at, hints, id }: Reques
                     مرتب کردن
                   </Button>
                 )}
-                <PlaceholderMenu slot={slot} target={json} value={request.body.json} onChange={(value) => setBody({ json: value })} json label="جای‌نما برای بدنه JSON" />
+                <PlaceholderMenu slot={slot} packages={packages} target={json} value={request.body.json} onChange={(value) => setBody({ json: value })} json label="جای‌نما برای بدنه JSON" />
               </div>
             </div>
             <Textarea
@@ -123,9 +126,10 @@ export function RequestEditor({ slot, request, onChange, at, hints, id }: Reques
             <Hints hints={hintsOf('body.json')} />
           </div>
         )}
-        {request.body.type === 'form' && (
+        {hasRows(request) && (
           <div className="grid gap-1.5">
             <PairRows label="فیلدهای فرم" noun="فیلد" rows={request.body.form} onChange={(form) => setBody({ form })} examples={['username', '{{username}}']} />
+            {request.body.type === 'multipart' && <p className="text-footnote text-muted-foreground">فیلدها به شکل multipart/form-data فرستاده می‌شوند (فقط متن، بدون فایل).</p>}
             <Hints hints={hintsOf('body.form')} />
           </div>
         )}

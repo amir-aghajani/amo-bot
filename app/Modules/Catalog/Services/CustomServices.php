@@ -11,6 +11,7 @@ use App\Modules\Catalog\DTO\Package;
 use App\Modules\Catalog\DTO\PriceTiers;
 use App\Modules\Catalog\Enums\CustomQuantity;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\ProviderRegistry;
 use App\Support\Persian;
 
 /**
@@ -34,10 +35,13 @@ final class CustomServices
 
     public const PICK_A_SERVER = 'سرور را انتخاب کنید.';
     public const SERVER_UNAVAILABLE = 'این سرور برای سرویس دلخواه در دسترس نیست.';
+    /** A server that sells fixed packages (Capabilities::$packages): a built service's terms are the customer's, never its panel's. */
+    public const PACKAGE = 'این سرور پکیجی است؛ سرویس دلخواه روی آن ساخته نمی‌شود.';
 
     public function __construct(
         private readonly CustomServiceSettings $settings,
         private readonly ServerSelector $selector,
+        private readonly ProviderRegistry $providers,
     ) {}
 
     /** Whether customers may build a service now: switched on in the main shop, both lists priced, a server able to take it. */
@@ -48,7 +52,7 @@ final class CustomServices
 
     /**
      * The servers a customer may build on now, in the servers' order: the builder's that can take a client
-     * (ServerSelector::wholeServer()). None while the builder is not switched on and priced.
+     * (ServerSelector::wholeServer()) and sell no fixed packages. None while the builder is not switched on and priced.
      *
      * @return list<Server>
      */
@@ -60,14 +64,14 @@ final class CustomServices
         }
         $servers = Server::query()->whereKey($ids)->withCount(Server::activeServicesCount())->with('inbounds')->orderBy('sort')->orderBy('id')->get();
 
-        return array_values(array_filter($servers->all(), fn(Server $server): bool => $this->selector->wholeServer($server) !== null));
+        return array_values(array_filter($servers->all(), fn(Server $server): bool => !$this->providers->sellsPackages($server) && $this->selector->wholeServer($server) !== null));
     }
 
     /**
      * The server the customer picked among servers(); with none named, the only one there is.
      *
      * @throws ValidationException 422 on `status` while nothing is offered; on `server_id` for none picked among several,
-     *                             or a server not on offer now
+     *                             or a server not on offer now (PACKAGE for one that sells fixed packages)
      */
     public function server(?int $serverId): Server
     {
@@ -83,8 +87,9 @@ final class CustomServices
                 return $server;
             }
         }
+        $picked = Server::query()->find($serverId);
 
-        throw ValidationException::on('server_id', self::SERVER_UNAVAILABLE);
+        throw ValidationException::on('server_id', $picked !== null && $this->providers->sellsPackages($picked) ? self::PACKAGE : self::SERVER_UNAVAILABLE);
     }
 
     /** The quantity's tiers as a customer meets them (tiersWithin()): within bounds(), each from where it starts there. */

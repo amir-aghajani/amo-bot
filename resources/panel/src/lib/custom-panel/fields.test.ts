@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { applyChoice, choicesFor, mappedAt, type Choice } from '@/lib/custom-panel/fields'
-import { newRecipe, type Recipe } from '@/lib/custom-panel/recipe'
+import { newRecipe, withPackages, type Recipe } from '@/lib/custom-panel/recipe'
 
-const kinds = (choices: Choice[]) => choices.map((choice) => (choice.target.kind === 'value' ? choice.target.field : choice.target.kind))
+const kinds = (choices: Choice[]) =>
+  choices.map((choice) => (choice.target.kind === 'value' ? choice.target.field : choice.target.kind === 'package' ? `package.${choice.target.field}` : choice.target.kind))
 
 function recipeWith(change: (recipe: Recipe) => void): Recipe {
   const recipe = newRecipe()
@@ -108,5 +109,52 @@ describe('making a choice', () => {
   it('writes the token’s place only where there is a login', () => {
     const recipe = newRecipe()
     expect(applyChoice(recipe, { target: { kind: 'token' }, label: '', path: 'token' }, 'x')).toBe(recipe)
+  })
+})
+
+describe('the places 0.12.1 adds', () => {
+  it('offers a scalar of a user its second id, ended, and the username and password', () => {
+    const offered = kinds(choicesFor(newRecipe(), 'get', 'active_plan.id', 5))
+    expect(offered).toEqual(expect.arrayContaining(['second_id', 'ended', 'credentials']))
+    const recipe = applyChoice(newRecipe(), { target: { kind: 'credentials', part: 'password' }, label: '', path: 'password' }, 'x')
+    expect(recipe.user.credentials).toEqual({ username: '', password: 'password' })
+    expect(applyChoice(newRecipe(), { target: { kind: 'ended' }, label: '', path: 'is_expired' }, true).user.ended).toEqual({ path: 'is_expired', values: [true] })
+    expect(applyChoice(newRecipe(), { target: { kind: 'second_id' }, label: '', path: 'active_plan.id' }, 5).user.second_id).toBe('active_plan.id')
+  })
+
+  it('offers the count beside a list of users, never one inside an item', () => {
+    const recipe = recipeWith((r) => {
+      r.user.root = 'clients.data'
+      r.user.many = true
+    })
+    expect(kinds(choicesFor(recipe, 'get', 'clients.total', 42))).toEqual(['user_total'])
+    expect(kinds(choicesFor(recipe, 'get', 'clients.data.0.count', 3))).not.toContain('user_total')
+    expect(kinds(choicesFor(newRecipe(), 'get', 'total', 42))).not.toContain('user_total')
+    const counted = applyChoice(recipe, { target: { kind: 'user_total' }, label: '', path: 'clients.total' }, 42)
+    expect(counted.user.total).toBe('clients.total')
+    expect(mappedAt(counted, 'get', 'clients.total')).toEqual(['تعداد کل در جواب'])
+  })
+
+  it('offers the packages’ list and each package’s values under its item', () => {
+    const recipe = withPackages(newRecipe())
+    expect(kinds(choicesFor(recipe, 'packages', 'plans', [{ id: 1 }]))).toEqual(['packages_items'])
+    const listed = applyChoice(recipe, { target: { kind: 'packages_items' }, label: '', path: 'plans' }, [])
+    const choices = choicesFor(listed, 'packages', 'plans.0.traffic_amount', 10)
+    expect(kinds(choices)).toEqual(['package.key', 'package.title', 'package.traffic', 'package.days', 'package.devices', 'package.price'])
+    expect(choices.every((choice) => choice.path === 'traffic_amount')).toBe(true)
+    const traffic = applyChoice(listed, { target: { kind: 'package', field: 'traffic' }, label: '', path: 'traffic_amount' }, 10)
+    expect(traffic.packages?.traffic).toEqual({ path: 'traffic_amount', unit: 'gb' })
+    expect(mappedAt(traffic, 'packages', 'plans.3.traffic_amount')).toEqual(['حجم پکیج'])
+    expect(mappedAt(traffic, 'packages', 'plans')).toEqual(['جای پکیج‌ها'])
+    expect(choicesFor(newRecipe(), 'packages', 'plans.0.id', 1)).toEqual([])
+  })
+
+  it('offers a scalar of the credit what is left and whether it is blocked', () => {
+    expect(kinds(choicesFor(newRecipe(), 'balance', 'available_credit', '12.5'))).toEqual(['balance_available', 'balance_blocked'])
+    const blocked = applyChoice(newRecipe(), { target: { kind: 'balance_blocked' }, label: '', path: 'is_blocked' }, false)
+    expect(blocked.balance).toEqual({ blocked: { path: 'is_blocked', values: [false] } })
+    const both = applyChoice(blocked, { target: { kind: 'balance_available' }, label: '', path: 'available_credit' }, '1')
+    expect(mappedAt(both, 'balance', 'available_credit')).toEqual(['اعتبار مانده'])
+    expect(mappedAt(both, 'balance', 'is_blocked')).toEqual(['مسدود بودن'])
   })
 })

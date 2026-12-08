@@ -4,22 +4,26 @@ declare(strict_types=1);
 
 namespace App\Modules\Subscriptions\Models;
 
+use App\Core\Database\Casts\Encrypted;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Concerns\BelongsToBot;
 use App\Modules\Catalog\Models\Plan;
+use App\Modules\Providers\DTO\Credentials;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\DTO\Deliverable;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Users\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 
 /**
  * A customer's service: one client on a panel. `remote_name` is the client's name on the panel; `subscription_url` its
- * subscription link and `configs` its config links as last read (Services\ServiceConfigs) — what the customer is handed
- * of them follows the server's delivery (deliverable()). The counters, quota and term mirror the panel
+ * subscription link, `configs` its config links as last read (Services\ServiceConfigs) and `credentials` the username and
+ * password its customer signs in with (Services\ServiceCredentials) — what the customer is handed of them follows the
+ * server's delivery (deliverable()). The counters, quota and term mirror the panel
  * (Services\ProvisioningService writes them, stamped `last_synced_at`); `status` is the shop's.
  *
  * The term (`duration_hours`) starts at the customer's first connection: `expires_at` and `starts_at` stay null until
@@ -39,6 +43,8 @@ use Illuminate\Support\Carbon;
  * @property string|null $subscription_url its subscription link; null when its panel serves none (a server delivering
  *                                         configs)
  * @property list<string>|null $configs its config links as last read from its panel; null until read
+ * @property Credentials|null $credentials its username and password as last read (kept encrypted: credentials()); null
+ *                                         until read
  * @property SubscriptionStatus $status
  * @property int $traffic_limit_bytes 0 = unlimited
  * @property int $upload_bytes
@@ -89,6 +95,9 @@ class Subscription extends Model
 
     /** A row made in this request reads as the table's default says before it is read back. */
     protected $attributes = ['is_test' => false];
+
+    /** Its customer's password is never in a row turned into an array (a log's context, a payload). */
+    protected $hidden = ['credentials'];
 
     protected $fillable = [
         'user_id',
@@ -208,7 +217,8 @@ class Subscription extends Model
 
     /**
      * What the customer is handed for it, as its server delivers now: the link while the delivery has one, the configs
-     * kept while it has configs (null until read); nothing once it is gone from its panel.
+     * kept while it has configs (null until read), the username and password kept while it has them (null until read);
+     * nothing once it is gone from its panel.
      */
     public function deliverable(): Deliverable
     {
@@ -222,7 +232,41 @@ class Subscription extends Model
             $delivery,
             $delivery->link() && $this->subscription_url !== null && $this->subscription_url !== '' ? $this->subscription_url : null,
             $delivery->configs() && is_array($configs) ? array_values(array_filter($configs, is_string(...))) : null,
+            $delivery->credentials() ? $this->credentials : null,
         );
+    }
+
+    /**
+     * `credentials` as a Credentials: kept as JSON encrypted at rest (Encrypted, as a panel's password is); null when none
+     * are kept, or what is kept no longer decrypts (APP_KEY changed: the cast logs which row, never the value) or holds
+     * none. Read afresh each time: a cached one would be encrypted again by every save, a new ciphertext each time.
+     */
+    protected function credentials(): Attribute
+    {
+        return Attribute::make(
+            get: fn(mixed $value): ?Credentials => self::credentialsOf((new Encrypted())->get($this, 'credentials', $value, $this->attributes)),
+            set: fn(?Credentials $value): ?string => $value === null || $value->isEmpty() ? null : (new Encrypted())->set(
+                $this,
+                'credentials',
+                json_encode(['username' => $value->username, 'password' => $value->password], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+                $this->attributes,
+            ),
+        )->withoutObjectCaching();
+    }
+
+    /** The credentials a decrypted `credentials` holds: null for none, or for what is no such JSON. */
+    private static function credentialsOf(?string $json): ?Credentials
+    {
+        $kept = $json === null ? null : json_decode($json, true);
+        if (!is_array($kept)) {
+            return null;
+        }
+        $credentials = new Credentials(
+            is_string($kept['username'] ?? null) ? $kept['username'] : null,
+            is_string($kept['password'] ?? null) ? $kept['password'] : null,
+        );
+
+        return $credentials->isEmpty() ? null : $credentials;
     }
 
     public function isExpiredByTime(): bool

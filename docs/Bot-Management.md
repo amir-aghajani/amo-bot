@@ -415,22 +415,25 @@ the account as it stands. The warning said first, for an end passed or near, poi
   is made at once and the customer told; «➕ افزودن سفارش دیگر» starts another.
 - **«📡 اشتراک‌ها»** — the tabs with «⏳ رو به انقضا», a search, and «🎛 فیلتر و ترتیب»: the server, the type (a test, a
   service added by its link) and six orders — newest, oldest, ending soonest or latest, used most or least. A service: a
-  card of its customer, plan, server and devices, its traffic and its time as bars («▰▰▱▱▱▱▱▱▱▱ ۲۰٪») — its end
-  «(حجم تمام شده)» in place of the days left once its traffic ran out before its date —, its link with
-  «📋 کپی لینک», and on a server that delivers configs «📄 کانفیگ‌ها» as last read, each a tap to copy (as many as fit,
-  then «و n کانفیگ دیگر؛ همه در پنل مدیریت دیده می‌شوند.»; none read yet, «📥 به‌روزرسانی از پنل» reads them);
-  «🎁 افزایش زمان و حجم» (blue: days and GB — «۷ روز», «۳۰ روز», «۱۰ گیگ», «۵۰ گیگ» or typed —, a note
-  for the customer and whether they are told, as one card within the server's limits, «✔️ بله، اضافه شود»), «🔀 انتقال
-  به سرور دیگر», «📥 به‌روزرسانی از پنل», «📤 انتقال به مشتری دیگر», «▶️ فعال کردن» (green), and in red «⏸ غیرفعال
-  کردن» and «🗑 حذف سرویس» (asked). «🔀 انتقال چند سرویس به سرور دیگر» moves several at once ([Services](Services.md)).
-  A delete with money paid for the service's current period first shows what would go back to the customer's wallet —
-  what was paid, «حجم پرداختی باقی‌مانده» and «زمان پرداختی باقی‌مانده», «سهم برگشتی» with the shop's rule, each counted
+  card of its customer, plan, server and devices, its traffic and its time as bars («▰▰▱▱▱▱▱▱▱▱ ۲۰٪») — its end «(حجم
+  تمام شده)» in place of the days left once its traffic ran out before its date —, its link with «📋 کپی لینک», and on a
+  server that delivers configs «📄 کانفیگ‌ها» as last read, each a tap to copy (as many as fit, then «و n کانفیگ دیگر؛
+  همه در پنل مدیریت دیده می‌شوند.»; none read yet, «📥 به‌روزرسانی از پنل» reads them); on a server that hands over a
+  username and password, or for a service that keeps them, «🔐 نام کاربری و رمز» as last read with «📋 کپی نام کاربری» and
+  «📋 کپی رمز» (none read yet, «📥 به‌روزرسانی از پنل» reads them; a gone service's are said to work no more, with no
+  buttons); «🎁 افزایش زمان و حجم» (blue: days and GB — «۷ روز», «۳۰ روز», «۱۰ گیگ», «۵۰ گیگ» or typed —, a note for the
+  customer and whether they are told, as one card within the server's limits, «✔️ بله، اضافه شود»; on a server that
+  sells packages, days alone, where its panel adds them), «🔀 انتقال به سرور دیگر» (a server that sells packages listed
+  closed, with why), «📥 به‌روزرسانی از پنل», «📤 انتقال به مشتری دیگر», «▶️ فعال کردن» (green), and in red «⏸ غیرفعال
+  کردن» and «🗑 حذف سرویس» (asked). «🔀 انتقال چند سرویس به سرور دیگر» moves several at once ([Services](Services.md)). A
+  delete with money paid for the service's current period first shows what would go back to the customer's wallet — what
+  was paid, «حجم پرداختی باقی‌مانده» and «زمان پرداختی باقی‌مانده», «سهم برگشتی» with the shop's rule, each counted
   order's line (its share left of its amount, and what that is worth), the fee, the amount (with why, when it is 0) and
-  «آخرین خواندن مصرف» — and asks: «🗑 حذف و بازگشت ۵۰٬۰۰۰ تومان به کیف پول», «🗑 حذف بدون بازگشت وجه» or
-  «✏️ مبلغ دیگر» (whole Toman up to what was paid, «۵۰ هزار تومان» too); then the delete's own question, which says the
-  amount. For a service added by its link, «🗑 فقط از فروشگاه حذف شود (کلاینت روی پنل می‌ماند)» gives nothing back, and
-  «🗑 فقط از فروشگاه و بازگشت وجه» is a button of its own, under a warning that the client stays on the panel and keeps
-  working; so is the delete without the panel when it does not answer. An amount chosen from a breakdown that changed since is
+  «آخرین خواندن مصرف» — and asks: «🗑 حذف و بازگشت ۵۰٬۰۰۰ تومان به کیف پول», «🗑 حذف بدون بازگشت وجه» or «✏️ مبلغ دیگر»
+  (whole Toman up to what was paid, «۵۰ هزار تومان» too); then the delete's own question, which says the amount. For a
+  service added by its link, «🗑 فقط از فروشگاه حذف شود (کلاینت روی پنل می‌ماند)» gives nothing back, and «🗑 فقط از
+  فروشگاه و بازگشت وجه» is a button of its own, under a warning that the client stays on the panel and keeps working; so
+  is the delete without the panel when it does not answer. An amount chosen from a breakdown that changed since is
   refused and the refund shown afresh. With nothing paid, or a service that ended, the delete is asked at once, a line
   saying why nothing goes back ([Services](Services.md#money-back-with-a-delete)).
 - **«🔗 زیرمجموعه‌گیری»** — a card of the commission and the figures; «🧲 معرف‌ها», «🙋 زیرمجموعه‌ها» and «💰 پورسانت‌ها»,
@@ -443,14 +446,17 @@ the account as it stands. The warning said first, for an end passed or near, poi
 ### The shop
 
 - **«📦 پلن‌ها»** — a row a plan, «🟢» on sale, «⏸» switched off, «⚠️» not shown in the bot; the categories as chips, a
-  search by name. A plan's page says first why it is not shown, where it is not, then its card and its servers;
-  «✏️ ویرایش» (blue), «⏸ غیرفعال کردن» / «▶️ فعال کردن», «📄 ساخت کپی», «🔼 بالاتر» / «🔽 پایین‌تر», and «🗑 حذف پلن» in
-  red, last — a plan with orders or services is not deleted, and the screen offers switching it off. **«➕ افزودن پلن»**
-  asks step by step («گام ۱ از ۱۰»), then shows the whole plan by the dialog's tabs to save once. **«💹 تغییر گروهی
-  قیمت»** is one card of choices — the plans, «⬆️ افزایش» or «⬇️ کاهش», a percent or a fixed amount, the rounding,
-  which prices — and «👁 پیش‌نمایش» shows every plan's price before and after; «✔️ اعمال تغییر» applies exactly what
-  the preview showed — a plan whose prices moved since is refused, «⛔️ اعمال نشد» with why, and «🔄 پیش‌نمایش دوباره»
-  comes before another try ([Plans](Plans.md#changing-several-prices-at-once)).
+  search by name. A plan's page says first why it is not shown, where it is not, then its card and its servers; «✏️
+  ویرایش» (blue), «⏸ غیرفعال کردن» / «▶️ فعال کردن», «📄 ساخت کپی», «🔼 بالاتر» / «🔽 پایین‌تر», and «🗑 حذف پلن» in red,
+  last — a plan with orders or services is not deleted, and the screen offers switching it off. **«➕ افزودن پلن»** asks
+  step by step («گام ۱ از ۱۰»), then shows the whole plan by the dialog's tabs to save once. A server that sells
+  packages is added by one of its packages, «📦 …» buttons with their terms (one not for sale, or gone from the panel,
+  said without a button): picking one sets the plan's traffic, term and devices to its own and says so («✅ پکیج «…»
+  انتخاب شد؛ …»); an agent's shop is refused an unlimited one ([Plans](Plans.md#on-a-server-that-sells-packages)). **«💹
+  تغییر گروهی قیمت»** is one card of choices — the plans, «⬆️ افزایش» or «⬇️ کاهش», a percent or a fixed amount, the
+  rounding, which prices — and «👁 پیش‌نمایش» shows every plan's price before and after; «✔️ اعمال تغییر» applies exactly
+  what the preview showed — a plan whose prices moved since is refused, «⛔️ اعمال نشد» with why, and «🔄 پیش‌نمایش
+  دوباره» comes before another try ([Plans](Plans.md#changing-several-prices-at-once)).
 - **«🗂 دسته‌بندی‌ها»** — a row a category with how many plans it has; added, renamed, given a premium emoji, switched,
   reordered, deleted (asked); «📦 پلن‌های این دسته».
 - **«👫 گروه‌های کاربران»** — a row a group with its members, «🤝 همکار» and «🔗 با زیرمجموعه‌ها» marked; added (a
@@ -470,7 +476,8 @@ the account as it stands. The warning said first, for an end passed or near, poi
 - **«🛠 سرویس دلخواه»** — the main shop's: a card of how it stands and what a customer may build — a server that
   cannot take a client now marked «(الان نمی‌فروشد)», and a warning when the least, or the first tier, is past the most —; «✏️ پله‌های حجم» and
   «✏️ پله‌های مدت» (a tier added, «✏️ همه پله‌ها با هم», a tier removed after a question), «🧮 ماشین حساب قیمت», and
-  «⚙️ تنظیمات سرویس دلخواه» in three parts — «📶 حجم», «📅 مدت», «🖥 سرور و کاربر» ([Custom services](Custom-Services.md)).
+  «⚙️ تنظیمات سرویس دلخواه» in three parts — «📶 حجم», «📅 مدت», «🖥 سرور و کاربر» ([Custom services](Custom-Services.md)),
+  the servers to tick leaving out those that sell packages.
 - **«🏦 روش‌های پرداخت»** — «۳ روش · ۳ فعال», a row a method with how it settles («تسویه آنی», a card method's cards, a
   gateway's driver), and «⚡️ تایید خودکار واریز» with its state on its button. A method: its card, «✏️ ویرایش» (its
   driver's own form — a choice whose options are long, as Rikhtam's coins are, shows one option to a row, so none is cut),
@@ -627,8 +634,14 @@ A start or an end is typed as a Jalali day, an hour after it if you like, in the
   سرویس‌ها» to another server, «📋 کپی آدرس پنل», and «🗑 حذف سرور» in red. A server whose panel has no inbounds
   (Hiddify Manager, «پنل سفارشی») is sold whole: its row says «کل سرور», and its card says so in place of the inbounds' count, without
   «🔄 خواندن اینباندها از پنل» or «📡 اینباندها». A panel serving no subscription links is told what to do in its
-  connector's words; a server delivering configs alone needs none, and says so. «تحویل سرویس» is among the form's
-  advanced fields ([what customers get](Servers.md#what-customers-get)). **«➕ افزودن سرور»**: the connector, its form
+  connector's words; a server delivering configs, or a username and password, alone needs none, and says so. «تحویل
+  سرویس» is among the form's advanced fields, offering «نام کاربری و رمز» and «لینک اشتراک و نام کاربری و رمز» only
+  where the panel gives them ([what customers get](Servers.md#what-customers-get)). A server that sells packages
+  ([Servers](Servers.md#a-server-that-sells-packages)) has «پکیج‌های فروش» on its card in place of the inbounds, the
+  shop's credit there («اعتبار پنل»: what is left, a blocked account, when it was read), «🔄 خواندن پکیج‌ها از پنل» and
+  «📦 پکیج‌ها» — each package «🟢» for sale or «⏸» not, with its terms and «قیمت در پنل: …», a tap the other; one the
+  panel no longer sells said without a button —, no «🧪 اکانت تست» nor «🔀 انتقال سرویس‌ها», and «🎁 افزودن زمان و حجم»
+  only where its panel adds days, asking days alone. **«➕ افزودن سرور»**: the connector, its form
   a field at a time — a secret typed is never shown back —, «🧪 تست اتصال», «✔️ افزودن سرور» ([Servers](Servers.md)).
   «پنل سفارشی» says «از پنل وب اضافه می‌شود»: its recipe is written and tested in the web panel alone, so it is added
   there; a custom server's «✏️ تنظیمات اتصال» here edit everything but the recipe, and its card says so
