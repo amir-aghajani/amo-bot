@@ -1153,6 +1153,22 @@ final class MarzbanProviderTest extends TestCase
         self::assertNull($fallback->port, 'a fallback\'s socket is no port');
     }
 
+    /** A tag is whatever the panel's owner wrote: one in digits alone is a number as an array's key, and listed all the same. */
+    public function testAnInboundWhoseTagIsDigitsAloneIsListedAndSold(): void
+    {
+        $provider = $this->provider([
+            self::json(200, ['vless' => [['tag' => '443', 'protocol' => 'vless', 'network' => 'tcp', 'tls' => 'reality', 'port' => 443]]]),
+            self::json(200, ['vless' => [['tag' => '443', 'protocol' => 'vless', 'network' => 'tcp', 'tls' => 'reality', 'port' => 443]]]),
+            self::json(200, self::user()),
+        ]);
+
+        $inbounds = $provider->listInbounds();
+        $provider->createClient(['443'], new ClientSpec('amir_1'));
+
+        self::assertSame(['443', '443', '443'], [$inbounds[0]->key, $inbounds[0]->tag, $inbounds[0]->remark]);
+        self::assertSame(['vless' => ['443']], $this->body(2)['inbounds'], 'sent as the text it is');
+    }
+
     public function testStatusIsTheHostsVitalsAndItsXrayCore(): void
     {
         $provider = $this->provider([

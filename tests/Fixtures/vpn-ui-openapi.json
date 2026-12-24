@@ -1,0 +1,341 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "VPN-UI panel API",
+    "description": "The routes of the VPN-UI panel the shop's connector calls, and the ones beside them it leaves alone for a reason. Every path is under the panel's base path. A body is form fields unless said otherwise; a refusal is HTTP 200 with success false.",
+    "version": "1.9.4",
+    "x-source": "VPN-UI v1.9.4 (https://github.com/Sir-MmD/vpn-ui/tree/v1.9.4; the same files on main at commit 9b5b5b1d18a8999aedceb5ba1756fb15194c84e2). The panel publishes no OpenAPI description. Written from its api-reference.md, corrected by its code: web/controller/{index,api,base,util,permission,clients,inbound,addressing,server,setting,admin}.go, web/service/{accountlist,account,accountproject,inbound,vpnaddressing,setting,panelupdate,server}.go, database/model/{model,permission}.go, xray/client_traffic.go and web/entity/entity.go. Where the document and the code disagree, the code is followed: (1) the document's index has no /panel/api/clients/list nor /assignable (the accounts and the inbounds they may be on), nor /inbounds/saveAccount, /delAccount/{email}, /{id}/setMembershipEnable/{email}, /bulkMembership and /onlineMemberships; (2) it says an account's inboundIds given empty clears them, while the code keeps the inbound the call names and takes noInbounds=true for none; (3) it does not say that the two client writes put the client into Xray's running process on the inbound named alone, with the flow the entry carries and not the inbound's, nor that a failure to make the account of a new client and put it on its inbounds (one transaction) is written in the panel's log and answered as a success, the client left on the inbound named with no account; (4) it lists the operations of bulkUpdateClients without saying that enable and disable only ask for a restart of Xray, which RestartXray(false) passes over when the new config equals the one Xray started with (clients put into its process since are in neither); (5) updateClientTraffic binds JSON alone, against its rule that every body is form fields; (6) a client's limitIp and userLimitOverride, and the inbound's userLimit they follow, are in the model and the forms only; (7) getClientTraffics looks for the account on the inbound it was made on alone, and refuses one taken off it since, which is not said: lastOnline is read instead."
+  },
+  "paths": {
+    "/login": {
+      "post": {
+        "summary": "Sign in: sets the session cookie `vpn-ui`",
+        "requestBody": { "required": true, "content": { "application/x-www-form-urlencoded": { "schema": { "type": "object", "required": ["username", "password"], "properties": { "username": { "type": "string", "minLength": 1 }, "password": { "type": "string", "minLength": 1 }, "twoFactorCode": { "type": "string", "pattern": "^[0-9]{6}$" } } } } } },
+        "responses": { "200": { "description": "Signed in, or refused", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Done" } } } } }
+      }
+    },
+    "/panel/admins/permissions": {
+      "get": {
+        "summary": "The names of the permissions this build has; a super admin's alone, any other is refused with a null obj",
+        "security": [{ "session": [] }],
+        "responses": { "200": { "description": "The names", "content": { "application/json": { "schema": { "type": "object", "required": ["success", "msg", "obj"], "properties": { "success": { "type": "boolean" }, "msg": { "type": "string" }, "obj": { "type": ["array", "null"], "items": { "type": "object", "required": ["slug"], "properties": { "slug": { "type": "string" } } } } } } } } } }
+      }
+    },
+    "/panel/setting/defaultSettings": {
+      "post": {
+        "summary": "What the panel's pages need of its settings, the subscription's address made out; any admin's",
+        "security": [{ "session": [] }],
+        "responses": { "200": { "description": "The settings", "content": { "application/json": { "schema": { "type": "object", "required": ["success", "msg", "obj"], "properties": { "success": { "type": "boolean" }, "msg": { "type": "string" }, "obj": { "$ref": "#/components/schemas/DefaultSettings" } } } } } } }
+      }
+    },
+    "/panel/api/server/status": {
+      "get": {
+        "summary": "The host's vitals, refreshed every two seconds; null in the first two after a start",
+        "security": [{ "session": [] }],
+        "responses": { "200": { "description": "The status", "content": { "application/json": { "schema": { "type": "object", "required": ["success", "msg", "obj"], "properties": { "success": { "type": "boolean" }, "msg": { "type": "string" }, "obj": { "$ref": "#/components/schemas/Status" } } } } } } }
+      }
+    },
+    "/panel/api/server/restartXrayService": {
+      "post": {
+        "summary": "Xray started again whatever its config says; every customer is cut for a moment",
+        "security": [{ "session": [] }],
+        "responses": { "200": { "description": "Restarted, or why it did not start", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Done" } } } } }
+      }
+    },
+    "/panel/api/server/checkUpdate": {
+      "get": {
+        "summary": "The version it runs and the latest release, asked of GitHub (ten seconds at most) and kept for five minutes",
+        "security": [{ "session": [] }],
+        "parameters": [{ "name": "force", "in": "query", "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "The versions", "content": { "application/json": { "schema": { "type": "object", "required": ["success", "msg", "obj"], "properties": { "success": { "type": "boolean" }, "msg": { "type": "string" }, "obj": { "type": "object", "required": ["current", "latest", "available"], "properties": { "current": { "type": "string" }, "latest": { "type": "string" }, "available": { "type": "boolean" }, "notes": { "type": "string" }, "publishedAt": { "type": "string" }, "url": { "type": "string" } } } } } } } } }
+      }
+    },
+    "/panel/api/clients/list": {
+      "get": {
+        "summary": "One page of the accounts the caller may see",
+        "security": [{ "session": [] }],
+        "parameters": [
+          { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1 } },
+          { "name": "size", "in": "query", "description": "Past 500 the panel gives 50.", "schema": { "type": "integer", "minimum": 1, "maximum": 500 } },
+          { "name": "search", "in": "query", "description": "In the email, the comment, the subscription id, or an inbound's name or protocol; no regard to case.", "schema": { "type": "string" } },
+          { "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["newest", "oldest", "online", "enable", "disable"] } }
+        ],
+        "responses": { "200": { "description": "The page", "content": { "application/json": { "schema": { "type": "object", "required": ["success", "msg", "obj"], "properties": { "success": { "type": "boolean" }, "msg": { "type": "string" }, "obj": { "type": "object", "required": ["rows", "total", "page", "size", "sort"], "properties": { "rows": { "type": "array", "items": { "$ref": "#/components/schemas/AccountRow" } }, "total": { "type": "integer" }, "page": { "type": "integer" }, "size": { "type": "integer" }, "sort": { "type": "string" } } } } } } } } }
+      }
+    },
+    "/panel/api/clients/assignable": {
+      "get": {
+        "summary": "The inbounds the caller may put an account on",
+        "security": [{ "session": [] }],
+        "responses": { "200": { "description": "The inbounds", "content": { "application/json": { "schema": { "type": "object", "required": ["success", "msg", "obj"], "properties": { "success": { "type": "boolean" }, "msg": { "type": "string" }, "obj": { "type": ["array", "null"], "items": { "$ref": "#/components/schemas/Membership" } } } } } } } }
+      }
+    },
+    "/panel/api/inbounds/get/{id}": {
+      "get": {
+        "summary": "One inbound, every client's entry in its settings",
+        "security": [{ "session": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/InboundId" }],
+        "responses": { "200": { "description": "The inbound", "content": { "application/json": { "schema": { "type": "object", "required": ["success", "msg", "obj"], "properties": { "success": { "type": "boolean" }, "msg": { "type": "string" }, "obj": { "$ref": "#/components/schemas/Inbound" } } } } } } }
+      }
+    },
+    "/panel/api/inbounds/{id}/addressing": {
+      "get": {
+        "summary": "An inbound's address pool; refused for a protocol without one",
+        "security": [{ "session": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/InboundId" }],
+        "responses": { "200": { "description": "The pool", "content": { "application/json": { "schema": { "type": "object", "required": ["success", "msg", "obj"], "properties": { "success": { "type": "boolean" }, "msg": { "type": "string" }, "obj": { "$ref": "#/components/schemas/Addressing" } } } } } } }
+      }
+    },
+    "/panel/api/inbounds/lastOnline": {
+      "post": {
+        "summary": "When each account last had traffic, in milliseconds by email, whichever inbounds it is on; 0 for one that never had",
+        "security": [{ "session": [] }],
+        "responses": { "200": { "description": "The times", "content": { "application/json": { "schema": { "type": "object", "required": ["success", "msg", "obj"], "properties": { "success": { "type": "boolean" }, "msg": { "type": "string" }, "obj": { "type": "object", "additionalProperties": { "type": "integer" } } } } } } } }
+      }
+    },
+    "/panel/api/inbounds/onlines": {
+      "post": {
+        "summary": "The emails with traffic in the last tick of ten seconds",
+        "security": [{ "session": [] }],
+        "responses": { "200": { "description": "The emails", "content": { "application/json": { "schema": { "type": "object", "required": ["success", "msg", "obj"], "properties": { "success": { "type": "boolean" }, "msg": { "type": "string" }, "obj": { "type": ["array", "null"], "items": { "type": "string" } } } } } } } }
+      }
+    },
+    "/panel/api/inbounds/addClient": {
+      "post": {
+        "summary": "A new account, its entry on the inbound named; the panel puts it on the others of inboundIds",
+        "security": [{ "session": [] }],
+        "requestBody": { "required": true, "content": { "application/x-www-form-urlencoded": { "schema": { "type": "object", "required": ["id", "settings"], "properties": { "id": { "type": "integer", "minimum": 1 }, "settings": { "$ref": "#/components/schemas/Settings" }, "inboundIds": { "type": "array", "items": { "type": "integer", "minimum": 1 } } } } } } },
+        "responses": { "200": { "description": "Made, or refused", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Done" } } } } }
+      }
+    },
+    "/panel/api/inbounds/updateClient/{clientId}": {
+      "post": {
+        "summary": "An account's entry on the inbound named replaced whole, found by what its protocol knows it by; without inboundIds the account stays where it is",
+        "security": [{ "session": [] }],
+        "parameters": [{ "name": "clientId", "in": "path", "required": true, "schema": { "type": "string", "minLength": 1, "pattern": "^[^/]+$" } }],
+        "requestBody": { "required": true, "content": { "application/x-www-form-urlencoded": { "schema": { "type": "object", "required": ["id", "settings"], "properties": { "id": { "type": "integer", "minimum": 1 }, "settings": { "$ref": "#/components/schemas/Settings" }, "inboundIds": { "type": "array", "items": { "type": "integer", "minimum": 1 } }, "noInbounds": { "type": "boolean" } } } } } },
+        "responses": { "200": { "description": "Changed, or refused", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Done" } } } } }
+      }
+    },
+    "/panel/api/inbounds/{id}/delClientByEmail/{email}": {
+      "post": {
+        "summary": "An account off one inbound; off the panel with its last",
+        "security": [{ "session": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/InboundId" }, { "$ref": "#/components/parameters/Email" }],
+        "responses": { "200": { "description": "Taken off, or refused", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Done" } } } } }
+      }
+    },
+    "/panel/api/inbounds/delAccount/{email}": {
+      "post": {
+        "summary": "An account that is on no inbound off the panel; a super admin's alone, from 1.9.3",
+        "security": [{ "session": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/Email" }],
+        "responses": { "200": { "description": "Taken off, or refused", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Done" } } } } }
+      }
+    },
+    "/panel/api/inbounds/bulkUpdateClients": {
+      "post": {
+        "summary": "One operation on accounts named by inbound and email, on the entries named alone; takes no one out of Xray's running process, and asks for a restart that is passed over when the config is the one Xray started with",
+        "security": [{ "session": [] }],
+        "requestBody": { "required": true, "content": { "application/x-www-form-urlencoded": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/Bulk" } } } } } },
+        "responses": { "200": { "description": "How many were changed", "content": { "application/json": { "schema": { "type": "object", "required": ["success", "msg", "obj"], "properties": { "success": { "type": "boolean" }, "msg": { "type": "string" }, "obj": { "type": "object", "required": ["applied", "skipped"], "properties": { "applied": { "type": "integer" }, "skipped": { "type": "integer" } } } } } } } } }
+      }
+    },
+    "/panel/api/inbounds/updateClientTraffic/{email}": {
+      "post": {
+        "summary": "An account's two counters set, and nothing else",
+        "security": [{ "session": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/Email" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["upload", "download"], "properties": { "upload": { "type": "integer", "minimum": 0 }, "download": { "type": "integer", "minimum": 0 } } } } } },
+        "responses": { "200": { "description": "Set, or refused", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Done" } } } } }
+      }
+    },
+    "/panel/api/inbounds/{id}/resetClientTraffic/{email}": {
+      "post": {
+        "summary": "Not called: zeroes the counters, switches the account on whoever had switched it off, and restarts Xray",
+        "security": [{ "session": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/InboundId" }, { "$ref": "#/components/parameters/Email" }],
+        "responses": { "200": { "description": "Reset, or refused", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Done" } } } } }
+      }
+    },
+    "/panel/api/inbounds/saveAccount": {
+      "post": {
+        "summary": "Not called: writes an account whether or not another has the email, on the inbounds given",
+        "security": [{ "session": [] }],
+        "requestBody": { "required": true, "content": { "application/x-www-form-urlencoded": { "schema": { "type": "object", "required": ["settings"], "properties": { "settings": { "$ref": "#/components/schemas/Settings" }, "inboundIds": { "type": "array", "items": { "type": "integer", "minimum": 1 } }, "noInbounds": { "type": "boolean" } } } } } },
+        "responses": { "200": { "description": "Written, or refused", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Done" } } } } }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": { "session": { "type": "apiKey", "in": "cookie", "name": "vpn-ui" } },
+    "parameters": {
+      "InboundId": { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } },
+      "Email": { "name": "email", "in": "path", "required": true, "schema": { "type": "string", "minLength": 1, "pattern": "^[^/>]+$" } }
+    },
+    "schemas": {
+      "Done": {
+        "type": "object",
+        "required": ["success", "msg", "obj"],
+        "properties": {
+          "success": { "type": "boolean" },
+          "msg": { "type": "string" },
+          "obj": { "type": ["object", "null"], "properties": { "twoFactorRequired": { "type": "boolean" } } }
+        }
+      },
+      "Membership": {
+        "type": "object",
+        "required": ["inboundId", "protocol", "remark", "port", "enable", "slot", "clientId"],
+        "properties": {
+          "inboundId": { "type": "integer", "minimum": 1 },
+          "protocol": { "$ref": "#/components/schemas/Protocol" },
+          "remark": { "type": "string" },
+          "port": { "type": "integer" },
+          "enable": { "type": "boolean", "description": "The inbound's switch, not the account's on it." },
+          "slot": { "type": ["integer", "null"] },
+          "method": { "type": "string", "description": "A Shadowsocks inbound's cipher; in /assignable alone." },
+          "clientId": { "type": "string", "description": "What the protocol knows the account by; empty in /assignable." }
+        }
+      },
+      "Protocol": { "type": "string", "enum": ["vmess", "vless", "trojan", "shadowsocks", "hysteria", "hysteria2", "anytls", "tuic", "naive", "wireguard", "l2tp", "pptp", "openvpn", "openconnect", "sstp", "ikev2", "wg-c", "awg", "gre", "mtproto", "ssh"] },
+      "AccountRow": {
+        "type": "object",
+        "required": ["id", "email", "enable", "subId", "comment", "totalGB", "expiryTime", "reset", "limitIp", "tgId", "speedLimitDown", "speedLimitUp", "userLimitOverride", "up", "down", "memberships", "ownedByReseller"],
+        "properties": {
+          "id": { "type": "integer" },
+          "email": { "type": "string" },
+          "enable": { "type": "boolean" },
+          "subId": { "type": "string" },
+          "comment": { "type": "string" },
+          "totalGB": { "type": "integer", "description": "Bytes; 0 is unlimited." },
+          "expiryTime": { "type": "integer", "description": "Unix milliseconds; 0 is never; negative, that long from the first traffic." },
+          "reset": { "type": "integer" },
+          "limitIp": { "type": "integer" },
+          "tgId": { "type": "integer" },
+          "speedLimitDown": { "type": ["integer", "null"] },
+          "speedLimitUp": { "type": ["integer", "null"] },
+          "userLimitOverride": { "type": ["integer", "null"] },
+          "up": { "type": "integer" },
+          "down": { "type": "integer" },
+          "memberships": { "type": ["array", "null"], "items": { "$ref": "#/components/schemas/Membership" } },
+          "credentials": { "type": "object", "description": "For an account on no inbound alone.", "properties": { "uuid": { "type": "string" }, "password": { "type": "string" }, "vpnUsername": { "type": "string" }, "auth": { "type": "string" }, "secret": { "type": "string" }, "naiveUsername": { "type": "string" }, "security": { "type": "string" } } },
+          "ownedByReseller": { "type": "integer" }
+        }
+      },
+      "Settings": {
+        "type": "object",
+        "description": "Sent as JSON text.",
+        "required": ["clients"],
+        "properties": { "clients": { "type": "array", "minItems": 1, "maxItems": 1, "items": { "$ref": "#/components/schemas/ClientEntry" } } }
+      },
+      "ClientEntry": {
+        "type": "object",
+        "description": "A new client needs an email and what its inbound's protocol knows it by (`id`, `password` or `auth`); a changed one, the latter. The entry replaces the one kept, so whatever else is left out is lost or zero: without `enable` the client connects nowhere, without `expiryTime` it never ends.",
+        "required": ["email"],
+        "allOf": [{ "anyOf": [{ "type": "object", "required": ["id"], "additionalProperties": true }, { "type": "object", "required": ["password"], "additionalProperties": true }, { "type": "object", "required": ["auth"], "additionalProperties": true }] }],
+        "properties": {
+          "id": { "type": "string" },
+          "security": { "type": "string" },
+          "password": { "type": "string" },
+          "flow": { "type": "string", "enum": ["", "xtls-rprx-vision", "xtls-rprx-vision-udp443"] },
+          "auth": { "type": "string" },
+          "secret": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+          "method": { "type": "string" },
+          "username": { "type": "string" },
+          "uuid": { "type": "string", "description": "Lifted onto the account, as vpnUsername, password, auth, secret and naiveUsername are, for its other inbounds." },
+          "vpnUsername": { "type": "string", "pattern": "^[^\\s/>\\\\]*$" },
+          "naiveUsername": { "type": "string" },
+          "email": { "type": "string", "minLength": 1, "pattern": "^[^>]+$" },
+          "enable": { "type": "boolean" },
+          "subId": { "type": "string", "pattern": "^[^/?#%>\\\\]*$" },
+          "totalGB": { "type": "integer", "minimum": 0 },
+          "expiryTime": { "type": "integer" },
+          "limitIp": { "type": "integer", "minimum": 0, "description": "The addresses one may connect from at once, on Xray's inbounds; 0 is the inbound's own." },
+          "userLimitOverride": { "type": ["integer", "null"], "minimum": 0, "description": "The devices at once on the VPN protocols, SSH and MTProto; only lowers the inbound's userLimit." },
+          "speedLimitDown": { "type": ["integer", "null"], "minimum": 0 },
+          "speedLimitUp": { "type": ["integer", "null"], "minimum": 0 },
+          "tgId": { "type": "integer" },
+          "comment": { "type": "string" },
+          "reset": { "type": "integer", "minimum": 0 },
+          "slot": { "type": "integer" },
+          "privKey": { "type": "string" },
+          "pubKey": { "type": "string" },
+          "psk": { "type": "string" },
+          "devices": { "type": "array", "items": { "type": "object", "properties": { "privKey": { "type": "string" }, "pubKey": { "type": "string" }, "psk": { "type": "string" } } } },
+          "created_at": { "type": "integer" },
+          "updated_at": { "type": "integer" }
+        }
+      },
+      "Bulk": {
+        "type": "object",
+        "description": "Sent as JSON text.",
+        "required": ["op", "targets"],
+        "properties": {
+          "op": { "type": "string", "enum": ["addDays", "subDays", "addTraffic", "subTraffic", "enable", "disable", "delete", "freeze", "unfreeze"] },
+          "days": { "type": "integer" },
+          "amountBytes": { "type": "integer" },
+          "skipFirstUse": { "type": "boolean" },
+          "skipUnlimited": { "type": "boolean" },
+          "skipDisabled": { "type": "boolean" },
+          "targets": { "type": "array", "items": { "type": "object", "required": ["inboundId", "email"], "properties": { "inboundId": { "type": "integer", "minimum": 1 }, "email": { "type": "string" } } } }
+        }
+      },
+      "Inbound": {
+        "type": "object",
+        "required": ["id", "remark", "enable", "port", "protocol", "settings", "streamSettings", "tag"],
+        "properties": {
+          "id": { "type": "integer" }, "up": { "type": "integer" }, "down": { "type": "integer" }, "total": { "type": "integer" }, "allTime": { "type": "integer" },
+          "remark": { "type": "string" }, "enable": { "type": "boolean" }, "expiryTime": { "type": "integer" }, "trafficReset": { "type": "string" }, "lastTrafficResetTime": { "type": "integer" },
+          "clientStats": { "type": ["array", "null"], "items": { "$ref": "#/components/schemas/ClientTraffic" } }, "sortOrder": { "type": "integer" },
+          "trafficMultiplierEnable": { "type": "boolean" }, "trafficMultiplierAfter": { "type": "integer" }, "trafficMultiplier": { "type": "number" },
+          "speedLimitEnable": { "type": "boolean" }, "speedLimitSeparate": { "type": "boolean" }, "speedLimitDown": { "type": "integer" }, "speedLimitUp": { "type": "integer" }, "speedLimitAfter": { "type": "integer" },
+          "ipLimit": { "type": "integer" }, "ipLimitStrategy": { "type": "string", "enum": ["reject", "accept"] },
+          "listen": { "type": "string" }, "port": { "type": "integer" }, "protocol": { "$ref": "#/components/schemas/Protocol" },
+          "settings": { "type": "string", "description": "JSON text: `clients`, each a ClientEntry, and the protocol's own keys." },
+          "streamSettings": { "type": "string" }, "tag": { "type": "string" }, "sniffing": { "type": "string" }
+        }
+      },
+      "ClientTraffic": {
+        "type": "object",
+        "required": ["id", "inboundId", "enable", "email", "up", "down", "allTime", "expiryTime", "total", "reset", "lastOnline"],
+        "properties": {
+          "id": { "type": "integer" }, "inboundId": { "type": "integer" }, "enable": { "type": "boolean" }, "email": { "type": "string" }, "uuid": { "type": "string" }, "subId": { "type": "string" },
+          "up": { "type": "integer" }, "down": { "type": "integer" }, "allTime": { "type": "integer" }, "inboundUp": { "type": "integer" }, "inboundDown": { "type": "integer" }, "inboundAllTime": { "type": "integer" }, "shared": { "type": "boolean" },
+          "expiryTime": { "type": "integer" }, "total": { "type": "integer" }, "reset": { "type": "integer" }, "lastOnline": { "type": "integer", "description": "Unix milliseconds; 0 is never." }
+        }
+      },
+      "Addressing": {
+        "type": "object",
+        "required": ["inboundId", "protocol", "maxAccounts", "used"],
+        "properties": {
+          "inboundId": { "type": "integer" }, "protocol": { "$ref": "#/components/schemas/Protocol" }, "ranges": { "type": ["array", "null"], "items": { "type": "string" } }, "subnets": { "type": ["array", "null"], "items": { "type": "string" } },
+          "userLimit": { "type": "object", "properties": { "posted": { "type": ["integer", "null"] }, "effective": { "type": "integer" }, "rule": { "type": "string" } } },
+          "capacity": { "type": "integer" }, "maxAccounts": { "type": "integer" }, "used": { "type": "integer" },
+          "accounts": { "type": "array", "items": { "type": "object", "properties": { "email": { "type": "string" }, "slot": { "type": "integer" }, "addresses": { "type": ["array", "null"], "items": { "type": "string" } } } } }
+        }
+      },
+      "DefaultSettings": {
+        "type": "object",
+        "required": ["subEnable", "subURI"],
+        "additionalProperties": true,
+        "properties": {
+          "subEnable": { "type": "boolean" },
+          "subURI": { "type": "string", "description": "What a subscription id is put after: the reverse proxy's address, or made of the domain, port and path." },
+          "subJsonEnable": { "type": "boolean" }, "subJsonURI": { "type": "string" }, "subClashEnable": { "type": "boolean" }, "subClashURI": { "type": "string" }
+        }
+      },
+      "Status": {
+        "type": ["object", "null"],
+        "required": ["cpu", "mem", "disk", "xray", "uptime", "tcpCount", "udpCount"],
+        "additionalProperties": true,
+        "properties": {
+          "cpu": { "type": "number" },
+          "mem": { "type": "object", "properties": { "current": { "type": "integer" }, "total": { "type": "integer" } } },
+          "disk": { "type": "object", "properties": { "current": { "type": "integer" }, "total": { "type": "integer" } } },
+          "xray": { "type": "object", "required": ["state", "errorMsg", "version"], "properties": { "state": { "type": "string", "enum": ["running", "stop", "error"] }, "errorMsg": { "type": "string" }, "version": { "type": "string" } } },
+          "uptime": { "type": "integer" }, "tcpCount": { "type": "integer" }, "udpCount": { "type": "integer" }
+        }
+      }
+    }
+  }
+}

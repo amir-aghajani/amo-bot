@@ -1,0 +1,919 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "W-UI API",
+    "description": "WireGuard, AmneziaWG and OpenVPN panel for selling access",
+    "version": "3.4.3",
+    "x-source": "W-UI v3.4.3 (https://github.com/AbolfazlTafakori/w-ui/tree/v3.4.3; main at 015c5c3818ed5092f7260a57917963047a5a5220 has the same files): docs/reference/api.md, corrected by the code that answers — internal/api/{routes,handlers,auth,respond,subscription,operatorservers,settings}.go, internal/service/{clients,rotatekeys,usersubs,sublinks,subscription,salerules}.go, internal/operators/tokens.go, internal/database/model/{models,types,enums}.go. W-UI publishes no OpenAPI description; a panel lists its routes at GET /api/docs in a shape of its own. Here: the routes the shop calls, with their whole bodies and the fields of their answers; the settings of each protocol inside a tunnel are left open. Where the document and the code disagree, the code is written here. (1) The document says that rotate-keys stops everything handed out before: the code makes new keys for WireGuard files and new passwords for those that sign in with a username, which they keep; Xray's, sing-box's and MASQUE's keep theirs, only `rotated` being smaller, an IKEv2 device's certificate, made anew for another username alone (internal/service/ikev2.go), goes on signing in without the password, and the users' own links stay too. (2) It calls GET /api/overview host telemetry: it counts customers; the host is in /api/overview/full. (3) It shows links on https: without a domain or a proxy in its settings the panel writes http, on a panel served over https too. (4) It does not say that two customers may have one name, that a perPage over 200 is read as 25, that a plan that started once never waits again (durationDays is then ignored without a word), nor that 401 and 403 carry no `code`."
+  },
+  "paths": {
+    "/api/meta": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "What this server supports, for the sign-in page. Version and engines for a caller let in alone.",
+        "operationId": "handleMeta",
+        "responses": {
+          "200": {"description":"What it supports","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Meta"}}}}
+        }
+      }
+    },
+    "/api/overview/full": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "Telemetry, panel state and inventory in one call. The owner's.",
+        "operationId": "handleFullOverview",
+        "responses": {
+          "200": {"description":"The readings","content":{"application/json":{"schema":{"$ref":"#/components/schemas/FullOverview"}}}},
+          "400": {"description":"The request is wrong; the sentence says how","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401": {"description":"The token is not valid, or its operator is paused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403": {"description":"Not this token's to reach","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404": {"description":"Not there, or not the caller's to see","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "500": {"description":"The panel's own fault","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Another change held the database; nothing was changed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        },
+        "security": [
+          {"token":[]}
+        ]
+      }
+    },
+    "/api/interfaces": {
+      "get": {
+        "tags": [
+          "Interfaces"
+        ],
+        "summary": "List the tunnels on this server; to a narrowed operator, those given to it, with their names alone.",
+        "operationId": "handleListInterfaces",
+        "responses": {
+          "200": {"description":"The tunnels","content":{"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Interface"}}}}},
+          "400": {"description":"The request is wrong; the sentence says how","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401": {"description":"The token is not valid, or its operator is paused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403": {"description":"Not this token's to reach","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404": {"description":"Not there, or not the caller's to see","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "500": {"description":"The panel's own fault","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Another change held the database; nothing was changed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        },
+        "security": [
+          {"token":[]}
+        ]
+      }
+    },
+    "/api/nodes": {
+      "get": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Every server this panel watches, with what the last probe found. The owner's.",
+        "operationId": "handleListNodes",
+        "responses": {
+          "200": {"description":"The nodes","content":{"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Node"}}}}},
+          "400": {"description":"The request is wrong; the sentence says how","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401": {"description":"The token is not valid, or its operator is paused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403": {"description":"Not this token's to reach","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404": {"description":"Not there, or not the caller's to see","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "500": {"description":"The panel's own fault","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Another change held the database; nothing was changed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        },
+        "security": [
+          {"token":[]}
+        ]
+      }
+    },
+    "/api/operator/servers": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "The servers the caller sells on, with its own customers counted.",
+        "operationId": "handleOperatorServers",
+        "responses": {
+          "200": {"description":"The servers","content":{"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/OperatorServer"}}}}},
+          "400": {"description":"The request is wrong; the sentence says how","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401": {"description":"The token is not valid, or its operator is paused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403": {"description":"Not this token's to reach","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404": {"description":"Not there, or not the caller's to see","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "500": {"description":"The panel's own fault","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Another change held the database; nothing was changed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        },
+        "security": [
+          {"token":[]}
+        ]
+      }
+    },
+    "/api/subscription": {
+      "get": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "Whether the subscription service is on, and where it answers. The owner's.",
+        "operationId": "handleGetSubSettings",
+        "responses": {
+          "200": {"description":"The settings","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SubscriptionSettings"}}}},
+          "400": {"description":"The request is wrong; the sentence says how","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401": {"description":"The token is not valid, or its operator is paused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403": {"description":"Not this token's to reach","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404": {"description":"Not there, or not the caller's to see","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "500": {"description":"The panel's own fault","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Another change held the database; nothing was changed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        },
+        "security": [
+          {"token":[]}
+        ]
+      }
+    },
+    "/api/clients": {
+      "get": {
+        "tags": [
+          "Customers"
+        ],
+        "summary": "List customers. The search looks in names and notes, whatever the case.",
+        "operationId": "handleListClients",
+        "parameters": [
+          {"name":"page","in":"query","schema":{"type":"integer","minimum":1}},
+          {"name":"perPage","in":"query","schema":{"type":"integer","minimum":1,"maximum":200}},
+          {"name":"search","in":"query","schema":{"type":"string"}},
+          {"name":"status","in":"query","schema":{"type":"string","enum":["active","disabled","expired","exhausted"]}},
+          {"name":"group","in":"query","schema":{"type":"string"}},
+          {"name":"sort","in":"query","schema":{"type":"string","enum":["oldest","updated","online","name","name_desc","traffic","remaining","expiry"]}}
+        ],
+        "responses": {
+          "200": {"description":"A page of customers","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ClientPage"}}}},
+          "400": {"description":"The request is wrong; the sentence says how","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401": {"description":"The token is not valid, or its operator is paused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403": {"description":"Not this token's to reach","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404": {"description":"Not there, or not the caller's to see","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "500": {"description":"The panel's own fault","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Another change held the database; nothing was changed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        },
+        "security": [
+          {"token":[]}
+        ]
+      },
+      "post": {
+        "tags": [
+          "Customers"
+        ],
+        "summary": "Create a customer and their devices.",
+        "operationId": "handleCreateClient",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/CreateClient"}}}
+        },
+        "responses": {
+          "201": {"description":"The customer","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Client"}}}},
+          "400": {"description":"The request is wrong; the sentence says how","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401": {"description":"The token is not valid, or its operator is paused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403": {"description":"Not this token's to reach","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404": {"description":"Not there, or not the caller's to see","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "500": {"description":"The panel's own fault","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Another change held the database; nothing was changed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        },
+        "security": [
+          {"token":[]}
+        ]
+      }
+    },
+    "/api/clients/{id}": {
+      "get": {
+        "tags": [
+          "Customers"
+        ],
+        "summary": "One customer with their devices.",
+        "operationId": "handleGetClient",
+        "parameters": [
+          {"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}}
+        ],
+        "responses": {
+          "200": {"description":"The customer","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Client"}}}},
+          "400": {"description":"The request is wrong; the sentence says how","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401": {"description":"The token is not valid, or its operator is paused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403": {"description":"Not this token's to reach","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404": {"description":"Not there, or not the caller's to see","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "500": {"description":"The panel's own fault","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Another change held the database; nothing was changed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        },
+        "security": [
+          {"token":[]}
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Customers"
+        ],
+        "summary": "Change a customer's plan, status, or which servers they reach.",
+        "operationId": "handleUpdateClient",
+        "parameters": [
+          {"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/UpdateClient"}}}
+        },
+        "responses": {
+          "200": {"description":"The customer","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Client"}}}},
+          "400": {"description":"The request is wrong; the sentence says how","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401": {"description":"The token is not valid, or its operator is paused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403": {"description":"Not this token's to reach","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404": {"description":"Not there, or not the caller's to see","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "500": {"description":"The panel's own fault","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Another change held the database; nothing was changed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        },
+        "security": [
+          {"token":[]}
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Customers"
+        ],
+        "summary": "Delete a customer and release their addresses.",
+        "operationId": "handleDeleteClient",
+        "parameters": [
+          {"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}}
+        ],
+        "responses": {
+          "204": {"description":"Done; no body"},
+          "400": {"description":"The request is wrong; the sentence says how","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401": {"description":"The token is not valid, or its operator is paused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403": {"description":"Not this token's to reach","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404": {"description":"Not there, or not the caller's to see","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "500": {"description":"The panel's own fault","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Another change held the database; nothing was changed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        },
+        "security": [
+          {"token":[]}
+        ]
+      }
+    },
+    "/api/clients/{id}/reset": {
+      "post": {
+        "tags": [
+          "Customers"
+        ],
+        "summary": "Set one customer's usage back to zero.",
+        "operationId": "handleResetTraffic",
+        "parameters": [
+          {"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}}
+        ],
+        "responses": {
+          "200": {"description":"The customer","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Client"}}}},
+          "400": {"description":"The request is wrong; the sentence says how","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401": {"description":"The token is not valid, or its operator is paused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403": {"description":"Not this token's to reach","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404": {"description":"Not there, or not the caller's to see","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "500": {"description":"The panel's own fault","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Another change held the database; nothing was changed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        },
+        "security": [
+          {"token":[]}
+        ]
+      }
+    },
+    "/api/clients/{id}/rotate-keys": {
+      "post": {
+        "tags": [
+          "Customers"
+        ],
+        "summary": "Issue fresh credentials for this customer's files.",
+        "operationId": "handleRotateKeys",
+        "parameters": [
+          {"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/RotateKeys"}}}
+        },
+        "responses": {
+          "200": {"description":"How many files, and the new link when asked for","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Rotated"}}}},
+          "400": {"description":"The request is wrong; the sentence says how","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401": {"description":"The token is not valid, or its operator is paused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403": {"description":"Not this token's to reach","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404": {"description":"Not there, or not the caller's to see","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "500": {"description":"The panel's own fault","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Another change held the database; nothing was changed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        },
+        "security": [
+          {"token":[]}
+        ]
+      }
+    },
+    "/api/clients/{id}/configs": {
+      "get": {
+        "tags": [
+          "Customers"
+        ],
+        "summary": "Every device's configuration, as a zip or a subscription format.",
+        "operationId": "handleClientConfigs",
+        "parameters": [
+          {"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}},
+          {"name":"format","in":"query","schema":{"type":"string","enum":["raw","conf","base64","links","zip","wui"]}}
+        ],
+        "responses": {
+          "200": {"description":"links: the links of the files that have one, a line each, in base64; 404 for none","content":{"text/plain":{"schema":{"type":"string","pattern":"^[A-Za-z0-9+/]+={0,2}$"}}}},
+          "400": {"description":"The request is wrong; the sentence says how","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401": {"description":"The token is not valid, or its operator is paused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403": {"description":"Not this token's to reach","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404": {"description":"Not there, or not the caller's to see","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "500": {"description":"The panel's own fault","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Another change held the database; nothing was changed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        },
+        "security": [
+          {"token":[]}
+        ]
+      }
+    },
+    "/api/clients/{id}/devices": {
+      "post": {
+        "tags": [
+          "Customers"
+        ],
+        "summary": "Issue another device, on every server this customer reaches.",
+        "operationId": "handleAddDevice",
+        "parameters": [
+          {"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AddDevice"}}}
+        },
+        "responses": {
+          "201": {"description":"Its files, one a server","content":{"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Account"}}}}},
+          "400": {"description":"The request is wrong; the sentence says how","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401": {"description":"The token is not valid, or its operator is paused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403": {"description":"Not this token's to reach","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404": {"description":"Not there, or not the caller's to see","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "500": {"description":"The panel's own fault","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Another change held the database; nothing was changed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        },
+        "security": [
+          {"token":[]}
+        ]
+      }
+    },
+    "/api/devices/{id}": {
+      "delete": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Remove a device's file on one server and free its address.",
+        "operationId": "handleRemoveDevice",
+        "parameters": [
+          {"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}}
+        ],
+        "responses": {
+          "204": {"description":"Done; no body"},
+          "400": {"description":"The request is wrong; the sentence says how","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401": {"description":"The token is not valid, or its operator is paused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403": {"description":"Not this token's to reach","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404": {"description":"Not there, or not the caller's to see","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "500": {"description":"The panel's own fault","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Another change held the database; nothing was changed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        },
+        "security": [
+          {"token":[]}
+        ]
+      }
+    },
+    "/api/clients/{id}/subscription": {
+      "get": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "The link for one customer, creating its token if it has none.",
+        "operationId": "handleClientSubscription",
+        "parameters": [
+          {"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}}
+        ],
+        "responses": {
+          "200": {"description":"The link","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ClientLink"}}}},
+          "400": {"description":"The request is wrong; the sentence says how","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401": {"description":"The token is not valid, or its operator is paused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403": {"description":"Not this token's to reach","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404": {"description":"Not there, or not the caller's to see","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "500": {"description":"The panel's own fault","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Another change held the database; nothing was changed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        },
+        "security": [
+          {"token":[]}
+        ]
+      }
+    },
+    "/api/clients/{id}/subscription/rotate": {
+      "post": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "Issue a new link. Every copy of the old one stops working at once.",
+        "operationId": "handleRotateSubscription",
+        "parameters": [
+          {"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}}
+        ],
+        "responses": {
+          "200": {
+            "description": "The new link",
+            "content": {"application/json":{"schema":{"type":"object","required":["link","token"],"properties":{"link":{"type":"string"},"token":{"$ref":"#/components/schemas/Token"}}}}}
+          },
+          "400": {"description":"The request is wrong; the sentence says how","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401": {"description":"The token is not valid, or its operator is paused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403": {"description":"Not this token's to reach","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404": {"description":"Not there, or not the caller's to see","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "500": {"description":"The panel's own fault","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Another change held the database; nothing was changed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        },
+        "security": [
+          {"token":[]}
+        ]
+      }
+    },
+    "/api/clients/{id}/subscription/users/{user}/rotate": {
+      "post": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "Issue one user a new link.",
+        "operationId": "handleRotateUserSubscription",
+        "parameters": [
+          {"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}},
+          {"name":"user","in":"path","required":true,"schema":{"type":"integer","minimum":1}}
+        ],
+        "responses": {
+          "200": {"description":"The user's new link","content":{"application/json":{"schema":{"$ref":"#/components/schemas/UserLink"}}}},
+          "400": {"description":"The request is wrong; the sentence says how","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401": {"description":"The token is not valid, or its operator is paused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403": {"description":"Not this token's to reach","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404": {"description":"Not there, or not the caller's to see","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "500": {"description":"The panel's own fault","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "503": {"description":"Another change held the database; nothing was changed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        },
+        "security": [
+          {"token":[]}
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "An API token: `wui_…` the owner's, `wuo_…` an operator's"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {"type":"string"},
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid",
+              "notFound",
+              "capacity.insufficient",
+              "tokens.none",
+              "tokens.insufficient",
+              "tokens.resellerCannotIssue",
+              "operator.paused",
+              "client.deviceLimit",
+              "interface.addressesExhausted",
+              "database.busy",
+              "internal"
+            ]
+          },
+          "field": {"type":"string"}
+        }
+      },
+      "Token": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{8,64}$"
+      },
+      "Meta": {
+        "type": "object",
+        "required": [
+          "protocols",
+          "locales",
+          "defaultLocale",
+          "enforcementActive",
+          "shapingActive"
+        ],
+        "properties": {
+          "version": {"type":"string"},
+          "protocols": {"type":"array","items":{"type":"string","enum":["wireguard","openvpn","l2tp","pptp","ikev2","openconnect","xray","xray-native","hysteria2","tuic","anytls","shadowtls","masque"]}},
+          "locales": {"type":"array","items":{"type":"string"}},
+          "defaultLocale": {"type":"string"},
+          "enforcementActive": {"type":"boolean"},
+          "enforcementMessage": {"type":"string"},
+          "shapingActive": {"type":"boolean"},
+          "shapingMessage": {"type":"string"},
+          "awgPresets": {"type":"array","items":{"type":"object","additionalProperties":true}}
+        }
+      },
+      "FullOverview": {
+        "type": "object",
+        "required": [
+          "system",
+          "panel",
+          "clients",
+          "interfaces"
+        ],
+        "properties": {
+          "system": {
+            "type": "object",
+            "required": ["cpu","memory","disk","host","network"],
+            "properties": {
+              "cpu": {"type":"object","required":["percent"],"properties":{"percent":{"type":"number","minimum":0},"cores":{"type":"integer","minimum":0},"model":{"type":"string"}}},
+              "memory": {"$ref":"#/components/schemas/Usage"},
+              "swap": {"$ref":"#/components/schemas/Usage"},
+              "disk": {"$ref":"#/components/schemas/Usage"},
+              "host": {
+                "type": "object",
+                "required": ["uptimeSec"],
+                "properties": {"os":{"type":"string"},"platform":{"type":"string"},"kernel":{"type":"string"},"arch":{"type":"string"},"hostname":{"type":"string"},"uptimeSec":{"type":"integer","minimum":0}}
+              },
+              "network": {
+                "type": "object",
+                "required": ["tcpConns","udpConns"],
+                "properties": {
+                  "bytesSent": {"type":"integer","minimum":0},
+                  "bytesRecv": {"type":"integer","minimum":0},
+                  "sentRate": {"type":"integer","minimum":0},
+                  "recvRate": {"type":"integer","minimum":0},
+                  "tcpConns": {"type":"integer","minimum":0},
+                  "udpConns": {"type":"integer","minimum":0}
+                }
+              }
+            },
+            "additionalProperties": true
+          },
+          "panel": {
+            "type": "object",
+            "required": ["version","enforcementActive"],
+            "properties": {"version":{"type":"string"},"enforcementActive":{"type":"boolean"},"enforcementMessage":{"type":"string"}},
+            "additionalProperties": true
+          },
+          "clients": {"type":["object","null"],"additionalProperties":{"type":"number","minimum":0}},
+          "interfaces": {"type":"array","items":{"$ref":"#/components/schemas/Interface"}}
+        }
+      },
+      "Usage": {
+        "type": "object",
+        "required": [
+          "used",
+          "total",
+          "percent"
+        ],
+        "properties": {
+          "used": {"type":"integer","minimum":0},
+          "total": {"type":"integer","minimum":0},
+          "percent": {"type":"number","minimum":0}
+        }
+      },
+      "Interface": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "protocol",
+          "enabled",
+          "listenPort",
+          "mode",
+          "overCapacity",
+          "expired",
+          "clients",
+          "nodeName",
+          "nodeLocal",
+          "running"
+        ],
+        "properties": {
+          "id": {"type":"integer","minimum":1},
+          "nodeId": {"type":"integer","minimum":0},
+          "name": {"type":"string"},
+          "protocol": {"type":"string","enum":["wireguard","openvpn","l2tp","pptp","ikev2","openconnect","xray","xray-native","hysteria2","tuic","anytls","shadowtls","masque"]},
+          "enabled": {"type":"boolean"},
+          "listenPort": {"type":"integer","minimum":0},
+          "mode": {"type":"string","enum":["standard","amnezia"]},
+          "overCapacity": {"type":"boolean"},
+          "expired": {"type":"boolean"},
+          "clients": {"type":"integer","minimum":0},
+          "devices": {"type":"integer","minimum":0},
+          "online": {"type":"integer","minimum":0},
+          "nodeName": {"type":"string"},
+          "nodeLocal": {"type":"boolean"},
+          "nodeUp": {"type":"boolean"},
+          "running": {"type":"boolean"},
+          "xui": {
+            "type": "object",
+            "required": ["kind","enabled","customers"],
+            "properties": {"kind":{"type":"string"},"network":{"type":"string"},"security":{"type":"string"},"enabled":{"type":"boolean"},"gone":{"type":"boolean"},"customers":{"type":"boolean"}},
+            "additionalProperties": true
+          },
+          "xray": {
+            "type": "object",
+            "required": ["variant","transport","security"],
+            "properties": {
+              "variant": {"type":"string","enum":["vless","vmess","trojan","shadowsocks"]},
+              "transport": {"type":"string","enum":["tcp","ws","grpc","httpupgrade","xhttp","kcp"]},
+              "security": {"type":"string","enum":["none","tls","reality"]}
+            },
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "Node": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "enabled",
+          "reachable",
+          "lastSeenAt"
+        ],
+        "properties": {
+          "id": {"type":"integer","minimum":1},
+          "name": {"type":"string"},
+          "kind": {"type":"string","enum":["local","remote","xui","pasarguard"]},
+          "enabled": {"type":"boolean"},
+          "reachable": {"type":"boolean"},
+          "lastSeenAt": {"type":["string","null"],"pattern":"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"}
+        },
+        "additionalProperties": true
+      },
+      "OperatorServer": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "protocol",
+          "status",
+          "clients",
+          "online"
+        ],
+        "properties": {
+          "id": {"type":"integer","minimum":1},
+          "name": {"type":"string"},
+          "protocol": {"type":"string","enum":["wireguard","openvpn","l2tp","pptp","ikev2","openconnect","xray","xray-native","hysteria2","tuic","anytls","shadowtls","masque"]},
+          "status": {"type":"string","enum":["up","off","down"]},
+          "clients": {"type":"integer","minimum":0},
+          "online": {"type":"integer","minimum":0}
+        }
+      },
+      "SubscriptionSettings": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "path"
+        ],
+        "properties": {
+          "enabled": {"type":"boolean"},
+          "path": {"type":"string"},
+          "host": {"type":"string"},
+          "title": {"type":"string"},
+          "updateHours": {"type":"integer","minimum":0},
+          "reverseProxyUri": {"type":"string"},
+          "listen": {"type":"string"},
+          "port": {"type":"integer","minimum":0},
+          "certFile": {"type":"string"},
+          "keyFile": {"type":"string"},
+          "encode": {"type":"boolean"},
+          "supportUrl": {"type":"string"},
+          "profileUrl": {"type":"string"},
+          "announce": {"type":"string"},
+          "template": {"type":"string"},
+          "former": {"type":"array","items":{"type":"object","additionalProperties":true}}
+        }
+      },
+      "ClientPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "perPage"
+        ],
+        "properties": {
+          "items": {"type":["array","null"],"items":{"$ref":"#/components/schemas/Client"}},
+          "total": {"type":"integer","minimum":0},
+          "page": {"type":"integer","minimum":1},
+          "perPage": {"type":"integer","minimum":1}
+        }
+      },
+      "Client": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "note",
+          "protocol",
+          "telegramId",
+          "quotaBytes",
+          "usedBytes",
+          "upBytes",
+          "downBytes",
+          "expiresAt",
+          "startOnFirstUse",
+          "durationDays",
+          "durationHours",
+          "activatedAt",
+          "deviceLimit",
+          "onlineNow",
+          "resetCycle",
+          "status"
+        ],
+        "properties": {
+          "id": {"type":"integer","minimum":1},
+          "name": {"type":"string","minLength":1,"maxLength":128},
+          "note": {"type":"string","maxLength":512},
+          "protocol": {"type":"string","enum":["wireguard","openvpn","l2tp","pptp","ikev2","openconnect","xray","xray-native","hysteria2","tuic","anytls","shadowtls","masque"]},
+          "ownerId": {"type":"integer","minimum":0},
+          "adminId": {"type":"integer","minimum":0},
+          "originId": {"type":"integer","minimum":0},
+          "group": {"type":"string"},
+          "groups": {"type":["array","null"],"items":{"type":"string"}},
+          "telegramId": {"type":"integer"},
+          "baleId": {"type":"integer"},
+          "quotaBytes": {"type":"integer","minimum":0},
+          "usedBytes": {"type":"integer","minimum":0},
+          "upBytes": {"type":"integer","minimum":0},
+          "downBytes": {"type":"integer","minimum":0},
+          "expiresAt": {"type":["string","null"],"pattern":"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"},
+          "startOnFirstUse": {"type":"boolean"},
+          "durationDays": {"type":"integer","minimum":0},
+          "durationHours": {"type":"integer","minimum":0},
+          "activatedAt": {"type":["string","null"],"pattern":"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"},
+          "deviceLimit": {"type":"integer","minimum":0,"maximum":50},
+          "onlineNow": {"type":"integer","minimum":0},
+          "speed": {"type":["object","null"],"properties":{"up":{"type":"integer","minimum":0},"down":{"type":"integer","minimum":0}}},
+          "ownerPaused": {"type":"string","enum":["switchedOff","termEnded","trafficUsed","byAdmin"]},
+          "pausedBy": {"type":"string","enum":["admin","reseller"]},
+          "rateBitsPerSec": {"type":"integer","minimum":0},
+          "resetCycle": {"type":"string","enum":["none","hourly","daily","weekly","monthly"]},
+          "lastResetAt": {"type":["string","null"],"pattern":"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"},
+          "status": {"type":"string","enum":["active","disabled","expired","exhausted"]},
+          "subId": {"$ref":"#/components/schemas/Token"},
+          "accounts": {"type":"array","items":{"$ref":"#/components/schemas/Account"}},
+          "createdAt": {"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"},
+          "updatedAt": {"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"}
+        }
+      },
+      "Account": {
+        "type": "object",
+        "required": [
+          "id",
+          "clientId",
+          "interfaceId",
+          "deviceName",
+          "ip",
+          "online",
+          "enabled",
+          "lastHandshake"
+        ],
+        "properties": {
+          "id": {"type":"integer","minimum":1},
+          "clientId": {"type":"integer","minimum":1},
+          "interfaceId": {"type":"integer","minimum":1},
+          "nodeId": {"type":"integer","minimum":0},
+          "deviceName": {"type":"string","maxLength":64},
+          "ip": {"type":"string"},
+          "publicKey": {"type":"string"},
+          "username": {"type":"string"},
+          "password": {"type":"string"},
+          "online": {"type":"boolean"},
+          "enabled": {"type":"boolean"},
+          "upBytes": {"type":"integer","minimum":0},
+          "downBytes": {"type":"integer","minimum":0},
+          "adopted": {"type":"string"},
+          "originId": {"type":"integer","minimum":0},
+          "lastHandshake": {"type":["string","null"],"pattern":"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"},
+          "lastEndpoint": {"type":"string"},
+          "lastSeenAt": {"type":["string","null"],"pattern":"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"},
+          "createdAt": {"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"},
+          "updatedAt": {"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"}
+        }
+      },
+      "CreateClient": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {"type":"string","minLength":1,"maxLength":128},
+          "note": {"type":"string","maxLength":512},
+          "group": {"type":"string"},
+          "groups": {"type":"array","items":{"type":"string"}},
+          "telegramId": {"type":"integer"},
+          "baleId": {"type":"integer"},
+          "interfaceId": {"type":"integer","minimum":0},
+          "interfaceIds": {"type":"array","items":{"type":"integer","minimum":1},"minItems":1},
+          "quotaBytes": {"type":"integer","minimum":0,"maximum":1125899906842624},
+          "expiresAt": {"type":["string","null"],"pattern":"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"},
+          "deviceLimit": {"type":"integer","minimum":0,"maximum":50},
+          "rateBitsPerSec": {"type":"integer","minimum":0},
+          "resetCycle": {"type":"string","enum":["","none","daily","weekly","monthly"]},
+          "startOnFirstUse": {"type":"boolean"},
+          "durationDays": {"type":"integer","minimum":0,"maximum":36000},
+          "subId": {"$ref":"#/components/schemas/Token"},
+          "enabled": {"type":["boolean","null"]},
+          "openvpnUsername": {"type":"string"},
+          "openvpnPassword": {"type":"string"},
+          "openvpnUsers": {"type":"array","items":{"type":"object","properties":{"username":{"type":"string"},"password":{"type":"string"}}}},
+          "deviceNames": {"type":"array","items":{"type":"string","maxLength":64}},
+          "handTo": {"type":["object","null"],"additionalProperties":true}
+        },
+        "additionalProperties": false
+      },
+      "UpdateClient": {
+        "type": "object",
+        "properties": {
+          "name": {"type":"string","minLength":1,"maxLength":128},
+          "note": {"type":"string","maxLength":512},
+          "group": {"type":"string"},
+          "groups": {"type":"array","items":{"type":"string"}},
+          "telegramId": {"type":"integer"},
+          "baleId": {"type":"integer"},
+          "quotaBytes": {"type":"integer","minimum":0,"maximum":1125899906842624},
+          "expiresAt": {"type":["string","null"],"pattern":"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"},
+          "deviceLimit": {"type":"integer","minimum":0,"maximum":50},
+          "rateBitsPerSec": {"type":"integer","minimum":0},
+          "resetCycle": {"type":"string","enum":["none","daily","weekly","monthly"]},
+          "status": {"type":"string","enum":["active","disabled"]},
+          "subId": {"$ref":"#/components/schemas/Token"},
+          "startOnFirstUse": {"type":"boolean"},
+          "durationDays": {"type":"integer","minimum":0,"maximum":36000},
+          "interfaceIds": {"type":"array","items":{"type":"integer","minimum":1},"minItems":1},
+          "openvpnUsername": {"type":"string"},
+          "openvpnPassword": {"type":"string"},
+          "openvpnUsers": {"type":"array","items":{"type":"object","properties":{"username":{"type":"string"},"password":{"type":"string"}}}},
+          "handTo": {"type":["object","null"],"additionalProperties":true}
+        },
+        "additionalProperties": false
+      },
+      "RotateKeys": {
+        "type": "object",
+        "properties": {
+          "accountIds": {"type":"array","items":{"type":"integer","minimum":1}},
+          "user": {"type":"integer","minimum":0},
+          "protocol": {"type":"string"},
+          "subToken": {"type":"boolean"}
+        }
+      },
+      "Rotated": {
+        "type": "object",
+        "required": [
+          "rotated"
+        ],
+        "properties": {
+          "rotated": {"type":"integer","minimum":0},
+          "link": {"type":"string"},
+          "token": {"$ref":"#/components/schemas/Token"}
+        }
+      },
+      "AddDevice": {
+        "type": "object",
+        "properties": {
+          "name": {"type":"string","maxLength":64}
+        },
+        "additionalProperties": false
+      },
+      "ClientLink": {
+        "type": "object",
+        "required": [
+          "link",
+          "token",
+          "enabled"
+        ],
+        "properties": {
+          "link": {"type":"string"},
+          "token": {"$ref":"#/components/schemas/Token"},
+          "enabled": {"type":"boolean"}
+        }
+      },
+      "UserLink": {
+        "type": "object",
+        "required": [
+          "user",
+          "device",
+          "token",
+          "link"
+        ],
+        "properties": {
+          "user": {"type":"integer","minimum":1},
+          "device": {"type":"string"},
+          "token": {"$ref":"#/components/schemas/Token"},
+          "link": {"type":"string"},
+          "tunnels": {"type":["array","null"],"items":{"type":"string"}},
+          "upBytes": {"type":"integer","minimum":0},
+          "downBytes": {"type":"integer","minimum":0},
+          "lastOnline": {"type":["string","null"],"pattern":"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"}
+        }
+      }
+    }
+  }
+}

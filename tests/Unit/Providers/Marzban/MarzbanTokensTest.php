@@ -207,6 +207,13 @@ final class MarzbanTokensTest extends TestCase
         self::assertSame($start + 3240, PanelTokens::endOf(self::jwt(['sub' => 'admin', 'iat' => $start + 0.25, 'exp' => $start + 3600.75])));
         self::assertNull(PanelTokens::endOf(self::jwt(['sub' => 'admin', 'exp' => 1e30])), 'past any clock: no end');
         self::assertNull(PanelTokens::endOf(self::jwt(['sub' => 'admin', 'exp' => 'tomorrow'])));
+
+        // An issue moment no clock has — far before the epoch, or after the end — counts as none: the margin is a tenth
+        // of what is left from now, and the arithmetic never leaves whole numbers.
+        foreach (['far before the epoch' => -9.0e18, 'after its own end' => $start + 7200] as $case => $issued) {
+            self::assertSame($start + 3240, PanelTokens::endOf(self::jwt(['sub' => 'admin', 'iat' => $issued, 'exp' => $start + 3600])), $case);
+        }
+        self::assertSame(PHP_INT_MAX - 1 - 600, PanelTokens::endOf(self::jwt(['sub' => 'admin', 'iat' => -5, 'exp' => PHP_INT_MAX - 1])), 'an end as far as a number goes');
     }
 
     public function testOnlyTheTokenTheClientSentIsDropped(): void

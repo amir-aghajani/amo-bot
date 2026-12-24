@@ -12,9 +12,9 @@ use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 
 /**
- * What Marzban and its descendants — PasarGuard, Rebecca — share: a user's shape in their answers (`username`, `status`,
- * `on_hold_expire_duration` …) and what the shop makes of it. Where one of them words a thing its own way — its deadline,
- * Rebecca's term and note — its connector does, and hands it in.
+ * What Marzban and its descendants — PasarGuard, Rebecca, Zagros — share: a user's shape in their answers (`username`,
+ * `status`, `on_hold_expire_duration` …) and what the shop makes of it. Where one of them words a thing its own way — its
+ * deadline, Rebecca's term and note, Zagros's term that never waits — its connector does, and hands it in.
  */
 final class MarzbanFamily
 {

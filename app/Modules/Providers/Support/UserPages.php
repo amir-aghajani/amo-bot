@@ -10,7 +10,7 @@ use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 
 /**
  * A panel's users read page by page, for the panels that answer a page as `{users, total}` with each user's `username`
- * (Marzban, PasarGuard, Rebecca, Remnawave).
+ * (Marzban, PasarGuard, Rebecca, Remnawave, Zagros; W-UI's pages, reshaped to it by its connector).
  */
 final class UserPages
 {

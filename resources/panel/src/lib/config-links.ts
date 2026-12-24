@@ -64,6 +64,9 @@ const PROTOCOLS: Record<string, string> = {
   shadowtls: 'ShadowTLS',
   juicity: 'Juicity',
   mieru: 'Mieru',
+  mierus: 'Mieru',
+  tt: 'TrustTunnel',
+  tg: 'Telegram',
 }
 
 /** Base64 in either alphabet, padded or not, read as UTF-8 text; null when it is neither. */

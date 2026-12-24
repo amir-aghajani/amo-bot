@@ -26,7 +26,11 @@ final class ClientInfo
         /** Connected right now; null = the panel cannot tell, or was not asked (ProviderInterface::findClient()). */
         public readonly ?bool $online = null,
         public readonly ?\DateTimeImmutable $lastOnlineAt = null,
-        /** Its concurrent IPs, 0 = unlimited; null = the panel keeps no such limit, or its listing does not say it (Rebecca's). */
+        /**
+         * Its concurrent IPs — or its devices, where the panel's own device limit holds it (Remnawave; Zagros by its
+         * server's choice) —, 0 = unlimited; null = the panel keeps no such limit, or its listing does not say it
+         * (Rebecca's).
+         */
         public readonly ?int $ipLimit = null,
         /** The username and password its customer signs in with, on a panel that gives them (Capabilities::$credentials). */
         public readonly ?Credentials $credentials = null,
@@ -34,9 +38,21 @@ final class ClientInfo
         $this->expiry = $expiry ?? Expiry::never();
     }
 
-    /** What it used in all, up and down. */
+    /**
+     * What it used in all, up and down. Counters a panel gave past what a whole number holds add up to the largest one:
+     * an absurd answer is never a failure of the shop's arithmetic.
+     */
     public function usedBytes(): int
     {
-        return $this->uploadBytes + $this->downloadBytes;
+        $up = $this->uploadBytes;
+        $down = $this->downloadBytes;
+        if ($down > 0 && $up > PHP_INT_MAX - $down) {
+            return PHP_INT_MAX;
+        }
+        if ($down < 0 && $up < PHP_INT_MIN - $down) {
+            return PHP_INT_MIN;
+        }
+
+        return $up + $down;
     }
 }

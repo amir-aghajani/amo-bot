@@ -44,7 +44,7 @@ renewed. The plans' list shows the price per GB, with the creation fee under it.
 
 Only on a server whose panel can switch a client off and on again: that is how the service stops when the wallet is
 empty. Every built-in connector can — 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel, Hiddify Manager,
-S-UI and Guard. Refused as you tick them, with the reason:
+S-UI, Guard, Zagros, F-UI, W-UI and VPN-UI. Refused as you tick them, with the reason:
 
 - **A server that sells packages** — its panel sells a fixed quota for a fixed price, not traffic as it is used («سرور
   پکیجی پلن «پرداخت به ازای مصرف» نمی‌فروشد.»).

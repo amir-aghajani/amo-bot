@@ -11,6 +11,116 @@ While a version is being made its changes collect under **Unreleased**; releasin
 
 ## Unreleased
 
+## Version 0.13.1
+
+### Added
+
+- **Zagros servers** — «Zagros» in «افزودن سرور», for Zagros 1.1.6 and later: Marzban's fork that runs other cores
+  beside Xray (sing-box, WireGuard, OpenVPN, SoftEther, SSH and more), one user on any of them with one traffic, one
+  term and one link. Its address is its dashboard's without `/dashboard`, and its one way in an admin's username and
+  password — a sudo admin's where you can; another admin sees only the users it made, must be allowed to edit users, and
+  sells within whatever limit the panel set on it. Its inbounds are those of every core the panel runs, each named with
+  its core, and a plan may give inbounds of several cores together. The plan's devices are held by the limit you choose
+  on the server («محدودیت تعداد کاربر»): Zagros's IP limit, its device limit (HWID) — which binds only what reads the
+  subscription link, not a config handed over by itself — or both; «کاربر اضافه» is sold on it; «تغییر لینک» gives a new
+  link and new keys on every core that renews its own; a «پرداخت به ازای مصرف» plan may be sold on it. The connector was
+  written from Zagros's own code and tested against a description of its API made from that code, not against a live
+  panel: give a new server a test of your own before customers buy on it. Three things differ from Marzban
+  ([Servers](Servers.md#the-connectors)):
+  - a service's time counts from the sale, never from the first connection: Zagros gives a user that waits for its
+    first connection nothing to connect with — no config in its link, its accounts on the other cores switched off —,
+    so such a term would never start;
+  - the configs the shop hands over one by one («تحویل سرویس» on «کانفیگ») are the Xray configs alone. What the other
+    cores give — a sing-box link, a WireGuard or OpenVPN file, an SSH login — is in the subscription link only: a
+    server that sells them should deliver the link;
+  - «افزودن سرویس با لینک» takes one of the service's Xray configs there, not its subscription link: the shop could
+    ask Zagros whose a link is only by opening it, as the customer's app would.
+- **F-UI servers** — «F-UI» in «افزودن سرور», for F-UI 1.6.10.5 and later (install its latest release): S-UI with mieru,
+  TrustTunnel, a Telegram proxy, Sudoku and two DNS tunnels. You add it as you add an S-UI — its address with the web
+  base path, and an API token or an admin's username and password —, and services on it work as on S-UI. Its mieru,
+  TrustTunnel and Telegram proxy (MTProto) inbounds are sold like any other, each customer with a login of their own; on
+  a server that delivers configs, the Telegram proxy comes as a link that opens in Telegram. The connector was written
+  from F-UI's own code, not tried on a live panel: give a new server a test of your own before customers buy on it. Four
+  things to know ([Servers](Servers.md#the-connectors)):
+  - Sudoku, CottenDNS and Soar inbounds are not offered for sale: one key opens them for everyone, so the panel can
+    neither count a customer's traffic there nor cut them off when their service ends;
+  - Hiddify and the protocols' own apps open mieru and TrustTunnel; Clash apps are not given them, and the official
+    sing-box apps may refuse a whole subscription that has one: do not mix them with other inbounds in one plan where
+    customers use those;
+  - F-UI restarts a mieru, TrustTunnel or MTProto inbound — and, as S-UI does, a mixed, socks, http, naive or shadowtls
+    one — at every sale, switch, new link, delete or end of a client on it, which cuts the others on it off, for up to a
+    few seconds on TrustTunnel;
+  - a mixed, socks or http inbound may be left open to anyone once its last client ends, on S-UI too: do not sell these
+    on their own, and keep a client of your own, without an end, on each. Both cards say so.
+- **W-UI servers** — «W-UI» in «افزودن سرور», for W-UI 3.3.0 and later: a panel that sells access to WireGuard,
+  AmneziaWG, OpenVPN, L2TP, IKEv2, OpenConnect, Xray and other tunnels. Its address is the panel's with its secret path,
+  and its one way in an API token: the owner's, or an admin's or a reseller's, who sells its own customers on its own
+  tunnels within the limits set on it. Its inbounds are the panel's tunnels, and a plan may give several together with
+  one traffic, one term and one link. A term may count from the first connection; the plan's devices are the panel's
+  *Users*, so «کاربر اضافه» is sold on it; «تغییر لینک» gives a new link and new keys; a «پرداخت به ازای مصرف» plan may
+  be sold on it. The connector was written from W-UI's own code and tested against a description of its API made from
+  that code, not against a live panel: give a new server a test of your own before customers buy on it. Know before you
+  sell ([Servers](Servers.md#the-connectors)):
+  - switch the subscription service on in the panel first; it is off on a new one, and there is no link without it;
+  - configs handed over by themselves are WireGuard's (as `wireguard://` links, for proxy apps) and Xray's alone. The
+    other tunnels' files and logins are on the subscription link's page, so a server that sells them must deliver it —
+    and so must one that sells a tunnel on a 3x-ui or Pasarguard node, whose config is ready only some seconds after
+    the sale;
+  - a term from the first connection is whole days there, and is given once: a renewal counts from the renewal;
+  - W-UI lets two customers have one name: do not rename a customer the shop made, nor make another by its name;
+  - a customer W-UI brought in from a 3x-ui or Pasarguard node has no «تغییر لینک», and is deleted in two steps:
+    switched off, then deleted once its node, online, has heard of it;
+  - keep the server on the same token holder: an admin or a reseller sees only its own customers, and the shop counts
+    the others as deleted.
+- **VPN-UI servers** — «VPN-UI» in «افزودن سرور», for Sir-MmD's VPN-UI 1.9.3 and later: a descendant of 3x-ui that runs
+  WireGuard, AmneziaWG, OpenVPN, OpenConnect, L2TP, IKEv2, SSTP, SSH, MTProto and more beside Xray's protocols. A plan
+  may give inbounds of several protocols together, on one traffic, one term and one subscription link. Its address is
+  the panel's with its base path, and its one way in a super admin's username and password, with the TOTP secret when
+  its two-factor login is on. A term may wait for the first connection; «کاربر اضافه» and «تغییر لینک» work, and a
+  «پرداخت به ازای مصرف» plan may be sold on it. The connector was written from the panel's own code and tested against a
+  description of its API made from that code, not against a live panel: give a new server a test of your own before
+  customers buy on it. Before you sell ([Servers](Servers.md#the-connectors)):
+  - switch the panel's subscription server on, which a new panel's is not, and give it a domain. Customers get the
+    subscription link alone: the panel has no way for the shop to read configs one by one;
+  - an ordinary admin and a reseller are refused: the panel hides other accounts from them without a word, and the shop
+    would take those services for deleted;
+  - set each VPN inbound's *User Limit* to your largest plan's devices: a plan's devices only lower it (a *User Limit*
+    of 0 is not endless either: 16 devices, 64 on WireGuard), and they are counted on Xray's protocols and on each VPN
+    inbound apart. On WireGuard, AmneziaWG, GRE and IKEv2 with a shared key or a certificate the panel does not hold a
+    service to them, and «کاربر اضافه» gives nothing;
+  - on this panel, making or changing a service that has a VPN protocol, switching off one that is on several Xray
+    inbounds and deleting one that is switched off restart Xray, and every customer of that server reconnects. Sell a
+    «پرداخت به ازای مصرف» plan, which is switched often, on one Xray inbound;
+  - an inbound you switch off on the panel for one account alone may stay connected until Xray restarts;
+  - do not edit an inbound on the panel while the shop sells on it: the panel does not lock its changes, and two at the
+    same instant can lose one.
+- **«ساخت خودکار»** of a «پنل سفارشی» names the connector to use instead when the description it is given is a Zagros,
+  F-UI, W-UI or VPN-UI panel's, as it does for the other panels the shop has connectors for.
+
+### Fixed
+
+- **A Marzban inbound whose tag is digits alone** (`443`, say) no longer stops the server's inbounds from being read: it
+  is listed, and sold, as any other.
+- **A number in a panel's answer that no whole number holds** — an S-UI client's traffic counter or waiting term, the
+  end of a sign-in token — no longer stops that server's sync or sign-in: it is read as the largest the shop keeps.
+
+### Upgrading
+
+- **Update from «تنظیمات پنل › به‌روزرسانی»**: nothing else to do, and the database does not change. «Zagros», «F-UI»,
+  «W-UI» and «VPN-UI» are in «افزودن سرور» at once; servers you have stay as they are. A Zagros already added as
+  «Marzban», or an F-UI added as «S-UI», keeps that connector and what it cannot do there
+  ([Servers](Servers.md#the-connectors)): a server's type cannot be changed, so add the panel again under its own
+  connector for new sales.
+- Tools of your own on the panels' API: `POST /servers`, `PUT /servers/{id}` and `POST /servers/test` take four new
+  `driver` values, each with a closed shape of its own, and `GET /servers/drivers` lists them:
+  - `zagros`: `auth_mode` `password` alone, with `username`, `password` and `clear_password`, and an optional
+    `limit_devices_by` of `ip`, `hwid` or `both`; no `api_token`. Its inbounds' keys are `<core>:<tag>`
+    (`xray:VLESS TCP`, `wireguard:wireguard`);
+  - `f-ui`: the shape of `s-ui`, by `api_token` or by `username` and `password`;
+  - `w-ui`: `auth_mode` `token` alone, with `api_token`; no `username` or `password`;
+  - `vpn-ui`: `auth_mode` `password` alone, with `username`, `password` and `clear_password`, and an optional
+    `totp_secret` with `clear_totp_secret`; no `api_token`.
+
 ## Version 0.13.0
 
 What to know before you press «به‌روزرسانی»; each is told in full below. An update screen of 0.12.1 shows only the start

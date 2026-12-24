@@ -495,6 +495,26 @@ final class SuiProviderTest extends TestCase
         self::assertSame('id=7', $this->panel->request(0)->getUri()->getQuery());
     }
 
+    /** A client an admin gave some protocols alone keeps them, and only them: a change sends its credentials as they were read. */
+    public function testAChangeSendsAClientsCredentialsBackAsTheyWere(): void
+    {
+        $config = ['vless' => ['name' => 'amir_1', 'uuid' => self::UUID, 'flow' => ''], 'trojan' => ['name' => 'amir_1', 'password' => self::PASSWORD], 'snell' => null];
+        $row = self::row(['config' => $config]);
+        $changes = [
+            'an update' => [['volume' => 0, 'delayStart' => false], static fn(ProviderInterface $p) => $p->updateClient(new ClientSpec('amir_1'))],
+            'a switch' => [['enable' => false], static fn(ProviderInterface $p) => $p->setClientEnabled('amir_1', false)],
+            'a traffic reset' => [['up' => 0, 'down' => 0, 'totalUp' => $row['totalUp'] + $row['up'], 'totalDown' => $row['totalDown'] + $row['down']], static fn(ProviderInterface $p) => $p->resetClientTraffic('amir_1')],
+        ];
+        foreach ($changes as $change => [$left, $call]) {
+            $provider = $this->provider(['subscription_url' => self::SUB]);
+            $this->panel->ok(['clients' => [self::slim()]], ['clients' => [$row]], ['clients' => []], ['clients' => [array_replace($row, $left)]]);
+
+            $call($provider);
+
+            self::assertSame($config, $this->sent(2)['config'], $change);
+        }
+    }
+
     public function testNothingToSayLeavesThePanelsDescriptionAlone(): void
     {
         $provider = $this->provider(['subscription_url' => self::SUB]);
@@ -737,6 +757,29 @@ final class SuiProviderTest extends TestCase
             $expiry = $provider->findClient('amir_1')?->expiry;
 
             self::assertSame([$pending, $deadline], [$expiry?->pendingSeconds(), $expiry?->deadline()?->getTimestamp()], $case);
+        }
+    }
+
+    /**
+     * A number no one set — a corrupt row's — is read as the most the shop holds, never as more than an integer keeps: one
+     * such client would otherwise break the reading of every other. All a panel really gives is read as it is.
+     */
+    public function testAnAbsurdNumberIsBoundedAndEveryRealOneReadAsItIs(): void
+    {
+        foreach ([1 => 1, 30 => 30, 3650 => 3650, 36500 => 36500, 2_932_896 => 2_932_896, 2_932_897 => 2_932_896, PHP_INT_MAX => 2_932_896] as $days => $read) {
+            $provider = $this->provider(['subscription_url' => self::SUB]);
+            $row = self::row(['delayStart' => true, 'resetDays' => $days, 'expiry' => 0]);
+            $this->panel->ok(['clients' => [self::slim()]], ['clients' => [$row]]);
+
+            self::assertSame($read * 86400, $provider->findClient('amir_1')?->expiry->pendingSeconds(), (string) $days);
+        }
+
+        $half = PHP_INT_MAX >> 1;
+        foreach ([[0, 0, 0], [1, 5 * self::GIB, 5 * self::GIB + 1], [1024 ** 5, 1024 ** 6, 1024 ** 5 + 1024 ** 6], [$half, $half, 2 * $half], [PHP_INT_MAX, 7, $half + 7], [PHP_INT_MAX, PHP_INT_MAX, 2 * $half], [-PHP_INT_MAX, -PHP_INT_MAX, -2 * $half]] as [$up, $down, $used]) {
+            $provider = $this->provider(['subscription_url' => self::SUB]);
+            $this->panel->ok(['clients' => [self::slim()]], ['clients' => [self::row(['up' => $up, 'down' => $down])]]);
+
+            self::assertSame($used, $provider->findClient('amir_1')?->usedBytes(), "{$up} up, {$down} down");
         }
     }
 

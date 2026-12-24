@@ -69,15 +69,15 @@ colleagues) — and the servers it can be bought on. «افزودن پلن» ope
   a six-hour plan); at most 3650 days — 87600 hours —; `0` never ends. The term is kept in hours, so «۱ روز» and
   «۲۴ ساعت» are the same term: a plan of whole days opens in days, any other in hours. A purchase or a renewal that
   would end its service after 17 January 2038 («۲۸ دی ۱۴۱۶») is refused ([Services](Services.md#watch-out-for)). A
-  Hiddify Manager panel keeps terms in whole days, and S-UI a term from the first connection: on Hiddify Manager an
-  hourly term rounds up to the end of its last day — or, counted from the first connection, to the rest of the day it
-  first connects and whole days after it —, and on S-UI a term from the first connection rounds up to whole days
-  ([Servers](Servers.md#the-connectors)).
+  Hiddify Manager panel keeps terms in whole days, and S-UI, F-UI and W-UI a term from the first connection: on Hiddify
+  Manager an hourly term rounds up to the end of its last day — or, counted from the first connection, to the rest of
+  the day it first connects and whole days after it —, and on the other three a term from the first connection rounds up
+  to whole days ([Servers](Servers.md#the-connectors)).
 - «تعداد کاربر» — how many devices may connect at the same time, 0 to 1000; `0` no limit. PasarGuard, Marzban, Hiddify
-  Manager, S-UI and Guard panels have no such limit, nor has a «پنل سفارشی» unless its recipe both sends and reads
-  one, so it is not applied on their servers. It is where a service starts, and where every renewal on the
-  plan brings it back: extra devices («کاربر اضافه») raise the service's limit for the period they are bought for only
-  ([below](#devices-and-renewals)).
+  Manager, S-UI, F-UI and Guard panels have no such limit, nor has a «پنل سفارشی» unless its recipe both sends and reads
+  one, so it is not applied on their servers; W-UI takes 50 at most. It is where a service
+  starts, and where every renewal on the plan brings it back: extra devices («کاربر اضافه») raise the service's limit
+  for the period they are bought for only ([below](#devices-and-renewals)).
 
 **«سرورها»** — where the plan is sold; at least one. Pick a server, then how:
 
@@ -105,6 +105,9 @@ foot, and each tab scrolls only as far as its own fields.
 A new service waits for the customer's first connection, and its days — an hourly plan's hours — count from then: the
 bot says «⏳ در انتظار اولین اتصال (۳۰ روز)» — «(۶ ساعت)» for a six-hour plan —, and the end date appears once the
 customer connects. A customer who buys and connects a week later still gets every day — or every hour — of the term.
+Some panels hold no term so — Remnawave and Zagros among them: on their servers the term counts from the sale, and the
+end date is there at once ([Servers](Servers.md#the-connectors)). W-UI lets a customer wait so only once: after the
+first connection, the term of a renewal counts from the renewal.
 Less than a day before the end, the bot and the panels give its hour too, and the hours left («۵ ساعت مانده»).
 
 ### First-purchase price

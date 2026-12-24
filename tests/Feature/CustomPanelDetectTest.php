@@ -586,11 +586,37 @@ final class CustomPanelDetectTest extends HttpTestCase
         }
     }
 
+    /**
+     * A fork is told from the panel it came from by what only it has: F-UI's one route beside S-UI's. A description's
+     * paths are compared in lower case (Operation::shape()), so every sign is written so — one that is not never holds.
+     */
+    public function testAForkIsToldFromThePanelItCameFromAndEverySignIsWrittenAsPathsAreCompared(): void
+    {
+        $known = $this->service(KnownPanels::class);
+        self::assertInstanceOf(KnownPanels::class, $known);
+        $described = static fn(string $title, array $paths): ApiDescription => ApiDescription::read((string) json_encode([
+            'openapi' => '3.0.3',
+            'info' => ['title' => $title, 'version' => '1'],
+            'paths' => array_fill_keys($paths, ['get' => ['responses' => ['200' => ['description' => 'ok']]]]),
+        ]));
+        $sUi = ['/apiv2/save', '/apiv2/clients', '/apiv2/inbounds'];
+
+        self::assertSame('f-ui', $known->recognize($described('F-UI API', [...$sUi, '/api/fuiIran']))['key'] ?? null, 'as F-UI writes the route, capitals and all');
+        self::assertSame('f-ui', $known->recognize($described('Panel', [...$sUi, '/api/fuiIran']))['key'] ?? null, 'by its route alone, whatever the title');
+        self::assertSame('s-ui', $known->recognize($described('S-UI API', $sUi))['key'] ?? null, 'without it, S-UI');
+
+        foreach ((new \ReflectionClassConstant(KnownPanels::class, 'SIGNS'))->getValue() as [$key, , $signs]) {
+            foreach ($signs as $sign) {
+                self::assertSame(Operation::shape($sign), $sign, "{$key}: {$sign}");
+            }
+        }
+    }
+
     public function testEveryRealPanelsDescriptionNamesItsConnectorAndADescribedPanelNone(): void
     {
         $known = $this->service(KnownPanels::class);
         self::assertInstanceOf(KnownPanels::class, $known);
-        $expected = ['3x-ui' => '3x-ui', 'guard' => 'guard', 'marzban' => 'marzban', 'nxpanel' => 'nxpanel', 'rebecca' => 'rebecca', 'remnawave' => 'remnawave'];
+        $expected = ['3x-ui' => '3x-ui', 'guard' => 'guard', 'marzban' => 'marzban', 'nxpanel' => 'nxpanel', 'rebecca' => 'rebecca', 'remnawave' => 'remnawave', 'vpn-ui' => 'vpn-ui', 'w-ui' => 'w-ui', 'zagros' => 'zagros'];
         foreach ($expected as $file => $key) {
             $connector = $known->recognize(ApiDescription::read((string) file_get_contents(__DIR__ . "/../Fixtures/{$file}-openapi.json")));
             self::assertSame($key, $connector['key'] ?? null, $file);

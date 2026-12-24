@@ -48,7 +48,7 @@ final class AdminServersApiTest extends HttpTestCase
     {
         $data = $this->decode($this->get('/api/admin/servers/drivers'));
 
-        self::assertSame(['3x-ui', 'pasarguard', 'hmpanel', 'marzban', 'rebecca', 'remnawave', 'nxpanel', 'hiddify', 's-ui', 'guard', 'custom'], array_column($data['drivers'], 'key'), 'in the order they are registered');
+        self::assertSame(['3x-ui', 'pasarguard', 'hmpanel', 'marzban', 'rebecca', 'remnawave', 'nxpanel', 'hiddify', 's-ui', 'guard', 'zagros', 'f-ui', 'w-ui', 'vpn-ui', 'custom'], array_column($data['drivers'], 'key'), 'in the order they are registered');
         $driver = $data['drivers'][0];
         self::assertSame(['key' => '3x-ui', 'label' => '3X-UI'], ['key' => $driver['key'], 'label' => $driver['label']]);
         self::assertSame(['mark' => '3X', 'vendor' => 'MHSanaei', 'docs_url' => 'https://github.com/MHSanaei/3x-ui', 'inbounds' => true, 'link_rotation' => true, 'configs' => true, 'no_links' => (new ThreeXuiDriver())->capabilities()->noLinks], $driver['traits'], 'what the picker draws it by, what its panels can do, and what to do when one serves no links');
@@ -185,6 +185,25 @@ final class AdminServersApiTest extends HttpTestCase
         self::assertFalse($data['server']['form']['link_configs']);
 
         $this->assertRefusedUnder('link_configs', Validation::NOT_A_SWITCH, $this->unchecked()->putJson("/api/admin/servers/{$id}", self::tokenForm() + ['link_configs' => 'perhaps']));
+    }
+
+    /**
+     * A connector that never gives config links (VPN-UI's) refuses a delivery that hands them, as the form is saved: such
+     * a server could deliver nothing. One whose configs depend on the server (Hiddify's) is not judged by its draft.
+     */
+    public function testConfigsAreDeliveredOnlyOnAConnectorThatCanGiveThem(): void
+    {
+        $vpnUi = ['driver' => 'vpn-ui', 'name' => 'VU', 'base_url' => 'https://vu.example:2083/aX9k2m', 'auth_mode' => 'password', 'username' => 'root', 'password' => 'pw', 'verify_tls' => true, 'timeout' => 30, 'proxy_enabled' => false, 'is_active' => true];
+        foreach (['configs', 'both'] as $delivery) {
+            $response = $this->postJson('/api/admin/servers', ['delivery' => $delivery] + $vpnUi);
+
+            self::assertSame(422, $response->getStatusCode(), $delivery);
+            self::assertSame([ServerReadiness::NO_CONFIGS], $this->decode($response)['errors']['delivery'] ?? null, $delivery);
+        }
+        self::assertSame(0, Server::query()->count(), 'refused before anything is saved or asked of the panel');
+
+        $hiddify = ['driver' => 'hiddify', 'name' => 'HD', 'base_url' => 'https://hd.example/AdminPath', 'auth_mode' => 'token', 'api_token' => '3f1c2b4a-5d6e-4f70-8a9b-0c1d2e3f4a5b', 'verify_tls' => true, 'timeout' => 30, 'proxy_enabled' => false, 'is_active' => true, 'delivery' => 'configs'];
+        self::assertArrayNotHasKey('delivery', $this->decode($this->postJson('/api/admin/servers', $hiddify))['errors'] ?? [], 'what a Hiddify server gives is learned from its panel');
     }
 
     public function testUnsavedCredentialsCanBeProbedAndTheProbeCarriesNoClientSecrets(): void

@@ -23,7 +23,7 @@ use Tests\TestCase;
  */
 final class WriteMaybeDoneTest extends TestCase
 {
-    /** @return iterable<string, array{string, array<string, string>, string, list<mixed>}> Each connector: its key, its way in, an inbound of its, and what it reads before a create */
+    /** @return iterable<string, array{string, array<string, string>, string, list<mixed>}> Each connector: its key, its way in, an inbound of its, and what it reads before a create (a body, or an answer whole: a sign-in that sets a cookie) */
     public static function panels(): iterable
     {
         yield '3X-UI' => ['3x-ui', ['api_token' => 'tok-1234'], '1', []];
@@ -35,7 +35,11 @@ final class WriteMaybeDoneTest extends TestCase
         yield 'NX-Panel' => ['nxpanel', ['api_token' => 'nx_0123456789abcdef'], '3', []];
         yield 'Hiddify' => ['hiddify', ['api_token' => '3f1c2b4a-5d6e-4f70-8a9b-0c1d2e3f4a5b'], '1', [[]]];
         yield 'S-UI' => ['s-ui', ['api_token' => 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'], '1', [['success' => true, 'obj' => ['inbounds' => [['id' => 1, 'tag' => 'a', 'users' => []]]]]]];
+        yield 'W-UI' => ['w-ui', ['api_token' => 'wui_q3Jm9xT2vK7bR1nY5sL8wD4fH6gP0aZcXeUiOoVtBkM'], '1', [['items' => [], 'total' => 0, 'page' => 1, 'perPage' => 200]]];
+        yield 'F-UI' => ['f-ui', ['api_token' => 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'], '1', [['success' => true, 'obj' => ['inbounds' => [['id' => 1, 'type' => 'mieru', 'tag' => 'a', 'users' => []]]]]]];
         yield 'Guard' => ['guard', ['api_token' => 'gk_3f9a1c7e2b8d6a3f5e0c9b7a1d2e4f6a'], '3', []];
+        yield 'VPN-UI' => ['vpn-ui', ['username' => 'admin', 'password' => 'pw'], '2', [new Response(200, ['Content-Type' => 'application/json', 'Set-Cookie' => 'vpn-ui=session-1; Path=/; HttpOnly'], '{"success":true,"msg":"","obj":null}'), ['success' => true, 'msg' => '', 'obj' => [['inboundId' => 2, 'protocol' => 'trojan', 'remark' => 'Trojan', 'port' => 8443, 'enable' => true, 'slot' => null, 'clientId' => '']]]]];
+        yield 'Zagros' => ['zagros', ['username' => 'admin', 'password' => 'pw'], 'xray:VLESS', [['access_token' => 'jwt'], ['groups' => [['core_id' => 'xray', 'name' => 'Xray (built-in)', 'enabled' => true, 'inbounds' => [['tag' => 'VLESS', 'protocol' => 'vless']]]], 'restricted' => false]]];
     }
 
     /**
@@ -56,7 +60,7 @@ final class WriteMaybeDoneTest extends TestCase
         ];
         foreach ($answers as $case => $answer) {
             $panel = new FakePanel();
-            $panel->raw(...array_map(static fn(mixed $body): Response => new Response(200, ['Content-Type' => 'application/json'], (string) json_encode($body)), $before));
+            $panel->raw(...array_map(static fn(mixed $body): Response => $body instanceof Response ? $body : new Response(200, ['Content-Type' => 'application/json'], (string) json_encode($body)), $before));
             // Those that look at what a write left find the same answer again.
             $panel->raw($answer, $answer, $answer);
 

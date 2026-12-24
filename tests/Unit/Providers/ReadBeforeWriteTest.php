@@ -6,6 +6,7 @@ namespace Tests\Unit\Providers;
 
 use App\Modules\Providers\Contracts\PanelDriver;
 use App\Modules\Providers\Contracts\ProviderInterface;
+use App\Modules\Providers\Drivers\Fui\FuiDriver;
 use App\Modules\Providers\Drivers\Guard\GuardDriver;
 use App\Modules\Providers\Drivers\Hiddify\HiddifyDriver;
 use App\Modules\Providers\Drivers\HmPanel\HmPanelDriver;
@@ -16,6 +17,9 @@ use App\Modules\Providers\Drivers\Rebecca\RebeccaDriver;
 use App\Modules\Providers\Drivers\Remnawave\RemnawaveDriver;
 use App\Modules\Providers\Drivers\Sui\SuiDriver;
 use App\Modules\Providers\Drivers\ThreeXui\ThreeXuiDriver;
+use App\Modules\Providers\Drivers\VpnUi\VpnUiDriver;
+use App\Modules\Providers\Drivers\Wui\WuiDriver;
+use App\Modules\Providers\Drivers\Zagros\ZagrosDriver;
 use App\Modules\Providers\DTO\ClientSpec;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Models\Server;
@@ -31,8 +35,8 @@ use Tests\TestCase;
 /**
  * A read a connector makes before its write — the client to change, the panel's inbounds — that times out sent no
  * write: never one that may have landed (ProviderException::mayHaveBeenDone()), so a gift waits for the panel instead of
- * counting the service failed, and a sale looks for no client of that name. Marzban's, behind its sign-in, are
- * MarzbanProviderTest's.
+ * counting the service failed, and a sale looks for no client of that name. Marzban's, Zagros's and VPN-UI's, behind
+ * their sign-in, are MarzbanProviderTest's, ZagrosProviderTest's and VpnUiProviderTest's.
  */
 final class ReadBeforeWriteTest extends TestCase
 {
@@ -41,6 +45,7 @@ final class ReadBeforeWriteTest extends TestCase
     private const NXPANEL = 'nx_0123456789abcdef';
     private const SUI = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
     private const GUARD = 'gk_3f9a1c7e2b8d6a3f5e0c9b7a1d2e4f6a';
+    private const WUI = 'wui_q3Jm9xT2vK7bR1nY5sL8wD4fH6gP0aZcXeUiOoVtBkM';
 
     /** @return iterable<string, array{class-string<PanelDriver>, string, string, string}> */
     public static function writes(): iterable
@@ -58,11 +63,20 @@ final class ReadBeforeWriteTest extends TestCase
         yield 'Hiddify: an update' => [HiddifyDriver::class, 'hiddify', '3f1c2b4a-5d6e-4f70-8a9b-0c1d2e3f4a5b', 'update'];
         yield 'S-UI: a new client' => [SuiDriver::class, 's-ui', self::SUI, 'create'];
         yield 'S-UI: an update' => [SuiDriver::class, 's-ui', self::SUI, 'update'];
+        yield 'F-UI: a new client' => [FuiDriver::class, 'f-ui', self::SUI, 'create'];
+        yield 'F-UI: an update' => [FuiDriver::class, 'f-ui', self::SUI, 'update'];
         yield 'Guard: an update' => [GuardDriver::class, 'guard', self::GUARD, 'update'];
         yield 'Guard: a new link' => [GuardDriver::class, 'guard', self::GUARD, 'rotate'];
         yield 'Guard: a switch' => [GuardDriver::class, 'guard', self::GUARD, 'switch off'];
         yield 'Guard: a delete' => [GuardDriver::class, 'guard', self::GUARD, 'delete'];
         yield 'Guard: a traffic reset' => [GuardDriver::class, 'guard', self::GUARD, 'reset'];
+        yield 'W-UI: a new client' => [WuiDriver::class, 'w-ui', self::WUI, 'create'];
+        yield 'W-UI: an update' => [WuiDriver::class, 'w-ui', self::WUI, 'update'];
+        yield 'W-UI: a new link' => [WuiDriver::class, 'w-ui', self::WUI, 'rotate'];
+        yield 'W-UI: switching off' => [WuiDriver::class, 'w-ui', self::WUI, 'switch off'];
+        yield 'W-UI: switching on' => [WuiDriver::class, 'w-ui', self::WUI, 'switch on'];
+        yield 'W-UI: a delete' => [WuiDriver::class, 'w-ui', self::WUI, 'delete'];
+        yield 'W-UI: a traffic reset' => [WuiDriver::class, 'w-ui', self::WUI, 'reset'];
     }
 
     /** @param class-string<PanelDriver> $driver */
@@ -96,7 +110,10 @@ final class ReadBeforeWriteTest extends TestCase
         yield 'PasarGuard' => [PasarGuardDriver::class, 'pasarguard'];
         yield 'Marzban' => [MarzbanDriver::class, 'marzban'];
         yield 'S-UI' => [SuiDriver::class, 's-ui'];
+        yield 'F-UI' => [FuiDriver::class, 'f-ui'];
         yield 'Guard' => [GuardDriver::class, 'guard'];
+        yield 'Zagros' => [ZagrosDriver::class, 'zagros'];
+        yield 'VPN-UI' => [VpnUiDriver::class, 'vpn-ui'];
     }
 
     /**

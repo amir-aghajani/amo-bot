@@ -836,12 +836,13 @@ server's pass, and its choice to sell without one. A server sold without a full 
   «اعتبار پنل»'s answer in «خواندن جواب» to see the credit read, and where the recipe has on-hold requests, take a free
   test whose hours count from the first connection ([Test accounts](Test-Accounts.md)).
 - **Tried on no third-party panel yet**: the connector is checked by its tests and local fake panels — a Marzban-like
-  one, and one built from a reseller's published API description —; no account panel or package panel has been tried
-  on a live account. «ساخت خودکار» is checked on descriptions written for the tests — a package panel's in YAML, a
-  terms panel's in OpenAPI 3.1 and again in Swagger 2.0 —, each recipe it builds passing, its items confirmed, a full
-  test run on its fake panel; and it reads the published descriptions of six panels the shop has connectors for,
-  naming each one's connector. Run the whole round on yours — a sale, a renewal, «تغییر لینک», a switch off and on, a
-  delete — before customers buy on it, above all on a server sold without a full test.
+  one, and one built from a reseller's published API description —; no account panel or package panel has been tried on
+  a live account. «ساخت خودکار» is checked on descriptions written for the tests — a package panel's in YAML, a terms
+  panel's in OpenAPI 3.1 and again in Swagger 2.0 —, each recipe it builds passing, its items confirmed, a full test run
+  on its fake panel; and it reads the descriptions of nine panels the shop has connectors for — six as the panels
+  publish them, three written from the panels' code —, naming each one's connector. Run the whole round on yours — a
+  sale, a renewal, «تغییر لینک», a switch off and on, a delete — before customers buy on it, above all on a server sold
+  without a full test.
 - **What only a live account on the example's panel tells**: whether the `subscription_link` it shows works in the
   usual VPN apps; what it shows of a user right after a renewal it queued behind the package in use; whether a create
   past the credit is refused with a 403, as a renewal is; and what deleting a user gives back — its description says a

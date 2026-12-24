@@ -9,7 +9,7 @@ use App\Modules\Providers\DTO\Expiry;
 /**
  * A client's `expiryTime` as 3x-ui keeps it, both ways: unix milliseconds for a deadline, 0 for never, and — the panel's
  * "expire on first use" — a negative term in milliseconds, which the panel turns into a deadline on the client's first
- * traffic.
+ * traffic. VPN-UI, 3x-ui's descendant, keeps it the same way, and its connector reads and writes it through this.
  */
 final class ExpiryTime
 {

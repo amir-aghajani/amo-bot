@@ -118,6 +118,8 @@ final class MarzbanProvider implements ProviderInterface
     {
         $inbounds = [];
         foreach ($this->protocols() as $tag => [$protocol, $inbound]) {
+            // A tag written in digits alone is a number as an array's key.
+            $tag = (string) $tag;
             $port = $inbound['port'] ?? null;
             $inbounds[] = new InboundInfo(
                 key: $tag,

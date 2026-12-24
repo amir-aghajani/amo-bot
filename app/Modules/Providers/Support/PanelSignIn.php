@@ -10,10 +10,11 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Log\LoggerInterface;
 
 /**
- * An admin's username and password traded for a token the calls then carry (Marzban, PasarGuard, Guard): signed in for
- * once, kept for the client's life and — for a saved server, with the panels' store (PanelTokens) — across requests,
- * dropped when the panel refuses it (expired, the password changed, the admin removed) and signed in for once more. How
- * the token is asked for and sent is the client's; none of it reaches a message or the log.
+ * An admin's username and password traded for a token the calls then carry (Marzban, PasarGuard, Guard, Zagros; for
+ * VPN-UI the session cookie its sign-in sets): signed in for once, kept for the client's life and — for a saved server,
+ * with the panels' store (PanelTokens) — across requests, dropped when the panel refuses it (expired, the password
+ * changed, the admin removed) and signed in for once more. How the token is asked for and sent is the client's; none of
+ * it reaches a message or the log.
  */
 final class PanelSignIn
 {

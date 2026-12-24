@@ -16,9 +16,9 @@ use App\Modules\Providers\Models\Server;
  * The way into a panel, as every connector takes it: an API token, or an admin's username and password, kept in
  * `servers.api_token`, `servers.username` and `servers.password` (secrets encrypted). A server keeps one way at a time;
  * which credentials it has is its way in (of()). Every connector's form uses the same fields (fields()); a connector
- * may add fields to the password way (WITH_PASSWORD: 3x-ui's two-factor secret), or offer one way alone. A secret left
- * blank keeps the stored one only while the panel's address stays on its host, and its proxy and TLS check as they were
- * (PanelConnection::bound()).
+ * may add fields to the password way (WITH_PASSWORD: 3x-ui's and VPN-UI's two-factor secret), or offer one way alone. A
+ * secret left blank keeps the stored one only while the panel's address stays on its host, and its proxy and TLS check
+ * as they were (PanelConnection::bound()).
  */
 final class PanelCredentials
 {
@@ -79,8 +79,8 @@ final class PanelCredentials
     }
 
     /**
-     * The form's fields of the way in for a panel whose API has no tokens (Marzban): an admin's username and password,
-     * the one way offered (`$loginHint`: whose).
+     * The form's fields of the way in for a panel whose API has no tokens (Marzban, Zagros, VPN-UI): an admin's username
+     * and password, the one way offered (`$loginHint`: whose).
      *
      * @return list<Field<mixed>>
      */

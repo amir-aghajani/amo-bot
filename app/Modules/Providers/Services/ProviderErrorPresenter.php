@@ -137,7 +137,7 @@ final class ProviderErrorPresenter
         return match ($e->failure) {
             AuthenticationFailure::Missing => 'توکن API یا نام کاربری و رمز عبور وارد نشده است.',
             AuthenticationFailure::Token => 'پنل توکن API را نپذیرفت' . ($e->httpStatus > 0 ? ' (' . self::http($e->httpStatus) . ')' : '') . '.',
-            AuthenticationFailure::Scope => 'این توکن API دسترسی لازم را ندارد.',
+            AuthenticationFailure::Scope => 'این توکن یا ادمین دسترسی لازم را ندارد.',
             AuthenticationFailure::Login => 'پنل نام کاربری یا رمز عبور را نپذیرفت.',
             AuthenticationFailure::TwoFactor => 'ورود دومرحله‌ای روی پنل فعال است؛ کلید TOTP را وارد کنید.',
             AuthenticationFailure::Session => 'پنل Session را بلافاصله بعد از ورود رد کرد؛ تنظیمات کوکی یا ریورس‌پراکسی پنل را بررسی کنید.',

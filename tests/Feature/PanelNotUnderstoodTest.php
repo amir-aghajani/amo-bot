@@ -61,7 +61,11 @@ final class PanelNotUnderstoodTest extends DatabaseTestCase
         yield 'NX-Panel' => ['nxpanel', ['api_token' => 'nx_0123456789abcdef'], '3'];
         yield 'Hiddify' => ['hiddify', ['api_token' => '3f1c2b4a-5d6e-4f70-8a9b-0c1d2e3f4a5b'], '1'];
         yield 'S-UI' => ['s-ui', ['api_token' => 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'], '1'];
+        yield 'F-UI' => ['f-ui', ['api_token' => 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'], '1'];
+        yield 'W-UI' => ['w-ui', ['api_token' => 'wui_q3Jm9xT2vK7bR1nY5sL8wD4fH6gP0aZcXeUiOoVtBkM'], '1'];
         yield 'Guard' => ['guard', ['api_token' => 'gk_3f9a1c7e2b8d6a3f5e0c9b7a1d2e4f6a'], '3'];
+        yield 'Zagros' => ['zagros', ['username' => 'admin', 'password' => 'pw'], 'xray:VLESS TCP'];
+        yield 'VPN-UI' => ['vpn-ui', ['username' => 'admin', 'password' => 'pw'], '1'];
     }
 
     /** @param array<string, string> $wayIn */
@@ -233,6 +237,10 @@ final class PanelNotUnderstoodTest extends DatabaseTestCase
             $path = $request->getUri()->getPath();
             if (str_ends_with($path, '/api/admin/token')) {
                 return new FulfilledPromise(new Response(200, ['Content-Type' => 'application/json'], '{"access_token":"jwt","token_type":"bearer"}'));
+            }
+            // VPN-UI's sign-in gives a session cookie.
+            if (str_ends_with($path, '/login')) {
+                return new FulfilledPromise(new Response(200, ['Content-Type' => 'application/json', 'Set-Cookie' => 'vpn-ui=session-1; Path=/; HttpOnly'], '{"success":true,"msg":"","obj":null}'));
             }
             $this->asked[] = "{$request->getMethod()} {$path}";
             $answer = $panel($request);

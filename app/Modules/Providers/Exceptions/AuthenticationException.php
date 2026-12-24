@@ -45,7 +45,7 @@ final class AuthenticationException extends ProviderException
     {
         $detail = $panelMessage !== '' ? $panelMessage : 'HTTP 403';
 
-        return new self("The API token may not call this endpoint: {$detail}", AuthenticationFailure::Scope, $panelMessage, $hint);
+        return new self("The token or admin signed in with may not make this call: {$detail}", AuthenticationFailure::Scope, $panelMessage, $hint);
     }
 
     public static function loginFailed(string $panelMessage, bool $twoFactor, string $hint = ''): self

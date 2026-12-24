@@ -27,8 +27,8 @@ final class Capabilities
          */
         public readonly bool $wholeDays = false,
         /**
-         * Only a term waiting for the first connection is kept in whole days, rounded up (S-UI): it comes back up to a
-         * day longer, and once started ends up to a day later; deadlines stay exact. Implied by $wholeDays.
+         * Only a term waiting for the first connection is kept in whole days, rounded up (S-UI, F-UI, W-UI): it comes
+         * back up to a day longer, and once started ends up to a day later; deadlines stay exact. Implied by $wholeDays.
          */
         public readonly bool $wholeDayTerms = false,
         /**

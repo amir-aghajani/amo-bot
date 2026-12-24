@@ -115,8 +115,9 @@ use Psr\Log\LogLevel;
 final class ProvisioningService
 {
     /**
-     * The most HTTP requests one call to a panel makes: a 3x-ui update reads the client, writes it, reads it back with
-     * its counters and link, and may sign in again on the way.
+     * The HTTP requests one call to a panel is given time for: a 3x-ui update reads the client, writes it, reads it back
+     * with its counters and link, and may sign in again on the way. A connector whose call may need more — a change
+     * written inbound by inbound, a new link made file by file — stops itself within that time (W-UI's and VPN-UI's).
      */
     private const REQUESTS_A_CALL = 8;
 
@@ -1952,12 +1953,12 @@ final class ProvisioningService
 
     /**
      * The held service's client once its rotation failed as `$e`, when its panel rotated it all the same. The link is what
-     * tells, but not by being another one: Marzban and PasarGuard sign a new link into every answer, and a panel's
+     * tells, but not by being another one: Marzban, PasarGuard and Zagros sign a new link into every answer, and a panel's
      * subscription server may move. So the panel is asked whose each link is (ProviderInterface::findClientByLink()): the
      * row's no longer this client's and the new one its — rotated; the row's its still — not. Where neither can be said —
-     * the panel does not answer, serves no link, or its connector finds no client by one («پنل سفارشی»), or the link is new
-     * but its connector cannot say that the credentials are (ProviderException::maybeInPart()) —, what was read is kept, the
-     * link as the panel has it now among it, and the change is unsure.
+     * the panel does not answer, serves no link, or its connector finds no client by one («پنل سفارشی», Zagros), or the
+     * link is new but its connector cannot say that the credentials are (ProviderException::maybeInPart()) —, what was read
+     * is kept, the link as the panel has it now among it, and the change is unsure.
      *
      * @throws ChangeUnsureException
      * @throws ProviderException `$e`: it was not rotated
@@ -3592,9 +3593,10 @@ final class ProvisioningService
 
     /**
      * Whether a client's term (`$has`) is the one sent at `$sentAt`: the same, or as its panel (`$panel`) words it.
-     * - One that starts no term at the first connection nor takes a deadline gone by (Remnawave): a term waiting for the
-     *   first connection started while the call was out (its deadline that term after a moment between the sending and
-     *   now), a deadline gone by moved to the soonest the panel takes or left as it had passed.
+     * - One that starts no term at the first connection (Remnawave, Zagros; W-UI for a customer that waited once) or
+     *   takes no deadline gone by (Remnawave): a term waiting for the first connection started while the call was out
+     *   (its deadline that term after a moment between the sending and now), a deadline gone by moved to the soonest the
+     *   panel takes or left as it had passed.
      * - One that keeps a waiting term in whole days (Capabilities::$wholeDayTerms: S-UI, and Hiddify): that term rounded
      *   up to its days — waiting, so up to a day longer; started while the call was out, its deadline that many days
      *   after a moment between the sending and now (S-UI's first traffic).

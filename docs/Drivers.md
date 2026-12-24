@@ -10,7 +10,7 @@ description, with no code of their own but where a family says so below.
 
 | Family | The interface | Registry (`bootstrap/container.php`) | Lives in | Today | Panel code for a new one |
 |---|---|---|---|---|---|
-| VPN panels | `Providers\Contracts\PanelDriver` (and its client, `ProviderInterface`) | `panel.drivers` | `app/Modules/Providers/Drivers/<Name>/` | `3x-ui`, `pasarguard`, `hmpanel`, `marzban`, `rebecca`, `remnawave`, `nxpanel`, `hiddify`, `s-ui`, `guard`, `custom` | none |
+| VPN panels | `Providers\Contracts\PanelDriver` (and its client, `ProviderInterface`) | `panel.drivers` | `app/Modules/Providers/Drivers/<Name>/` | `3x-ui`, `pasarguard`, `hmpanel`, `marzban`, `rebecca`, `remnawave`, `nxpanel`, `hiddify`, `s-ui`, `guard`, `zagros`, `f-ui`, `w-ui`, `vpn-ui`, `custom` | none |
 | Payment gateways | `Payments\Contracts\GatewayDriver` (and its gateway, `GatewayInterface`) | `payment.drivers` | `app/Modules/Payments/Drivers/<Name>/` | `wallet`, `outside` (paid outside the shop), `manual` (card to card), `cubepay`, `zarinpal`, `atlaspay`, `abangateway`, `aqayepardakht`, `variza`, `bluepal`, `rialit`, `rikhtam`, `nowpayments`, `zibal`, `nextpay`, `bitpayir`, `vandar`, `payping` | an icon |
 | Databases | `Core\Database\Drivers\DatabaseDriver` | `database.drivers` | `app/Core/Database/Drivers/` | `mysql`, `sqlite` | none |
 | Mail | `Core\Mail\MailDriver` | `mail.drivers` | `app/Core/Mail/Drivers/` | `smtp`, `native`, `resend` | none |
@@ -89,8 +89,9 @@ folder but its registration and its request shape.
      shares: `Support\PanelConnection::address(hint, placeholder, pages, pagesRefusal)` (the panel's address, refusing
      the panel's own pages your connector names — 3X-UI's `/panel`, PasarGuard's `/dashboard`), then
      `...Support\PanelCredentials::fields(token, tokenHint, tokenPattern, tokenMismatch, loginHint)` (an API token, or
-     an admin's username and password — a `loginHint` of `null` offers the token alone, and
-     `PanelCredentials::loginAlone(loginHint)` the username and password alone, as Marzban's), then fields of its own — one for the password way only takes
+     an admin's username and password — a `loginHint` of `null` offers the token alone, as W-UI's, and
+     `PanelCredentials::loginAlone(loginHint)` the username and password alone, as Marzban's, Zagros's and VPN-UI's),
+     then fields of its own — one for the password way only takes
      `when: PanelCredentials::WITH_PASSWORD`, a secret `boundTo: PanelConnection::bound()` (the panel's address by its
      origin, the proxy's host and port, and the TLS check; a proxy switched off changes nothing) with `moved` starting
      `PanelConnection::MOVED` —, then
@@ -148,11 +149,11 @@ the connector says otherwise:
 | `names` | takes these lengths, characters and separators in a client's name (a `DTO\ClientNameRule`) | makes its own names fit, and refuses a typed one that does not |
 | `ipLimit` | holds a client to `ClientSpec::$ipLimit` | sells «کاربر اضافه» |
 | `linkRotation` | renews a client's credentials, and so its link | offers «تغییر لینک» |
-| `noLinks` | may serve no subscription links (`servesSubscriptions()` false): one sentence, why and what the owner does then | says it wherever it says so: the server's reason, a refused sale, a check, the bot |
+| `noLinks` | may serve no subscription links (`servesSubscriptions()` false; 3X-UI, W-UI and VPN-UI with that service off): one sentence, why and what the owner does then | says it wherever it says so: the server's reason, a refused sale, a check, the bot |
 | `configs` | gives a client's config links (`configsOf()`) | lets a server deliver configs ([what customers get](Servers.md#what-customers-get)); else `ServerReadiness::NO_CONFIGS` |
 | `credentials` | gives a client's username and password (`ClientInfo::$credentials`, either part null when unknown) | lets a server hand them over (`Enums\Delivery`), else `ServerService::NO_CREDENTIALS`; keeps the last read, encrypted (`ServiceCredentials::keep()`: a read without a password keeps the one kept) |
 | `switches` | switches a client off and on again and keeps it so (`setClientEnabled()`) | sells a «پرداخت به ازای مصرف» plan on it, or moves such a service there ([the meter](Internals-Commerce.md#pay-as-you-go)) |
-| `wholeDayTerms` | keeps a term waiting for the first connection in whole days, rounded up (S-UI) | allows for that day as it looks for an update whose answer never came (`ProvisioningService::tookTerm()`) |
+| `wholeDayTerms` | keeps a term waiting for the first connection in whole days, rounded up (S-UI, F-UI, W-UI) | allows for that day as it looks for an update whose answer never came (`ProvisioningService::tookTerm()`) |
 | `wholeDays` | keeps deadlines in whole days too (Hiddify); implies `wholeDayTerms` | allows a deadline less than a day later as well |
 | `packages`, `addDays` | sells fixed packages (a reseller's plans); adds whole days to a term | below |
 
@@ -234,7 +235,8 @@ not say which row is missing (gorm's "record not found" to a write), read the cl
   2xx with JSON cut short, or of another shape than the panel's (`unreadable()`), is a failure `afterWrite()`.
 - `$hints` is a `Support\AnswerHints`, your guesses at the cause in the panel's terms: a redirect, an unknown route, another
   site's page, a status that says more.
-- A panel with an envelope of its own (3X-UI, S-UI) checks it first, and throws `PanelHttp::unreadable()` for anything else.
+- A panel with an envelope of its own (3X-UI, S-UI, VPN-UI) checks it first, and throws `PanelHttp::unreadable()` for
+  anything else.
 - `PanelHttp::rows($answer, 'users')` gives a list an answer holds under a key: without the key it is a failure, with
   `null` (Go's empty list) it is empty. `PanelHttp::strings()` does so for a list of words — a client's links — and
   `Support\UserPages::each()` for a list read page after page.
@@ -247,7 +249,8 @@ not say which row is missing (gorm's "record not found" to a write), read the cl
   term, note and shape, a refusal's `detail`, a new user switched off or taken back).
 
 **An admin's sign-in** goes through `Support\PanelSignIn`: you give it the sign-in (`$trade`: the username and password for
-a token) and each call as a closure of the token. It signs in once, keeps the token for the client's life and — given
+a token, or for a session's cookie, as VPN-UI's) and each call as a closure of the token. It signs in once, keeps
+the token for the client's life and — given
 `Support\PanelTokens` and the saved server's id — across requests, drops one the panel answers with a 401 and signs in
 once more, and marks a sign-in's failure `beforeWrite()`. A connector that keeps a session of its own (3X-UI, S-UI:
 cookies) wraps its sign-in in `ProviderException::readBefore()`.
@@ -278,11 +281,11 @@ says "•••• is limited" in `panelMessage`. So an exception works out what
 | your `PanelApiException` | the panel said no, and why; a `hint` in the panel's own words (its menus, its pages) where the owner can fix it |
 
 `ProviderErrorPresenter` words each for the owner, who runs the servers, and in one plain word for anyone else. Two
-statuses of your `PanelApiException` mean something to a sale: a **409** from `createClient()` is a name taken, and so is a
-**403** that hides another admin's user (`hidesAnothersClient()`: any 403 by default — override it when your panel also
-answers 403 for a permission its admin lacks, as PasarGuard and Rebecca do). The shop then tries the next name. A refusal
-that leaves the whole server out of use says so with `unavailable()` (HMPanel's 429, PasarGuard's admin with all access
-blocked): it is recorded on the server, which backs off.
+statuses of your `PanelApiException` mean something to a sale: a **409** from `createClient()` is a name taken, and so
+is a **403** that hides another admin's user (`hidesAnothersClient()`: any 403 by default — override it when your panel
+also answers 403 for a permission its admin lacks, as PasarGuard, Rebecca, Zagros and W-UI do). The shop then tries
+the next name. A refusal that leaves the whole server out of use says so with `unavailable()` (HMPanel's 429,
+PasarGuard's admin with all access blocked): it is recorded on the server, which backs off.
 
 **Whether a write was done** is what the shop asks of every failure, `mayHaveBeenDone()`: true, and it looks on the panel
 before it does anything again; false, and it takes the write for one never made. A failure answers by itself:
@@ -300,15 +303,15 @@ What it cannot know, your connector marks:
 - `->beforeWrite()` — nothing of the write is on the panel: a read made before it failed (a name check, the client looked
   up: wrap it in `ProviderException::readBefore()`), or the connector took the write back (a client made and deleted
   again). Otherwise a client of that name already there would be taken for the shop's.
-- `->inPart()` — a change of several writes, of which some may be there and not the others (NX-Panel's new link): the shop
-  then never takes the new link it finds for the whole change.
+- `->inPart()` — a change of several writes, of which some may be there and not the others (NX-Panel's new link,
+  W-UI's, VPN-UI's): the shop then never takes the new link it finds for the whole change.
 
 The last mark put on a failure counts: a sign-in that failed between two writes of one change is `beforeWrite()` for the
 second and, thrown on, `afterWrite()` for the change.
 
 ### The connectors
 
-What each panel does its own way, and what its connector does about it: ten for a panel of their own, and
+What each panel does its own way, and what its connector does about it: fourteen for a panel of their own, and
 [«پنل سفارشی»](#the-custom-panel) for any other.
 
 - **3X-UI** (`Drivers/ThreeXui`) targets the v3 panel API: `ThreeXuiClient` (an API token as a bearer, or a cookie
@@ -419,7 +422,8 @@ What each panel does its own way, and what its connector does about it: ten for 
   address, the proxy and the TLS check, the username and password —, until a margin before the `exp` its JWT names: 10
   minutes, or a tenth of its life when that is shorter (a day's life when it names none); a 401 drops it and signs in
   once again. Marzban reports every sign-in to its Telegram admins, so the shop signs in seldom; a server being tried
-  before it is saved keeps its token for the client's life alone. The same store keeps Guard's sign-ins (below).
+  before it is saved keeps its token for the client's life alone. The same store keeps Guard's, Zagros's
+  and VPN-UI's sign-ins (below).
 
   Inbounds are the Xray config's, keyed by their tag (`GET /api/inbounds` lists them by protocol): a user is made with a proxy of each protocol its inbounds speak, its
   settings left for the panel to mint, and the tags by protocol (which Marzban keeps as the inbounds of those protocols
@@ -678,7 +682,8 @@ What each panel does its own way, and what its connector does about it: ten for 
   `/apiv2/<action>` with an API token in the `Token` header, or the same actions at `/api/<action>` on the session an
   admin's username and password open — `POST /api/login`, cookie `s-ui`, signed in again once when it expired —; every
   request marked XHR, with no Origin or Referer, as S-UI's same-origin guard wants; reads are GETs with a query, writes
-  POSTs of a `save` form) and `SuiProvider`, with `SuiConfig` and `SuiName`.
+  POSTs of a `save` form) and `SuiProvider`, with `SuiConfig` and `SuiName`. What another panel built on S-UI does
+  otherwise is a `SuiVariant`: F-UI's connector extends it (below).
 
   Every answer is the envelope `{success, msg, obj}` with HTTP 200, a refused token's too («invalid token»): a name in use is a `SuiApiException`
   with 409 (a name taken), a save's «record not found» the `NotFoundException` once the panel shows no client by that id, an empty 403 the panel's domain setting, an
@@ -747,6 +752,365 @@ What each panel does its own way, and what its connector does about it: ten for 
   `ClientNaming::asTyped()` before it is judged). A link claim matches a link's access key or a config's server key
   against every subscription: an access key's match wins over a server key's, and two at the same strength claim
   nothing.
+
+- **Zagros** (`Drivers/Zagros`, 1.1.6+, ZagrosGM's hard fork of Marzban that runs other cores beside Xray — sing-box,
+  WireGuard, OpenVPN, SoftEther, SSH … — one user on any of them under one quota, one term and one link):
+  `ZagrosClient` (the routes it keeps from Marzban under `/api` and its own under `/api/zagros`; an admin's username
+  and password, the one way in — its API has no keys, so its form is `PanelCredentials::loginAlone()` —, traded at
+  `POST /api/admin/token` for a bearer token, `Support\PanelSignIn`, kept across requests in `PanelTokens` under a kind
+  of its own, so never a token Marzban's connector kept for the same server) and `ZagrosProvider`, on what
+  `Support\MarzbanFamily` holds for the line.
+
+  The inbounds are those of every core, as the panel's grant picker lists them for the admin signed in with
+  (`GET /api/zagros/access-catalog`: by its «users» permission, filtered to the inbounds its permissions let it give),
+  each keyed `<core>:<tag>` — a core's id has no colon, a tag may. Xray's rows are those of the running config
+  (`GET /api/inbounds`, which says port, transport and security) that the catalog lists too: one the studio made and
+  the config does not run yet, or of a protocol no user speaks, carries no user and is left out. Another core's is
+  what the catalog says of it, named with its core.
+
+  A user is made with a proxy of each protocol its Xray inbounds speak and their tags by protocol, as Marzban's, and
+  with `core_access` — its tags on the other cores, core by core. **Each of the three maps goes as an object, an empty
+  one too**: `core_access` left out makes Zagros add its own default (every inbound of every other core, its *API
+  defaults*), and a list where it reads a map is refused. An inbound the catalog no longer has is a
+  `ZagrosApiException` before anything is sent (`missingInbound()`, in the panel's own words for it): Zagros itself
+  drops a tag its core no longer has and makes the user without it, saying nothing. A tag or a core written in digits
+  alone is a number as an array's key, and is cast back.
+
+  **No term is left on hold** (`term()`). Zagros has Marzban's `on_hold`, but a user on hold is given nothing to connect
+  with: its provisioning marks every account of a user that is not `active` as switched off — the Xray one too —, and
+  its subscription leaves such accounts out of what it lists to an app; the accounts on the other cores are switched off
+  on their cores as well. So a term from the first connection is written as the deadline that far from now — as made, as
+  updated, and as switched back on (`switchedOn()`) —, which the shop mirrors as Remnawave's
+  (`ProvisioningService::tookTerm()`): the shop takes a term as its panel answers it, so the connector declares no
+  capability for this. A user the panel's owner left waiting is read as waiting (`MarzbanFamily::waitingTerm()`), and
+  started by the next write, the duration it had overwritten with `-1` (`noDuration()`: the API cannot clear one). A
+  switch back on otherwise sends `status` alone, and the user's own `data_limit` or `expire` only where the traffic is
+  used up or the deadline come, for the panel to judge at once: `crud.update_user` holds each one it is sent, an
+  unchanged one too, to the admin's limits — `clamp_user_expiry` cuts the deadline, `max_user_duration_days` and the
+  traffic budget refuse. The rest of a term is Marzban's: `expire` (0 for none), a user made active — the panel makes
+  none switched off: one wanted off is made, then disabled, and deleted again when that is refused —, every update and
+  switch reading the user first and sending its `next_plan` back, `data_limit_reset_strategy: no_reset`,
+  `auto_delete_in_days: -1`.
+
+  **The end a write sent is the end the answer must have** (`keeps()`): an admin whose own account ends may have its
+  users' ends cut to that day (`clamp_user_expiry`), silently. A new user answered with another end is deleted again,
+  and its failure is one before the write — nothing of it is left (`cutShort()`,
+  `ZagrosApiException::notKept(deleted: true)`) —, or one after the write when the panel will not delete it; an update
+  answered so is a failure after the write. Nothing else of a user is cut: its other limits on an admin are 403s.
+
+  **A write that makes a user active again sends back its `core_access`** (`grants()`), as it was read: an update of a
+  user that was not `active`, a switch back on, and — in a `PUT` of its own, right after, tried twice since nothing
+  sends it later — the panel's reset of a `limited` user. Left out there, Zagros switches each account on the other
+  cores back on by itself, handing its core the account without its settings: sing-box then fails to render its users —
+  at the write that made the user active, and at every later change of any user, until that account is written whole
+  again —, and WireGuard mints the peer keys its customer does not have. Sent, the map is the whole of what the user
+  reaches on the other cores — a core left out of it loses its accounts —, which is what the panel's own dashboard sends
+  as a user is saved; so it is never sent as none for a user whose grants the panel could not read
+  (`core_access_error`), nor with any other write. A user's proxies and inbounds are never sent with a change: left out,
+  Zagros keeps them. **A core that is off goes last, and the write goes again without the map.** `disable_core` keeps
+  the accounts, so `core_access` still names the core, and sent back it is a 502 ("core 'x' is not available") — after
+  `modify_user` committed the user as active and before it told Xray. Zagros's `apply_grants()` takes the cores in the
+  order sent and commits each account before the next core, so `grants()` reads the catalog before such a write and puts
+  the cores it does not list last; `write()` then sends the write once more without the map, which tells Xray and
+  switches on only the accounts not enabled yet. So the accounts on the cores that are on are written whole, and only
+  the one on the core that is off is resumed without its settings. That core is never taken out of the map, or the panel
+  would delete the account there. An enabled core without inbounds is not listed either, but refuses nothing: no second
+  write. Where a core is missing and the answer is lost — none came, it is unreadable, or it is a 5xx that names no core
+  —, the same map goes once more first: the write may never have arrived, and without the map the accounts on the cores
+  that are on would be resumed without their settings too. Whatever comes then but the change taken is followed by the
+  write without the map: three writes at most. A 4xx, or no connection, wrote nothing and fails as it is. The catalog of
+  an admin limited to some inbounds (`restricted`) leaves out cores that are on too, so nothing is expected from it: the
+  map goes as it was read, and a lost answer is any write's. A write stopped at a core the catalog does list, or by the
+  speed limiter's 503 (raised at the same point, with or without grants), goes twice as well
+  (`ZagrosApiException::failedCore()`). The failure of the write without the map is one after the write, logged with
+  what to do, since the shop will read the user back as changed. After a reset, which told Xray itself, there is no
+  write without the map: the refusal of the missing core ends it, any other failure is tried once more.
+
+  `ClientSpec::$ipLimit` (the `ipLimit` capability) is held by the limit the server chose — `DeviceLimit`, kept in
+  `meta.limit_devices_by` («محدودیت تعداد کاربر»: `ip`, the default and what a server without the value is, `hwid` or
+  `both`) —: the user's `ip_limit` (source addresses at once, across every core and node), its `device_limit` (the
+  devices enrolled to read the subscription: asked at the subscription route alone, so the user's own configs are not
+  bound by it), or both. Every create and update writes the two, the one not chosen 0 (`DeviceLimit::fields()`; Zagros
+  keeps a limit left out, and answers 0 as null); a switch and a reset write neither. `ClientInfo::$ipLimit` is the
+  chosen one read back, else the other where only that is set, the smaller of two that differ under `both`
+  (`DeviceLimit::of()`): a limit that is there is never hidden, or a claim, an import or a sync after the owner changes
+  the choice would lose it. Null — the panel does not say — only for an answer that names neither. The version a panel
+  reports is masked (`PanelSecrets`) and cut to 40 characters before it goes into a hint. Usage is `used_traffic`, one
+  total over every core, as download; presence is `online_at` within 90 seconds (its dashboard's window, touched by any
+  core). Rotation is `revoke_sub`, which from 1.1.6 renews the Xray credentials too and every other core's that can
+  (before it, the link alone: the floor) — a core whose renewal fails just then keeps its account, said in the panel's
+  log alone —; a delete is one `DELETE` (Zagros has no ownerless-user fault to work round); a reset is the panel's own,
+  the user read before it and its answer held to the user (it drops the user's `next_plan`, as the panel means).
+
+  Its failures: only its "User not found" a `NotFoundException`; a 404 "Not Found", or "subscription not found" — its
+  subscription route takes any GET of two folders or more that nothing else does, a route of a later release among
+  them —, a wrong address (a Marzban panel, a Zagros too old); a 5xx in JSON to a write `mayHaveBeenDone()` — a core
+  that will not take an account is a 502 after the panel wrote its own row, taken back only when it can. **Its 403
+  "You're not allowed" is two things**: another admin's user, and a section the admin's permissions keep from it. Only
+  to a read of a user by its name can it only be the first, so only there is `hidesAnothersClient()` true — the name
+  taken; to a new user a 403 is a limit set on the admin (`refused()` hints at its user cap, traffic budget, longest
+  term or templates) or a permission, never a name to pass by, and a name taken is a 409 whoever holds it.
+  `testConnection()` is held to what only Zagros answers (the catalog: a Marzban panel signs the admin in and answers
+  every route Zagros kept), to the floor (`/api/system`'s `version`, `tooOld()`, `unavailable()`; a version in words
+  it does not read is not known to be new enough), and to an admin that can sell (`GET /api/admin`): one that may
+  edit users (`permissions`) and is not held to templates (`allowed_template_ids`, which the shop never names) — else
+  an `AuthenticationException::insufficientScope()` now, not at a sale.
+
+  The link is `subscription_url`, as the panel's «Subscriptions» settings shape it, made absolute on the panel's address
+  when it is a path. **A link claimed finds no client by a subscription token**: the token names a user but only the
+  panel's secret tells one it signed from one written by hand, and Zagros has no `…/{token}/info` an admin can ask —
+  nothing but the subscription itself, which records the read as the customer's app and enrols a device —, so nothing is
+  asked of it, and a new link whose answer was lost is unsure (`ProvisioningService::foundRotated()`). A config's
+  credentials are matched against the users' Xray proxies. `configsOf()` is the user's `links`, its Xray configs alone:
+  what the other cores give is in the subscription only. Status from `/api/system` and `/api/core`, without disk or
+  uptime, the built-in Xray as its core. A sudo admin's panel is listed 250 users a page (Zagros reads each one's grants
+  on its own), 200 pages at most; another admin's never is. A username is 3 to 32 `A-Za-z0-9_`. Its contract test holds
+  every request, and every answer the cases queue, to `tests/Fixtures/zagros-openapi.json`, written from 1.1.6's source.
+
+- **F-UI** (`Drivers/Fui`, 1.6.10.5+, rahaanet2025's S-UI with patches): S-UI's connector, told what F-UI does
+  otherwise. F-UI is an S-UI release (its `UPSTREAM` file pins the commit) assembled with patches that leave the API's
+  routes, the token, the session, the envelope and the rules of a save as they are, so `FuiDriver` builds `SuiProvider`
+  on `SuiClient` with a `FuiVariant`; a `SuiVariant` as it stands is S-UI itself. A variant says the panel's name (in
+  messages, hints and the log), its floor, how it is told from its siblings, the credentials of a new client, which
+  inbounds take clients, and how a link is given. The form is `SuiDriver::form()`, the capabilities S-UI's.
+
+  `testConnection()` reads `settings` first: only F-UI's code answers it with `fuiIranDomains` (the panel leaves out
+  every key its own code does not know, so a database brought back from F-UI to S-UI does not pass), then holds
+  `appVersion` to 1.6.10.5 (four parts): 1.6.10.4 gives Hiddify plain links, without TrustTunnel, and an early build of
+  it may lack the setting. Its hints say to install the latest release, not only a number: F-UI's releases are built
+  over under the same one. The S-UI connector asks no such thing and accepts an F-UI; its card says to add one as
+  «F-UI».
+
+  A client is sent 18 sets: S-UI's 15 and, as F-UI's page makes them, `mieru` and `trusttunnel` (`username`, a password
+  of 16) and `mtproto` (`name`, a `secret` of 32 hex digits); without its set a client is silently left out of such an
+  inbound until the panel's next start adds it. A new link renews all of them — an mtproto secret opens the proxy
+  whatever the client's name — and adds the sets a client lacks; so does every other change that sends the row, its F-UI
+  sets alone and those it has left as they are (`SuiVariant::completed()`); a set that is null counts as lacking, since
+  F-UI's start takes the key for a set and its inbounds skip it. S-UI's connector sends the credentials back as they
+  were read. The row's one new column, `iranRule` (the client's own Iran routing), goes back with the whole row as every
+  column does.
+
+  F-UI lists `users` on sudoku, cottendns and soar too, but only so that a client's subscription carries them
+  (`isAttachable()`, not `hasUser()`): their one key is everyone's, their traffic is counted for no one and nothing cuts
+  a client off, so `takesClients()` leaves them out and a sale on one is `missingInbound()` before anything is sent. A
+  client an admin put there by hand stays, and its links are among its configs.
+
+  F-UI's core changes no mieru, trusttunnel or mtproto inbound's users in place (`UpdateInboundUsers()` knows S-UI's
+  types but mixed, socks, http, naive and shadowtls): each save that changes who is on one restarts it, and answers once
+  it is up — a trusttunnel one after a shutdown of 5 seconds at most.
+
+  Configs are the row's links (`mierus://`, `tt://`, `masterdns://`, `soar://` beside S-UI's); a Telegram proxy's
+  `https://t.me/proxy?…` is given as `tg://proxy?…`, as F-UI's page opens it, since `ConfigLinks::clean()` takes no web
+  address for a config. The subscription link is S-UI's: apps get the subscription, a browser the client's page, and its
+  `?iran=` and `?format=` forms are claimed as the link itself. `ClientLink` reads none of F-UI's own schemes, so such a
+  config claims nothing.
+
+  Both connectors bound a number no one set before they reckon with it: a term waiting for the first connection is read
+  as 2,932,896 days at most (some 8,000 years), and a counter as half of what an integer holds, so that one corrupt row
+  does not break a listing or a claim.
+
+- **W-UI** (`Drivers/Wui`, key `w-ui`, 3.3.0+, AbolfazlTafakori's Go panel of WireGuard, AmneziaWG, OpenVPN and other
+  tunnels): `WuiClient` (its API under the panel's secret path and `/api`; an API token as the bearer, the owner's
+  `wui_…` or an operator's `wuo_…`, the one way in — a session wants a cookie beside its token —, so
+  `PanelCredentials::fields()` has no `loginHint`) and `WuiProvider`. Written from the source of v3.4.3.
+
+  **A name is not unique, and no route takes one.** `byName()` searches (`GET /api/clients?search=`, a part of a name or
+  a note, case folded) and holds every row to the name asked; `named()` — every read and change — answers none as null
+  and two as a `WuiApiException::twoByName()`, never a guess, and remembers the id for the client's life: the next call
+  of a change is `GET /api/clients/{id}`, and a 404 or another name there has the name searched for again.
+  `createClient()` looks first and throws the 409 itself (`taken()`) for one or several, as the panel would make
+  another; after the create it looks once more (`alone()`): of two made at once the lower id keeps the name, the other
+  is deleted by its id. `listClients()` leaves shared names out, so the sync asks for each and is told. The name rule is
+  Latin alone: on SQLite the search folds no other script's case. A list is paged by `UserPages`, 200 a page (more is
+  read as 25), its rows given a `username` of their id.
+
+  The inbounds are the tunnels (`GET /api/interfaces`), keyed by id; for an operator's token narrowed by
+  `GET /api/operator/servers`, since an admin who sees every customer is listed every tunnel. An `xray` tunnel (a 3x-ui
+  or Pasarguard node's inbound) with `customers` false or `gone` is left out.
+
+  **The term** (`term()`): a term from the first connection is `startOnFirstUse` with `durationDays` — whole days, so
+  `wholeDayTerms` —: while it waits the customer is served (`status` active), and `internal/reconciler/activation.go`
+  starts the clock at the first handshake; a deadline is `expiresAt`. A customer with an `activatedAt` never waits
+  again: the panel drops the two fields without a word, so it is sent a deadline those days from now. A new customer's
+  deadline gone by is refused, so it is put two minutes ahead.
+
+  `deviceLimit` is `ClientSpec::$ipLimit`: the panel makes or deletes files to fit it whenever it is sent, so an update
+  sends it only where it changes. `status` is a person's switch only as `disabled`; `expired` and `exhausted` count as
+  on. An update sends `active` where the new limits let the customer run (the panel itself does not start an exhausted
+  one given no limit), and nothing where they do not. Answers are held to the quota, term and limit sent (`keeps()`): a
+  new customer otherwise is taken back, an update is a failure after the write — the one seen cause is a first
+  connection between the read and the write.
+
+  **A new link** is `POST …/rotate-keys {subToken: true}`, one transaction, renewing WireGuard keys and the passwords of
+  files with a username; then, as a second step, what that leaves working (`madeAnew()`). A file with neither
+  `publicKey` nor `username` (Xray, sing-box, MASQUE) keeps its secret; one on an `ikev2` tunnel keeps the device's
+  certificate, which signs in without the password and is made anew for another username alone
+  (`internal/service/ikev2.go`) — a file does not say what it speaks, so `GET /api/interfaces` is read before the first
+  write where one is no WireGuard file. A new file goes on every tunnel of the customer's, so one it cannot go on is
+  refused there too, before the panel would refuse it after the new link (`tunnelTakenBack()`, `inboundClosed()`): a
+  tunnel the token is not given — for an admin listed every tunnel, by `GET /api/operator/servers` —, a node's inbound
+  `gone` or without `customers`; a narrowed operator is not told those two (the list leaves `xui` out), and there the
+  failure is `inPart()` still. For either, `replaceFiles()` adds a device for each user (`POST …/devices`) and deletes
+  the old files, no more users than `deviceLimit` (one beyond them is what a try stopped half way left); else each
+  user's own link is renewed (`…/subscription/users/{n}/rotate`), the one user's of a plan for one too. **Every failure
+  that may have been done is `inPart()`, the first step's too**: the new link found on the panel says nothing of the
+  second step. The link's prefix is read before the first write, so nothing is read after the last. No files:
+  `…/subscription/rotate` alone, whose lost answer the link settles. The requests are not counted but timed
+  (`inTime()`): none is begun once seven of the connection's timeouts have gone, as `ProvisioningService::holdSeconds()`
+  holds a service for eight.
+
+  **A file with `adopted`** is a user W-UI found on a 3x-ui or Pasarguard node (`internal/nodes/adopt.go`): it clears
+  the user's limits there, switches it, and never makes it again nor sweeps it away. A new link is refused before any
+  write (`broughtIn()`). A delete of one still `active` sends `status: disabled` and throws
+  `notYetDeleted()->afterWrite()`: `mayHaveBeenDone()`, so `ProvisioningService::remove()` looks, finds the client there
+  and off, and keeps the row (`ChangeUnsureException`); a `WuiApiException`, so neither `NotFoundException` (gone) nor
+  `unavailable()`. One off is deleted once its node has had the time to hear (`nodesHeard()`): by the owner's token, the
+  node is `enabled` and `reachable` in `GET /api/nodes` and its `lastSeenAt` is 50 seconds (a sync round and the most
+  one takes) past the customer's `updatedAt` — both by the panel's clock; not by a tunnel's `nodeUp`, which a node
+  switched off since keeps from its last probe. An operator's token may not ask: `updatedAt` is held to the shop's
+  clock, up to an hour ahead of it counting as just now. The API does not say when a node was last told, so one just
+  back may not have been: the hint asks for a minute.
+
+  The link is a prefix and the customer's `subId`: the prefix is read once for the client's life off one customer's
+  `GET …/subscription`, whose `enabled` an operator learns from too (`servesSubscriptions()`; the owner's token reads
+  `GET /api/subscription`; a yes is kept 60 seconds, a no never). W-UI writes `http://` before the request's own host
+  whatever it is served on: `reachable()` puts the panel's own origin right, no other. `findClientByLink()` matches
+  `subId` over every customer, but for one that is the customer's own name (an operator may type it); the panel lists no
+  file's secret. `configsOf()` reads `GET …/configs?format=links`, base64
+  text and the one answer that is no JSON (`WuiClient::links()`); its 404 "Nothing on this subscription has a link…" is
+  an empty list, and its 500 a `noConfigYet()`: a node's inbound has no link until the node's next round, and the panel
+  fails when it is all the customer has.
+
+  Refusals are `{error, code, field}`. A 401 is the token, or an operator paused (told by its words); a 403 a right; a
+  404 is a missing customer only on the two whole sentences of `NO_CLIENT` — "No client 7", of the routes of a link, is
+  said of any error of the panel's database (`EnsureToken()`), so it is a failure (`saysNoToken()`). A 5xx in JSON to a
+  write is `mayHaveBeenDone()`, but for the 503 with `database.busy`, in which the panel says that nothing was changed.
+  `testConnection()` reads `/api/meta` (what only W-UI answers, open to a stranger, its `version` only to a caller let
+  in), then one page of the customers (which proves the token and, for an admin's, that it may open that page), then
+  holds the version to the floor: 3.3.0 is the first with operators' tokens, `subToken` and `enabled` beside a link.
+  Presence is `onlineNow`, or a handshake within 180 seconds: the panel's own Xray, sing-box and MASQUE drivers report
+  no bytes to its connection count (`Stats()` without `RX`), so it counts none there — nor, for the same reason, holds
+  one of their files to one device.
+
+- **VPN-UI** (`Drivers/VpnUi`, 1.9.3+, Sir-MmD's descendant of 3x-ui v2 with other protocols beside Xray's and
+  accounts above its inbounds): `VpnUiClient` (form fields in, 3x-ui's envelope `{success, msg, obj}` out, HTTP 200 for
+  a refusal too) and `VpnUiProvider`, with `Protocol` (what its protocols differ in) and `Secrets` (the credentials the
+  shop makes).
+
+  **The way in is a session**: the panel has no API tokens. `POST /login` sets the cookie `vpn-ui`, kept through
+  `Support\PanelSignIn` and `PanelTokens` (kind `vpn-ui`; the panel's bot reports sign-ins). A lost session is a 401
+  under `/panel`, but **a bare 404 under `/panel/api`, as an unknown route is**: the client hands `PanelSignIn` that 404
+  as a 401, so it signs in once more, and a bare 404 to the fresh session is the unknown route
+  (`UnexpectedResponseException`). The panel refuses it before any handler, so no write is sent twice. A sign-in that
+  sets a cookie of another name (3x-ui v2), or answers 403 (3x-ui v3's CSRF guard, or a host other than the panel's
+  *Listen Domain*), is another panel or address, said so.
+
+  **Only a super admin will do** (`superAdmin()`: `GET /panel/admins/permissions`, answered to no one else). The panel
+  scopes `/panel/api/clients/list` to its caller in silence, and says "not found" on purpose for what is another's; so a
+  client not found, and every listing, is held to it before it is believed. The rules the panel has for a reseller alone
+  (its balance, and what it may not do once that is spent) never come up.
+
+  A client is an **account** (`email`, compared without case), read from `/panel/api/clients/list` (500 a page; a total
+  that changes between pages is an `UnsupportedOperationException`, as one row may have been passed over). It is written
+  through its inbounds: `updateClient/{identity}` names one inbound and carries the account's **whole entry** there,
+  which replaces the one kept, so a change starts from `GET /inbounds/get/{id}` (`entryOn()`: a WireGuard entry sent
+  without its `devices` loses its customers' keys). The panel then copies what is the account's onto its other inbounds.
+  `{identity}` is the protocol's (`Protocol::identityKey()`: an id, a password, `auth`, the email), a customer's secret
+  the client keeps out of every message; one with a slash cannot be written in a path (`anchors()`, `unaddressed()`).
+  Credentials an entry carries for other protocols (`uuid`, `password`, `auth` …) are lifted onto the account at every
+  write, so a stale one would undo a rotation: `Protocol::own()` strips them.
+
+  **What the panel leaves undone, the connector does.** The two client writes tell Xray's process of the inbound they
+  name and no other, and `needRestart` stays false: on the account's other Xray inbounds a new, renewed or rotated
+  client works only after Xray's next restart. So `createClient()`, an update or switch that turns an account on, and
+  `rotateClientCredentials()` write each other Xray inbound on its own (`push()`, the entry as the panel keeps it). Nor
+  does it give that process a VLESS inbound's flow, which it adds to the entry it stores alone: Vision's flow is read
+  off the inbound and sent (`flowOf()`, the panel's own rule). With a VPN protocol among a new account's inbounds the
+  panel restarts Xray by itself.
+
+  **Switching off** (`stop()`). `updateClient` calls Xray's `RemoveUser` on the inbound it names when the entry kept
+  there says on, and copies "off" onto the others: a second one would then remove nothing. `bulkUpdateClients` removes
+  no one: it asks for `RestartXray(false)`, which is passed over when the config equals the one Xray started with — and
+  it does equal it when the account was made after Xray last started and is now off again. So an account on one Xray
+  inbound is switched off by that one write, and one on several by the bulk route (or that write, with other limits) and
+  `restartXrayService`, `RestartXray(true)`: Xray is built anew from the database. One on a single Xray inbound that no
+  path can name goes the same way (`stopsByRestart()`). The bulk route passes over an entry that says off already, and
+  the account with it (`applyBulkClientOp()`), so where an admin switched off every inbound one by one the switch is a
+  write of an entry. A first write whose answer was lost is looked for, and the restart follows when the account is off.
+  VPN connections end with the write (each daemon's `KillDisabledSessions()`, or its peers built anew).
+
+  **A restart that is refused or never reached is undone** (`putBack()`). The panel stops Xray before it starts it, so a
+  refusal may have left Xray down until the panel's own watch starts it from the database, or running with the client in
+  it; the undo makes a switch that might have been finished by that start into one not made, which is what the shop
+  reports. The entry of an inbound that said on, read before the write, is written back by `updateClient`, which
+  switches the account on and leaves off an inbound an admin had switched off for it (the bulk `enable` would not), and
+  its other Xray inbounds are written as at any switch-on. A retry, a sync and the meter then see a service that is on.
+  The restart's failure is thrown with its own class; one whose answer was lost undoes nothing. Where the account cannot
+  be put back — the write fails, or no path can name it — the restart is tried once more: failing again, the account
+  reads off and the meter does not ask again; an update that wrote limits besides is then `afterWrite()`. Asked by
+  `setClientEnabled()` to switch off an account that is off already there, the connector restarts Xray again; an update
+  that leaves an account off restarts nothing.
+
+  **The shop holds a service for eight of the server's timeouts**, and an account on many inbounds takes many requests,
+  so a loop over them begins none after seven (`inTime()`, by `Budget::now()`) — but only in a loop where stopping
+  leaves a state the shop is told truthfully and can put right by asking again. A new link stops as `inPart()`. **What
+  is left of a sale or a switch-on by then only tells Xray**: `ApplyMembershipsFrom` wrote the account's entry on every
+  inbound in the first write's transaction, and `GetXrayConfig()` builds Xray from those, so one `restartXrayService`
+  does for all the writes left (`afterWrite()` when it fails). A switch-on that has found no entry on yet stops as
+  `afterWrite()`: its write may have been on an inbound an admin had switched off. A switch-off and a delete are not
+  begun without time for the requests that leave them in order; a delete that has begun, and every undo (`takenBack()`,
+  `putBack()`), is never stopped.
+
+  **A delete** is `RemoveUser` where the entry says on. Each Xray inbound's entry is read first; where one says off the
+  client may be running all the same, so Xray is restarted first, and a failure of that is one before the delete: the
+  account is there to try again. Nothing is switched on for it. An account on a VPN is switched off by the bulk route on
+  its VPN inbounds alone, which leaves Xray's entries saying on. `remove()` tries every inbound whichever fails: the
+  first takes the account's counters and limits with it.
+
+  **An inbound switched off for one account** (`setMembershipEnable`) is an entry that says off while the account is on.
+  A write of it would switch the whole account off (`UpdateClientStat`), so `held()` picks an inbound that has it on,
+  and a rotation finishes on one. An account that is off says off everywhere: when none is on after a switch-on, that
+  write was on such an inbound: the next is written, and Xray restarted without the first.
+
+  `addClient` checks one inbound, the one it is addressed to (`Protocol::precedence()` puts first the one with most to
+  check: an IKEv2 shared key, a login's uniqueness, a pool); the pools of the others are asked for room first
+  (`/{id}/addressing`). **A failure to make the account is a success with a line in the panel's log**:
+  `ApplyMembershipsFrom` is one transaction, so the client is left in the settings of the inbound addressed and in Xray,
+  with no account, and `/clients/list` does not have it. The account is read back, and such a client is taken off by
+  `delClientByEmail`, which works from the settings (`unlisted()`). "Duplicate email" and "Duplicate username" (another
+  account's login) are the 409 of a name taken. Refusals are read by their English reason in parentheses alone: the
+  sentence before it is in the language of whichever browser asked last (a global of the panel's).
+
+  A term from the first connection is the negative `expiryTime` of `ThreeXui\Support\ExpiryTime`: such an account is on
+  for every protocol, and the traffic job makes it a deadline at its first record, wherever it came from: Xray's of zero
+  bytes too, so at the first connection. `-1` on an account that is off is the panel's *frozen* mark for one without an
+  end. `ClientSpec::$ipLimit` goes to `limitIp` (held in Xray, by source address, Xray's protocols alone) and
+  `userLimitOverride` (RADIUS's, SSH's and MTProto's device cap, each inbound counted apart, which only lowers the
+  inbound's `userLimit`; no limit is 16 on an address pool); wg-c, awg, gre and IKEv2's `psk` and `eap-tls` hold to
+  neither (`userLimitOverrideApplies()`). `ClientInfo::$ipLimit` is `limitIp` alone. The counters are what the panel
+  bills, an inbound's `trafficMultiplier` in them. `reset`, the panel's own renewal, is written 0.
+
+  A traffic reset is `updateClientTraffic` (JSON, the one body that is), not `resetClientTraffic`, which switches on
+  what someone switched off, on that inbound's process alone, and restarts Xray and ten daemons. After it, an account
+  that is off while its entry says on was switched off by the panel for its traffic, and is switched on (`change()`);
+  one past its end is not. A delete is one `delClientByEmail` for each inbound, or `delAccount` for an account on none.
+
+  Rotation renews the account's shared credentials and `subId` in every write: the first renews them on the account,
+  then each other Xray inbound (a Shadowsocks 2022 one has a key of its own), and WireGuard's and AmneziaWG's without
+  their keys, which the panel makes anew. An entry that carries other protocols' credentials is written too, a VPN's of
+  a new account say (`Protocol::carriesOthers()`): the panel lifts them back onto the account whenever it copies a
+  change onto that inbound. A failure between is `inPart()`, and so is an account that lists its old `subId` after. The
+  link is `subURI` of `POST /panel/setting/defaultSettings` with the `subId`, none with `subEnable` false (`noLinks`). A
+  link claimed is looked for by `subId` with the panel's search, which looks in an inbound's name and protocol too: at
+  most three parts of sixteen characters or more, a page each. A config is looked for by the identities the list gives
+  (none for Shadowsocks); two accounts of one id are no one's. **No `configs`**: no admin route gives them; the panel's
+  pages build them in the browser. `testConnection()` is held to `/panel/api/clients/assignable` (no 3x-ui's), a super
+  admin, and the floor (`checkUpdate`'s `current`; the panel may ask GitHub first, ten seconds at most). Its contract
+  test holds every request and queued answer to `tests/Fixtures/vpn-ui-openapi.json`, written from 1.9.4's reference and
+  controllers (`info.x-source` says where the two disagree).
+
+  The panel's client writes read an inbound's whole settings and save them back without a lock: two at once on one
+  inbound can lose one's entry.
 
 ### The custom panel
 

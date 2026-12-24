@@ -25,12 +25,16 @@ final class KnownPanels
     private const SIGNS = [
         ['rebecca', '/\brebecca\b/i', ['/api/v2/services', '/api/user/{}/revoke_sub', '/api/users/onlines']],
         ['pasarguard', '/\bpasar\s*guard/i', ['/api/admin/token', '/api/groups', '/api/user/by-username/{}']],
+        ['zagros', '/\bzagros\b/i', ['/api/admin/token', '/api/user/{}/revoke_sub', '/api/zagros/access-catalog', '/api/zagros/cores']],
         ['marzban', '/\bmarzban/i', ['/api/admin/token', '/api/core', '/api/inbounds', '/api/system', '/api/user/{}']],
         ['remnawave', '/\bremnawave\b/i', ['/api/users/by-short-uuid/{}', '/api/internal-squads']],
         ['guard', null, ['/api/admins/current', '/api/admins/token', '/api/services', '/api/subscriptions/revoke', '/api/subscriptions/{}/links']],
         ['nxpanel', '/\bnx[\s-]?panel\b/i', ['/panel/info', '/templates', '/users/bulk/{}', '/users/{}/links']],
+        ['vpn-ui', '/\bvpn-ui\b/i', ['/panel/api/clients/assignable', '/panel/api/inbounds/addclient', '/panel/api/inbounds/{}/delclientbyemail/{}']],
         ['3x-ui', '/\b3x-?ui\b/i', ['/panel/api/inbounds/list', '/panel/api/clients/add']],
         ['hiddify', '/\bhiddify\b/i', ['/api/v2/admin/user', '/api/v2/panel/info']],
+        ['w-ui', '/\bw-ui\b/i', ['/api/clients/{}/rotate-keys', '/api/clients/{}/subscription/rotate', '/api/operator/servers']],
+        ['f-ui', '/\bf-ui\b/i', ['/apiv2/save', '/apiv2/clients', '/apiv2/inbounds', '/api/fuiiran']],
         ['s-ui', '/\bs-ui\b/i', ['/apiv2/save', '/apiv2/clients', '/apiv2/inbounds']],
         ['hmpanel', '/\bhm\s?panel\b|\bhmray\b/i', ['/v1/clients/lookup', '/v1/clients/search', '/subscriptions/{}/nodes']],
     ];

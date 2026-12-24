@@ -47,12 +47,11 @@ use Psr\Log\LoggerInterface;
  * is read in full to tell "never" from a term waiting. S-UI keeps no device limit. The comment (which carries the
  * Telegram id) is the client's `desc`; its `remark` stays the admin's (S-UI puts it before every config's name in the
  * subscription), and so does its group.
+ *
+ * It speaks to a panel built on S-UI too, by what that one does otherwise (SuiVariant: F-UI's).
  */
 final class SuiProvider implements ProviderInterface
 {
-    /** The oldest S-UI the shop works with: before it, a client saved on several inbounds failed (#1326). */
-    private const FLOOR = '1.6.8';
-
     /** Full rows read per request (`clients?id=1,2,…`): each carries the client's credentials and links, a few KB. */
     private const CHUNK = 100;
 
@@ -64,6 +63,12 @@ final class SuiProvider implements ProviderInterface
 
     private const DAY = 86400;
 
+    /** The longest term read, in days: some 8,000 years. A longer one is no term anyone set, and its seconds may be no integer. */
+    private const DAYS_MOST = 2_932_896;
+
+    /** The most a counter is read as: up and down together stay an integer (counter()). */
+    private const BYTES_MOST = PHP_INT_MAX >> 1;
+
     /** As S-UI writes JSON itself: a base64 key's slashes and a Persian comment as they are. */
     private const JSON = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
 
@@ -73,19 +78,27 @@ final class SuiProvider implements ProviderInterface
     /** What a client's S-UI name is appended to in its subscription link, read once (subscriptionBase()). */
     private ?string $subscriptionBase = null;
 
+    /** @var array<string, mixed>|null The panel's settings, read once (settings()). */
+    private ?array $settings = null;
+
     public function __construct(
         private readonly SuiClient $client,
         private readonly PanelConnection $connection,
         private readonly LoggerInterface $logger,
+        private readonly SuiVariant $variant = new SuiVariant(),
     ) {}
 
-    /** The credentials tried, and the panel's version held to the floor: an older one is refused now, not at a sale. */
+    /**
+     * The credentials tried, and the panel held to what its variant asks (SuiVariant::check()): another panel or an older
+     * one is refused now, not at a sale.
+     */
     public function testConnection(): void
     {
-        $version = Raw::string(Raw::array(Raw::objectOf($this->client->get('status', ['r' => 'sys'])), 'sys'), 'appVersion');
-        if (preg_match('/^v?(\d+\.\d+\.\d+)/', $version, $number) !== 1 || version_compare($number[1], self::FLOOR, '<')) {
-            throw SuiApiException::tooOld($version);
-        }
+        $this->settings = null; // asked afresh: the panel may have changed since
+        $this->variant->check(
+            fn(): string => Raw::string(Raw::array(Raw::objectOf($this->client->get('status', ['r' => 'sys'])), 'sys'), 'appVersion'),
+            $this->settings(...),
+        );
     }
 
     /** The host's CPU, memory and disk, its uptime since boot, and whether sing-box runs. */
@@ -116,15 +129,16 @@ final class SuiProvider implements ProviderInterface
     }
 
     /**
-     * The panel's inbounds that take clients — those S-UI lists `users` on, an empty list too: not a tun, direct or
-     * cloudflared one, a shadowtls before version 3 nor a managed Shadowsocks —, each by its tag (S-UI's inbounds have no
-     * other name), its clients counted from those names. Its transport is in its options, which the list leaves out.
+     * The panel's inbounds that take clients (SuiVariant::takesClients()) — those S-UI lists `users` on, an empty list
+     * too: not a tun, direct or cloudflared one, a shadowtls before version 3 nor a managed Shadowsocks —, each by its
+     * tag (S-UI's inbounds have no other name), its clients counted from those names. Its transport is in its options,
+     * which the list leaves out.
      */
     public function listInbounds(): array
     {
         $inbounds = array_filter(
             PanelHttp::rows(Raw::objectOf($this->client->get('inbounds')), 'inbounds'),
-            static fn(array $inbound): bool => array_key_exists('users', $inbound),
+            $this->variant->takesClients(...),
         );
 
         return array_values(array_map(static function (array $inbound): InboundInfo {
@@ -160,13 +174,13 @@ final class SuiProvider implements ProviderInterface
     public function createClient(array $inboundKeys, ClientSpec $spec): ClientInfo
     {
         if ($inboundKeys === []) {
-            throw new \InvalidArgumentException('An S-UI client lives on inbounds: pass at least one inbound key.');
+            throw new \InvalidArgumentException("A client of {$this->variant->name()} lives on inbounds: pass at least one inbound key.");
         }
         $inbounds = ProviderException::readBefore(fn(): array => $this->listInbounds());
         $offered = array_map(static fn(InboundInfo $inbound): string => $inbound->key, $inbounds);
         foreach ($inboundKeys as $key) {
             if (!in_array((string) $key, $offered, true)) {
-                throw SuiApiException::missingInbound((string) $key);
+                throw SuiApiException::missingInbound((string) $key, $this->variant->name());
             }
         }
 
@@ -174,7 +188,7 @@ final class SuiProvider implements ProviderInterface
         $sent = array_replace([
             'enable' => $spec->enabled,
             'name' => $suiName,
-            'config' => SuiConfig::fresh($suiName),
+            'config' => $this->variant->credentials($suiName),
             'inbounds' => array_values(array_unique(array_map(intval(...), $inboundKeys))),
             'links' => [],
             'volume' => $spec->totalBytes,
@@ -191,7 +205,7 @@ final class SuiProvider implements ProviderInterface
         ], self::term($spec->expiry), self::desc($spec));
         $made = self::named($this->save('new', $sent), $suiName);
         if ($made === null) {
-            throw SuiApiException::notKept('new')->afterWrite();
+            throw SuiApiException::notKept('new', $this->variant->name())->afterWrite();
         }
         $this->ids[$spec->name] = Raw::int($made, 'id');
 
@@ -220,14 +234,15 @@ final class SuiProvider implements ProviderInterface
         $row = $this->rowBefore($name);
         $old = Raw::string($row, 'name');
         $new = SuiName::fresh($name);
-        $sent = array_replace(self::counted($row), ['name' => $new, 'config' => SuiConfig::renewed(Raw::array($row, 'config'), $new)]);
+        $sent = array_replace(self::counted($row), ['name' => $new, 'config' => SuiConfig::renewed(Raw::array($row, 'config'), $this->variant->credentials($new))]);
         $this->save('edit', $sent);
         $rotated = $this->readBack(Raw::int($row, 'id'), $sent, 'edit', $row);
 
         try {
             $this->client->post('closeSessions', ['u' => $old]);
         } catch (ProviderException $e) {
-            $this->logger->warning('S-UI at {host} gave client {name} a new link but did not close its old connections: {reason}', [
+            $this->logger->warning('{panel} at {host} gave client {name} a new link but did not close its old connections: {reason}', [
+                'panel' => $this->variant->name(),
                 'host' => parse_url($this->connection->baseUrl, PHP_URL_HOST),
                 'name' => $name,
                 'reason' => $e instanceof PanelApiException ? $e->panelMessage : (new \ReflectionClass($e))->getShortName(),
@@ -255,7 +270,7 @@ final class SuiProvider implements ProviderInterface
             throw $e->afterWrite();
         }
         if ($left !== []) {
-            throw SuiApiException::notKept('del');
+            throw SuiApiException::notKept('del', $this->variant->name());
         }
     }
 
@@ -348,13 +363,13 @@ final class SuiProvider implements ProviderInterface
      */
     public function configsOf(string $name): array
     {
-        $links = Raw::objectsOf(Raw::json($this->row($name) ?? throw self::missing($name), 'links'));
+        $links = Raw::objectsOf(Raw::json($this->row($name) ?? throw $this->missing($name), 'links'));
         $local = array_filter($links, static fn(array $link): bool => Raw::string($link, 'type') === 'local');
         $off = $local === [] ? [] : $this->disabledTags();
 
         return ConfigLinks::clean([
-            ...array_map(static fn(array $link): string => Raw::string($link, 'uri'), array_filter($local, static fn(array $link): bool => !in_array(Raw::string($link, 'remark'), $off, true))),
-            ...array_map(static fn(array $link): string => Raw::string($link, 'uri'), array_filter($links, static fn(array $link): bool => Raw::string($link, 'type') === 'external')),
+            ...array_map(fn(array $link): string => $this->variant->config(Raw::string($link, 'uri')), array_filter($local, static fn(array $link): bool => !in_array(Raw::string($link, 'remark'), $off, true))),
+            ...array_map(fn(array $link): string => $this->variant->config(Raw::string($link, 'uri')), array_filter($links, static fn(array $link): bool => Raw::string($link, 'type') === 'external')),
         ]);
     }
 
@@ -373,8 +388,9 @@ final class SuiProvider implements ProviderInterface
     }
 
     /**
-     * Read-modify-write of the client by this name: its full row (its counters as counted()), changed by `$change`, saved
-     * whole, then read back and held to what was sent.
+     * Read-modify-write of the client by this name: its full row (its counters as counted(), its credentials with those
+     * the panel's protocols need: SuiVariant::completed()), changed by `$change`, saved whole, then read back and held to
+     * what was sent.
      *
      * @param \Closure(array<string, mixed>): array<string, mixed> $change
      * @return array<string, mixed> The client as the panel has it afterwards
@@ -385,6 +401,7 @@ final class SuiProvider implements ProviderInterface
     {
         $row = $this->rowBefore($name);
         $sent = $change(self::counted($row));
+        $sent['config'] = $this->variant->completed(Raw::array($row, 'config'), Raw::string($row, 'name'));
         $this->save('edit', $sent);
 
         return $this->readBack(Raw::int($row, 'id'), $sent, 'edit', $row);
@@ -428,7 +445,7 @@ final class SuiProvider implements ProviderInterface
         } catch (SuiApiException $e) {
             throw match (true) {
                 !$e->rolledBack => $e->afterWrite(),
-                $e->rowMissing && $action !== 'new' && $this->isGone(is_array($data) ? Raw::int($data, 'id') : (int) $data) => new NotFoundException("S-UI save ({$action}): {$e->panelMessage}", 0, $e),
+                $e->rowMissing && $action !== 'new' && $this->isGone(is_array($data) ? Raw::int($data, 'id') : (int) $data) => new NotFoundException("{$this->variant->name()} save ({$action}): {$e->panelMessage}", 0, $e),
                 default => $e,
             };
         }
@@ -470,7 +487,7 @@ final class SuiProvider implements ProviderInterface
             throw $e->afterWrite();
         }
         if ($row === null || !self::holds($row, $sent, $before)) {
-            $failure = SuiApiException::notKept($action);
+            $failure = SuiApiException::notKept($action, $this->variant->name());
 
             throw $action === 'new' ? $failure->afterWrite() : $failure;
         }
@@ -575,7 +592,7 @@ final class SuiProvider implements ProviderInterface
      */
     private function rowBefore(string $name): array
     {
-        return ProviderException::readBefore(fn(): ?array => $this->row($name)) ?? throw self::missing($name);
+        return ProviderException::readBefore(fn(): ?array => $this->row($name)) ?? throw $this->missing($name);
     }
 
     /**
@@ -697,9 +714,9 @@ final class SuiProvider implements ProviderInterface
         return null;
     }
 
-    private static function missing(string $name): NotFoundException
+    private function missing(string $name): NotFoundException
     {
-        return new NotFoundException("S-UI has no client \"{$name}\".");
+        return new NotFoundException("{$this->variant->name()} has no client \"{$name}\".");
     }
 
     /**
@@ -721,14 +738,15 @@ final class SuiProvider implements ProviderInterface
 
     /**
      * S-UI's columns as the contract's Expiry: a deadline once `expiry` is set (S-UI's own, or the one its minute job set
-     * at the first traffic); a term waiting while `delayStart` holds `resetDays` and no periodic reset; else never.
+     * at the first traffic); a term waiting while `delayStart` holds `resetDays` (DAYS_MOST at most) and no periodic
+     * reset; else never.
      *
      * @param array<string, mixed> $row
      */
     private static function expiryOf(array $row): Expiry
     {
         $expiry = Raw::int($row, 'expiry');
-        $days = Raw::int($row, 'resetDays');
+        $days = min(Raw::int($row, 'resetDays'), self::DAYS_MOST);
 
         return match (true) {
             $expiry > 0 => Expiry::at(new \DateTimeImmutable('@' . $expiry)),
@@ -763,8 +781,8 @@ final class SuiProvider implements ProviderInterface
         return new ClientInfo(
             name: $name ?? SuiName::shop($suiName),
             enabled: Raw::bool($row, 'enable'),
-            uploadBytes: Raw::int($row, 'up'),
-            downloadBytes: Raw::int($row, 'down'),
+            uploadBytes: self::counter($row, 'up'),
+            downloadBytes: self::counter($row, 'down'),
             totalBytes: Raw::int($row, 'volume'),
             expiry: self::expiryOf($row),
             subscriptionUrl: $this->subscriptionBase() . rawurlencode($suiName),
@@ -774,9 +792,18 @@ final class SuiProvider implements ProviderInterface
     }
 
     /**
+     * A counter of the client's traffic, BYTES_MOST at most either way.
+     *
+     * @param array<string, mixed> $row
+     */
+    private static function counter(array $row, string $key): int
+    {
+        return max(-self::BYTES_MOST, min(Raw::int($row, $key), self::BYTES_MOST));
+    }
+
+    /**
      * What a client's S-UI name is appended to: the server's own prefix when it has one, else the address S-UI builds its
-     * links on, from settings it names and reads as 3x-ui does (PanelSettings::subscriptionBase()). Settings without the
-     * subscription server's port are none of S-UI's: read all the same, they would make a link that opens nothing.
+     * links on, from settings it names and reads as 3x-ui does (PanelSettings::subscriptionBase()).
      *
      * @throws ProviderException
      */
@@ -786,14 +813,30 @@ final class SuiProvider implements ProviderInterface
             return $this->connection->subscriptionUrl . '/';
         }
         if ($this->subscriptionBase === null) {
+            $this->subscriptionBase = (new PanelSettings($this->settings()))->subscriptionBase((string) parse_url($this->connection->baseUrl, PHP_URL_HOST));
+        }
+
+        return $this->subscriptionBase;
+    }
+
+    /**
+     * The panel's settings, read once. An answer without the subscription server's port is none of S-UI's: read all the
+     * same, it would make a link that opens nothing.
+     *
+     * @return array<string, mixed>
+     * @throws ProviderException
+     */
+    private function settings(): array
+    {
+        if ($this->settings === null) {
             $settings = Raw::objectOf($this->client->get('settings'));
             if (!array_key_exists('subPort', $settings)) {
                 throw new UnexpectedResponseException(200, 'an answer without the settings asked for');
             }
-            $this->subscriptionBase = (new PanelSettings($settings))->subscriptionBase((string) parse_url($this->connection->baseUrl, PHP_URL_HOST));
+            $this->settings = $settings;
         }
 
-        return $this->subscriptionBase;
+        return $this->settings;
     }
 
     /**

@@ -70,18 +70,23 @@ asked of the server (`ProviderRegistry::capabilities($server)`), since a custom 
 | Hiddify Manager | None: sold whole | No | With PHP's sodium | Keeps every term in whole days |
 | S-UI | Its inbounds, by id | No | Yes | Keeps a waiting term in whole days |
 | Guard | Its services | No | Yes, but its configs stay | |
+| Zagros | Every core's inbounds, keyed by core | Yes (IP, HWID devices or both, by the server's choice) | Yes | Signs a new link into every answer, and finds no client by one; no term from the first connection: one starts at the sale |
+| F-UI | Its inbounds, by id, but those with one key for everyone | No | Yes | S-UI's client with a `FuiVariant`; keeps a waiting term in whole days |
+| W-UI | Its tunnels, by id | Yes (its *Users*, a file each) | Yes, but for a customer brought in from a node | Two customers may share a name; a new link may take several writes; a term waits for the first connection once, in whole days; links only while its subscription service is on |
+| VPN-UI | Its inbounds of every protocol but Xray's WireGuard | Yes, but some VPN protocols hold no one to it | Yes | Gives no configs; a super admin's sign-in alone; a new link may take several writes; links only while its subscription server is on |
 | «پنل سفارشی» | None, or its packages | By the recipe | By the recipe | [Custom panel](Custom-Panel.md) |
 
 How each connector talks to its panel, and why, is in [Drivers](Drivers.md#a-vpn-panel-connector). What they share is in
 `Providers/Support`: `PanelConnection` and `PanelCredentials` (the form's fields and how a stored server reads them),
 `PanelHttp` (one request shape, one reading of an answer: what was not understood is never "nothing there"),
-`PanelTokens` (a sign-in's token, kept), `UserPages`, `MarzbanFamily`, `Raw`, `ConfigLinks`, `SubscriptionPath` and
-`PanelSecrets` (a server's secrets taken out of any words that leave it).
+`PanelTokens` (a sign-in's token or session, kept), `UserPages`, `MarzbanFamily`, `Raw`, `ConfigLinks`,
+`SubscriptionPath` and `PanelSecrets` (a server's secrets taken out of any words that leave it).
 
 **One client per server, reused.** `ProviderRegistry::forServer()` keeps a server's client for five minutes while its
-connection is unchanged, so one sign-in serves many calls: PasarGuard and Marzban tell their admins of every sign-in.
-`PanelTokens` keeps Marzban's and Guard's sign-ins longer, encrypted in `storage/cache/panel-tokens`, across requests. A
-server not stored yet — the add-server form's probe — gets a client of its own.
+connection is unchanged, so one sign-in serves many calls: PasarGuard, Marzban, Zagros and VPN-UI tell their admins of
+every sign-in. `PanelTokens` keeps Marzban's, Zagros's, Guard's and VPN-UI's sign-ins longer, encrypted in
+`storage/cache/panel-tokens`, across requests. A server not stored yet — the add-server form's probe — gets a
+client of its own.
 
 **A server's SOCKS5 proxy** (`servers.proxy_*`) is an option of its panel's requests alone
 (`PanelConnection::requestOptions()`), never of the shop's Guzzle client, which Telegram, mail and the gateways share. A
@@ -191,9 +196,10 @@ Three traps:
 - **A term comes back in the panel's words** (`tookTerm()`), so it is never compared for equality: a deadline within
   `TERM_SLACK` (5 minutes) for the panel's clock; from a panel that keeps whole days (`Capabilities::$wholeDays`,
   `$wholeDayTerms`), rounded up to its days; one started while the call was out, as a deadline.
-- **Another link is no proof of a new link**: Marzban and PasarGuard sign a new one into every answer. The panel is asked
-  whose each link is (`findClientByLink()`); a panel that serves no link, or finds no client by one («پنل سفارشی»), cannot
-  say, and neither can a connector whose rotation takes several writes and may have made some (`inPart()`: NX-Panel).
+- **Another link is no proof of a new link**: Marzban, PasarGuard and Zagros sign a new one into every answer. The panel
+  is asked whose each link is (`findClientByLink()`); a panel that serves no link, or finds no client by one («پنل
+  سفارشی», Zagros), cannot say, and neither can a connector whose rotation takes several writes and may have made some
+  (`inPart()`: NX-Panel, W-UI, VPN-UI).
 - **`ChangeUnsureException` is worded as "it may have been done"** by every door: the bot's `ServiceRotateUnsure`, the
   website's and the mini app's `CustomerSubscriptions::MAYBE_ROTATED`, support's `SubscriptionActions::MAYBE_DONE`, a
   customer's own delete's `MeteredGates::DELETE_UNSURE_CUSTOMER`. A new such change needs its words in all of them.

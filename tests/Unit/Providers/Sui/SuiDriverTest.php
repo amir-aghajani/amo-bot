@@ -30,6 +30,8 @@ final class SuiDriverTest extends TestCase
         self::assertStringContainsString('sing-box', $card['description']);
         $notes = implode("\n", $card['notes']);
         self::assertStringContainsString('1.6.8', $notes, 'the versions it needs');
+        self::assertStringContainsString("با نوع «\u{2068}F-UI\u{2069}»", $notes, 'an F-UI has a connector of its own');
+        self::assertStringContainsString("اینباندهای \u{2068}mixed\u{2069}، \u{2068}socks\u{2069} و \u{2068}http\u{2069} را تنها نفروشید", $notes, 'an inbound its last client may leave open to anyone');
         self::assertStringContainsString('«ادمین‌ها»', $notes, 'where the token is made');
         self::assertStringContainsString('انقضای 0', $notes, 'a token that never ends');
         self::assertStringContainsString('بخش تصادفی', $notes, 'every client\'s link has a secret part');

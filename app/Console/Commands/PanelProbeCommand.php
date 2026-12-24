@@ -42,7 +42,7 @@ final class PanelProbeCommand extends Command
             ->addOption('token', 't', InputOption::VALUE_REQUIRED, 'API token (or key)')
             ->addOption('username', 'u', InputOption::VALUE_REQUIRED, 'Admin username (instead of a token)')
             ->addOption('password', 'p', InputOption::VALUE_REQUIRED, 'Admin password')
-            ->addOption('totp', null, InputOption::VALUE_REQUIRED, 'Base32 TOTP secret, for a 3x-ui panel with two-factor login on')
+            ->addOption('totp', null, InputOption::VALUE_REQUIRED, 'Base32 TOTP secret, for a 3x-ui or VPN-UI panel whose admin signs in with a two-factor code')
             ->addOption('insecure', 'k', InputOption::VALUE_NONE, 'Do not verify the TLS certificate')
             ->addOption('proxy', null, InputOption::VALUE_REQUIRED, 'Reach the panel through a SOCKS5 proxy: socks5h://[user:password@]host[:port] (port 1080 if left out)');
     }
@@ -66,7 +66,7 @@ final class PanelProbeCommand extends Command
         }
         try {
             // A server's form on the connector, as the add-server form sends it — the fields its connector has no use for
-            // (3x-ui's two-factor secret elsewhere) left unread.
+            // (3x-ui's and VPN-UI's two-factor secret elsewhere) left unread.
             $probe = $this->servers->probeInput([
                 'driver' => $driver,
                 'name' => 'panel:probe',

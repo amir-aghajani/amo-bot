@@ -32,8 +32,9 @@ open an issue; to build one of these, start at [Contributing](Contributing.md).
 
 ## More connectors and gateways
 
-- **WireGuard panels.** A panel with an HTTP API that sets each user's terms may already do as a «پنل سفارشی»
-  ([Custom panel](Custom-Panel.md)).
+- **More WireGuard panels** (WGDashboard and the like). W-UI, Zagros and VPN-UI are connected
+  ([Servers](Servers.md#the-connectors)); another with an HTTP API that sets each user's terms may already do as a
+  «پنل سفارشی» ([Custom panel](Custom-Panel.md)).
 - **Crypto straight to the owner's wallet without a gateway** (USDT on TRON).
 - **Telegram Stars.**
 

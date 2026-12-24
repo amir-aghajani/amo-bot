@@ -10,13 +10,14 @@ use App\Core\Support\Files;
 /**
  * What a panel's sign-in gave the shop, kept across requests — a file each under the container's `panel.tokens`
  * (storage/cache/panel-tokens) — so a panel, which may report every sign-in to its Telegram admins, is not signed in to
- * by every PHP request: the bot's steps, a sync, an import. PanelSignIn keeps Marzban's bearer tokens here and the header
- * a Guard sign-in gives; «پنل سفارشی» its token or a session's cookies (Drivers\Custom\CustomClient), in a line that
- * names its own end — the recipe's minutes, or its JWT's when sooner —, which CustomClient holds it to. A token is kept
- * encrypted with APP_KEY, in a file named by a keyed hash (Encrypter::mac()) of everything it was issued for
- * (issuedFor(); CustomClient adds the recipe's sign-in) —, so a changed one never reuses it and the name gives none of it
- * away; until shortly before the end its JWT names (`exp`), else for a day (until()). An unwritable folder, an unreadable
- * file or no APP_KEY keeps nothing, never an error: the shop then signs in as it would without.
+ * by every PHP request: the bot's steps, a sync, an import. PanelSignIn keeps Marzban's and Zagros's bearer tokens here,
+ * VPN-UI's session cookie and the header a Guard sign-in gives; «پنل سفارشی» its token or a session's cookies
+ * (Drivers\Custom\CustomClient), in a line that names its own end — the recipe's minutes, or its JWT's when sooner —,
+ * which CustomClient holds it to. A token is kept encrypted with APP_KEY, in a file named by a keyed hash
+ * (Encrypter::mac()) of everything it was issued for (issuedFor(); CustomClient adds the recipe's sign-in) —, so a
+ * changed one never reuses it and the name gives none of it away; until shortly before the end its JWT names (`exp`),
+ * else for a day (until()). An unwritable folder, an unreadable file or no APP_KEY keeps nothing, never an error: the
+ * shop then signs in as it would without.
  */
 final class PanelTokens
 {
@@ -142,7 +143,8 @@ final class PanelTokens
     /**
      * When a JWT stops being sent (unix seconds): a margin before the end it names — MARGIN_SECONDS, or a tenth of its
      * life (from its `iat`, else from now) when that is shorter, so a panel giving tokens of a few minutes still has them
-     * kept —; null for a token that names no end.
+     * kept —; null for a token that names no end. An issue moment that cannot be one (before the epoch, after the end)
+     * counts as none: a panel's absurd number is never a failure of the shop's arithmetic.
      */
     public static function endOf(#[\SensitiveParameter] string $token): ?int
     {
@@ -153,9 +155,10 @@ final class PanelTokens
             return null;
         }
 
-        $issued = self::secondsOf($claims['iat'] ?? null) ?? now()->getTimestamp();
+        $issued = self::secondsOf($claims['iat'] ?? null);
+        $from = $issued !== null && $issued >= 0 && $issued <= $end ? $issued : now()->getTimestamp();
 
-        return $end - min(self::MARGIN_SECONDS, intdiv(max(0, $end - $issued), 10));
+        return $end - min(self::MARGIN_SECONDS, $end > $from ? intdiv($end - $from, 10) : 0);
     }
 
     /** A JWT's moment (NumericDate, RFC 7519: a number, a fraction allowed) in whole seconds; null for anything else. */

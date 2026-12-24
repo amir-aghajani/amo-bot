@@ -39,32 +39,13 @@ final class SuiDriver implements PanelDriver
             key: self::KEY,
             label: 'S-UI',
             description: 'پنل مدیریت sing-box با پروتکل‌هایی مثل VLESS، VMess، Trojan، Shadowsocks، Hysteria2 و TUIC. اتصال از طریق API پنل انجام می‌شود.',
-            form: new Form(self::KEY, [
-                // Paths are wrapped in Unicode isolates (U+2068…U+2069): in a right-to-left line «/app» reads «app/».
-                // Refused: the API's own paths and the panel's pages after the web base path.
-                PanelConnection::address(
-                    hint: "با مسیر پایه وب پنل (پیش‌فرض \u{2068}/app\u{2069})؛ بدون \u{2068}/apiv2\u{2069}، \u{2068}/api\u{2069} یا مسیر یکی از صفحه‌ها بعد از آن.",
-                    placeholder: 'https://panel.example.com:2095/app',
-                    pages: '#/(apiv2|api|login|inbounds|clients|outbounds|endpoints|services|rules|tls|basics|dns|admins|settings)(/|\z)#i',
-                    pagesRefusal: "فقط آدرس پایه پنل را وارد کنید؛ \u{2068}/apiv2\u{2069}، \u{2068}/api\u{2069} یا مسیر صفحه را از بعد مسیر پایه وب حذف کنید.",
-                ),
-                ...PanelCredentials::fields(
-                    token: 'توکن API',
-                    tokenHint: 'در صفحه «ادمین‌ها» (Admins) پنل، بخش «توکن‌های API»، توکنی با انقضای 0 (بدون انقضا) بسازید؛ توکن با انقضا فروشگاه را بعد از تمام شدن مدتش متوقف می‌کند. پنل توکن را فقط یک بار نشان می‌دهد. پیشنهاد می‌شود.',
-                    tokenPattern: self::TOKEN_PATTERN,
-                    tokenMismatch: 'توکن API در S-UI دقیقا 32 حرف و رقم انگلیسی است؛ آن را کامل و بدون فاصله کپی کنید.',
-                    loginHint: 'همان نام کاربری و رمزی که با آن وارد پنل می‌شوید.',
-                ),
-                ...PanelConnection::options(
-                    subscriptionHint: 'اگر لینک اشتراک باید از آدرس دیگری داده شود، پیشوند کامل تا پیش از نام کاربر را بدهید؛ خالی = از تنظیمات پنل.',
-                    subscriptionPlaceholder: 'https://sub.example.com/sub',
-                ),
-            ]),
+            form: self::form(self::KEY, 'S-UI'),
             notes: [
-                'نسخه 1.6.8 و بالاتر پشتیبانی می‌شود.',
+                "نسخه 1.6.8 و بالاتر پشتیبانی می‌شود. پنل \u{2068}F-UI\u{2069} را با نوع «\u{2068}F-UI\u{2069}» اضافه کنید، نه «\u{2068}S-UI\u{2069}»: نوع سرور بعد از ذخیره عوض نمی‌شود.",
                 'توکن API را در صفحه «ادمین‌ها» (Admins) پنل، بخش «توکن‌های API»، با انقضای 0 (بدون انقضا) بسازید (پیشنهادی)؛ یا با نام کاربری و رمز یک ادمین وصل شوید.',
                 "آدرس پنل باید شامل مسیر پایه وب باشد (پیش‌فرض \u{2068}/app\u{2069})، مثل https://panel.example.com:2095/app",
                 'S-UI در کانفیگ اینباندی که آدرس ندارد، نام هاستی را می‌گذارد که فروشگاه با آن به پنل وصل می‌شود؛ آدرس پنل را با دامنه‌ای بدهید که کاربرها هم به آن وصل می‌شوند، یا در پنل برای اینباندها آدرس تعیین کنید.',
+                "اینباندهای \u{2068}mixed\u{2069}، \u{2068}socks\u{2069} و \u{2068}http\u{2069} را تنها نفروشید: وقتی سرویس آخرین کاربر یکی از آن‌ها تمام شود، شاید اینباند بدون رمز برای همه باز بماند. روی هر کدام یک کاربر از خودتان، بدون پایان، نگه دارید.",
                 'رمزها و UUID هر کاربر را فروشگاه برای همه پروتکل‌های پنل می‌سازد.',
                 'در S-UI لینک اشتراک هر کاربر نام اوست؛ فروشگاه به نام هر کاربر روی پنل یک بخش تصادفی اضافه می‌کند تا لینک قابل حدس نباشد. «تغییر لینک» آن بخش و رمزها را عوض می‌کند و اتصال‌های باز را می‌بندد.',
                 'S-UI محدودیت دستگاه (IP) ندارد؛ تعداد کاربر پلن روی این سرور اعمال نمی‌شود و کاربر اضافه فروخته نمی‌شود.',
@@ -72,6 +53,32 @@ final class SuiDriver implements PanelDriver
             ],
             traits: [self::MARK => 'SU', self::VENDOR => 'alireza0', self::DOCS => 'https://github.com/alireza0/s-ui'] + $this->capabilities()->traits(),
         );
+    }
+
+    /** The connection's form, for the connector `$key` of the panel `$panel`: S-UI, or one built on it (FuiDriver). */
+    public static function form(string $key, string $panel): Form
+    {
+        return new Form($key, [
+            // Paths are wrapped in Unicode isolates (U+2068…U+2069): in a right-to-left line «/app» reads «app/».
+            // Refused: the API's own paths and the panel's pages after the web base path.
+            PanelConnection::address(
+                hint: "با مسیر پایه وب پنل (پیش‌فرض \u{2068}/app\u{2069})؛ بدون \u{2068}/apiv2\u{2069}، \u{2068}/api\u{2069} یا مسیر یکی از صفحه‌ها بعد از آن.",
+                placeholder: 'https://panel.example.com:2095/app',
+                pages: '#/(apiv2|api|login|inbounds|clients|outbounds|endpoints|services|rules|tls|basics|dns|admins|settings)(/|\z)#i',
+                pagesRefusal: "فقط آدرس پایه پنل را وارد کنید؛ \u{2068}/apiv2\u{2069}، \u{2068}/api\u{2069} یا مسیر صفحه را از بعد مسیر پایه وب حذف کنید.",
+            ),
+            ...PanelCredentials::fields(
+                token: 'توکن API',
+                tokenHint: 'در صفحه «ادمین‌ها» (Admins) پنل، بخش «توکن‌های API»، توکنی با انقضای 0 (بدون انقضا) بسازید؛ توکن با انقضا فروشگاه را بعد از تمام شدن مدتش متوقف می‌کند. پنل توکن را فقط یک بار نشان می‌دهد. پیشنهاد می‌شود.',
+                tokenPattern: self::TOKEN_PATTERN,
+                tokenMismatch: "توکن API در {$panel} دقیقا 32 حرف و رقم انگلیسی است؛ آن را کامل و بدون فاصله کپی کنید.",
+                loginHint: 'همان نام کاربری و رمزی که با آن وارد پنل می‌شوید.',
+            ),
+            ...PanelConnection::options(
+                subscriptionHint: 'اگر لینک اشتراک باید از آدرس دیگری داده شود، پیشوند کامل تا پیش از نام کاربر را بدهید؛ خالی = از تنظیمات پنل.',
+                subscriptionPlaceholder: 'https://sub.example.com/sub',
+            ),
+        ]);
     }
 
     /**

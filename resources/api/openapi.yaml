@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: AmoBot API
-  version: 0.13.0
+  version: 0.13.1
   description: |
     AmoBot's HTTP API. Every answer is JSON; the panels are static files that render their own pages.
 
@@ -7818,6 +7818,10 @@ components:
         - $ref: '#/components/schemas/ServerHiddifyRequest'
         - $ref: '#/components/schemas/ServerSuiRequest'
         - $ref: '#/components/schemas/ServerGuardRequest'
+        - $ref: '#/components/schemas/ServerZagrosRequest'
+        - $ref: '#/components/schemas/ServerFuiRequest'
+        - $ref: '#/components/schemas/ServerWuiRequest'
+        - $ref: '#/components/schemas/ServerVpnUiRequest'
         - $ref: '#/components/schemas/ServerCustomRequest'
 
     ServerThreeXuiRequest:
@@ -7833,11 +7837,11 @@ components:
           emoji_id: { type: string, description: "The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none." }
           base_url: { type: string, description: "The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard." }
           auth_mode: { type: string, enum: [token, password], description: "How to sign in: an API token, or an admin's username and password." }
-          api_token: { type: string, description: "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays." }
+          api_token: { type: string, description: "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays." }
           clear_api_token: { type: boolean, description: 'True empties the stored token.' }
           verify_tls: { type: boolean, description: "Whether to verify the panel's TLS certificate; off for a self-signed one." }
           timeout: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'Request timeout in seconds, 5 to 120.' }
-          subscription_url: { type: string, description: "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell." }
+          subscription_url: { type: string, description: "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell." }
           proxy_enabled: { type: boolean, description: "Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied." }
           proxy_host: { type: string, description: "With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters." }
           proxy_port: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'With `proxy_enabled`: the proxy''s port, 1 to 65535.' }
@@ -7947,6 +7951,95 @@ components:
         password: { type: string, description: *serverPasswordWords }
         clear_password: { type: boolean, description: *serverClearPasswordWords }
 
+    ServerFuiRequest:
+      description: "A server on an F-UI panel (1.6.10.5 and later; S-UI with more protocols): an API token made in the panel, or an admin's username and password."
+      type: object
+      additionalProperties: false
+      required: [driver, name, base_url, auth_mode, verify_tls, timeout, proxy_enabled, is_active]
+      properties: &serverFuiProperties
+        driver: { type: string, enum: [f-ui] }
+        <<: *serverFormProperties
+        username: { type: string, description: *serverUsernameWords }
+        password: { type: string, description: *serverPasswordWords }
+        clear_password: { type: boolean, description: *serverClearPasswordWords }
+
+    ServerWuiRequest:
+      description: "A server on a W-UI panel (3.3.0 and later): an API token, the owner's or an operator's, the one way in."
+      type: object
+      additionalProperties: false
+      required: [driver, name, base_url, auth_mode, verify_tls, timeout, proxy_enabled, is_active]
+      properties: &serverWuiProperties
+        driver: { type: string, enum: [w-ui] }
+        <<: *serverFormProperties
+        auth_mode: { type: string, enum: [token], description: 'How to sign in: an API token made in W-UI, the one way the shop takes.' }
+
+    ServerVpnUiRequest:
+      description: "A server on a VPN-UI panel (1.9.3 and later; a 3x-ui descendant that adds VPN protocols and accounts on several inbounds): a super admin's username and password — with the two-factor secret when that admin signs in with a code —, the one way in: VPN-UI has no API tokens. The server form's fields without the token's."
+      type: object
+      additionalProperties: false
+      required: [driver, name, base_url, auth_mode, verify_tls, timeout, proxy_enabled, is_active]
+      properties: &serverVpnUiProperties
+        driver: { type: string, enum: [vpn-ui] }
+        updated_at: { $ref: '#/components/schemas/OpenedAt' }
+        name: { type: string, description: "The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`." }
+        emoji_id: { type: string, description: "The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none." }
+        base_url: { type: string, description: "The panel's address, including its base path: http(s), without credentials, query or fragment, and not one of the panel's own pages (VPN-UI's /panel/… or /login)." }
+        auth_mode: { type: string, enum: [password], description: "How to sign in: a super admin's username and password, the one way VPN-UI takes." }
+        username: { type: string, description: *serverUsernameWords }
+        password: { type: string, description: *serverPasswordWords }
+        clear_password: { type: boolean, description: *serverClearPasswordWords }
+        totp_secret: { type: string, description: "The two-factor secret (Base32) the shop makes sign-in codes from, as an authenticator app shows it (spaces, dashes and lower case accepted), for an admin who signs in with a code. Left out or blank: the stored secret stays." }
+        clear_totp_secret: { type: boolean, description: 'True empties the stored two-factor secret; the sign-in then asks for no code.' }
+        verify_tls: { type: boolean, description: "Whether to verify the panel's TLS certificate; off for a self-signed one." }
+        timeout: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'Request timeout in seconds, 5 to 120.' }
+        subscription_url: { type: string, description: "A base address to use before the subscription id in subscription links instead of the one the panel's settings give: a full address without credentials, query or fragment. Blank: the panel's." }
+        proxy_enabled: { type: boolean, description: "Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied." }
+        proxy_host: { type: string, description: "With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters." }
+        proxy_port: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'With `proxy_enabled`: the proxy''s port, 1 to 65535.' }
+        proxy_username: { type: string, description: 'With `proxy_enabled`: the proxy''s username, at most 255 characters; blank for a proxy without a login.' }
+        proxy_password: { type: string, description: "With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again)." }
+        clear_proxy_password: { type: boolean, description: "True empties the stored proxy password." }
+        delivery: { type: string, enum: [subscription, configs, both, credentials, subscription_credentials], description: "What its customers get for a service («تحویل سرویس»): `subscription` the account's subscription link, the one choice a VPN-UI server takes — its connector gives neither config links (`configs`, `both`) nor a username and password (`credentials`, `subscription_credentials`), and those are refused. Left out: `subscription`." }
+        link_configs: { type: boolean, description: "«کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands; a VPN-UI server gives none, so its customers see no button either way. Left out: on." }
+        capacity: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'How many active services it takes. Blank for no limit; 0 for full.' }
+        notes: { type: string, description: "The owner's notes, at most 1000 characters." }
+        is_active: { type: boolean, description: 'Off: no new service is placed on it.' }
+        button_style: { type: string, enum: ['', primary, success, danger], description: "The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default." }
+        button_row: { type: string, enum: ['1', '2', '3'], description: 'How many location buttons share its row in the bot. Left out: a row of its own.' }
+
+    ServerZagrosRequest:
+      description: "A server on a Zagros panel (1.1.6 and later; Marzban's fork that runs other cores beside Xray): an admin's username and password, the one way in — Zagros's API has no keys. The server form's fields without the token's."
+      type: object
+      additionalProperties: false
+      required: [driver, name, base_url, auth_mode, verify_tls, timeout, proxy_enabled, is_active]
+      properties: &serverZagrosProperties
+        driver: { type: string, enum: [zagros] }
+        updated_at: { $ref: '#/components/schemas/OpenedAt' }
+        name: { type: string, description: "The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`." }
+        emoji_id: { type: string, description: "The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none." }
+        base_url: { type: string, description: "The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (Zagros's /dashboard, /api, /docs or /redoc)." }
+        auth_mode: { type: string, enum: [password], description: "How to sign in: an admin's username and password, the one way Zagros's API takes." }
+        username: { type: string, description: *serverUsernameWords }
+        password: { type: string, description: *serverPasswordWords }
+        clear_password: { type: boolean, description: *serverClearPasswordWords }
+        limit_devices_by: { type: string, enum: ['', ip, hwid, both], description: "Which of a Zagros user's limits holds a service to its plan's devices («محدودیت تعداد کاربر»): `ip` its IP limit (source addresses at once, across every core), `hwid` its device limit (the devices enrolled to read the subscription link; a config used without the link is not bound by it), `both` the two. Every create and update writes both limits, the one not chosen as none. Blank or left out: `ip`." }
+        verify_tls: { type: boolean, description: "Whether to verify the panel's TLS certificate; off for a self-signed one." }
+        timeout: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'Request timeout in seconds, 5 to 120.' }
+        subscription_url: { type: string, description: "A base address to use before the token in subscription links instead of the one the panel's «Subscriptions» settings give: a full address without credentials, query or fragment. Blank: the panel's." }
+        proxy_enabled: { type: boolean, description: "Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied." }
+        proxy_host: { type: string, description: "With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters." }
+        proxy_port: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'With `proxy_enabled`: the proxy''s port, 1 to 65535.' }
+        proxy_username: { type: string, description: 'With `proxy_enabled`: the proxy''s username, at most 255 characters; blank for a proxy without a login.' }
+        proxy_password: { type: string, description: "With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again)." }
+        clear_proxy_password: { type: boolean, description: "True empties the stored proxy password." }
+        delivery: { type: string, enum: [subscription, configs, both, credentials, subscription_credentials], description: "What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every core's configs and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — on Zagros its Xray configs alone: what its other cores give is in the subscription only); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (only on a connector that gives them, `credentials` among its traits; this one does not); `subscription_credentials` the link and the username and password. Left out: `subscription`." }
+        link_configs: { type: boolean, description: "«کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (read from the panel only when a customer opens them; on Zagros its Xray configs). Left out: on." }
+        capacity: { allOf: [{ $ref: '#/components/schemas/WholeNumberInput' }], description: 'How many active services it takes. Blank for no limit; 0 for full.' }
+        notes: { type: string, description: "The owner's notes, at most 1000 characters." }
+        is_active: { type: boolean, description: 'Off: no new service is placed on it.' }
+        button_style: { type: string, enum: ['', primary, success, danger], description: "The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default." }
+        button_row: { type: string, enum: ['1', '2', '3'], description: 'How many location buttons share its row in the bot. Left out: a row of its own.' }
+
     ServerCustomRequest:
       description: "A server on «پنل سفارشی»: a panel none of the connectors speaks, whose HTTP API the owner describes in `recipe` (CustomPanelRecipe). Its credentials are those the recipe's sign-in uses — the API token for `auth.mode` token, an admin's username and password for login and basic, none for none —, each optional here and kept encrypted: the recipe is refused when its mode needs one the form does not keep. It sells once a full test run (`POST /servers/custom/trial`) passed for the recipe, address and delivery it is saved with — send the run's `pass` as `recipe_pass` with the save —, or once it is saved with `sell_untried` and the read-only checks passed."
       type: object
@@ -8030,6 +8123,10 @@ components:
         - $ref: '#/components/schemas/ServerHiddifyTestRequest'
         - $ref: '#/components/schemas/ServerSuiTestRequest'
         - $ref: '#/components/schemas/ServerGuardTestRequest'
+        - $ref: '#/components/schemas/ServerZagrosTestRequest'
+        - $ref: '#/components/schemas/ServerFuiTestRequest'
+        - $ref: '#/components/schemas/ServerWuiTestRequest'
+        - $ref: '#/components/schemas/ServerVpnUiTestRequest'
         - $ref: '#/components/schemas/ServerCustomTestRequest'
 
     ServerThreeXuiTestRequest:
@@ -8094,6 +8191,42 @@ components:
       properties:
         id: { type: integer, description: *testedServerId }
         <<: *serverGuardProperties
+
+    ServerFuiTestRequest:
+      description: "An F-UI server to test."
+      type: object
+      additionalProperties: false
+      required: [driver, name, base_url, auth_mode, verify_tls, timeout, proxy_enabled, is_active]
+      properties:
+        id: { type: integer, description: *testedServerId }
+        <<: *serverFuiProperties
+
+    ServerWuiTestRequest:
+      description: "A W-UI server to test."
+      type: object
+      additionalProperties: false
+      required: [driver, name, base_url, auth_mode, verify_tls, timeout, proxy_enabled, is_active]
+      properties:
+        id: { type: integer, description: *testedServerId }
+        <<: *serverWuiProperties
+
+    ServerVpnUiTestRequest:
+      description: "A VPN-UI server to test."
+      type: object
+      additionalProperties: false
+      required: [driver, name, base_url, auth_mode, verify_tls, timeout, proxy_enabled, is_active]
+      properties:
+        id: { type: integer, description: *testedServerId }
+        <<: *serverVpnUiProperties
+
+    ServerZagrosTestRequest:
+      description: "A Zagros server to test."
+      type: object
+      additionalProperties: false
+      required: [driver, name, base_url, auth_mode, verify_tls, timeout, proxy_enabled, is_active]
+      properties:
+        id: { type: integer, description: *testedServerId }
+        <<: *serverZagrosProperties
 
     ServerMarzbanTestRequest:
       description: "A Marzban server to test."

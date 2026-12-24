@@ -3,11 +3,12 @@
 # Servers
 
 «سرورها», the owner's alone: the VPN panels the shop sells on — 3X-UI v3, PasarGuard 3.1+, HMPanel 2.5+, Marzban 0.8+,
-Rebecca 1.0+, Remnawave 2.1+, NX-Panel 0.1+, Hiddify Manager 10.50+, S-UI 1.6.8+ or Guard (the new Guard, not
-GuardCore) — or another panel with an HTTP API, as a «پنل سفارشی» you describe ([Custom panel](Custom-Panel.md)):
-one that sets each user's terms, one whose customers sign in with a username and password, or a reseller's that sells
-fixed packages ([below](#a-server-that-sells-packages)). Every shop sells on the same servers: an agent's plans are
-built on them too, and a server's services are every shop's. An agent's panel has no servers page.
+Rebecca 1.0+, Remnawave 2.1+, NX-Panel 0.1+, Hiddify Manager 10.50+, S-UI 1.6.8+, Guard (the new Guard, not GuardCore),
+Zagros 1.1.6+, F-UI 1.6.10.5+, W-UI 3.3.0+ or VPN-UI 1.9.3+ — or another panel with an HTTP API, as a «پنل سفارشی» you
+describe ([Custom panel](Custom-Panel.md)): one that sets each user's terms, one whose customers sign in with a
+username and password, or a reseller's that sells fixed packages ([below](#a-server-that-sells-packages)). Every shop
+sells on the same servers: an agent's plans are built on them too, and a server's services are every
+shop's. An agent's panel has no servers page.
 
 **Try each server before customers buy on it.** A connector never takes an answer it does not understand as a verdict.
 How each judges its panel's answers is tested against the panels' recorded descriptions and stand-ins of them, not
@@ -33,18 +34,20 @@ and «آخرین بررسی».
 ## Adding a server
 
 «افزودن سرور» asks which software runs the panel — «3X-UI», «PasarGuard», «HMPanel (HMray)», «Marzban», «Rebecca»,
-«Remnawave», «NX-Panel», «Hiddify Manager», «S-UI», «Guard» or «پنل سفارشی», each with its notes and, but the last, a
-link to its project —, then its form («پنل سفارشی»'s: [Custom panel](Custom-Panel.md#adding-one)):
+«Remnawave», «NX-Panel», «Hiddify Manager», «S-UI», «Guard», «Zagros», «F-UI», «W-UI», «VPN-UI» or «پنل سفارشی», each
+with its notes and, but the last, a link to its project —, then its form («پنل سفارشی»'s:
+[Custom panel](Custom-Panel.md#adding-one)):
 
 | Field | What it takes |
 |---|---|
 | «نام سرور» | 100 characters at most. **Customers see it**: it is the server's «لوکیشن» in the bot, on the shop's website and its status page — name it as a customer should read it («آلمان ۱») |
 | «ایموجی پرمیوم نام» | Optional: a premium emoji from the bot's list ([Bot texts and keyboards](Bot-Texts-And-Keyboards.md#premium-emoji)). Picked, its plain emoji becomes the name's first, and the bot draws that one premium: the location's button gets it as its icon — in place of the «🌍» its wording starts with —, and the texts that name the location (`%server%`) show it in its place. The website, the status page and the panels show the plain one. While it is chosen the name must start with an emoji |
-| «آدرس پنل» | The panel's own address, 255 characters at most, http or https: 3X-UI's with its web base path (`https://host:2053/AbCdEf`), without the `/panel` or `/login` of its pages after it; PasarGuard's dashboard address without `/dashboard` (`https://panel.example.com:8000`), no `/api` either; HMPanel's the address its sign-in page opens at (`https://panel.example.com`), without `/api`, `/dashboard`, `/clients` or any page of it; Marzban's dashboard address without `/dashboard` (`https://panel.example.com:8000`), no `/api` or `/docs` either; Rebecca's likewise; Remnawave's the https address of its reverse proxy, the domain its dashboard opens at (`https://panel.example.com`), without `/dashboard`, `/auth` or `/api` — its own port over plain http only on the shop's own host or its private network ([Remnawave](#the-connectors)); NX-Panel's the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without `/api`, `/sub`, `/users` or any page of it — or, when its API has a path of its own under «Settings ← Addresses» (*Settings → Addresses*), that path's address; Hiddify Manager's the admin link up to the admin's UUID — its domain and admin path (`https://panel.example.com/AdminPath`) —, never the bare domain, the UUID, `/admin` or `/api`; S-UI's with its web base path (`https://panel.example.com:2095/app`; `/app` unless the panel was set otherwise), without `/apiv2`, `/api` or a page after it; Guard's the address its dashboard opens at (`https://panel.example.com`). No `user:pass@`, `?` or `#` |
-| «احراز هویت» | «توکن API» (3X-UI, Remnawave, NX-Panel, S-UI) or «کلید API» (PasarGuard, HMPanel, Rebecca, Hiddify Manager, Guard) — recommended —, or «نام کاربری و رمز». HMPanel, Rebecca, Remnawave, NX-Panel and Hiddify Manager offer their key or token alone: their APIs take no admin's password. Marzban offers «نام کاربری و رمز» alone: its API has no keys |
-| «توکن API» / «کلید API» | 3X-UI's from *Settings → Security → API Token*, an **Admin** token (a Monitor or Node one only reads the status). PasarGuard's from *API Keys* (version 5.1 and later): the whole `pg_key_…` key, which the panel shows once, made with *Inherit admin permissions* — or with the users' permissions (create, view, edit, delete, reset usage, revoke) and viewing groups (their simple list is enough) and the system —, best without an expiry or a request cap. HMPanel's from «تنظیمات ← API» (*Settings → API*): the whole `hmp_…` key, which the panel shows once, made with the scope `*` — or with `clients.read`, `clients.write`, `clients.renew` and `inbounds.read`. Rebecca's from «حساب من ← کلیدهای API» (*My Account → API keys*): the whole `rk_…` key, which the panel shows once — a full access or sudo admin's ([Rebecca](#the-connectors)). Remnawave's from *Remnawave Settings → API Tokens*: the whole token — `eyJ…`, three parts joined by dots —, which the panel shows once, made with the scopes `users:*`, `internal-squads:read`, `subscriptions:read` (for configs: [what customers get](#what-customers-get)) and `system:read` (`*` works too, but opens the whole panel). NX-Panel's from «Access ← API tokens» (*Access → API tokens*): the whole token, which the panel shows once, made with the scopes `users:read`, `users:write` and `templates:read` — or none, for the whole of its admin's role. Hiddify Manager's is the UUID at the end of the admin link (`…/AdminPath/<UUID>`): a super admin's, or the admin's whose branch the shop's users are made in. S-UI's from its «ادمین‌ها» (*Admins*) page, under «توکن‌های API»: exactly 32 letters and digits, which the panel shows once, made with an expiry of 0 (none) — a token with an expiry stops the shop when it runs out. Guard's is the admin's own API key, on the admin's profile in its dashboard — the panel's owner's or a seller's ([Guard](#the-connectors)) |
-| «نام کاربری» / «رمز عبور» | The panel admin you sign in with (PasarGuard: an admin made in the dashboard who sees every user — the one of its env file signs in only in debug mode ([PasarGuard](#the-connectors)); Marzban: a sudo admin, who sees every user — another sees only the users it made; S-UI: the admin you sign in to its panel with; Guard: the panel's owner or a seller you sign in to its dashboard with) |
-| «کلید TOTP» | 3X-UI only, when its two-factor login is on: the Base32 secret it showed as you turned it on. The shop makes each sign-in's code from it |
+| «آدرس پنل» | The panel's own address, 255 characters at most, http or https: 3X-UI's with its web base path (`https://host:2053/AbCdEf`), without the `/panel` or `/login` of its pages after it; PasarGuard's dashboard address without `/dashboard` (`https://panel.example.com:8000`), no `/api` either; HMPanel's the address its sign-in page opens at (`https://panel.example.com`), without `/api`, `/dashboard`, `/clients` or any page of it; Marzban's dashboard address without `/dashboard` (`https://panel.example.com:8000`), no `/api` or `/docs` either; Rebecca's likewise; Remnawave's the https address of its reverse proxy, the domain its dashboard opens at (`https://panel.example.com`), without `/dashboard`, `/auth` or `/api` — its own port over plain http only on the shop's own host or its private network ([Remnawave](#the-connectors)); NX-Panel's the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without `/api`, `/sub`, `/users` or any page of it — or, when its API has a path of its own under «Settings ← Addresses» (*Settings → Addresses*), that path's address; Hiddify Manager's the admin link up to the admin's UUID — its domain and admin path (`https://panel.example.com/AdminPath`) —, never the bare domain, the UUID, `/admin` or `/api`; S-UI's and F-UI's with its web base path (`https://panel.example.com:2095/app`; `/app` unless the panel was set otherwise), without `/apiv2`, `/api` or a page after it; Guard's the address its dashboard opens at (`https://panel.example.com`); Zagros's dashboard address without `/dashboard` (`https://panel.example.com:8000`), no `/api`, `/docs` or `/redoc` either; W-UI's with its secret path (`https://vpn.example.com:2053/k3x9`), without `/api`, `/login`, `/clients`, `/interfaces` or `/settings` after it; VPN-UI's with its base path (`https://host:2083/aX9k2m`), without the `/panel` or `/login` of its pages after it. No `user:pass@`, `?` or `#` |
+| «احراز هویت» | «توکن API» (3X-UI, Remnawave, NX-Panel, S-UI, F-UI, W-UI) or «کلید API» (PasarGuard, HMPanel, Rebecca, Hiddify Manager, Guard) — recommended —, or «نام کاربری و رمز». HMPanel, Rebecca, Remnawave, NX-Panel, Hiddify Manager and W-UI offer their key or token alone: the shop signs in to them no other way. Marzban, Zagros and VPN-UI offer «نام کاربری و رمز» alone: their APIs have no keys |
+| «توکن API» / «کلید API» | 3X-UI's from *Settings → Security → API Token*, an **Admin** token (a Monitor or Node one only reads the status). PasarGuard's from *API Keys* (version 5.1 and later): the whole `pg_key_…` key, which the panel shows once, made with *Inherit admin permissions* — or with the users' permissions (create, view, edit, delete, reset usage, revoke) and viewing groups (their simple list is enough) and the system —, best without an expiry or a request cap. HMPanel's from «تنظیمات ← API» (*Settings → API*): the whole `hmp_…` key, which the panel shows once, made with the scope `*` — or with `clients.read`, `clients.write`, `clients.renew` and `inbounds.read`. Rebecca's from «حساب من ← کلیدهای API» (*My Account → API keys*): the whole `rk_…` key, which the panel shows once — a full access or sudo admin's ([Rebecca](#the-connectors)). Remnawave's from *Remnawave Settings → API Tokens*: the whole token — `eyJ…`, three parts joined by dots —, which the panel shows once, made with the scopes `users:*`, `internal-squads:read`, `subscriptions:read` (for configs: [what customers get](#what-customers-get)) and `system:read` (`*` works too, but opens the whole panel). NX-Panel's from «Access ← API tokens» (*Access → API tokens*): the whole token, which the panel shows once, made with the scopes `users:read`, `users:write` and `templates:read` — or none, for the whole of its admin's role. Hiddify Manager's is the UUID at the end of the admin link (`…/AdminPath/<UUID>`): a super admin's, or the admin's whose branch the shop's users are made in. S-UI's and F-UI's from the panel's «ادمین‌ها» (*Admins*) page, under «توکن‌های API»: exactly 32 letters and digits, which the panel shows once, made with an expiry of 0 (none) — a token with an expiry stops the shop when it runs out. Guard's is the admin's own API key, on the admin's profile in its dashboard — the panel's owner's or a seller's ([Guard](#the-connectors)). W-UI's is the whole token, which the panel shows once: the owner's `wui_…`, from *Settings › Authentication › API Token*, or an admin's or a reseller's `wuo_…`, which lasts 90 days unless its maker says otherwise ([W-UI](#the-connectors)) |
+| «نام کاربری» / «رمز عبور» | The panel admin you sign in with (PasarGuard: an admin made in the dashboard who sees every user — the one of its env file signs in only in debug mode ([PasarGuard](#the-connectors)); Marzban: a sudo admin, who sees every user — another sees only the users it made; S-UI and F-UI: the admin you sign in to the panel with; Guard: the panel's owner or a seller you sign in to its dashboard with; Zagros: a sudo admin, who sees every user — another sees only the users it made, and must be allowed to edit users ([Zagros](#the-connectors)); VPN-UI: a super admin — an ordinary admin and a reseller are refused ([VPN-UI](#the-connectors))) |
+| «محدودیت تعداد کاربر» | Zagros only: which of the panel's limits holds a service to its plan's devices — «محدودیت IP», the default, «محدودیت دستگاه (HWID)» or «هر دو» ([Zagros](#the-connectors)) |
+| «کلید TOTP» | 3X-UI and VPN-UI only, when the two-factor login of the admin the shop signs in as is on: the Base32 secret the panel showed as you turned it on. The shop makes each sign-in's code from it |
 
 Under «تنظیمات پیشرفته»:
 
@@ -54,7 +57,7 @@ Under «تنظیمات پیشرفته»:
 | «ساعت سرور پنل» | Hiddify Manager only: the zone of the panel server's clock, which Hiddify writes a service's last day and last connection in — «تهران (نصب معمولی)», the default, «UTC (نصب Docker)», «مسکو (نصب برای روسیه)» or «شانگهای (نصب برای چین)» ([Hiddify Manager](#the-connectors)) |
 | «بررسی گواهی TLS» | On. Off for a panel with a self-signed certificate: anyone on the way to the panel can then read its token or password |
 | «تایم‌اوت اتصال (ثانیه)» | 5 to 120, 30 by default: how long a call to the panel may take (connecting gives up after 10 seconds at most) |
-| «آدرس اشتراک» | Blank: the subscription links are the panel's own. Set, the full prefix before the link's token, when the links must come from another address (a reverse proxy): `https://sub.example.com/sub` (HMPanel's links: `https://sub.example.com/s`; Remnawave's, the prefix before the user's short id: `https://sub.example.com`; NX-Panel's, the prefix before the user's subscription id; S-UI's, the prefix before the client's name; Guard's, the prefix before the user's access key, its link tag included). Hiddify Manager's is the users' link up to the user's UUID — its domain and user path (`https://sub.example.com/UserPath`) —, and is required where the panel does not tell the shop its user path ([Hiddify Manager](#the-connectors)) |
+| «آدرس اشتراک» | Blank: the subscription links are the panel's own. Set, the full prefix before the link's token, when the links must come from another address (a reverse proxy): `https://sub.example.com/sub` (HMPanel's links: `https://sub.example.com/s`; Remnawave's, the prefix before the user's short id: `https://sub.example.com`; NX-Panel's, the prefix before the user's subscription id; S-UI's and F-UI's, the prefix before the client's name; W-UI's, the prefix before the link's token: `https://sub.example.com/subscribe`; VPN-UI's, the prefix before the subscription id; Guard's, the prefix before the user's access key, its link tag included; Zagros's, the prefix before the link's token, in place of what its «Subscriptions» page gives). Hiddify Manager's is the users' link up to the user's UUID — its domain and user path (`https://sub.example.com/UserPath`) —, and is required where the panel does not tell the shop its user path ([Hiddify Manager](#the-connectors)) |
 | «اتصال از طریق پراکسی SOCKS5» | Off: the shop talks to the panel directly. On, every request the shop makes to this panel goes through a SOCKS5 proxy ([below](#a-panel-behind-a-socks5-proxy)), and these appear: |
 | «آدرس پراکسی» | The proxy's host name or IP address, without `socks5://` and without a port: `proxy.example.com`, `203.0.113.10` (an IP typed in Persian digits is read as the same IP) |
 | «پورت پراکسی» | 1 to 65535, 1080 by default |
@@ -70,11 +73,12 @@ Under «تنظیمات پیشرفته»:
 **«تست اتصال»** tries the form as it is and stores nothing: whether the panel answers and accepts the credentials, its
 status (the core, CPU, RAM, disk), its inbounds — a package panel's packages, each with its traffic, days and devices
 —, whether it serves subscription links — for a server whose customers get configs or a username and password alone,
-that none are needed —, and whether the server as the form holds it gives configs (a Hiddify panel that tells no user
-path, with no «آدرس اشتراک» set, or a custom recipe reading none, gives none) and a username and password (only a custom
-recipe that reads or makes them does). One delivering configs that gives none is said to be unsellable («پنل این سرور
-کانفیگ نمی‌دهد و با «تحویل سرویس» «…» قابل فروش نیست.»), one delivering a username and password that gives none
-likewise («پنل این سرور نام کاربری و رمز مشتری را نمی‌دهد و …»); where links are not served, «کانفیگ» and «نام کاربری
+that none are needed —, and whether the server as the form holds it gives configs (a VPN-UI panel, a Hiddify panel that
+tells no user path, with no «آدرس اشتراک» set, or a custom recipe reading none, gives none) and a username and password
+(only a custom recipe that reads or makes them does). One delivering configs that gives none is said to be unsellable
+(«پنل این سرور کانفیگ نمی‌دهد و با «تحویل سرویس» «…» قابل فروش نیست.»), one delivering a username and
+password that gives none likewise
+(«پنل این سرور نام کاربری و رمز مشتری را نمی‌دهد و …»); where links are not served, «کانفیگ» and «نام کاربری
 و رمز» are suggested only where it gives them. That is what its connector can do: it asks the panel for no client's
 configs, and the first sale is the first time ([what customers get](#what-customers-get)). It needs the whole form
 filled in right, the name too. A failure says what to fix in plain words — the address, the domain, the port or
@@ -179,8 +183,9 @@ mini app and on the website alike:
   whose configs were never read gets them when its customer first opens it. Switched back to «لینک اشتراک», a service
   whose link was never kept has none to hand over until the next 15-minute sync reads it, or support's «به‌روزرسانی از
   پنل» does at once.
-- **A server can deliver configs only while its connector gives them** — every connector on this page does; Hiddify
-  Manager only while the shop knows where its links start, and a «پنل سفارشی» only when its recipe says where they are
+- **A server can deliver configs only while its connector gives them** — every connector on this page but VPN-UI does;
+  Hiddify Manager only while the shop knows where its links start, W-UI those of its WireGuard and Xray tunnels alone,
+  Zagros its Xray configs alone, and a «پنل سفارشی» only when its recipe says where they are
   ([Custom panel](Custom-Panel.md#what-a-custom-server-offers)). «تست اتصال» does not ask the panel for configs, so try a
   purchase or a free test on the server after switching it.
 
@@ -227,11 +232,13 @@ link without configs («لینک اشتراک», «لینک اشتراک و نا
   each customer.
 - **The panel's own configs**, cleaned as handed ones are ([above](#what-customers-get)), 30 at most. A service moved
   or given a new link leaves the list read before it, and its customer opens the new ones.
-- **Only where the connector gives configs** — every connector on this page does; Hiddify Manager only while the shop
-  knows where its links start, and a «پنل سفارشی» only when its recipe says where they are ([Custom
-  panel](Custom-Panel.md#what-a-custom-server-offers)). Elsewhere the switch may be on, but customers see no button.
-  A panel that gives none all the same — a Remnawave token without `subscriptions:read`, an NX-Panel or Guard too old
-  for the route — leaves the button saying the configs are not available now: fix the panel, or switch it off.
+- **Only where the connector gives configs** — every connector on this page but VPN-UI does; Hiddify Manager only while
+  the shop knows where its links start, W-UI those of its WireGuard and Xray tunnels alone, Zagros its Xray configs
+  alone, and a «پنل سفارشی» only when its recipe says where they are
+  ([Custom panel](Custom-Panel.md#what-a-custom-server-offers)). Elsewhere the switch may be on, but customers see
+  no button. A panel that gives none all the same — a Remnawave token without `subscriptions:read`, an NX-Panel or Guard
+  too old for the route, a W-UI service on other tunnels alone — leaves the button saying the configs are not
+  available now: fix the panel, or switch it off.
 - **Not elsewhere**: the purchase message, support's service dialog and the report group's customer card show none of
   these configs.
 - **Off**, customers get what «تحویل سرویس» hands and nothing more. Switched off, it stays off when «تحویل سرویس»
@@ -253,12 +260,13 @@ against it; the list and its page say the first that does:
    و کانفیگ» or «لینک اشتراک و نام کاربری و رمز»): no check has learned yet whether it serves subscription links (a new
    server whose first check could not connect says this too).
 5. «سرور لینک اشتراک نمی‌دهد؛ …» — likewise: its services get the subscription link, so a panel that serves none cannot
-   sell them. Only three connectors can find a panel so, and the reason goes on with what to do in that connector's
-   words — the same sentence a check, a refused sale and the bot say: a 3X-UI panel whose subscription service is off
+   sell them. Only five connectors can find a panel so, and the reason goes on with what to do in that connector's
+   words — the same sentence a check, a refused sale and the bot say: a 3X-UI, W-UI or VPN-UI panel whose subscription
+   service is off, as it is on a new W-UI or VPN-UI
    (its «آدرس اشتراک» changes where the links point, never whether there are any: turn the service on in the panel), and
    a Hiddify panel that does not tell the shop where its links are (to an admin who is not a super admin, before 14:
    fill the server's «آدرس اشتراک» under «تنظیمات پیشرفته» — it has no subscription service to turn on) — for these
-   two, then «بررسی اتصال» —, and a «پنل سفارشی» whose recipe does not say where a user's link is (give its place in
+   four, then «بررسی اتصال» —, and a «پنل سفارشی» whose recipe does not say where a user's link is (give its place in
    «دستورهای پنل»: the save itself settles it). Where the connector gives configs, it ends «به جای آن می‌توانید «تحویل
    سرویس» سرور را «کانفیگ» کنید.» ([what customers get](#what-customers-get)).
 6. «این اتصال کانفیگ نمی‌دهد؛ «تحویل سرویس» سرور را «لینک اشتراک» کنید.» — it hands over configs, and its connector
@@ -359,8 +367,12 @@ The panel's inbounds as the shop last read them — PasarGuard's groups play the
 the 3X-UI panels beneath it, each named after its panel («Germany · DE»); Marzban's are those of its Xray config, each
 by its tag; Rebecca's are its services, a plan picking one; Remnawave's are its internal squads, a client in several at
 once; NX-Panel's are its templates, a client on several at once; S-UI's are its inbounds that take clients, each by its
-tag; Guard's are its services, a client on several at once; a «پنل سفارشی» that sells packages has its packages, a plan
-picking one ([above](#a-server-that-sells-packages)); Hiddify Manager and any other «پنل سفارشی» have none, and a plan
+tag, and F-UI's likewise, but those with one key for everyone (Sudoku, CottenDNS, Soar); Guard's are its services, a
+client on several at once; Zagros's are the inbounds of every core it runs, each named with its core, a client on
+several at once; W-UI's are its tunnels (*Interfaces*), each by name with its node, a customer on several at once;
+VPN-UI's are its inbounds of every protocol but Xray's own WireGuard, an account on several at once; a
+«پنل سفارشی» that sells packages has its packages, a plan picking one ([above](#a-server-that-sells-packages));
+Hiddify Manager and any other «پنل سفارشی» have none, and a plan
 on either sells the whole server —, each with its protocol, port, clients and the «فروش» switch (a package with its
 traffic, days, devices and the panel's price). A plan sold on the whole server uses every inbound marked «فروش» and
 enabled on the panel, at the moment of each purchase; a plan that pins its inbounds uses those whatever the switch says
@@ -569,7 +581,7 @@ nothing — a service is «حذف‌شده» only when its panel answers, in its
 **A list too large for the host.** The shop reads of an answer what PHP's memory has room for: about 4 MB with a
 `memory_limit` of 64M, some 10,000 clients, and more with more memory. Most panels give their list in pages, and are not
 held to it. A 3X-UI panel past it, or a custom one that does not page, is read client by client, which takes longer.
-S-UI and Hiddify find a client only in their whole list, so there the server's error asks
+S-UI, F-UI and Hiddify find a client only in their whole list, so there the server's error asks
 you to raise `memory_limit` in the host's PHP settings.
 
 The main shop's dashboard counts the switched-on servers whose last contact failed («سرورهای دارای خطا»; one you
@@ -744,6 +756,10 @@ and «🟢 پنل سرور «…» دوباره جواب می‌دهد» when it
 - Its status shows the panel host's CPU and RAM and Xray's state and version — no disk or uptime. A user counts as
   online when Marzban saw it in the last minute.
 - The sync reads a sudo admin's users 500 at a time; a panel of more than 50,000 is asked service by service instead.
+- **Add a Zagros panel as «Zagros»**, not as «Marzban». It answers Marzban's API, so «تست اتصال» lets it through there,
+  and a server's type cannot be changed once it is saved; but under «Marzban» a term from the first connection would
+  never start — Zagros gives a user that waits nothing to connect with —, and each user would also get the panel's
+  default inbounds on its other cores.
 
 **Rebecca** (1.0 and later, rebeccapanel's — Marzban's descendant, rewritten in Go):
 
@@ -1034,6 +1050,13 @@ templates):
   Of two clients with one name, only the one the shop would work with (the tailed one, then the newest) is claimed.
 - Its status shows the host's CPU, RAM, disk and uptime, and sing-box's state and version. A user counts as online
   while S-UI lists it as connected (traffic in its last ten seconds).
+- **A mixed, socks or http inbound may be left open to anyone.** By the panel's code, when the last enabled client on
+  one ends, the inbound is started again with no users, and sing-box then asks for no login at all: an open proxy. Do
+  not sell these three on their own; keep a client of your own, without an end, on each.
+- **Add an F-UI panel as «F-UI»**, not as «S-UI». It answers the same API, so «تست اتصال» lets it through, and a
+  server's type cannot be changed once it is saved; but under «S-UI» the shop offers F-UI's inbounds with one key for
+  everyone (Sudoku, CottenDNS, Soar), and the clients it makes have no login for mieru, TrustTunnel and MTProto until
+  the panel restarts.
 
 **Guard** (ErfJab's — the Go rewrite of GuardCore; the new Guard alone):
 
@@ -1076,6 +1099,340 @@ templates):
   seller's (or from the owner's to a seller's) makes the next sync count the services made under the first as deleted.
 - There is no status card of CPU, RAM and disk: Guard reports none.
 
+**Zagros** (1.1.6 and later, ZagrosGM's — Marzban's fork that runs other cores beside Xray: sing-box, WireGuard,
+OpenVPN, SoftEther, SSH and more, one user on any of them under one quota, one term and one link):
+
+- **An admin's username and password, the one way in**: Zagros's API has no keys. The shop trades them for a token —
+  a day long unless the panel's «Security» settings say otherwise — and keeps it across requests, encrypted, for this
+  server, its address, its way there and that login, until shortly before it ends: it signs in again only then, or when
+  the panel refuses the token (a password changed, say). Zagros tells its admins of every sign-in: to hear none of the
+  shop's, put the shop's host's IP in `LOGIN_NOTIFY_WHITE_LIST`, in the panel's `.env` file, as the card's note says. A
+  failed sign-in is reported all the same, with the password that was sent; `NOTIFY_LOGIN=false` silences every report.
+- **Give a sudo admin** where you can: it sees every user of the panel. Another admin sees only the users it made: its
+  server is never read whole — the sync asks for its services one at a time —, and another admin's user is refused with
+  a hint to sign in as a sudo admin. Such an admin needs «کاربران» (*users*) at «مشاهده + ویرایش» (*edit*) in its
+  permissions, on the panel's «مدیران» (*Admins*) page: «تست اتصال» refuses one that may only view them. A name another
+  user holds is taken, whoever made that user: a sale gives way to the next name.
+- **A limit set on the admin is the server's too**: Zagros may cap an admin's users, the traffic of them all together or
+  each user's longest term, or have it make users from its templates alone. A sale past such a limit fails, saying
+  which limit and where to raise it. An admin with a cap on its users' traffic together makes no unlimited service; one
+  held to templates is refused by «تست اتصال», since the shop sends no template; and one whose own account ended is
+  refused its sign-in, said so. Two limits are no refusal of the panel's. An admin whose account has an end may have
+  its users' ends cut to that day, without a word: a sale the panel made shorter than its plan is taken back and fails,
+  saying where to look, and a renewal cut so is reported as failed after the change, for you to look at the service on
+  the panel. And once an admin's users have used the traffic it may consume, the panel switches every one of them off,
+  and back on when the cap is raised or removed.
+- **Its inbounds are those of every core it runs**, as the panel's own picker lists them for that admin: Xray's by tag,
+  with protocol, port, transport and security; another core's with its protocol, named with its core («hy2-main
+  (sing-box)», «WireGuard»). An admin the panel lets give only some inbounds is shown those alone. A service gets
+  exactly its plan's inbounds: on Xray as on Marzban — a proxy of each protocol they speak, the panel making their ids
+  and passwords, and an inbound added to the panel later, of a protocol the service has, reaching it too —; on the
+  other cores, a grant for each. The panel's own default for users a bot makes (every inbound of every other core, its
+  *API defaults*) is never applied: the shop always says which. An inbound the panel no longer has, or a core switched
+  off, is refused before anything is sent, saying to read the inbounds again. An Xray inbound made in the panel's
+  studio is listed once the running config has it.
+- **A term counts from the sale, never from the first connection.** Zagros has Marzban's *on hold*, but gives a user
+  on hold nothing to connect with: its subscription lists no config to an app, and its accounts on the other cores stay
+  switched off — so a term that waited for a connection would wait for ever. A service's time therefore counts from
+  the moment it is made or renewed, whatever its inbounds, and it shows its end at once. A user you made on the panel
+  yourself to wait is read as waiting, and its term starts at the shop's next change of it.
+- A service made switched off is made, then switched off — taken back when the panel refuses that. The comment, naming
+  the customer's Telegram id, is the user's note (500 characters at most). An update and a switch read the user first
+  and send back a *next plan* set on the panel; a traffic reset is the panel's own, and drops that plan as the panel
+  means it to. A service switched back on is judged by the panel at once — limited or expired when its traffic or time
+  is over —; one with both left is switched on with nothing else sent, so a limit you set on the admin since neither
+  shortens it nor refuses it.
+- **What a service reaches is left as it is**: a change never sends its Xray inbounds, and the panel keeps them. Its
+  grants on the other cores are sent back, just as they were read, only when a change makes the service active again —
+  renewed after its time or traffic ran out, switched back on, or its traffic reset. Left out there, Zagros switches
+  those accounts on without their settings: a sing-box account that stops that core taking any later change, and a
+  WireGuard one with keys the customer's file does not have. An inbound the panel no longer lets this admin give refuses
+  such a change, saying which list to look at. While one of those cores is switched off, or will not take the account,
+  the panel stops halfway, the service shown active and not connecting on Xray: the shop then sends the change once more
+  without the grants, and logs it. The service works on its Xray inbounds, where it has any, and on the cores that are
+  on: a core the panel does not list as running is sent last, so the others' accounts are written first. The account on
+  the core that is off comes back without its settings, as above — and so may others when a core that is on fails —, so
+  once every core works again, save the user once in the panel's dashboard, which writes them whole. Should the second
+  try fail too, the shop may show the change as done while Xray was not told: the log names the user, and switching the
+  service off and on once the panel answers puts it right.
+- **A waiting term left on a user is overwritten**, as on Marzban: Zagros's API cannot clear a user's on-hold
+  duration, so the shop's first update of a user that had one overwrites it with one the panel reads as none.
+- **The quota is once a term**: every update sets the user's traffic reset to none, so a user taken over from the panel
+  with a reset of its own loses it at the shop's first update.
+- **The panel's own clean-up of ended users** (`USERS_AUTODELETE_DAYS`) never deletes the users the shop makes.
+- **The plan's devices are held by the limit you choose**, «محدودیت تعداد کاربر» on the server's form; «کاربر اضافه» is
+  sold on it whichever it is:
+  - «محدودیت IP», the default: the addresses a service may connect from at once, across every core and node. Past it
+    Zagros blocks the newest address for a while (15 minutes unless its «Security» settings say otherwise) and leaves
+    the service on. It holds whatever the customer connects with; but a customer who moves from Wi-Fi to mobile data
+    comes from a new address, which may be blocked, and several devices behind one address count as one.
+  - «محدودیت دستگاه (HWID)»: the devices enrolled to read the service's subscription link (Zagros's *device limit*). It
+    counts real devices, each enrolled the first time its app reads the link; one too many is refused the link. An app
+    that sends no device id is refused too, and so is a browser: the link's page does not open.
+  - «هر دو»: both, each with the plan's devices.
+- **The device limit is asked at the subscription link alone.** A config a customer holds on its own connects from any
+  number of devices. So choose it only where «تحویل سرویس» is «لینک اشتراک», and switch «کانفیگ‌های داخل لینک» off there
+  (it is on by default, and hands the same configs one by one): on «کانفیگ» it limits nothing.
+- **An enrolled device keeps its place**: neither «تغییر لینک», a renewal nor a traffic reset clears it, and a smaller
+  limit keeps the devices enrolled first. A customer who changes phones needs the old one removed on the panel (the
+  user's devices there); the shop does not do it.
+- **Both limits are the shop's to write**: every sale and every change of a service writes the two, the one not chosen
+  as none. A service's devices are read from the chosen limit, or from the other where only that is set (with «هر دو»,
+  the smaller of two that differ): so a service sold before you change the choice, or one made on the panel and claimed
+  or imported, keeps its device count, and the shop's next change of it (a renewal, an extra, the claim itself) moves it
+  to the limit you chose. Switching a service off and on, or a traffic reset, does not.
+- A client's name is 3 to 32 English letters, digits and `_` ([Bot settings](Bot-Settings.md#service-usernames)).
+- «تغییر لینک» revokes the link (Zagros's *revoke_sub*): a new link, new Xray credentials, and new keys on every other
+  core that renews its own — one that cannot, or fails to just then, keeps the account it had. Should the panel's
+  answer be lost, the shop cannot say whether the old link still opens — it could ask Zagros whose a link is only by
+  opening it as the customer's app would —: the service keeps the link the panel has now, and the change is told as
+  unsure.
+- The link is the user's subscription link as the panel's «Subscriptions» page shapes it — its domain, port and path;
+  on the panel's own address when Zagros gives only its path —, or «آدرس اشتراک» in front of its token. Every answer
+  carries a freshly signed link, so a service's kept link changes with each sync — every one keeps working until the
+  link is revoked. A panel whose owner set the link to open Zagros's own app with a sign-in, rather than to list
+  configs, gives a link without configs: that is the panel's choice, and the shop cannot see it.
+- **Configs are the Xray configs alone**: the user's own links, one per Xray inbound and host it reaches — never read
+  through the subscription route, which would record the shop as the customer's app. What another core gives — a
+  sing-box link, a WireGuard or OpenVPN file, an SSH login — is in the subscription only. So a server that sells an
+  inbound of another core should hand over the link («لینک اشتراک» or «لینک اشتراک و کانفیگ»): on «کانفیگ» alone a
+  service with no Xray inbound has nothing to show.
+- **A link a customer claims** ([Services added by their link](Service-Claims.md)) is one of the service's Xray
+  configs, matched by its id or password. A subscription link claims nothing here: the shop could ask Zagros whose a
+  link is only by opening it, as the customer's app would.
+- Its status shows the panel host's CPU and RAM and the built-in Xray's state and version — no disk or uptime, and
+  nothing of the other cores. A user counts as online when Zagros saw it on any core in the last 90 seconds.
+- The sync reads a sudo admin's users 250 at a time; a panel of more than 50,000 is asked service by service instead.
+- **An error of Zagros's own** (an answer of 500 or more) to a change counts as no clear answer: a core that will not
+  take a new user's account is answered so after the panel made the user, which it takes back when it can — the shop
+  asks the panel before doing anything again.
+- **Add a Zagros panel as «Zagros»**, not as «Marzban». It answers Marzban's API, so «تست اتصال» lets it through there,
+  and a server's type cannot be changed once it is saved; but under «Marzban» a term from the first connection would
+  never start — Zagros gives a user that waits nothing to connect with —, and each user would also get the panel's
+  default inbounds on its other cores.
+
+**F-UI** (1.6.10.5 and later, rahaanet2025's panel: S-UI with mieru, TrustTunnel, a Telegram proxy, Sudoku and two DNS
+tunnels):
+
+- **Everything said of S-UI above holds for F-UI too**: the API token (32 letters and digits, with an expiry of 0) or an
+  admin's username and password, the address with the web base path (`/app` unless it was set otherwise), the secret
+  tail on every client's name, whole days from the first connection, no device limit, links and configs, claims, «تغییر
+  لینک» and the traffic reset. What follows is what differs.
+- «تست اتصال» tells the two apart: a plain S-UI is refused under «F-UI», with a word to add it as «S-UI». It also holds
+  the panel to 1.6.10.5. Install F-UI's latest release: its releases are sometimes built over under the same number, so
+  the number alone does not say that a panel is up to date.
+- **Do not add an F-UI as «S-UI»**: that connector does not refuse it, and a server's type cannot be changed once it is
+  saved. Yet the clients it makes have no login for mieru, TrustTunnel and the Telegram proxy — they connect to none of
+  them until the panel's next start gives them one —, «تغییر لینک» leaves its
+  Telegram proxy's old link working, and the inbounds with one key for everyone (below) are offered for sale.
+- **Its inbounds** are S-UI's and those of mieru, TrustTunnel and MTProto (the Telegram proxy): each client has a login
+  of its own on them, and its traffic is counted. A client that has none — one made before the panel was an F-UI's, say
+  — is given one by the shop's next change of it.
+- **Sudoku, CottenDNS and Soar inbounds are not offered for sale.** One key opens such an inbound for everyone: the
+  panel counts nobody's traffic there, and cannot cut off a client whose service ended, was switched off or was deleted.
+  You may still put a client on one by hand in the panel; the shop leaves it there, and hands over its CottenDNS and
+  Soar links with the client's other configs (Sudoku has no link: it is in the panel's JSON subscription alone).
+- **Not every app opens what F-UI adds.** Look at what your customers use before you sell it:
+  - Hiddify gets mieru and TrustTunnel from the subscription link, and the protocols' own apps open their links: the
+    mieru app `mierus://`, the TrustTunnel apps `tt://` (Hiddify does not read that one);
+  - apps that ask for a Clash subscription get neither mieru, TrustTunnel nor MTProto: a plan of those alone is empty
+    there;
+  - the official sing-box apps are sent mieru and TrustTunnel though sing-box knows neither, and may refuse the whole
+    profile for it, its VLESS part too (read in the panel's code, not tried). Where customers use them, do not put these
+    inbounds in one plan with others.
+- **The Telegram proxy's link is not in the subscription apps read.** The customer finds it on the page F-UI shows when
+  the subscription link is opened in a browser, with its QR code. A server that delivers configs gives it as
+  `tg://proxy?…`, which opens in Telegram itself. A plan on MTProto alone should be delivered so, or told to open the
+  link in a browser: an app given that link finds nothing in it.
+- **A sale restarts some inbounds, and cuts off everyone on them.** F-UI changes the users of VLESS, VMess, Trojan,
+  TUIC, Hysteria, Hysteria2, AnyTLS, Snell and Shadowsocks inbounds in place (Snell and Shadowsocks but for the last
+  user leaving). A mieru, TrustTunnel or MTProto inbound, and as in S-UI a mixed, socks, http, naive or shadowtls one,
+  is restarted instead: at every sale, switch on or off, new link and delete of a client on it, and when a client's
+  traffic or time runs out. A TrustTunnel one waits up to about five seconds for what is under way before it drops
+  everyone, and the shop's change waits with it: up to a few seconds. Leave the server's «تایم‌اوت اتصال» at 30 seconds.
+- **A mixed, socks or http inbound may be left open to anyone.** By the panel's code, when the last enabled client on
+  one ends, the inbound is started again with no users, and sing-box then asks for no login at all: an open proxy. Do
+  not sell these three on their own; keep a client of your own, without an end, on each.
+- **A client's own Iran routing** (*Iranian sites* on the client's page in the panel) stays as you set it through every
+  change of the shop's. For a client that has one, «تغییر لینک» and a delete restart the panel's whole core, for a few
+  seconds.
+- «افزودن سرویس با لینک» takes the subscription link in any form the client's page gives it (with `?iran=…` or
+  `?format=…`), or a VLESS, VMess, Trojan, Shadowsocks, Hysteria2 or TUIC config; not a mieru, TrustTunnel or
+  Telegram-proxy link.
+
+**W-UI** (3.3.0 and later, AbolfazlTafakori's — a panel that sells access to tunnels: WireGuard, AmneziaWG, OpenVPN,
+L2TP, PPTP, IKEv2, OpenConnect, Xray's protocols and sing-box's, on its own server and its nodes):
+
+- **The address carries the panel's secret path**: `https://vpn.example.com:2053/k3x9`, as the panel opens, without a
+  page's name. A panel whose owner has a port of their own takes the owner's token on that port alone.
+- **An API token, the one way in.** The owner's (`wui_…`) is made in the panel under *Settings › Authentication › API
+  Token*, shown once, and reaches every customer and tunnel. An admin's or a reseller's (`wuo_…`, an *operator's*) is
+  issued by the owner or their admin; it sees its own customers and the tunnels given to it, and lasts 90 days unless
+  its maker says otherwise (0: for good). No token is read-only. An admin must have the *Customers* page.
+- **Keep the server on the same token holder**: an admin or a reseller sees only its own customers, so changing the
+  owner's token to one of theirs, or one operator's to another's, makes the next sync count the other services as
+  deleted, for good. So does handing a customer of the shop's to another operator on the panel (*Move to operator*). A
+  new token of the same holder changes nothing.
+- **A limit set on an operator is the server's too**: users, traffic, the account's own term, and the *Sales rules* (the
+  longest term and the most traffic of one sale; with one, no unlimited plan of that kind). A sale past one fails,
+  saying which. An operator with a user ceiling makes no customer without a number of users: give the plan 1 or more.
+  While an operator is paused — switched off, its term over, its traffic used, or its admin paused — every customer of
+  its is off, and the server is out of use.
+- **Where an operator's users are counted as *Units spent*, a renewal may cost twice**: once for the traffic reset and
+  once for the new term, which W-UI counts as two extensions. A new link costs too, more than once — the customer's
+  link and each user's own, or its new files, are changes of their own —, unless the owner lets the operator off it.
+  *Seats at once* costs nothing.
+- **Its inbounds are the panel's tunnels** (*Interfaces*), each by name, with its node where it is on one; a plan may
+  give several, under one traffic, one term and one link. A tunnel switched off, or ended by its own traffic or date,
+  is shown off. An inbound of a 3x-ui node that takes no W-UI customers is not listed.
+- **Names are not unique on W-UI**, and the shop finds a customer by its name. It never makes a second by a name that is
+  there — of two sales of one name at the same moment, the customer made first keeps it and the other gets the next
+  name —; but do not rename a customer it made, nor make another with the same name by hand: the shop then changes
+  neither and says so. A name is up to 64 English letters, digits and `_ - . @`.
+- **A term from the first connection waits on the panel** (*On hold*), in whole days, rounded up: an hour's test is a
+  day. The customer can connect meanwhile. W-UI lets a customer wait once: after the first connection a renewal's
+  term counts from the renewal, to the same whole days. Deadlines are kept to the second.
+- **The plan's devices are the customer's *Users***, 50 at most: one file for each on every tunnel, each file for one
+  device at a time; «کاربر اضافه» is sold on it. The panel holds a device too many off for two minutes. Raising the
+  number adds files; lowering it removes the newest; the shop sends it only when it changes, so files you added by hand
+  stay. **On the panel's own Xray, sing-box and MASQUE tunnels** the number of files is held to, but by W-UI's code one
+  link used on several devices at once is not cut off. 0 is one file without a limit.
+- **Switch the subscription service on** (*Settings › Subscription*): it is off on a new panel, and without it there is
+  no link to deliver. Set its *Listen Domain* or *Reverse Proxy URI* too: without either W-UI writes the address the
+  shop reaches it at. It writes `http://` there even on a panel served over HTTPS; for the panel's own address the shop
+  puts that right, any other address is given as the panel says it.
+- **Configs handed over by themselves are WireGuard's and Xray's alone**: a WireGuard file as a `wireguard://` link,
+  which proxy apps take and the official WireGuard app does not. AmneziaWG, OpenVPN, L2TP, PPTP, IKEv2, OpenConnect and
+  sing-box's protocols have no link there; their files and logins are on the subscription link's page. A server
+  that sells them must deliver the link.
+- **A tunnel on a 3x-ui or Pasarguard node needs «تحویل سرویس» on the link**: W-UI learns such a file's config from the
+  node at its next round, some 20 seconds after the sale (longer while the node does not answer). A sale that must hand
+  over the configs finds none, or, where the plan has a WireGuard tunnel too, that one alone.
+- «تغییر لینک» gives a new link, new WireGuard keys and new passwords in one change, then renews the link each user of
+  the plan may have of its own. W-UI has no new keys for Xray, sing-box and MASQUE files, and on IKEv2 it changes the
+  password but not the certificate a device may sign in with instead; so on a service with such a file the shop makes
+  each user a new file on every tunnel — a new username and certificate on IKEv2 — and deletes the old — as many users
+  as the plan has: on such a service, files you added by hand beyond them go. Should any step's answer be lost, or the
+  panel be too slow to finish, the change is told as unsure and the new link is kept: do it again, as an old config may
+  still work. It is refused, with nothing changed, where a file is on a tunnel the owner took back from the operator
+  whose token this is, or on a node's inbound that is gone or takes no customers: the owner gives the tunnel back
+  (*Admins* or *Resellers* › *Access* › *Servers*), or takes it off the customer (*Clients*, *Servers this customer can
+  use*).
+- **A customer W-UI brought in from a 3x-ui or Pasarguard node** (*import users*) is held there by switching alone: W-UI
+  takes its limits off on the node, and never renews or removes it there. So «تغییر لینک» is refused for it, saying to
+  change its key on the node; and a delete takes two steps: the first switches it off and tells the change as unsure,
+  one asked again deletes it, and only while the node is online and switched on in the panel, long enough after the
+  switch-off to have heard of it. If the node was down, wait at least one minute after it is back before you delete
+  again: the panel does not say when it last told a node anything. With an operator's token, which is not allowed to see
+  the nodes, the shop can only wait a minute: see for yourself that the node is online. Deleted too early, its config
+  works on the node without a limit, for good.
+- «افزودن سرویس با لینک» takes the customer's subscription link, not a config, nor the link of one user of several — nor
+  one whose *Subscription ID* you typed as the customer's own name: anyone who knows the name could send it.
+- The comment is the customer's note (512 characters), and the Telegram id is written on it: with W-UI's own bot on,
+  that customer can ask the bot for its links. The panel's traffic renewal (*Renews*) is set to never by the shop's
+  first change.
+- A speed limit, groups and tunnels you set on a customer by hand are left as they are.
+- The host's statistics are shown with the owner's token only.
+
+**VPN-UI** (1.9.3 and later, Sir-MmD's — a descendant of 3x-ui that adds WireGuard, AmneziaWG, OpenVPN, OpenConnect,
+L2TP, PPTP, IKEv2, SSTP, GRE, SSH and MTProto beside Xray's protocols, one account on inbounds of any of them under one
+quota, one end and one subscription link). A plain 3x-ui panel wants the 3X-UI connector: «تست اتصال» refuses it here,
+and a VPN-UI panel there.
+
+- **The address is the panel's with its base path**, `https://host:2083/aX9k2m`, without the `/panel` or `/login` of its
+  pages. When the panel's settings name a *Listen Domain*, give the address with that domain: the panel refuses any
+  other.
+- **A super admin's username and password, the one way in**: VPN-UI has no API tokens. An ordinary admin and a reseller
+  are refused by «تست اتصال». The panel leaves every account such an admin has no claim to out of its answers, saying
+  nothing, and the shop would take those services for deleted; so each time an account is missing, the shop asks the
+  panel whether its sign-in is still a super admin's before it believes it. A super admin can do anything on the panel:
+  make one for the shop alone. With two-factor login on, give its TOTP secret too («کلید TOTP»), as for 3X-UI.
+- **The shop stays signed in**: it keeps the session across requests, encrypted, and signs in again only when the panel
+  no longer knows it. The panel's Telegram bot, when it is on, reports each sign-in.
+- **Switch the panel's subscription server on** (its *Subscription* settings): on a new panel it is off, and a server
+  without it sells nothing. Give it a domain there: without one, links are made with the host the shop reaches the
+  panel by. «آدرس اشتراک» replaces whatever comes before the subscription id.
+- **Its customers get the subscription link, never configs apart.** The panel has no way for the shop to read an
+  account's configs, so a server saved with «کانفیگ» or «لینک اشتراک و کانفیگ» as its «تحویل سرویس» is refused. Opened
+  in a browser, the link shows the usage, the configs, the OpenVPN and WireGuard files to download, and the username and
+  password of the other VPN protocols (the username is the service's name).
+- **Its inbounds are those of every protocol**, by name, protocol and port, and a plan may give several together. Xray's
+  own WireGuard inbounds are left out: the panel's subscription gives nothing for them (its *WireGuard* and *AmneziaWG*
+  inbounds are listed). The panel does not take an account on two L2TP inbounds, two PPTP or two IKEv2, nor a second
+  account on an IKEv2 inbound with a shared key: such a sale fails, saying which.
+- **An inbound with no room fails the sale**: the VPN inbounds but SSH and MTProto have a pool of addresses; one that is
+  full fails the sale before an account is left on it. The panel says nothing when it could not make a new account: it
+  leaves the client on one inbound, in no list of accounts and with no limit. The shop reads the account back, and takes
+  such a client off again: the sale fails.
+- **A term may wait for the first connection**: the panel keeps it, the account works meanwhile, and its first
+  connection, on any protocol, starts the clock — before any traffic is counted.
+- **The plan's devices are written to both of an account's limits**, and «کاربر اضافه» is sold. The panel holds a
+  service to them unevenly:
+  - its *IP limit*, for Xray's protocols: the addresses it may connect from at once. Whether a new one past it is
+    refused or takes the oldest one's place is the inbound's choice.
+  - its device limit, for OpenVPN, OpenConnect, L2TP, PPTP, SSTP, SSH, MTProto and IKEv2 with a username and password.
+    It only lowers the inbound's own *User Limit*: with a *User Limit* of 1, a plan of three devices gives one. Set it
+    to your largest plan's. A *User Limit* of 0 is 16 devices, not endless, on the protocols with an address pool.
+  - **Each is counted on its own**, Xray's addresses together and every VPN inbound by itself: a plan of two devices on
+    VLESS and OpenVPN lets two connect on each, four in all.
+  - WireGuard, AmneziaWG, GRE, and IKEv2 with a shared key or a certificate hold a service to neither: there the
+    inbound's *User Limit* (0 is 64 on WireGuard) says how many devices each account may have, whatever its plan, and
+    «کاربر اضافه» gives its buyer nothing.
+  - A plan without a limit on devices takes the inbound's own *User Limit*, 64 at most. The panel's speed limits are
+    left as they are.
+- **An inbound's traffic multiplier bills more, or less, than the real bytes**: the panel takes the multiplied traffic
+  off the service's quota, and it is what the shop shows and what a «پرداخت به ازای مصرف» plan charges for.
+- **What restarts Xray**, so that everyone on that server reconnects:
+  - making or changing an account that has a VPN protocol: the panel does it by itself;
+  - switching off a service that is on several Xray inbounds, or on one with a password you made with a `/` in it: the
+    panel takes a customer out of its running Xray on one inbound alone, so the shop restarts it;
+  - deleting a service that is switched off and has an Xray inbound, each one deleted: several deleted are several
+    restarts.
+
+  That restart also starts an Xray you had stopped on purpose. When the panel refuses it or cannot be reached for it,
+  the switch or the delete was not made, and the shop says so: a service that was being switched off is put back on, on
+  the panel too, and is asked again — by you, or by the shop itself for a «پرداخت به ازای مصرف» service. When even that
+  cannot be written, the shop tries the restart once more; if it fails again, the panel shows the service off while its
+  customer may still be connected, and the shop does not ask again by itself. When the panel gives no answer to the
+  restart, the service is recorded as switched off, but its customer may still be connected. In both, and whenever the
+  server's log in the shop shows a failed Xray restart, restart Xray on the panel.
+
+  Changing a service that is switched off — its traffic, its end, its owner — restarts nothing, but where it has a VPN
+  protocol. A service on Xray's protocols alone is made, renewed and switched on without it, and switched off too when
+  it is on one Xray inbound and its password has no `/` in it. A «پرداخت به ازای مصرف» plan is switched off and on
+  often: sell it on one Xray inbound.
+- **An account you switched off on one inbound** (its switch in the panel's list of an inbound's clients) stays off
+  there, and on elsewhere, whatever the shop changes. The panel may leave it connected on that inbound until Xray
+  restarts.
+- **Two changes at the same instant can lose one.** The panel does not make one change to an inbound wait for another:
+  if you edit an inbound or its clients on the panel just as the shop sells or renews on it, one of the two may be gone.
+  When a service is not on the panel as the shop has it, look there first.
+- **A renewal's traffic reset** sets the account's counters to zero and switches it on when the panel had switched it
+  off for its traffic; one you switched off by hand stays off. The panel's own reset button would switch it on and
+  restart Xray and every VPN service. The usage *per inbound* on the panel's pages is not cleared by it, only the
+  account's.
+- **The panel's own renewal of an account** (its *reset* days) is dropped at the shop's first change of it: it would
+  give the customer the traffic, and more time, again for nothing.
+- **«تغییر لینک» renews** the subscription id, the ids and passwords, and the WireGuard and AmneziaWG keys, on every
+  inbound of the account. The username stays, and GRE has nothing to renew.
+- **An account deleted while connected through a VPN protocol** is switched off there first, which ends its connection.
+  A delete that failed on one inbound is still made on the others, and says that it failed: try it again.
+- **An account on no inbound** (*No inbounds* on the panel's *Clients* page) serves nothing: the shop reads and deletes
+  it, and refuses to renew it, saying to choose an inbound for it there. One whose password you made with a `/` in it
+  may be refused a renewal or a new link too, for the panel cannot be asked about it (it is switched off and deleted all
+  the same): give it another password.
+- **«افزودن سرویس با لینک»** takes the subscription link, or one of the account's Xray configs, but not a Shadowsocks
+  one. A link is known by its subscription id, of 16 characters or more, which every id the panel makes has: 16 letters
+  and digits, or a UUID for a client copied without one. An id you typed yourself that is shorter, or has anything but
+  Latin letters, digits and `. _ ~ -` in it, is not found by its link; a config of the account still is.
+- A name is 3 characters or more, of `A-Z a-z 0-9 _ . @ -`; the panel does not tell upper case from lower.
+- An inbound's every account crosses the wire each time the shop changes one: on an inbound with many thousands, give
+  the server a longer «تایم‌اوت اتصال».
+- **On a slow panel a change may stop half way.** A service on many inbounds takes many requests, and the shop begins no
+  more of them after seven times the server's «تایم‌اوت اتصال». A sale or a switch-on is then finished by one restart of
+  Xray, and everyone on that server reconnects; a new link is said to be made in part: ask for it again. A delete that
+  has begun is always made on every inbound.
+
 **«پنل سفارشی»** (another panel with an HTTP API, one you describe yourself — the whole of it on
 [Custom panel](Custom-Panel.md)):
 
@@ -1100,9 +1457,9 @@ from a console as «تست اتصال» does — any but a «پنل سفارشی
 
 - **A server whose panel is down still sells**: its purchases are paid, then wait under «سفارش‌ها» › «نیازمند رسیدگی»
   for a retry. For a long outage, switch the server off («تنظیمات اتصال» › «تنظیمات پیشرفته» › «فعال»).
-- **After changing the panel, press «بررسی اتصال»**: the subscription service turned off on 3X-UI is noticed only by a
-  check — until then sales are offered and fail («… لینک اشتراک نساخت …») —, and inbounds added or deleted there are
-  unknown until a check or «به‌روزرسانی از پنل».
+- **After changing the panel, press «بررسی اتصال»**: the subscription service turned off on 3X-UI, W-UI or VPN-UI is
+  noticed only by a check — until then sales are offered and fail («… لینک اشتراک نساخت …») —, and inbounds
+  added or deleted there are unknown until a check or «به‌روزرسانی از پنل».
 - **A client nobody can say was made**: when a panel took a sale and never answered, and cannot be asked, the failed
   order's reason and the main bot's report group («خطاها», «🧹 شاید کلاینتی روی پنل سرور «…» مانده باشد») name the
   client to look for. «تلاش دوباره برای تحویل» hands that client over when it is there, and makes no second one; if you refund
@@ -1111,10 +1468,10 @@ from a console as «تست اتصال» does — any but a «پنل سفارشی
   keeps what it learns.
 - **After switching «تحویل سرویس» to configs, try a purchase or a free test there**: neither button asks the panel for
   configs, so a panel that gives none — a Remnawave token without `subscriptions:read`, an NX-Panel or Guard too old
-  for the route — fails its first sale. Look at a config's address too: a 3X-UI or S-UI inbound without an address of
-  its own carries the host the shop reaches the panel by.
+  for the route, a W-UI whose tunnels have no link of their own — fails its first sale. Look at a config's address too:
+  a 3X-UI, S-UI or F-UI inbound without an address of its own carries the host the shop reaches the panel by.
 - **«کانفیگ‌های داخل لینک» is on for every server handing the link**: their running services show «📄 کانفیگ‌ها» beside
-  the link. Try it on such a server — a free test of your own does —: where its panel
+  the link, but on VPN-UI, which gives none. Try it on such a server — a free test of your own does —: where its panel
   gives no configs the button says they are not available — fix the panel, or switch the option off ([the configs inside the
   link](#the-configs-inside-the-link)).
 - **On a server that sells packages, keep the shop's credit up**: every sale and renewal spends it, and a panel that

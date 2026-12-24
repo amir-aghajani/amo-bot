@@ -41,26 +41,34 @@ final class PanelSecretsTest extends TestCase
     private const PATH = 'H1ddenAdminPath';
     private const SESSION = 'eyJhbGciOiJIUzI1NiJ9.s1gn3dInT0ken.zzz';
 
+    /** A two-factor secret as a form keeps one (Base32): a connector that signs in makes a code of it. */
+    private const TOTP = 'JBSWY3DPEHPK3PXP';
+
     /** @return iterable<string, array{string, array<string, string>}> Every connector, by each secret its form keeps */
     public static function connectors(): iterable
     {
-        foreach (['3x-ui', 'pasarguard', 'hmpanel', 'rebecca', 'remnawave', 'nxpanel', 'hiddify', 's-ui', 'guard', 'custom'] as $key) {
+        foreach (['3x-ui', 'pasarguard', 'hmpanel', 'rebecca', 'remnawave', 'nxpanel', 'hiddify', 's-ui', 'guard', 'f-ui', 'w-ui', 'custom'] as $key) {
             yield "{$key}, a token" => [$key, ['api_token' => self::SECRET]];
             yield "{$key}, its proxy's password" => [$key, ['api_token' => 'eyJ.a.b', 'proxy_password' => self::SECRET]];
         }
-        foreach (['3x-ui', 'pasarguard', 'marzban', 's-ui', 'guard', 'custom'] as $key) {
+        foreach (['3x-ui', 'pasarguard', 'marzban', 's-ui', 'guard', 'zagros', 'f-ui', 'vpn-ui', 'custom'] as $key) {
             yield "{$key}, a password" => [$key, ['username' => 'root', 'password' => self::SECRET]];
         }
-        yield "marzban, its proxy's password" => ['marzban', ['username' => 'root', 'password' => 'the password', 'proxy_password' => self::SECRET]];
+        foreach (['marzban', 'zagros', 'vpn-ui'] as $key) {
+            yield "{$key}, its proxy's password" => [$key, ['username' => 'root', 'password' => 'the password', 'proxy_password' => self::SECRET]];
+        }
         yield 'remnawave, its gate key' => ['remnawave', ['api_token' => 'eyJ.a.b', 'password' => self::SECRET]];
         yield '3x-ui, its two-factor secret' => ['3x-ui', ['api_token' => 'eyJ.a.b', 'totp_secret' => self::SECRET]];
+        yield 'vpn-ui, its two-factor secret' => ['vpn-ui', ['username' => 'root', 'password' => 'the password', 'totp_secret' => self::TOTP]];
     }
 
     /** @param array<string, string> $way */
     #[DataProvider('connectors')]
     public function testNoFailureCarriesWhatThePanelRepeatsOfItsServersSecrets(string $key, array $way): void
     {
-        foreach (self::sayings() as $case => $answer) {
+        // The secret the panel repeats: the one this case keeps on its server.
+        $secret = in_array(self::TOTP, $way, true) ? self::TOTP : self::SECRET;
+        foreach (self::sayings($secret) as $case => $answer) {
             foreach ([
                 'the connection test' => static fn(ProviderInterface $p) => $p->testConnection(),
                 'a client' => static fn(ProviderInterface $p) => $p->findClient('amir_1'),
@@ -69,7 +77,7 @@ final class PanelSecretsTest extends TestCase
                 $panel = new FakePanel();
                 $panel->raw(...array_fill(0, 6, $answer));
 
-                self::assertHidden(self::failure(fn() => $do($this->provider($key, $way, $panel))), "{$case}: {$call}");
+                self::assertHidden(self::failure(fn() => $do($this->provider($key, $way, $panel))), "{$case}: {$call}", $secret);
             }
         }
     }
@@ -77,7 +85,7 @@ final class PanelSecretsTest extends TestCase
     /** A sign-in's token is on no server: what the request carried is masked too. */
     public function testATokenASignInGaveIsHiddenAsTheServersOwnIs(): void
     {
-        foreach (['marzban', 'pasarguard', 'guard'] as $key) {
+        foreach (['marzban', 'pasarguard', 'guard', 'zagros'] as $key) {
             $panel = new FakePanel();
             $panel->raw(new Response(200, ['Content-Type' => 'application/json'], (string) json_encode(['access_token' => self::SESSION, 'token' => self::SESSION])), new Response(400, ['Content-Type' => 'application/json'], (string) json_encode(['detail' => 'bad ' . self::SESSION, 'message' => 'bad ' . self::SESSION])));
 
@@ -86,6 +94,16 @@ final class PanelSecretsTest extends TestCase
             self::assertStringNotContainsString(self::SESSION, self::said($failure), $key);
             self::assertStringContainsString(PanelSecrets::MASK, self::said($failure), "{$key}: its words stay but for the token");
         }
+
+        // VPN-UI's sign-in gives a session cookie instead: a panel that repeats it has it masked the same.
+        $panel = new FakePanel();
+        $panel->raw(
+            new Response(200, ['Content-Type' => 'application/json', 'Set-Cookie' => 'vpn-ui=' . self::SESSION . '; Path=/; HttpOnly'], '{"success":true,"msg":"","obj":null}'),
+            ...array_fill(0, 3, new Response(200, ['Content-Type' => 'application/json'], (string) json_encode(['success' => false, 'msg' => 'bad session ' . self::SESSION, 'obj' => null]))),
+        );
+        $failure = self::failure(fn() => $this->provider('vpn-ui', ['username' => 'admin', 'password' => self::SECRET], $panel)->testConnection());
+        self::assertStringNotContainsString(self::SESSION, self::said($failure), 'vpn-ui');
+        self::assertStringContainsString(PanelSecrets::MASK, self::said($failure), 'vpn-ui: its words stay but for the cookie');
     }
 
     /** A page's start is cut after it is masked: a cut through a secret would leave a part no mask finds. */
@@ -236,18 +254,18 @@ final class PanelSecretsTest extends TestCase
                 }
             }
         }
-        $asked = array_map(static fn(array $case): string => $case[0] . ' ' . array_search(self::SECRET, $case[1], true), array_values(iterator_to_array(self::connectors())));
+        $asked = array_map(static fn(array $case): string => $case[0] . ' ' . (array_search(self::SECRET, $case[1], true) ?: array_search(self::TOTP, $case[1], true)), array_values(iterator_to_array(self::connectors())));
 
         self::assertEqualsCanonicalizing($kept, $asked, 'a connector\'s secret with no case in connectors(): add one');
         self::assertEqualsCanonicalizing(PanelSecrets::COLUMNS, array_values(array_unique(array_map(static fn(string $secret): string => explode(' ', $secret)[1], $kept))));
     }
 
     /** @return array<string, Response> A panel's words with the secrets in them, each way it may say them */
-    private static function sayings(): array
+    private static function sayings(string $secret = self::SECRET): array
     {
         $words = static fn(string $said): array => array_fill_keys(['msg', 'message', 'detail', 'error'], $said) + ['success' => false, 'statusCode' => 400];
         $json = static fn(int $status, string $said): Response => new Response($status, ['Content-Type' => 'application/json'], (string) json_encode($words($said)));
-        $all = implode(' ', [self::SECRET, rawurlencode(self::SECRET), base64_encode(self::SECRET), strtolower(self::SECRET), '/' . self::PATH . '/api']);
+        $all = implode(' ', [$secret, rawurlencode($secret), base64_encode($secret), strtolower($secret), '/' . self::PATH . '/api']);
 
         return [
             'a page that prints the request' => new Response(500, ['Content-Type' => 'text/html'], '<pre>' . htmlspecialchars($all) . '</pre>'),
@@ -257,7 +275,7 @@ final class PanelSecretsTest extends TestCase
             'a refused token' => $json(401, "invalid token {$all}"),
             'a missing right' => $json(403, "Missing scope: {$all}"),
             'an error of its own' => $json(500, "panic {$all}"),
-            'a redirect' => new Response(302, ['Location' => 'https://de-1.example/' . self::PATH . '/login?token=' . rawurlencode(self::SECRET) . '&b=' . base64_encode(self::SECRET)]),
+            'a redirect' => new Response(302, ['Location' => 'https://de-1.example/' . self::PATH . '/login?token=' . rawurlencode($secret) . '&b=' . base64_encode($secret)]),
         ];
     }
 
@@ -274,11 +292,11 @@ final class PanelSecretsTest extends TestCase
         self::assertStringContainsString('Authorization: Basic ' . PanelSecrets::MASK, $said);
     }
 
-    private static function assertHidden(ProviderException $failure, string $case): void
+    private static function assertHidden(ProviderException $failure, string $case, string $secret = self::SECRET): void
     {
         $said = self::said($failure);
-        foreach ([substr(self::SECRET, 0, 6), substr(base64_encode(self::SECRET), 0, 8), self::PATH] as $secret) {
-            self::assertStringNotContainsStringIgnoringCase($secret, $said, $case);
+        foreach ([substr($secret, 0, 6), substr(base64_encode($secret), 0, 8), self::PATH] as $part) {
+            self::assertStringNotContainsStringIgnoringCase($part, $said, $case);
         }
     }
 

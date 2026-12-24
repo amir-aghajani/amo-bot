@@ -24,8 +24,11 @@ final class SuiConfig
 
     private const SNELL_KEY_LENGTH = 32;
 
-    /** The keys of a set that hold a secret (a username is the client's name, and the name is no secret). */
-    private const SECRETS = ['uuid', 'password', 'auth_str', 'userkey'];
+    /**
+     * The keys of a set that hold a secret (a username is the client's name, and the name is no secret); `secret` is that
+     * of F-UI's mtproto set alone.
+     */
+    private const SECRETS = ['uuid', 'password', 'auth_str', 'userkey', 'secret'];
 
     /**
      * Fresh credentials for every protocol, for the client `$name`.
@@ -60,16 +63,17 @@ final class SuiConfig
     }
 
     /**
-     * `$config` with new secrets in every protocol's set, for the client `$name` — as S-UI's own page renews them: only
-     * the UUIDs, passwords and keys (and the set's name or username) change, so what an admin set by hand beside them
-     * (a vless flow cleared on purpose) stays; a set the config lacks is added whole.
+     * `$config` with the new secrets of `$fresh` (every protocol's set: SuiVariant::credentials()) — as S-UI's own page
+     * renews them: only the UUIDs, passwords and keys (and the set's name or username) change, so what an admin set by
+     * hand beside them (a vless flow cleared on purpose) stays; a set the config lacks is added whole.
      *
      * @param array<mixed> $config
+     * @param array<string, array<string, string|int>> $fresh
      * @return array<mixed>
      */
-    public static function renewed(array $config, string $name): array
+    public static function renewed(array $config, array $fresh): array
     {
-        foreach (self::fresh($name) as $protocol => $set) {
+        foreach ($fresh as $protocol => $set) {
             $kept = $config[$protocol] ?? null;
             $config[$protocol] = is_array($kept) ? array_replace($kept, array_intersect_key($set, array_flip([...self::SECRETS, 'name', 'username']))) : $set;
         }

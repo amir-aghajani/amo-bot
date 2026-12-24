@@ -6,6 +6,7 @@ namespace Tests\Unit\Providers;
 
 use App\Modules\Providers\Contracts\PanelDriver;
 use App\Modules\Providers\Contracts\ProviderInterface;
+use App\Modules\Providers\Drivers\Fui\FuiDriver;
 use App\Modules\Providers\Drivers\Guard\GuardDriver;
 use App\Modules\Providers\Drivers\Hiddify\HiddifyDriver;
 use App\Modules\Providers\Drivers\HmPanel\HmPanelDriver;
@@ -16,6 +17,9 @@ use App\Modules\Providers\Drivers\Rebecca\RebeccaDriver;
 use App\Modules\Providers\Drivers\Remnawave\RemnawaveDriver;
 use App\Modules\Providers\Drivers\Sui\SuiDriver;
 use App\Modules\Providers\Drivers\ThreeXui\ThreeXuiDriver;
+use App\Modules\Providers\Drivers\VpnUi\VpnUiDriver;
+use App\Modules\Providers\Drivers\Wui\WuiDriver;
+use App\Modules\Providers\Drivers\Zagros\ZagrosDriver;
 use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
@@ -52,7 +56,11 @@ final class AnswerNotUnderstoodTest extends TestCase
         yield 'NX-Panel' => [NxPanelDriver::class, 'nxpanel', 'nx_0123456789abcdef'];
         yield 'Hiddify' => [HiddifyDriver::class, 'hiddify', '3f1c2b4a-5d6e-4f70-8a9b-0c1d2e3f4a5b'];
         yield 'S-UI' => [SuiDriver::class, 's-ui', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'];
+        yield 'F-UI' => [FuiDriver::class, 'f-ui', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'];
+        yield 'W-UI' => [WuiDriver::class, 'w-ui', 'wui_q3Jm9xT2vK7bR1nY5sL8wD4fH6gP0aZcXeUiOoVtBkM'];
         yield 'Guard' => [GuardDriver::class, 'guard', 'gk_3f9a1c7e2b8d6a3f5e0c9b7a1d2e4f6a'];
+        yield 'Zagros' => [ZagrosDriver::class, 'zagros', self::PASSWORD];
+        yield 'VPN-UI' => [VpnUiDriver::class, 'vpn-ui', self::PASSWORD];
     }
 
     /** @param class-string<PanelDriver> $driver */
@@ -100,6 +108,10 @@ final class AnswerNotUnderstoodTest extends TestCase
         yield 'Rebecca' => [...$panels['Rebecca'], [['username' => 'admin', 'role' => 'sudo']]];
         yield 'Remnawave' => [...$panels['Remnawave'], []];
         yield 'S-UI' => [...$panels['S-UI'], []];
+        yield 'F-UI' => [...$panels['F-UI'], []];
+        yield 'W-UI' => [...$panels['W-UI'], []];
+        yield 'Zagros' => [...$panels['Zagros'], [['username' => 'admin', 'is_sudo' => true]]];
+        yield 'VPN-UI' => [...$panels['VPN-UI'], [['success' => true, 'msg' => '', 'obj' => [['slug' => 'accessInbounds']]]]];
     }
 
     /**
@@ -123,16 +135,16 @@ final class AnswerNotUnderstoodTest extends TestCase
     {
         $link = ClientLink::find('https://sub.example.com/sub/YW1pcl8xLDE3NjAyNjI0MDA8f3Kq1ZbXy') ?? self::fail('no link');
         $panels = iterator_to_array(self::panels());
-        // Guard and Hiddify find no client by such a token: they ask nothing of it.
-        foreach (['3X-UI', 'PasarGuard', 'HMPanel', 'Marzban', 'Rebecca', 'NX-Panel', 'S-UI'] as $panel) {
+        // Guard, Hiddify and Zagros find no client by such a token: they ask nothing of it.
+        foreach (['3X-UI', 'PasarGuard', 'HMPanel', 'Marzban', 'Rebecca', 'NX-Panel', 'S-UI', 'F-UI', 'W-UI', 'VPN-UI'] as $panel) {
             self::assertInstanceOf(UnexpectedResponseException::class, $this->failure(...[...$panels[$panel], [self::json(self::OTHER)], static fn(ProviderInterface $provider) => $provider->findClientByLink($link)]), $panel);
         }
         self::assertInstanceOf(UnexpectedResponseException::class, $this->failure(...[...$panels['Remnawave'], [self::json(['response' => ['status' => 'ok']])], static fn(ProviderInterface $provider) => $provider->findClientByLink($link)]), 'Remnawave');
     }
 
     /**
-     * What `$call` throws on a server of this connector's that answers `$answers`, a sign-in's token first for one with a
-     * username and password.
+     * What `$call` throws on a server of this connector's that answers `$answers`, a sign-in first for one with a
+     * username and password: its token, and the session cookie of the one that signs in so (VPN-UI).
      *
      * @param class-string<PanelDriver> $driver
      * @param list<Response> $answers
@@ -144,7 +156,7 @@ final class AnswerNotUnderstoodTest extends TestCase
         $panel = new FakePanel();
         $way = $token === self::PASSWORD ? ['username' => 'admin', 'password' => 'pw'] : ['api_token' => $token];
         if ($token === self::PASSWORD) {
-            $panel->raw(self::json(['access_token' => 'jwt']));
+            $panel->raw(new Response(200, ['Content-Type' => 'application/json', 'Set-Cookie' => 'vpn-ui=session-1; Path=/; HttpOnly'], '{"access_token":"jwt","success":true,"msg":"","obj":null}'));
         }
         $panel->raw(...$answers);
         $server = new Server(['name' => 'P', 'driver' => $key, 'base_url' => 'https://panel.example.com/AdminPath', 'meta' => ['subscription_url' => 'https://sub.example.com/sub']] + $way);

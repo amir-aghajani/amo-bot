@@ -623,7 +623,7 @@ connection, as a renewal's do (its screen says so). What is not offered:
 - neither, for a service switched off by support, nor for one that ended on both counts — that is a renewal's;
 - traffic, for an unlimited service; time, for one that never ends;
 - devices, for a service of unlimited devices, one whose time or traffic ran out, or one on a server whose panel has no
-  device limit (PasarGuard, Marzban, Hiddify Manager, S-UI, Guard, a «پنل سفارشی» whose recipe keeps none);
+  device limit (PasarGuard, Marzban, Hiddify Manager, S-UI, F-UI, Guard, a «پنل سفارشی» whose recipe keeps none);
 - on a server that sells packages, traffic and devices, and time where its panel adds no days («این سرور پکیجی است؛ …»):
   days it does add come from the panel itself.
 

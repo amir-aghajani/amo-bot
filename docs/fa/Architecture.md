@@ -125,7 +125,7 @@ Bots است.
 
 | ماژول | چیست |
 |---|---|
-| Providers | پنل‌های VPN: کانکتورها (3X-UI، PasarGuard، HMPanel، Marzban، Rebecca، Remnawave، NX-Panel، Hiddify Manager، S-UI، Guard، و «پنل سفارشی» که دستورهایش را مالک می‌نویسد)، سرورها و سلامتشان |
+| Providers | پنل‌های VPN: کانکتورها (3X-UI، PasarGuard، HMPanel، Marzban، Rebecca، Remnawave، NX-Panel، Hiddify Manager، S-UI، Guard، Zagros، F-UI، W-UI، VPN-UI، و «پنل سفارشی» که دستورهایش را مالک می‌نویسد)، سرورها و سلامتشان |
 | Catalog | پلن‌ها، دسته‌بندی‌ها، و اینکه امروز کدام سرورها می‌توانند یک پلن را بفروشند |
 | Subscriptions | سرویس کاربر روی پنل: ساخت، همگام‌سازی، تمدید، انتقال، هدیه زمان و حجم، خرید اضافه، یادآوری |
 | Orders, Payments | سفارش از ثبت تا پایان؛ روش‌های پرداخت، پیش‌فاکتور مشترک ربات و وب‌سایت، تسویه |
@@ -462,7 +462,7 @@ Rewards، Subscriptions، Telegram و Users. از خودش هم `ImportsControll
 | آنچه درگاه‌ها هنگام بسته بودن فروشگاه برای به‌روزرسانی فرستاده‌اند، رمزنگاری‌شده؛ و مدت بسته بودن | <code dir="ltr">storage/held-requests/</code> (`held.requests`)، `storage/held-time.json` (`held.time`) |
 | پشتیبان‌هایی که برای دانلود ساخته، برای بازگردانی آپلود، یا پیش از بازگردانی نگه داشته شده‌اند | <code dir="ltr">storage/backups/{made,uploads,kept}</code> |
 | فایل آپلودشده انتقال و dump بازشده آن؛ قفل قدم‌هایش، و قفلی که انتقال تازه با آن شروع می‌شود | <code dir="ltr">storage/imports/&lt;id&gt;/</code>، <code dir="ltr">storage/imports/&lt;id&gt;.lock</code>، `storage/imports/begin.lock` (`imports.path`) |
-| آنچه پنل‌ها به فروشگاه داده‌اند و میان درخواست‌ها نگه داشته می‌شود: توکن ورود به پنل‌های Marzban، کلید API یا توکن پنل‌های Guard، توکن یا کوکی Session پنل‌های «پنل سفارشی»، و مسیر کاربران در پنل‌های Hiddify | <code dir="ltr">storage/cache/panel-tokens/</code> (`panel.tokens`) |
+| آنچه پنل‌ها به فروشگاه داده‌اند و میان درخواست‌ها نگه داشته می‌شود: توکن ورود به پنل‌های Marzban و Zagros، کلید API یا توکن پنل‌های Guard، کوکی Session پنل‌های VPN-UI، توکن یا کوکی Session پنل‌های «پنل سفارشی»، و مسیر کاربران در پنل‌های Hiddify | <code dir="ltr">storage/cache/panel-tokens/</code> (`panel.tokens`) |
 
 نوشتن‌ها یا اتمیک‌اند (فایلی موقت که در آخر جای فایل اصلی را می‌گیرد) یا زیر قفل فایل انجام می‌شوند (`Core\Support\Files`،
 `FileLock`)؛ پس هیچ خواننده‌ای فایل نیمه‌کاره نمی‌بیند. فهرست یک پوشه را <code dir="ltr">Files::in()</code> می‌دهد، نه

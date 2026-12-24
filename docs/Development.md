@@ -136,7 +136,8 @@ app/
                    "outside": money support took for an order it made),
                    the bank deposits that approve card payments (ForApp, Rikhtam), the checkout, the settlement
     Providers      the VPN panels: the contract, 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel,
-                   Hiddify Manager, S-UI, Guard and the custom panel (the owner's recipe), servers and inbounds
+                   Hiddify Manager, S-UI, Guard, Zagros, F-UI, W-UI, VPN-UI and the custom panel (the owner's
+                   recipe), servers and inbounds
     Rates          exchange rates: their sources, the spike guard, prices in a currency
     Referrals      invite links and commissions
     Reviews        customers' reviews of the shop: written on its website, decided by support

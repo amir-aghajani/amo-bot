@@ -2,7 +2,7 @@
     "openapi": "3.0.3",
     "info": {
         "title": "AmoBot API",
-        "version": "0.13.0",
+        "version": "0.13.1",
         "description": "AmoBot's HTTP API. Every answer is JSON; the panels are static files that render their own pages.\n\n**The panels.** `/api/admin/*` is the owner's panel and `/api/agent/*` an agent's; each has its own session. The\nowner signs in with the login kept in config.php and may work in any shop: each request names its shop in the\n`X-Shop` header (none means the main shop), and the session itself remembers no shop. An agent signs in with a\none-time link from the main bot and works only in their own bot's shop. Screens both panels have are described once,\nunder `/api/{panel}/…`; a screen only one panel has is under that panel's prefix. Panel requests send the session\ncookie, and a request that changes something also sends `X-Requested-With: XMLHttpRequest` (the CSRF guard).\n`/api/app` is public. `/api/install/*` answers only until the shop is installed, and only with the install key in\n`X-Install-Key` (the text of storage/install-key.txt, which the first request creates); without it the answer is a\n403 on `key`. Every answer carries its request id in `X-Request-Id`; an error answer also has it in its body\n(`request_id`), and every log line the request wrote carries the same id.\n\n**The Store API.** `/api/store/v1/{store}/*` is the API of a shop's own website (the main bot's or an agent's). The\nstore key in the path names the shop. A customer signs in (Telegram, Google, a code by SMS, or an email and a password,\nplus a second step when two-factor sign-in is on) and gets a bearer token: the `customer` scheme, with no cookie, session or\nCSRF header. Pages on the website's origins may call it from a browser: preflight requests are answered, and every\nanswer, errors included, carries the CORS headers.\n- Public: the plans the bot sells now, the status of the servers they are sold on and, while the website shows\n  reviews, the approved reviews with their count and average rating. Anyone may then write a review: a guest\n  through the website's captcha (only signed-in customers while the website asks for no captcha). A review waits for\n  support's approval; sent with a bearer token, it belongs to that customer.\n- A signed-in customer manages their account: names, password, two-factor sign-in, the ways they sign in (adding one\n  that another account of the shop already has offers a merge, 202) and their signed-in devices. Changing how the\n  account signs in (the password, two-factor sign-in, a way in, a merge) also needs a sign-in from the last 15\n  minutes, else a 403 whose `WWW-Authenticate` says so; `POST /me/reauthenticate` proves a way in again. A bearer\n  token alone cannot change any of it, nor hand a service (`POST /subscriptions/{id}/transfer`) or money\n  (`POST /wallet/transfer`) to another customer, nor delete a service (`POST /subscriptions/{id}/delete`): each asks\n  the same.\n- They read their own services (refreshed from the panel, auto-renewal switched, link changed, handed to another\n  customer), add a service by its link, and read their orders and payments, wallet and ledger (and send money to\n  another customer), referral numbers and notifications. They order through the bot's checkout (a plan, a service\n  they build, a renewal, a wallet top-up, extra traffic, time or devices), each ordering request with an\n  `Idempotency-Key`, upload a card transfer's receipt, ask an online gateway what came of their payment, and redeem\n  gift codes. They open support tickets, about a service or not, write with or without a picture, close them, reopen\n  them by writing, and rate them.\n- A form on the site itself (a contact form) may use the website's captcha too: the site's backend asks the shop to\n  check the widget's token (`POST /captcha/verify`), so the site never holds the captcha's secret.\n- Request bodies are JSON (`Content-Type: application/json`). A form is accepted only where a picture may be\n  uploaded (a receipt, a ticket message); any other body type is a 415.\n- The shop's Telegram mini app opens the same API under a store key of its own: its customers sign in by the launch\n  data Telegram hands it (`POST /auth/mini-app`), and no other origin, captcha or admin API is there. As the bot\n  answers nothing before its gates, an order (a plan, a service built, a renewal, extras, a wallet top-up), a gift\n  code and a service added by its link are refused through the mini app's key (422 on `status`) while the shop asks\n  every customer for their number and this one has none (`shop.phone_required`) — where it asks it only at the\n  moments it chose (`shop.phone_moments`), just an order that is one of them: a purchase (a service built too), a\n  renewal (extras too), a card-to-card payment —, or has not joined the shop's required channels — as a free test\n  and a spin of the wheel are through either key (a free test also while `shop.phone_moments` has `test`). A\n  customer support excused from the number (`GET /me`'s `phone_exempt`) is never asked it. What only one\n  of the two has is marked `x-door` — `website` (the website's ways in and its captcha) or `mini_app` (its sign-in,\n  its logo and the fingerprint secret) —: under the other's key it is a 404. Proving a way in again by the mini\n  app's launch data or by the fingerprint secret works through the mini app's key alone.\n- A panel may look at the mini app as one of the customers (`POST /api/{panel}/mini-app/preview`): a session of\n  theirs whose `GET /me` says `session.method` `preview`, for 30 minutes from its opening. It reads through the mini\n  app's key alone — even while the mini app is switched off, where every request it makes carries its token —, opens\n  nothing under a website's key, and any request but GET or HEAD it makes is a 403 — all but a built service's price\n  (`POST /custom-services/quote` without a `discount_code`), which only works it out:\n  «این پیش‌نمایش است؛ در آن چیزی ذخیره یا فرستاده نمی‌شود.»\n\n**The website's admin API.** `/api/store/v1/{store}/admin/*` gives the shop's admins (customers whose role is admin)\nthe shop's daily work on its website, with their bearer token. It has the panel operations marked `x-staff`: the\nmarker's value is the grant the operation needs, or `true` for none.\n- It answers only while the website lets admins in (`staff_enabled`).\n- A session the mini app signed in (by its launch data) is refused, whatever was proven on it since: the mini app is\n  the customer side alone, and an admin signs in on the website itself.\n- While the website asks for a strong sign-in (`staff_strong_sign_in`), a session signed in with a password or a code\n  by SMS alone is refused: it needs Telegram, Google, or a password or a code by SMS with its second step\n  — a new sign-in: nothing proven on an admin's session since makes it a strong one.\n- Every operation needs a way in proven on the session within the last 12 hours: an admin's token lasts a working\n  day, not the months a customer's does.\n- An operation that names a grant works only while the website grants it (`staff_grants`), and it needs a sign-in\n  from the last 15 minutes. Approving a payment, which delivers a service, needs one too, as do its Rikhtam deposits\n  (`x-staff-recent`).\n- The operations that work on a VPN panel (a service refreshed, extended, switched off or on, moved or deleted, or\n  what a refund takes back from one) are at most 60 a minute for the whole shop, then a 429 with `Retry-After`. An\n  agent's shop is held to the same from the panels; the owner in the main shop is not.\n- Each refusal is a 403 (`StaffRefused`). The shop's configuration (payment methods, the bot's settings, texts and\n  keyboards, the report group, the website, who the admins are) is not there at all (404).\n- An admin cannot act on themselves: approve or refund their own payment, adjust their own wallet, make themselves an\n  order by hand, change their own service (days and traffic, switch, move, transfer, delete), moderate their own\n  review or clear an alert on their own referrals. These guards protect only an admin's own account: two admins can\n  do for each other what each is refused for themselves, so give the role only to people you trust.\n- They cannot touch any admin's account (their own included: ban it, put it in a group, turn off its two-factor\n  sign-in, end its sessions) or an agent's, switch «همکار» on for a group an admin is in, approve a payment without\n  a receipt in review, or leave a client on a panel that answers.\nThe admin paths are the panel paths, described once: tests/Support/ApiDescription expands each marked operation to\nits `/admin` path (the store key instead of the panel, the `customer` bearer scheme, the 401 and the 403).\n\n**Versioning.** The Store API's version is in its address: this is v1. Within v1 an answer only gains fields; no\nfield is removed, renamed or given another type, and a request keeps accepting what it accepted, so a website keeps\nworking across the shop's upgrades. An enum of an answer may gain values too (an order's `type`, a notice's `type`):\nshow something sensible for one you do not know. A breaking change comes as v2, beside v1. Every refusal and failure\nuses the one error shape; its `message` is written for the reader (the customer on the Store API, the admin on the\npanels) and may be reworded at any time: tell refusals apart by the status and the keys of `errors`, never by the\nwords.\n\n**Values.** A time (`…_at`, `…_until`) is ISO 8601 in UTC (`2026-10-07T12:00:00+00:00`); a date alone (`2026-10-07`)\nis a day on the shop's clock. An amount is Toman as a decimal string with two places (`\"120000.00\"`), unless its\nfield names another currency or Rial; a bound or a fee among a settings screen's values may be whole Toman as an\ninteger. Traffic is in bytes unless its field says GB or MB; a gigabyte is 1024³ bytes. A list that takes `page`\nanswers 25 rows a page, newest first, unless its operation says otherwise.\n\n**The contract.** Both sides are checked against this file. Every request the PHP tests send and every answer they\nget must match it (tests/HttpTestCase); every route must be described here, and nothing else; every POST, PUT and\nPATCH describes its body or says it takes none (`x-no-body: true`) (tests/Unit/Http/ApiDescriptionTest); and the\npanels' TypeScript types are generated from it (`pnpm api:types` writes resources/panel/src/lib/api-types.ts).\nObjects are closed: a field the server sends, or a request carries, that is not described here fails the tests.\n"
     },
     "paths": {
@@ -25900,6 +25900,18 @@
                         "$ref": "#/components/schemas/ServerGuardRequest"
                     },
                     {
+                        "$ref": "#/components/schemas/ServerZagrosRequest"
+                    },
+                    {
+                        "$ref": "#/components/schemas/ServerFuiRequest"
+                    },
+                    {
+                        "$ref": "#/components/schemas/ServerWuiRequest"
+                    },
+                    {
+                        "$ref": "#/components/schemas/ServerVpnUiRequest"
+                    },
+                    {
                         "$ref": "#/components/schemas/ServerCustomRequest"
                     }
                 ]
@@ -25950,7 +25962,7 @@
                     },
                     "api_token": {
                         "type": "string",
-                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays."
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
                     },
                     "clear_api_token": {
                         "type": "boolean",
@@ -25970,7 +25982,7 @@
                     },
                     "subscription_url": {
                         "type": "string",
-                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
                     },
                     "proxy_enabled": {
                         "type": "boolean",
@@ -26118,7 +26130,7 @@
                     },
                     "api_token": {
                         "type": "string",
-                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays."
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
                     },
                     "clear_api_token": {
                         "type": "boolean",
@@ -26138,7 +26150,7 @@
                     },
                     "subscription_url": {
                         "type": "string",
-                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
                     },
                     "proxy_enabled": {
                         "type": "boolean",
@@ -26277,7 +26289,7 @@
                     },
                     "api_token": {
                         "type": "string",
-                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays."
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
                     },
                     "clear_api_token": {
                         "type": "boolean",
@@ -26297,7 +26309,7 @@
                     },
                     "subscription_url": {
                         "type": "string",
-                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
                     },
                     "proxy_enabled": {
                         "type": "boolean",
@@ -26424,7 +26436,7 @@
                     },
                     "api_token": {
                         "type": "string",
-                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays."
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
                     },
                     "clear_api_token": {
                         "type": "boolean",
@@ -26444,7 +26456,7 @@
                     },
                     "subscription_url": {
                         "type": "string",
-                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
                     },
                     "proxy_enabled": {
                         "type": "boolean",
@@ -26571,7 +26583,7 @@
                     },
                     "api_token": {
                         "type": "string",
-                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays."
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
                     },
                     "clear_api_token": {
                         "type": "boolean",
@@ -26591,7 +26603,7 @@
                     },
                     "subscription_url": {
                         "type": "string",
-                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
                     },
                     "proxy_enabled": {
                         "type": "boolean",
@@ -26726,7 +26738,7 @@
                     },
                     "api_token": {
                         "type": "string",
-                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays."
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
                     },
                     "clear_api_token": {
                         "type": "boolean",
@@ -26746,7 +26758,7 @@
                     },
                     "subscription_url": {
                         "type": "string",
-                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
                     },
                     "proxy_enabled": {
                         "type": "boolean",
@@ -26873,7 +26885,7 @@
                     },
                     "api_token": {
                         "type": "string",
-                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays."
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
                     },
                     "clear_api_token": {
                         "type": "boolean",
@@ -26893,7 +26905,7 @@
                     },
                     "subscription_url": {
                         "type": "string",
-                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
                     },
                     "proxy_enabled": {
                         "type": "boolean",
@@ -27032,7 +27044,7 @@
                     },
                     "api_token": {
                         "type": "string",
-                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays."
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
                     },
                     "clear_api_token": {
                         "type": "boolean",
@@ -27052,7 +27064,7 @@
                     },
                     "subscription_url": {
                         "type": "string",
-                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
                     },
                     "proxy_enabled": {
                         "type": "boolean",
@@ -27192,7 +27204,7 @@
                     },
                     "api_token": {
                         "type": "string",
-                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays."
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
                     },
                     "clear_api_token": {
                         "type": "boolean",
@@ -27212,7 +27224,7 @@
                     },
                     "subscription_url": {
                         "type": "string",
-                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
                     },
                     "proxy_enabled": {
                         "type": "boolean",
@@ -27303,6 +27315,633 @@
                     "clear_password": {
                         "type": "boolean",
                         "description": "True empties the stored password."
+                    }
+                }
+            },
+            "ServerFuiRequest": {
+                "description": "A server on an F-UI panel (1.6.10.5 and later; S-UI with more protocols): an API token made in the panel, or an admin's username and password.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "driver",
+                    "name",
+                    "base_url",
+                    "auth_mode",
+                    "verify_tls",
+                    "timeout",
+                    "proxy_enabled",
+                    "is_active"
+                ],
+                "properties": {
+                    "driver": {
+                        "type": "string",
+                        "enum": [
+                            "f-ui"
+                        ]
+                    },
+                    "updated_at": {
+                        "$ref": "#/components/schemas/OpenedAt"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`."
+                    },
+                    "emoji_id": {
+                        "type": "string",
+                        "description": "The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none."
+                    },
+                    "base_url": {
+                        "type": "string",
+                        "description": "The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard."
+                    },
+                    "auth_mode": {
+                        "type": "string",
+                        "enum": [
+                            "token",
+                            "password"
+                        ],
+                        "description": "How to sign in: an API token, or an admin's username and password."
+                    },
+                    "api_token": {
+                        "type": "string",
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
+                    },
+                    "clear_api_token": {
+                        "type": "boolean",
+                        "description": "True empties the stored token."
+                    },
+                    "verify_tls": {
+                        "type": "boolean",
+                        "description": "Whether to verify the panel's TLS certificate; off for a self-signed one."
+                    },
+                    "timeout": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "Request timeout in seconds, 5 to 120."
+                    },
+                    "subscription_url": {
+                        "type": "string",
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                    },
+                    "proxy_enabled": {
+                        "type": "boolean",
+                        "description": "Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied."
+                    },
+                    "proxy_host": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters."
+                    },
+                    "proxy_port": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "With `proxy_enabled`: the proxy's port, 1 to 65535."
+                    },
+                    "proxy_username": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login."
+                    },
+                    "proxy_password": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again)."
+                    },
+                    "clear_proxy_password": {
+                        "type": "boolean",
+                        "description": "True empties the stored proxy password."
+                    },
+                    "delivery": {
+                        "type": "string",
+                        "enum": [
+                            "subscription",
+                            "configs",
+                            "both",
+                            "credentials",
+                            "subscription_credentials"
+                        ],
+                        "description": "What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`."
+                    },
+                    "link_configs": {
+                        "type": "boolean",
+                        "description": "«کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on."
+                    },
+                    "capacity": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "How many active services it takes. Blank for no limit; 0 for full."
+                    },
+                    "notes": {
+                        "type": "string",
+                        "description": "The owner's notes, at most 1000 characters."
+                    },
+                    "is_active": {
+                        "type": "boolean",
+                        "description": "Off: no new service is placed on it."
+                    },
+                    "button_style": {
+                        "type": "string",
+                        "enum": [
+                            "",
+                            "primary",
+                            "success",
+                            "danger"
+                        ],
+                        "description": "The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default."
+                    },
+                    "button_row": {
+                        "type": "string",
+                        "enum": [
+                            "1",
+                            "2",
+                            "3"
+                        ],
+                        "description": "How many location buttons share its row in the bot. Left out: a row of its own."
+                    },
+                    "username": {
+                        "type": "string",
+                        "description": "For `password`: a panel admin's username."
+                    },
+                    "password": {
+                        "type": "string",
+                        "description": "For `password`. Left out or blank: the stored password stays."
+                    },
+                    "clear_password": {
+                        "type": "boolean",
+                        "description": "True empties the stored password."
+                    }
+                }
+            },
+            "ServerWuiRequest": {
+                "description": "A server on a W-UI panel (3.3.0 and later): an API token, the owner's or an operator's, the one way in.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "driver",
+                    "name",
+                    "base_url",
+                    "auth_mode",
+                    "verify_tls",
+                    "timeout",
+                    "proxy_enabled",
+                    "is_active"
+                ],
+                "properties": {
+                    "driver": {
+                        "type": "string",
+                        "enum": [
+                            "w-ui"
+                        ]
+                    },
+                    "updated_at": {
+                        "$ref": "#/components/schemas/OpenedAt"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`."
+                    },
+                    "emoji_id": {
+                        "type": "string",
+                        "description": "The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none."
+                    },
+                    "base_url": {
+                        "type": "string",
+                        "description": "The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard."
+                    },
+                    "auth_mode": {
+                        "type": "string",
+                        "enum": [
+                            "token"
+                        ],
+                        "description": "How to sign in: an API token made in W-UI, the one way the shop takes."
+                    },
+                    "api_token": {
+                        "type": "string",
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
+                    },
+                    "clear_api_token": {
+                        "type": "boolean",
+                        "description": "True empties the stored token."
+                    },
+                    "verify_tls": {
+                        "type": "boolean",
+                        "description": "Whether to verify the panel's TLS certificate; off for a self-signed one."
+                    },
+                    "timeout": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "Request timeout in seconds, 5 to 120."
+                    },
+                    "subscription_url": {
+                        "type": "string",
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                    },
+                    "proxy_enabled": {
+                        "type": "boolean",
+                        "description": "Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied."
+                    },
+                    "proxy_host": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters."
+                    },
+                    "proxy_port": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "With `proxy_enabled`: the proxy's port, 1 to 65535."
+                    },
+                    "proxy_username": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login."
+                    },
+                    "proxy_password": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again)."
+                    },
+                    "clear_proxy_password": {
+                        "type": "boolean",
+                        "description": "True empties the stored proxy password."
+                    },
+                    "delivery": {
+                        "type": "string",
+                        "enum": [
+                            "subscription",
+                            "configs",
+                            "both",
+                            "credentials",
+                            "subscription_credentials"
+                        ],
+                        "description": "What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`."
+                    },
+                    "link_configs": {
+                        "type": "boolean",
+                        "description": "«کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on."
+                    },
+                    "capacity": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "How many active services it takes. Blank for no limit; 0 for full."
+                    },
+                    "notes": {
+                        "type": "string",
+                        "description": "The owner's notes, at most 1000 characters."
+                    },
+                    "is_active": {
+                        "type": "boolean",
+                        "description": "Off: no new service is placed on it."
+                    },
+                    "button_style": {
+                        "type": "string",
+                        "enum": [
+                            "",
+                            "primary",
+                            "success",
+                            "danger"
+                        ],
+                        "description": "The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default."
+                    },
+                    "button_row": {
+                        "type": "string",
+                        "enum": [
+                            "1",
+                            "2",
+                            "3"
+                        ],
+                        "description": "How many location buttons share its row in the bot. Left out: a row of its own."
+                    }
+                }
+            },
+            "ServerVpnUiRequest": {
+                "description": "A server on a VPN-UI panel (1.9.3 and later; a 3x-ui descendant that adds VPN protocols and accounts on several inbounds): a super admin's username and password — with the two-factor secret when that admin signs in with a code —, the one way in: VPN-UI has no API tokens. The server form's fields without the token's.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "driver",
+                    "name",
+                    "base_url",
+                    "auth_mode",
+                    "verify_tls",
+                    "timeout",
+                    "proxy_enabled",
+                    "is_active"
+                ],
+                "properties": {
+                    "driver": {
+                        "type": "string",
+                        "enum": [
+                            "vpn-ui"
+                        ]
+                    },
+                    "updated_at": {
+                        "$ref": "#/components/schemas/OpenedAt"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`."
+                    },
+                    "emoji_id": {
+                        "type": "string",
+                        "description": "The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none."
+                    },
+                    "base_url": {
+                        "type": "string",
+                        "description": "The panel's address, including its base path: http(s), without credentials, query or fragment, and not one of the panel's own pages (VPN-UI's /panel/… or /login)."
+                    },
+                    "auth_mode": {
+                        "type": "string",
+                        "enum": [
+                            "password"
+                        ],
+                        "description": "How to sign in: a super admin's username and password, the one way VPN-UI takes."
+                    },
+                    "username": {
+                        "type": "string",
+                        "description": "For `password`: a panel admin's username."
+                    },
+                    "password": {
+                        "type": "string",
+                        "description": "For `password`. Left out or blank: the stored password stays."
+                    },
+                    "clear_password": {
+                        "type": "boolean",
+                        "description": "True empties the stored password."
+                    },
+                    "totp_secret": {
+                        "type": "string",
+                        "description": "The two-factor secret (Base32) the shop makes sign-in codes from, as an authenticator app shows it (spaces, dashes and lower case accepted), for an admin who signs in with a code. Left out or blank: the stored secret stays."
+                    },
+                    "clear_totp_secret": {
+                        "type": "boolean",
+                        "description": "True empties the stored two-factor secret; the sign-in then asks for no code."
+                    },
+                    "verify_tls": {
+                        "type": "boolean",
+                        "description": "Whether to verify the panel's TLS certificate; off for a self-signed one."
+                    },
+                    "timeout": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "Request timeout in seconds, 5 to 120."
+                    },
+                    "subscription_url": {
+                        "type": "string",
+                        "description": "A base address to use before the subscription id in subscription links instead of the one the panel's settings give: a full address without credentials, query or fragment. Blank: the panel's."
+                    },
+                    "proxy_enabled": {
+                        "type": "boolean",
+                        "description": "Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied."
+                    },
+                    "proxy_host": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters."
+                    },
+                    "proxy_port": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "With `proxy_enabled`: the proxy's port, 1 to 65535."
+                    },
+                    "proxy_username": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login."
+                    },
+                    "proxy_password": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again)."
+                    },
+                    "clear_proxy_password": {
+                        "type": "boolean",
+                        "description": "True empties the stored proxy password."
+                    },
+                    "delivery": {
+                        "type": "string",
+                        "enum": [
+                            "subscription",
+                            "configs",
+                            "both",
+                            "credentials",
+                            "subscription_credentials"
+                        ],
+                        "description": "What its customers get for a service («تحویل سرویس»): `subscription` the account's subscription link, the one choice a VPN-UI server takes — its connector gives neither config links (`configs`, `both`) nor a username and password (`credentials`, `subscription_credentials`), and those are refused. Left out: `subscription`."
+                    },
+                    "link_configs": {
+                        "type": "boolean",
+                        "description": "«کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands; a VPN-UI server gives none, so its customers see no button either way. Left out: on."
+                    },
+                    "capacity": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "How many active services it takes. Blank for no limit; 0 for full."
+                    },
+                    "notes": {
+                        "type": "string",
+                        "description": "The owner's notes, at most 1000 characters."
+                    },
+                    "is_active": {
+                        "type": "boolean",
+                        "description": "Off: no new service is placed on it."
+                    },
+                    "button_style": {
+                        "type": "string",
+                        "enum": [
+                            "",
+                            "primary",
+                            "success",
+                            "danger"
+                        ],
+                        "description": "The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default."
+                    },
+                    "button_row": {
+                        "type": "string",
+                        "enum": [
+                            "1",
+                            "2",
+                            "3"
+                        ],
+                        "description": "How many location buttons share its row in the bot. Left out: a row of its own."
+                    }
+                }
+            },
+            "ServerZagrosRequest": {
+                "description": "A server on a Zagros panel (1.1.6 and later; Marzban's fork that runs other cores beside Xray): an admin's username and password, the one way in — Zagros's API has no keys. The server form's fields without the token's.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "driver",
+                    "name",
+                    "base_url",
+                    "auth_mode",
+                    "verify_tls",
+                    "timeout",
+                    "proxy_enabled",
+                    "is_active"
+                ],
+                "properties": {
+                    "driver": {
+                        "type": "string",
+                        "enum": [
+                            "zagros"
+                        ]
+                    },
+                    "updated_at": {
+                        "$ref": "#/components/schemas/OpenedAt"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`."
+                    },
+                    "emoji_id": {
+                        "type": "string",
+                        "description": "The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none."
+                    },
+                    "base_url": {
+                        "type": "string",
+                        "description": "The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (Zagros's /dashboard, /api, /docs or /redoc)."
+                    },
+                    "auth_mode": {
+                        "type": "string",
+                        "enum": [
+                            "password"
+                        ],
+                        "description": "How to sign in: an admin's username and password, the one way Zagros's API takes."
+                    },
+                    "username": {
+                        "type": "string",
+                        "description": "For `password`: a panel admin's username."
+                    },
+                    "password": {
+                        "type": "string",
+                        "description": "For `password`. Left out or blank: the stored password stays."
+                    },
+                    "clear_password": {
+                        "type": "boolean",
+                        "description": "True empties the stored password."
+                    },
+                    "limit_devices_by": {
+                        "type": "string",
+                        "enum": [
+                            "",
+                            "ip",
+                            "hwid",
+                            "both"
+                        ],
+                        "description": "Which of a Zagros user's limits holds a service to its plan's devices («محدودیت تعداد کاربر»): `ip` its IP limit (source addresses at once, across every core), `hwid` its device limit (the devices enrolled to read the subscription link; a config used without the link is not bound by it), `both` the two. Every create and update writes both limits, the one not chosen as none. Blank or left out: `ip`."
+                    },
+                    "verify_tls": {
+                        "type": "boolean",
+                        "description": "Whether to verify the panel's TLS certificate; off for a self-signed one."
+                    },
+                    "timeout": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "Request timeout in seconds, 5 to 120."
+                    },
+                    "subscription_url": {
+                        "type": "string",
+                        "description": "A base address to use before the token in subscription links instead of the one the panel's «Subscriptions» settings give: a full address without credentials, query or fragment. Blank: the panel's."
+                    },
+                    "proxy_enabled": {
+                        "type": "boolean",
+                        "description": "Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied."
+                    },
+                    "proxy_host": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters."
+                    },
+                    "proxy_port": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "With `proxy_enabled`: the proxy's port, 1 to 65535."
+                    },
+                    "proxy_username": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login."
+                    },
+                    "proxy_password": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again)."
+                    },
+                    "clear_proxy_password": {
+                        "type": "boolean",
+                        "description": "True empties the stored proxy password."
+                    },
+                    "delivery": {
+                        "type": "string",
+                        "enum": [
+                            "subscription",
+                            "configs",
+                            "both",
+                            "credentials",
+                            "subscription_credentials"
+                        ],
+                        "description": "What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every core's configs and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — on Zagros its Xray configs alone: what its other cores give is in the subscription only); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (only on a connector that gives them, `credentials` among its traits; this one does not); `subscription_credentials` the link and the username and password. Left out: `subscription`."
+                    },
+                    "link_configs": {
+                        "type": "boolean",
+                        "description": "«کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (read from the panel only when a customer opens them; on Zagros its Xray configs). Left out: on."
+                    },
+                    "capacity": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "How many active services it takes. Blank for no limit; 0 for full."
+                    },
+                    "notes": {
+                        "type": "string",
+                        "description": "The owner's notes, at most 1000 characters."
+                    },
+                    "is_active": {
+                        "type": "boolean",
+                        "description": "Off: no new service is placed on it."
+                    },
+                    "button_style": {
+                        "type": "string",
+                        "enum": [
+                            "",
+                            "primary",
+                            "success",
+                            "danger"
+                        ],
+                        "description": "The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default."
+                    },
+                    "button_row": {
+                        "type": "string",
+                        "enum": [
+                            "1",
+                            "2",
+                            "3"
+                        ],
+                        "description": "How many location buttons share its row in the bot. Left out: a row of its own."
                     }
                 }
             },
@@ -27658,6 +28297,18 @@
                         "$ref": "#/components/schemas/ServerGuardTestRequest"
                     },
                     {
+                        "$ref": "#/components/schemas/ServerZagrosTestRequest"
+                    },
+                    {
+                        "$ref": "#/components/schemas/ServerFuiTestRequest"
+                    },
+                    {
+                        "$ref": "#/components/schemas/ServerWuiTestRequest"
+                    },
+                    {
+                        "$ref": "#/components/schemas/ServerVpnUiTestRequest"
+                    },
+                    {
                         "$ref": "#/components/schemas/ServerCustomTestRequest"
                     }
                 ]
@@ -27712,7 +28363,7 @@
                     },
                     "api_token": {
                         "type": "string",
-                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays."
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
                     },
                     "clear_api_token": {
                         "type": "boolean",
@@ -27732,7 +28383,7 @@
                     },
                     "subscription_url": {
                         "type": "string",
-                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
                     },
                     "proxy_enabled": {
                         "type": "boolean",
@@ -27884,7 +28535,7 @@
                     },
                     "api_token": {
                         "type": "string",
-                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays."
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
                     },
                     "clear_api_token": {
                         "type": "boolean",
@@ -27904,7 +28555,7 @@
                     },
                     "subscription_url": {
                         "type": "string",
-                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
                     },
                     "proxy_enabled": {
                         "type": "boolean",
@@ -28047,7 +28698,7 @@
                     },
                     "api_token": {
                         "type": "string",
-                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays."
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
                     },
                     "clear_api_token": {
                         "type": "boolean",
@@ -28067,7 +28718,7 @@
                     },
                     "subscription_url": {
                         "type": "string",
-                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
                     },
                     "proxy_enabled": {
                         "type": "boolean",
@@ -28198,7 +28849,7 @@
                     },
                     "api_token": {
                         "type": "string",
-                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays."
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
                     },
                     "clear_api_token": {
                         "type": "boolean",
@@ -28218,7 +28869,7 @@
                     },
                     "subscription_url": {
                         "type": "string",
-                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
                     },
                     "proxy_enabled": {
                         "type": "boolean",
@@ -28349,7 +29000,7 @@
                     },
                     "api_token": {
                         "type": "string",
-                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays."
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
                     },
                     "clear_api_token": {
                         "type": "boolean",
@@ -28369,7 +29020,7 @@
                     },
                     "subscription_url": {
                         "type": "string",
-                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
                     },
                     "proxy_enabled": {
                         "type": "boolean",
@@ -28512,7 +29163,7 @@
                     },
                     "api_token": {
                         "type": "string",
-                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays."
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
                     },
                     "clear_api_token": {
                         "type": "boolean",
@@ -28532,7 +29183,7 @@
                     },
                     "subscription_url": {
                         "type": "string",
-                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
                     },
                     "proxy_enabled": {
                         "type": "boolean",
@@ -28676,7 +29327,7 @@
                     },
                     "api_token": {
                         "type": "string",
-                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays."
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
                     },
                     "clear_api_token": {
                         "type": "boolean",
@@ -28696,7 +29347,7 @@
                     },
                     "subscription_url": {
                         "type": "string",
-                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
                     },
                     "proxy_enabled": {
                         "type": "boolean",
@@ -28787,6 +29438,649 @@
                     "clear_password": {
                         "type": "boolean",
                         "description": "True empties the stored password."
+                    }
+                }
+            },
+            "ServerFuiTestRequest": {
+                "description": "An F-UI server to test.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "driver",
+                    "name",
+                    "base_url",
+                    "auth_mode",
+                    "verify_tls",
+                    "timeout",
+                    "proxy_enabled",
+                    "is_active"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "description": "The saved server this form belongs to."
+                    },
+                    "driver": {
+                        "type": "string",
+                        "enum": [
+                            "f-ui"
+                        ]
+                    },
+                    "updated_at": {
+                        "$ref": "#/components/schemas/OpenedAt"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`."
+                    },
+                    "emoji_id": {
+                        "type": "string",
+                        "description": "The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none."
+                    },
+                    "base_url": {
+                        "type": "string",
+                        "description": "The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard."
+                    },
+                    "auth_mode": {
+                        "type": "string",
+                        "enum": [
+                            "token",
+                            "password"
+                        ],
+                        "description": "How to sign in: an API token, or an admin's username and password."
+                    },
+                    "api_token": {
+                        "type": "string",
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
+                    },
+                    "clear_api_token": {
+                        "type": "boolean",
+                        "description": "True empties the stored token."
+                    },
+                    "verify_tls": {
+                        "type": "boolean",
+                        "description": "Whether to verify the panel's TLS certificate; off for a self-signed one."
+                    },
+                    "timeout": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "Request timeout in seconds, 5 to 120."
+                    },
+                    "subscription_url": {
+                        "type": "string",
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                    },
+                    "proxy_enabled": {
+                        "type": "boolean",
+                        "description": "Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied."
+                    },
+                    "proxy_host": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters."
+                    },
+                    "proxy_port": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "With `proxy_enabled`: the proxy's port, 1 to 65535."
+                    },
+                    "proxy_username": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login."
+                    },
+                    "proxy_password": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again)."
+                    },
+                    "clear_proxy_password": {
+                        "type": "boolean",
+                        "description": "True empties the stored proxy password."
+                    },
+                    "delivery": {
+                        "type": "string",
+                        "enum": [
+                            "subscription",
+                            "configs",
+                            "both",
+                            "credentials",
+                            "subscription_credentials"
+                        ],
+                        "description": "What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`."
+                    },
+                    "link_configs": {
+                        "type": "boolean",
+                        "description": "«کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on."
+                    },
+                    "capacity": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "How many active services it takes. Blank for no limit; 0 for full."
+                    },
+                    "notes": {
+                        "type": "string",
+                        "description": "The owner's notes, at most 1000 characters."
+                    },
+                    "is_active": {
+                        "type": "boolean",
+                        "description": "Off: no new service is placed on it."
+                    },
+                    "button_style": {
+                        "type": "string",
+                        "enum": [
+                            "",
+                            "primary",
+                            "success",
+                            "danger"
+                        ],
+                        "description": "The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default."
+                    },
+                    "button_row": {
+                        "type": "string",
+                        "enum": [
+                            "1",
+                            "2",
+                            "3"
+                        ],
+                        "description": "How many location buttons share its row in the bot. Left out: a row of its own."
+                    },
+                    "username": {
+                        "type": "string",
+                        "description": "For `password`: a panel admin's username."
+                    },
+                    "password": {
+                        "type": "string",
+                        "description": "For `password`. Left out or blank: the stored password stays."
+                    },
+                    "clear_password": {
+                        "type": "boolean",
+                        "description": "True empties the stored password."
+                    }
+                }
+            },
+            "ServerWuiTestRequest": {
+                "description": "A W-UI server to test.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "driver",
+                    "name",
+                    "base_url",
+                    "auth_mode",
+                    "verify_tls",
+                    "timeout",
+                    "proxy_enabled",
+                    "is_active"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "description": "The saved server this form belongs to."
+                    },
+                    "driver": {
+                        "type": "string",
+                        "enum": [
+                            "w-ui"
+                        ]
+                    },
+                    "updated_at": {
+                        "$ref": "#/components/schemas/OpenedAt"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`."
+                    },
+                    "emoji_id": {
+                        "type": "string",
+                        "description": "The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none."
+                    },
+                    "base_url": {
+                        "type": "string",
+                        "description": "The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard."
+                    },
+                    "auth_mode": {
+                        "type": "string",
+                        "enum": [
+                            "token"
+                        ],
+                        "description": "How to sign in: an API token made in W-UI, the one way the shop takes."
+                    },
+                    "api_token": {
+                        "type": "string",
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
+                    },
+                    "clear_api_token": {
+                        "type": "boolean",
+                        "description": "True empties the stored token."
+                    },
+                    "verify_tls": {
+                        "type": "boolean",
+                        "description": "Whether to verify the panel's TLS certificate; off for a self-signed one."
+                    },
+                    "timeout": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "Request timeout in seconds, 5 to 120."
+                    },
+                    "subscription_url": {
+                        "type": "string",
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                    },
+                    "proxy_enabled": {
+                        "type": "boolean",
+                        "description": "Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied."
+                    },
+                    "proxy_host": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters."
+                    },
+                    "proxy_port": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "With `proxy_enabled`: the proxy's port, 1 to 65535."
+                    },
+                    "proxy_username": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login."
+                    },
+                    "proxy_password": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again)."
+                    },
+                    "clear_proxy_password": {
+                        "type": "boolean",
+                        "description": "True empties the stored proxy password."
+                    },
+                    "delivery": {
+                        "type": "string",
+                        "enum": [
+                            "subscription",
+                            "configs",
+                            "both",
+                            "credentials",
+                            "subscription_credentials"
+                        ],
+                        "description": "What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`."
+                    },
+                    "link_configs": {
+                        "type": "boolean",
+                        "description": "«کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on."
+                    },
+                    "capacity": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "How many active services it takes. Blank for no limit; 0 for full."
+                    },
+                    "notes": {
+                        "type": "string",
+                        "description": "The owner's notes, at most 1000 characters."
+                    },
+                    "is_active": {
+                        "type": "boolean",
+                        "description": "Off: no new service is placed on it."
+                    },
+                    "button_style": {
+                        "type": "string",
+                        "enum": [
+                            "",
+                            "primary",
+                            "success",
+                            "danger"
+                        ],
+                        "description": "The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default."
+                    },
+                    "button_row": {
+                        "type": "string",
+                        "enum": [
+                            "1",
+                            "2",
+                            "3"
+                        ],
+                        "description": "How many location buttons share its row in the bot. Left out: a row of its own."
+                    }
+                }
+            },
+            "ServerVpnUiTestRequest": {
+                "description": "A VPN-UI server to test.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "driver",
+                    "name",
+                    "base_url",
+                    "auth_mode",
+                    "verify_tls",
+                    "timeout",
+                    "proxy_enabled",
+                    "is_active"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "description": "The saved server this form belongs to."
+                    },
+                    "driver": {
+                        "type": "string",
+                        "enum": [
+                            "vpn-ui"
+                        ]
+                    },
+                    "updated_at": {
+                        "$ref": "#/components/schemas/OpenedAt"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`."
+                    },
+                    "emoji_id": {
+                        "type": "string",
+                        "description": "The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none."
+                    },
+                    "base_url": {
+                        "type": "string",
+                        "description": "The panel's address, including its base path: http(s), without credentials, query or fragment, and not one of the panel's own pages (VPN-UI's /panel/… or /login)."
+                    },
+                    "auth_mode": {
+                        "type": "string",
+                        "enum": [
+                            "password"
+                        ],
+                        "description": "How to sign in: a super admin's username and password, the one way VPN-UI takes."
+                    },
+                    "username": {
+                        "type": "string",
+                        "description": "For `password`: a panel admin's username."
+                    },
+                    "password": {
+                        "type": "string",
+                        "description": "For `password`. Left out or blank: the stored password stays."
+                    },
+                    "clear_password": {
+                        "type": "boolean",
+                        "description": "True empties the stored password."
+                    },
+                    "totp_secret": {
+                        "type": "string",
+                        "description": "The two-factor secret (Base32) the shop makes sign-in codes from, as an authenticator app shows it (spaces, dashes and lower case accepted), for an admin who signs in with a code. Left out or blank: the stored secret stays."
+                    },
+                    "clear_totp_secret": {
+                        "type": "boolean",
+                        "description": "True empties the stored two-factor secret; the sign-in then asks for no code."
+                    },
+                    "verify_tls": {
+                        "type": "boolean",
+                        "description": "Whether to verify the panel's TLS certificate; off for a self-signed one."
+                    },
+                    "timeout": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "Request timeout in seconds, 5 to 120."
+                    },
+                    "subscription_url": {
+                        "type": "string",
+                        "description": "A base address to use before the subscription id in subscription links instead of the one the panel's settings give: a full address without credentials, query or fragment. Blank: the panel's."
+                    },
+                    "proxy_enabled": {
+                        "type": "boolean",
+                        "description": "Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied."
+                    },
+                    "proxy_host": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters."
+                    },
+                    "proxy_port": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "With `proxy_enabled`: the proxy's port, 1 to 65535."
+                    },
+                    "proxy_username": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login."
+                    },
+                    "proxy_password": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again)."
+                    },
+                    "clear_proxy_password": {
+                        "type": "boolean",
+                        "description": "True empties the stored proxy password."
+                    },
+                    "delivery": {
+                        "type": "string",
+                        "enum": [
+                            "subscription",
+                            "configs",
+                            "both",
+                            "credentials",
+                            "subscription_credentials"
+                        ],
+                        "description": "What its customers get for a service («تحویل سرویس»): `subscription` the account's subscription link, the one choice a VPN-UI server takes — its connector gives neither config links (`configs`, `both`) nor a username and password (`credentials`, `subscription_credentials`), and those are refused. Left out: `subscription`."
+                    },
+                    "link_configs": {
+                        "type": "boolean",
+                        "description": "«کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands; a VPN-UI server gives none, so its customers see no button either way. Left out: on."
+                    },
+                    "capacity": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "How many active services it takes. Blank for no limit; 0 for full."
+                    },
+                    "notes": {
+                        "type": "string",
+                        "description": "The owner's notes, at most 1000 characters."
+                    },
+                    "is_active": {
+                        "type": "boolean",
+                        "description": "Off: no new service is placed on it."
+                    },
+                    "button_style": {
+                        "type": "string",
+                        "enum": [
+                            "",
+                            "primary",
+                            "success",
+                            "danger"
+                        ],
+                        "description": "The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default."
+                    },
+                    "button_row": {
+                        "type": "string",
+                        "enum": [
+                            "1",
+                            "2",
+                            "3"
+                        ],
+                        "description": "How many location buttons share its row in the bot. Left out: a row of its own."
+                    }
+                }
+            },
+            "ServerZagrosTestRequest": {
+                "description": "A Zagros server to test.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "driver",
+                    "name",
+                    "base_url",
+                    "auth_mode",
+                    "verify_tls",
+                    "timeout",
+                    "proxy_enabled",
+                    "is_active"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "description": "The saved server this form belongs to."
+                    },
+                    "driver": {
+                        "type": "string",
+                        "enum": [
+                            "zagros"
+                        ]
+                    },
+                    "updated_at": {
+                        "$ref": "#/components/schemas/OpenedAt"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`."
+                    },
+                    "emoji_id": {
+                        "type": "string",
+                        "description": "The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none."
+                    },
+                    "base_url": {
+                        "type": "string",
+                        "description": "The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (Zagros's /dashboard, /api, /docs or /redoc)."
+                    },
+                    "auth_mode": {
+                        "type": "string",
+                        "enum": [
+                            "password"
+                        ],
+                        "description": "How to sign in: an admin's username and password, the one way Zagros's API takes."
+                    },
+                    "username": {
+                        "type": "string",
+                        "description": "For `password`: a panel admin's username."
+                    },
+                    "password": {
+                        "type": "string",
+                        "description": "For `password`. Left out or blank: the stored password stays."
+                    },
+                    "clear_password": {
+                        "type": "boolean",
+                        "description": "True empties the stored password."
+                    },
+                    "limit_devices_by": {
+                        "type": "string",
+                        "enum": [
+                            "",
+                            "ip",
+                            "hwid",
+                            "both"
+                        ],
+                        "description": "Which of a Zagros user's limits holds a service to its plan's devices («محدودیت تعداد کاربر»): `ip` its IP limit (source addresses at once, across every core), `hwid` its device limit (the devices enrolled to read the subscription link; a config used without the link is not bound by it), `both` the two. Every create and update writes both limits, the one not chosen as none. Blank or left out: `ip`."
+                    },
+                    "verify_tls": {
+                        "type": "boolean",
+                        "description": "Whether to verify the panel's TLS certificate; off for a self-signed one."
+                    },
+                    "timeout": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "Request timeout in seconds, 5 to 120."
+                    },
+                    "subscription_url": {
+                        "type": "string",
+                        "description": "A base address to use before the token in subscription links instead of the one the panel's «Subscriptions» settings give: a full address without credentials, query or fragment. Blank: the panel's."
+                    },
+                    "proxy_enabled": {
+                        "type": "boolean",
+                        "description": "Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied."
+                    },
+                    "proxy_host": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters."
+                    },
+                    "proxy_port": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "With `proxy_enabled`: the proxy's port, 1 to 65535."
+                    },
+                    "proxy_username": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login."
+                    },
+                    "proxy_password": {
+                        "type": "string",
+                        "description": "With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again)."
+                    },
+                    "clear_proxy_password": {
+                        "type": "boolean",
+                        "description": "True empties the stored proxy password."
+                    },
+                    "delivery": {
+                        "type": "string",
+                        "enum": [
+                            "subscription",
+                            "configs",
+                            "both",
+                            "credentials",
+                            "subscription_credentials"
+                        ],
+                        "description": "What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every core's configs and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — on Zagros its Xray configs alone: what its other cores give is in the subscription only); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (only on a connector that gives them, `credentials` among its traits; this one does not); `subscription_credentials` the link and the username and password. Left out: `subscription`."
+                    },
+                    "link_configs": {
+                        "type": "boolean",
+                        "description": "«کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (read from the panel only when a customer opens them; on Zagros its Xray configs). Left out: on."
+                    },
+                    "capacity": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "How many active services it takes. Blank for no limit; 0 for full."
+                    },
+                    "notes": {
+                        "type": "string",
+                        "description": "The owner's notes, at most 1000 characters."
+                    },
+                    "is_active": {
+                        "type": "boolean",
+                        "description": "Off: no new service is placed on it."
+                    },
+                    "button_style": {
+                        "type": "string",
+                        "enum": [
+                            "",
+                            "primary",
+                            "success",
+                            "danger"
+                        ],
+                        "description": "The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default."
+                    },
+                    "button_row": {
+                        "type": "string",
+                        "enum": [
+                            "1",
+                            "2",
+                            "3"
+                        ],
+                        "description": "How many location buttons share its row in the bot. Left out: a row of its own."
                     }
                 }
             },
@@ -28994,7 +30288,7 @@
                     },
                     "api_token": {
                         "type": "string",
-                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays."
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
                     },
                     "clear_api_token": {
                         "type": "boolean",
@@ -29014,7 +30308,7 @@
                     },
                     "subscription_url": {
                         "type": "string",
-                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
                     },
                     "proxy_enabled": {
                         "type": "boolean",
@@ -29145,7 +30439,7 @@
                     },
                     "api_token": {
                         "type": "string",
-                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space). Left out or blank: the stored token stays."
+                        "description": "For `token`: the panel's API token (PasarGuard's whole `pg_key_…` key, HMPanel's whole `hmp_…` key, Rebecca's whole `rk_…` key, Remnawave's whole API token — a JWT, `eyJ…`, three parts joined by dots; NX-Panel's whole API token, at least 16 characters without a space; Hiddify Manager's admin UUID, the last part of the admin link, in either case; S-UI's and F-UI's token of exactly 32 letters and digits; Guard's admin API key, as the admin's profile shows it, at least 16 characters without a space; W-UI's whole token, the owner's `wui_…` or an operator's `wuo_…`). Left out or blank: the stored token stays."
                     },
                     "clear_api_token": {
                         "type": "boolean",
@@ -29165,7 +30459,7 @@
                     },
                     "subscription_url": {
                         "type": "string",
-                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's before the client's name, Guard's before the subscription's access key, its link tag included): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
+                        "description": "A base address to use before the token in subscription links instead of the panel's own (NX-Panel's before the user's subscription id, S-UI's and F-UI's before the client's name, Guard's before the subscription's access key, its link tag included, W-UI's before the customer's subscription token): a full address without credentials, query or fragment. Blank: the panel's. Hiddify Manager's is the users' link up to the user's UUID — the domain and the client path (`https://sub.example.com/UserPath`) —, required where the panel does not tell the shop its client path (to an admin who is not a super admin, before 14): until it is set, such a server serves no links and cannot sell."
                     },
                     "proxy_enabled": {
                         "type": "boolean",

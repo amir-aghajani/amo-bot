@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Core\Security;
 
 /**
- * RFC 6238 one-time passwords as authenticator apps make them (SHA-1, 30-second steps, six digits): a 3x-ui panel's
- * two-factor login, and a website customer's second step. verify() takes the current step's code or one either side
+ * RFC 6238 one-time passwords as authenticator apps make them (SHA-1, 30-second steps, six digits): a 3x-ui or VPN-UI
+ * panel's two-factor login, and a website customer's second step. verify() takes the current step's code or one either side
  * (clock drift), and only a step later than the last one taken, so a code opens once. Uses the shop's clock (now()).
  */
 final class Totp

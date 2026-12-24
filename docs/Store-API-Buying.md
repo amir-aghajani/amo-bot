@@ -872,8 +872,9 @@ Which services take them: an active or ended one — not one support switched of
 while it has a quota and its time has not run out — one whose traffic ran out runs again with it; time while it has a
 term and its traffic has not run out — one whose time ran out starts again, its days counted from its next connection.
 Devices while it has a device limit (its `devices` above 0) and neither its time nor its traffic has run out, on a
-server whose panel enforces the limit — not on Marzban, PasarGuard, Hiddify Manager, S-UI or Guard, nor on a custom panel whose recipe keeps none —; they last until the period in use ends (`days`), and a
-renewal brings its plan's limit. One that ran out on both counts is a [renewal](#a-renewal)'s.
+server whose panel enforces the limit — not on Marzban, PasarGuard, Hiddify Manager, S-UI, F-UI or Guard, nor on a
+custom panel whose recipe keeps none —; they last until the period in use ends (`days`), and a renewal brings
+its plan's limit. One that ran out on both counts is a [renewal](#a-renewal)'s.
 
 Then `POST /subscriptions/{id}/extra-traffic` `{ gb, method_id, discount_code?, expected_amount? }`,
 `POST /subscriptions/{id}/extra-time` `{ days, method_id, discount_code?, expected_amount? }` or
@@ -893,7 +894,9 @@ time, in this order, each a `422` on its field (but the `409` of step 5):
    gone from its server), `حجم این سرویس نامحدود است.`, `زمان این سرویس نامحدود است.`, `زمان این سرویس تمام شده است؛
    اول زمانش را بخرید یا سرویس را تمدید کنید.` (traffic or devices for one whose time ran out), `حجم این سرویس تمام شده
    است؛ اول حجمش را بخرید یا سرویس را تمدید کنید.` (time for one whose traffic ran out), `تعداد کاربر این سرویس نامحدود
-   است.`, `سرور این سرویس تعداد کاربر را محدود نمی‌کند؛ کاربر اضافه برایش فروخته نمی‌شود.` (devices on a Marzban, PasarGuard, Hiddify Manager, S-UI or Guard server, or on a custom panel whose recipe keeps no limit).
+   است.`, `سرور این سرویس تعداد کاربر را محدود نمی‌کند؛ کاربر اضافه برایش فروخته نمی‌شود.` (devices
+   on a Marzban, PasarGuard, Hiddify Manager, S-UI, F-UI or Guard server, or on a custom panel whose recipe keeps no
+   limit).
 2. `gb`, `days` or `devices` — none sold for this service now (`این فروشگاه برای این سرویس حجم اضافه نمی‌فروشد.`, or
    `زمان اضافه`, `کاربر اضافه`); no whole number (`تعداد گیگابایت را با عدد و بدون اعشار بنویسید.`, or `روز`, `کاربر`);
    or an amount not on offer, with what is, each at what the customer's order is charged for it (`این مقدار فروخته

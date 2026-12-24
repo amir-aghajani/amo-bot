@@ -75,6 +75,8 @@ describe("a config's protocol and title", () => {
       'WireGuard',
       'NAIVE+HTTPS',
     ])
+    // F-UI's own schemes: mieru's link, TrustTunnel's, and the Telegram proxy the shop hands as tg://proxy.
+    expect(['mierus://u:p@b:1', 'tt://?h=b', 'tg://proxy?server=b&port=1&secret=ee'].map(configProtocol)).toEqual(['Mieru', 'TrustTunnel', 'Telegram'])
     expect(configProtocol('not a config')).toBe('')
     // A word every object knows is a scheme like any other.
     expect(configProtocol('constructor://a@b:1')).toBe('CONSTRUCTOR')

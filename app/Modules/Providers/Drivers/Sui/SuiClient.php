@@ -29,7 +29,7 @@ use Psr\Http\Message\ResponseInterface;
  * panel's web base path —, an empty 403 — the panel's domain setting is another host —, a redirect, a page) and
  * SuiApiException (the panel said no, in its msg; SuiProvider tells a client deleted meanwhile). No answer's rows reach
  * a message or the log: they carry the clients' credentials. The token and the password travel in a header and the
- * sign-in form only.
+ * sign-in form only. A panel built on S-UI answers the same: its SuiVariant only names it.
  */
 final class SuiClient
 {
@@ -43,9 +43,9 @@ final class SuiClient
     private const LOCKED = 'too many failed attempts';
 
     private const HINT_TOKEN = 'توکن پیدا نشد، حذف شده یا انقضایش گذشته است؛ در صفحه «ادمین‌ها» (Admins) پنل، بخش «توکن‌های API»، توکن تازه‌ای با انقضای 0 (بدون انقضا) بسازید.';
-    private const HINT_LOCKED = 'S-UI بعد از 10 ورود ناموفق از یک IP، ورود از آن IP را 10 دقیقه می‌بندد؛ نام کاربری و رمز را درست کنید و کمی بعد دوباره امتحان کنید، یا با توکن API وصل شوید.';
-    private const HINT_BASE_PATH = "آدرس پنل باید شامل مسیر پایه وب پنل باشد (پیش‌فرض \u{2068}/app\u{2069}، مثل https://panel.example.com:2095/app)، بدون \u{2068}/apiv2\u{2069} یا \u{2068}/api\u{2069}؛ و نسخه پنل باید 1.6.8 یا بالاتر باشد.";
-    private const HINT_DOMAIN = 'در تنظیمات S-UI دامنه پنل (Domain) تعیین شده و پنل فقط با همان دامنه جواب می‌دهد؛ آدرس پنل را با همان دامنه وارد کنید.';
+    private const HINT_LOCKED = '%s بعد از 10 ورود ناموفق از یک IP، ورود از آن IP را 10 دقیقه می‌بندد؛ نام کاربری و رمز را درست کنید و کمی بعد دوباره امتحان کنید، یا با توکن API وصل شوید.';
+    private const HINT_BASE_PATH = "آدرس پنل باید شامل مسیر پایه وب پنل باشد (پیش‌فرض \u{2068}/app\u{2069}، مثل https://panel.example.com:2095/app)، بدون \u{2068}/apiv2\u{2069} یا \u{2068}/api\u{2069}؛ و نسخه پنل باید %s یا بالاتر باشد.";
+    private const HINT_DOMAIN = 'در تنظیمات %s دامنه پنل (Domain) تعیین شده و پنل فقط با همان دامنه جواب می‌دهد؛ آدرس پنل را با همان دامنه وارد کنید.';
     private const HINT_REDIRECT = 'معمولا https به جای http، یا آدرسی که مسیر پایه وب پنل را ندارد یا مسیر یکی از صفحه‌های پنل را دارد.';
     private const HINT_NOT_API = 'احتمالا آدرس پنل اشتباه است، مثلا آدرس یکی از صفحه‌های پنل، سرور اشتراک یا سایتی دیگر.';
 
@@ -56,6 +56,7 @@ final class SuiClient
         private readonly PanelHttp $http,
         private readonly PanelConnection $connection,
         private readonly PanelCredentials $credentials,
+        private readonly SuiVariant $variant = new SuiVariant(),
     ) {
         $this->cookies = new CookieJar();
     }
@@ -94,7 +95,7 @@ final class SuiClient
 
             throw match (true) {
                 str_contains($said, self::INVALID_TOKEN) => new AuthenticationException("The panel refused the API token: {$said}", AuthenticationFailure::Token, $said, self::HINT_TOKEN),
-                default => SuiApiException::refused($method, $action, $said),
+                default => SuiApiException::refused($method, $action, $said, $this->variant->name()),
             };
         }
 
@@ -120,7 +121,7 @@ final class SuiClient
         }
         $response = $this->send($method, self::SESSION_API . $action, $options + ['cookies' => $this->cookies]);
         if ($response->getStatusCode() === 401) {
-            $this->http->logger->info('The S-UI session at {host} expired; signing in again', ['host' => parse_url($this->connection->baseUrl, PHP_URL_HOST)]);
+            $this->http->logger->info('The {panel} session at {host} expired; signing in again', ['panel' => $this->variant->name(), 'host' => parse_url($this->connection->baseUrl, PHP_URL_HOST)]);
             ProviderException::readBefore($this->signIn(...));
             $response = $this->send($method, self::SESSION_API . $action, $options + ['cookies' => $this->cookies]);
             if ($response->getStatusCode() === 401) {
@@ -154,7 +155,7 @@ final class SuiClient
         if (($body['success'] ?? null) !== true) {
             $said = self::said($body);
 
-            throw AuthenticationException::loginFailed($said, false, str_contains($said, self::LOCKED) ? self::HINT_LOCKED : '');
+            throw AuthenticationException::loginFailed($said, false, str_contains($said, self::LOCKED) ? sprintf(self::HINT_LOCKED, $this->variant->name()) : '');
         }
 
         $this->signedIn = true;
@@ -172,14 +173,14 @@ final class SuiClient
     private function decode(ResponseInterface $response, bool $write = false): array
     {
         $status = $response->getStatusCode();
-        $hints = new AnswerHints(redirect: self::HINT_REDIRECT, unknownRoute: self::HINT_BASE_PATH, notApi: self::HINT_NOT_API);
+        $hints = new AnswerHints(redirect: self::HINT_REDIRECT, unknownRoute: sprintf(self::HINT_BASE_PATH, $this->variant->floor()), notApi: self::HINT_NOT_API);
         if (PanelHttp::isRedirect($response)) {
             throw PanelHttp::redirected($response, $hints);
         }
 
         $raw = trim((string) $response->getBody());
         if ($status === 403 && $raw === '') {
-            throw new UnexpectedResponseException(403, hint: self::HINT_DOMAIN);
+            throw new UnexpectedResponseException(403, hint: sprintf(self::HINT_DOMAIN, $this->variant->name()));
         }
         if ($status === 401 && $this->credentials->usesToken()) {
             throw AuthenticationException::rejectedToken(401, self::HINT_TOKEN);

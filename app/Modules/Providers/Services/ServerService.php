@@ -20,6 +20,7 @@ use App\Modules\Providers\Contracts\EndsInTime;
 use App\Modules\Providers\Contracts\KeepsBesideItsForm;
 use App\Modules\Providers\Contracts\PanelDriver;
 use App\Modules\Providers\Contracts\ProviderInterface;
+use App\Modules\Providers\Contracts\ShapedPerServer;
 use App\Modules\Providers\Contracts\SoldOnceTried;
 use App\Modules\Providers\DTO\InboundInfo;
 use App\Modules\Providers\DTO\PackageTerms;
@@ -585,7 +586,10 @@ final class ServerService
     /**
      * `$columns` as they are, unless their delivery hands over the username and password («تحویل سرویس»,
      * Delivery::credentials()) on a panel that gives none — as the server they describe would have it: a custom panel
-     * gives them by its recipe (Capabilities::$credentials). Refused then: such a server could deliver nothing.
+     * gives them by its recipe (Capabilities::$credentials) —, or config links (Delivery::configs()) on a connector
+     * that never gives any (VPN-UI's). Refused then: such a server could deliver nothing. A connector whose configs
+     * depend on the server (ShapedPerServer: Hiddify's, a custom panel's) is not asked here: the draft does not know yet
+     * what its panel will say, and ServerReadiness holds the server back when it gives none.
      *
      * @param array<string, mixed> $columns columns()'
      * @return array<string, mixed>
@@ -596,6 +600,9 @@ final class ServerService
         $delivery = Delivery::of(self::metaOf($columns)['delivery'] ?? null);
         if ($delivery->credentials() && !$this->providers->capabilities(new Server($columns + ['driver' => $driver->key()]))->credentials) {
             throw ValidationException::on('delivery', self::NO_CREDENTIALS);
+        }
+        if ($delivery->configs() && !$driver instanceof ShapedPerServer && !$driver->capabilities()->configs) {
+            throw ValidationException::on('delivery', ServerReadiness::NO_CONFIGS);
         }
 
         return $columns;
